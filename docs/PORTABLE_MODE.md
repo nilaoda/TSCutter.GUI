@@ -58,10 +58,12 @@ tries to make it writable in place and continues copying; if that fails, it
 leaves the folder alone. On a retry of an incomplete folder, the app data files
 (`config.json`, `remote-editing.json` and `saved-frames.json`) are refreshed from
 the profile so newer profile settings win, while unrelated files in the folder
-are kept. A completed folder is never modified: if it has become read-only, the
-app falls back to the user profile without changing it, keeps its contents and
-shows the reason in Settings → General. A failed migration leaves the profile in
-use. The data folder and its files are private: owner-only modes (`0700`/`0600`)
+are kept. A completed folder's contents are never modified: if it has become read-only,
+the app falls back to the user profile, leaves the folder untouched, keeps its
+contents and shows the reason in Settings → General. A writable completed folder
+has its private permissions re-applied on every launch, and the writability check
+briefly creates and deletes a temp file; only permissions change, not stored
+data. A failed migration leaves the profile in use. The data folder and its files are private: owner-only modes (`0700`/`0600`)
 on Unix and a protected ACL for the current user (plus SYSTEM and Administrators)
 on Windows, because they contain remote-account password hashes.
 
@@ -86,8 +88,11 @@ portable-only files (remote editing accounts, saved frames and Recovery files)
 are restored into it; an existing profile config is never overwritten. This only
 happens for a `data` folder this application finished migrating; an unrelated
 folder with the same name is never touched, and directory symlinks are not
-followed. The `data` folder itself stays where it is. Re-creating the marker
-clears the opt-out and turns portable mode back on.
+followed. The `data` folder itself stays where it is. Re-creating the marker re-enables
+portable mode when the data folder is usable (not a symlink); the opt-out file is
+only bookkeeping and is cleared at that point only if the folder is usable.
+Updates preserve the install's current marker state rather than deciding
+portability from the opt-out file.
 
 ## Notes
 

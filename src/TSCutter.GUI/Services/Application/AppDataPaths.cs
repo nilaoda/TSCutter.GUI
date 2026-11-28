@@ -25,6 +25,17 @@ public static class AppDataPaths
     // either a foreign folder or an interrupted migration that must be retried.
     private const string CompletionMarkerFileName = ".tscutter-portable-ready";
 
+    // Files we write by a fixed name inside the data folder. A link planted at
+    // one of these paths would redirect that write outside the install folder.
+    private static readonly string[] KnownDataFileNames =
+    {
+        "config.json",
+        "remote-editing.json",
+        "saved-frames.json",
+        CompletionMarkerFileName,
+        OptOutFileName
+    };
+
     // Test seams; production code leaves these null.
     internal static string? InstallRootOverride { get; set; }
     internal static string? ApplicationDataRootOverride { get; set; }
@@ -192,6 +203,10 @@ public static class AppDataPaths
                 File.WriteAllText(marker, "");
                 RestrictFile(marker);
                 Directory.Move(staging, DataDirectory);
+                // Staged files were created with default permissions. Harden the
+                // moved tree now, just like the retry/complete paths do, so
+                // nested Recovery folders are private from the first launch.
+                RestrictPortableData();
             }
             catch
             {
@@ -211,10 +226,31 @@ public static class AppDataPaths
 
     /// <summary>
     /// A data folder that does not exist yet is fine; an existing symlink or
-    /// junction is not, because writes would land in its target instead.
+    /// junction is not, because writes would land in its target instead. The
+    /// same applies to each known file inside it and to the Recovery root.
+    /// Paths are checked directly, so no linked directory is ever traversed.
     /// </summary>
-    private static bool IsDataDirectoryUsable() =>
-        !Directory.Exists(DataDirectory) || !IsReparsePoint(DataDirectory);
+    private static bool IsDataDirectoryUsable()
+    {
+        if (!Directory.Exists(DataDirectory))
+            return true;
+        if (IsReparsePoint(DataDirectory))
+            return false;
+
+        foreach (var name in KnownDataFileNames)
+        {
+            var path = Path.Combine(DataDirectory, name);
+            if (PathExists(path) && IsReparsePoint(path))
+                return false;
+        }
+
+        // Recovery is enumerated later by the copy/restrict helpers; refuse a
+        // link at its root here rather than following it there.
+        var recovery = Path.Combine(DataDirectory, "Recovery");
+        return !PathExists(recovery) || !IsReparsePoint(recovery);
+    }
+
+    private static bool PathExists(string path) => File.Exists(path) || Directory.Exists(path);
 
     private static bool IsReparsePoint(string path)
     {
@@ -357,6 +393,11 @@ public static class AppDataPaths
         foreach (var file in Directory.EnumerateFiles(source, "*", options))
         {
             var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            // A Recovery file that already exists is left intact. Copying with
+            // overwrite:false would throw and abort the whole migration batch;
+            // only files we actually copy get the protection applied.
+            if (File.Exists(target))
+                continue;
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target, overwrite: false);
             RestrictFile(target);

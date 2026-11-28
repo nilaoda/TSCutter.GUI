@@ -363,6 +363,62 @@ public sealed class AppDataPathsTests : IDisposable
     }
 
     [Fact]
+    public void RecoveryCopySkipsExistingFiles()
+    {
+        var profileRecovery = Path.Combine(AppDataPaths.LocalApplicationDataRootOverride!,
+            AppDataPaths.AppDirectoryName, "Recovery");
+        Directory.CreateDirectory(profileRecovery);
+        File.WriteAllText(Path.Combine(profileRecovery, "keep.tscut-recovery"), "profile");
+
+        var dataRecovery = Path.Combine(AppDataPaths.DataDirectory, "Recovery");
+        Directory.CreateDirectory(dataRecovery);
+        var existingRecovery = Path.Combine(dataRecovery, "keep.tscut-recovery");
+        File.WriteAllText(existingRecovery, "keep");
+        // No completion marker: this is an interrupted migration that must be retried.
+        File.WriteAllText(Path.Combine(AppDataPaths.InstallRoot, AppDataPaths.MarkerFileName), "");
+
+        AppDataPaths.Initialize();
+
+        Assert.Null(AppDataPaths.FallbackMessage);
+        Assert.True(AppDataPaths.IsPortable);
+        Assert.True(File.Exists(Path.Combine(AppDataPaths.DataDirectory, ".tscutter-portable-ready")));
+        Assert.Equal("keep", File.ReadAllText(existingRecovery));
+    }
+
+    [Fact]
+    public void KnownFileSymlinkIsRefused()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var external = Path.Combine(_root.FullName, "external-known-file");
+        Directory.CreateDirectory(external);
+        var externalFile = Path.Combine(external, "outside.json");
+        File.WriteAllText(externalFile, "external");
+        var externalFileMode = File.GetUnixFileMode(externalFile);
+
+        Directory.CreateDirectory(AppDataPaths.DataDirectory);
+        var link = Path.Combine(AppDataPaths.DataDirectory, "config.json");
+        File.CreateSymbolicLink(link, externalFile);
+        File.WriteAllText(Path.Combine(AppDataPaths.InstallRoot, AppDataPaths.MarkerFileName), "");
+
+        try
+        {
+            AppDataPaths.Initialize();
+
+            Assert.NotNull(AppDataPaths.FallbackMessage);
+            Assert.False(AppDataPaths.IsPortable);
+            Assert.Equal("external", File.ReadAllText(externalFile));
+            Assert.Equal(externalFileMode, File.GetUnixFileMode(externalFile));
+        }
+        finally
+        {
+            if (File.Exists(link)) File.Delete(link);
+            if (Directory.Exists(external)) Directory.Delete(external, recursive: true);
+        }
+    }
+
+    [Fact]
     public void RetryIncompleteMigrationRefreshesExistingAppSettings()
     {
         var configRoot = Path.Combine(AppDataPaths.ApplicationDataRootOverride!, AppDataPaths.AppDirectoryName);
