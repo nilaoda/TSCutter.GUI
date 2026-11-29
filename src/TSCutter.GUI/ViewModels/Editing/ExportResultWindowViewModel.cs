@@ -57,6 +57,7 @@ public partial class ExportResultWindowViewModel : ViewModelBase, IModalDialogVi
     public bool IsFailure => !IsSuccess;
     public string FileName { get; private set; } = "";
     public IReadOnlyList<string> Tags { get; private set; } = [];
+    public IReadOnlyList<ExportTagView> TagViews { get; private set; } = [];
     public bool HasTags => Tags.Count > 0;
     public string OutputPath => _info.OutputPath;
     /// <summary>
@@ -76,6 +77,11 @@ public partial class ExportResultWindowViewModel : ViewModelBase, IModalDialogVi
     public bool HasReencode => IsSuccess && _info.ReencodeText is not null;
     public string InformationText => ExportRecordView.FormatInformation(_info.Record?.Modifiers ?? _info.Modifiers, LocalizationManager.Instance);
     public bool HasInformation => IsSuccess && InformationText.Length > 0;
+    public bool HasTimestampCorrection => IsSuccess && (_info.Record?.Modifiers ?? _info.Modifiers).HasFlag(ExportModifiers.TimestampsCorrected);
+    public string NormalInformationText => ExportRecordView.FormatInformation(
+        (_info.Record?.Modifiers ?? _info.Modifiers) & ~ExportModifiers.TimestampsCorrected, LocalizationManager.Instance);
+    public bool HasNormalInformation => IsSuccess && NormalInformationText.Length > 0;
+    public string TimestampWarningText => HasTimestampCorrection ? LocalizationManager.Instance.String_Export_TimestampsCorrected : "";
     public string CheckStatusText { get; private set; } = "";
     public string CheckDetailText { get; private set; } = "";
     public bool HasCheck { get; private set; }
@@ -100,10 +106,11 @@ public partial class ExportResultWindowViewModel : ViewModelBase, IModalDialogVi
         FileName = Path.GetFileName(info.OutputPath);
         HasOutputFile = File.Exists(info.OutputPath);
         var record = info.Record;
-        Tags = (IsSuccess && (record?.Kind ?? info.Kind) is { } kind
-                ? ExportRecordView.FormatTags(kind, record?.Modifiers ?? info.Modifiers,
+        TagViews = (IsSuccess && (record?.Kind ?? info.Kind) is { } kind
+                ? ExportRecordView.FormatTagViews(kind, record?.Modifiers ?? info.Modifiers,
                     record?.AudioDelayMs ?? info.AudioDelayMs, strings) : [])
-            .Concat(info.ExtraTags).ToArray();
+            .Concat(info.ExtraTags.Select(text => new ExportTagView(text))).ToArray();
+        Tags = TagViews.Select(tag => tag.Text).ToArray();
         var size = record?.FileSize ?? (HasOutputFile ? new FileInfo(info.OutputPath).Length : 0);
         SizeText = CommonUtil.FormatFileSize(size);
         ElapsedText = FormatElapsed(info.Elapsed);

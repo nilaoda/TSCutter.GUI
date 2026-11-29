@@ -17,6 +17,8 @@ using TSCutter.GUI.ViewModels.TransportStream.Analysis;
 
 namespace TSCutter.GUI.ViewModels.Editing;
 
+public sealed record ExportTagView(string Text, bool IsWarning = false);
+
 /// <summary>导出记录窗口的行视图；文字随语言变化时整体重建。</summary>
 public sealed class ExportRecordView
 {
@@ -34,6 +36,7 @@ public sealed class ExportRecordView
     public ExportRecord Record { get; }
     public string TimeText { get; }
     public string KindText { get; }
+    public bool HasTimestampCorrection => Record.Modifiers.HasFlag(ExportModifiers.TimestampsCorrected);
     public string FileSizeText { get; }
     public string CheckStatusText { get; }
     /// <summary>行内检测状态说明（tooltip）；含失败原因与记录过期提示。</summary>
@@ -47,32 +50,44 @@ public sealed class ExportRecordView
 
     /// <summary>导出类型在前，随后按固定顺序列出类型之外的改动。</summary>
     public static IReadOnlyList<string> FormatTags(ExportKind kind, ExportModifiers modifiers, int audioDelayMs,
+        LocalizationManager strings) => FormatTagViews(kind, modifiers, audioDelayMs, strings).Select(tag => tag.Text).ToArray();
+
+    public static IReadOnlyList<ExportTagView> FormatTagViews(ExportKind kind, ExportModifiers modifiers, int audioDelayMs,
         LocalizationManager strings)
     {
-        var tags = new List<string> { FormatKind(kind, strings) };
+        var tags = new List<ExportTagView> { new(FormatKind(kind, strings)) };
         if (modifiers.HasFlag(ExportModifiers.ProgramOnly))
-            tags.Add(strings.String_Export_Tag_ProgramOnly);
+            tags.Add(new(strings.String_Export_Tag_ProgramOnly));
         if (modifiers.HasFlag(ExportModifiers.TablesSupplemented))
-            tags.Add(strings.String_Export_Tag_TablesSupplemented);
+            tags.Add(new(strings.String_Export_Tag_TablesSupplemented));
         if (modifiers.HasFlag(ExportModifiers.TracksSelected))
-            tags.Add(strings.String_Export_Tag_TracksSelected);
+            tags.Add(new(strings.String_Export_Tag_TracksSelected));
         if (modifiers.HasFlag(ExportModifiers.AudioDelay))
-            tags.Add(string.Format(strings.String_Export_Tag_AudioDelay, audioDelayMs.ToString("+0;-0;0")));
+            tags.Add(new(string.Format(strings.String_Export_Tag_AudioDelay, audioDelayMs.ToString("+0;-0;0"))));
         if (modifiers.HasFlag(ExportModifiers.DolbyETranscoded))
-            tags.Add(strings.String_Export_Tag_DolbyE);
+            tags.Add(new(strings.String_Export_Tag_DolbyE));
         if (modifiers.HasFlag(ExportModifiers.ChannelsMerged))
-            tags.Add(strings.String_Export_Tag_ChannelMerge);
+            tags.Add(new(strings.String_Export_Tag_ChannelMerge));
         if (modifiers.HasFlag(ExportModifiers.StartTimeZeroed))
-            tags.Add(strings.String_Export_Tag_StartTimeZeroed);
+            tags.Add(new(strings.String_Export_Tag_StartTimeZeroed));
         if (modifiers.HasFlag(ExportModifiers.NullPacketsRemoved))
-            tags.Add(strings.String_Export_Tag_NullPacketsRemoved);
+            tags.Add(new(strings.String_Export_Tag_NullPacketsRemoved));
         if (modifiers.HasFlag(ExportModifiers.StuffingPacketsRemoved))
-            tags.Add(strings.String_Export_Tag_StuffingPacketsRemoved);
+            tags.Add(new(strings.String_Export_Tag_StuffingPacketsRemoved));
+        if (modifiers.HasFlag(ExportModifiers.TimestampsCorrected))
+            tags.Add(new(strings.String_Export_Tag_TimestampsCorrected, true));
         return tags;
     }
 
-    public static string FormatInformation(ExportModifiers modifiers, LocalizationManager strings) =>
-        modifiers.HasFlag(ExportModifiers.Av3aConfigurationRecovered) ? strings.String_Export_Av3aConfigurationRecovered : "";
+    public static string FormatInformation(ExportModifiers modifiers, LocalizationManager strings)
+    {
+        var information = new List<string>();
+        if (modifiers.HasFlag(ExportModifiers.Av3aConfigurationRecovered))
+            information.Add(strings.String_Export_Av3aConfigurationRecovered);
+        if (modifiers.HasFlag(ExportModifiers.TimestampsCorrected))
+            information.Add(strings.String_Export_TimestampsCorrected);
+        return string.Join(Environment.NewLine, information);
+    }
 
     public static string FormatKind(ExportKind kind, LocalizationManager strings) => kind switch
     {

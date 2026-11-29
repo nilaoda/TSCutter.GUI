@@ -43,7 +43,9 @@ public enum ExportModifiers
     /// <summary>从音频帧头补齐了 AV3A 封装配置，在导出详情中记录。</summary>
     Av3aConfigurationRecovered = 256,
     /// <summary>删去了不承载数据或标志的纯填充包。</summary>
-    StuffingPacketsRemoved = 512
+    StuffingPacketsRemoved = 512,
+    /// <summary>为完成复用器写出，校正了源包中的异常时间戳。</summary>
+    TimestampsCorrected = 1024
 }
 
 public enum TsExportCheckState

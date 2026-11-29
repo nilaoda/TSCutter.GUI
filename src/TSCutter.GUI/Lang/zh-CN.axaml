@@ -210,6 +210,7 @@
     <x:String x:Key="String.MediaInfo.Failed">无法加载媒体信息:</x:String>
     <x:String x:Key="String.Export.Information">说明</x:String>
     <x:String x:Key="String.Export.Av3aConfigurationRecovered">已从音频帧头补齐 AV3A 封装配置。</x:String>
+    <x:String x:Key="String.Export.TimestampsCorrected">源时间戳存在异常，已调整后继续输出。</x:String>
     <x:String x:Key="String.ExportResult.TitleSuccess">导出完成</x:String>
     <x:String x:Key="String.ExportResult.TitleFailure">导出失败</x:String>
     <x:String x:Key="String.ExportResult.Location">位置</x:String>
@@ -1782,6 +1783,7 @@
     <x:String x:Key="String.Export_Tag_StartTimeZeroed">起始时间归零</x:String>
     <x:String x:Key="String.Export_Tag_NullPacketsRemoved">去除空包</x:String>
     <x:String x:Key="String.Export_Tag_StuffingPacketsRemoved">去除纯填充包</x:String>
+    <x:String x:Key="String.Export_Tag_TimestampsCorrected">已校正时间戳</x:String>
     <x:String x:Key="String.ChannelMerge.Button">合并 5.1…</x:String>
     <x:String x:Key="String.ChannelMerge.ButtonTip">当前节目有三条以上立体声音轨。有些广播信号用三条立体声承载一条 5.1（L/R、C/LFE、Ls/Rs）。&#10;点击设置导出时把它们合并为一条 5.1 音轨。</x:String>
     <x:String x:Key="String.ChannelMerge.SummaryReplace">已设置：合并为 {0}，替换原轨</x:String>
