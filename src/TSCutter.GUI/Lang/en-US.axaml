@@ -307,6 +307,7 @@
     <x:String x:Key="String.Update.Downloading">Downloading update…</x:String>
     <x:String x:Key="String.Update.Installing">Installing update. The app will restart shortly.</x:String>
     <x:String x:Key="String.Update.Error">Update failed: {0}. You can download it from the releases page.</x:String>
+    <x:String x:Key="String.Update.PortableStorageError">Portable storage is unavailable: {0}. The application will close.</x:String>
     <x:String x:Key="String.Update.FailedTitle">Update failed</x:String>
     <x:String x:Key="String.RawCutter.Title">TS Raw Stream Cutter</x:String>
     <x:String x:Key="String.RawCutter.FilePath">File Path:</x:String>

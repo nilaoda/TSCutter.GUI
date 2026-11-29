@@ -1,7 +1,11 @@
 ﻿using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using System;
 using System.Linq;
 using Classic.CommonControls;
+using Classic.CommonControls.Dialogs;
 using Avalonia.Headless;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Application;
@@ -12,6 +16,8 @@ namespace TSCutter.GUI;
 
 sealed class Program
 {
+    private static string? StartupErrorMessage { get; set; }
+
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
@@ -32,7 +38,21 @@ sealed class Program
         AppDataPaths.Initialize();
         if (!string.IsNullOrEmpty(AppDataPaths.StartupError))
         {
-            Console.Error.WriteLine(AppDataPaths.StartupError);
+            var message = AppDataPaths.StartupError;
+            Console.Error.WriteLine(message);
+            try
+            {
+                StartupErrorMessage = message;
+                // Normal startup needs the storage that just failed, so use a
+                // minimal Avalonia app whose only job is to show the localized
+                // dialog and exit with code 2.
+                BuildAvaloniaApp<StartupErrorApp>().StartWithClassicDesktopLifetime([]);
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+            }
+
             return 2;
         }
 
@@ -84,8 +104,10 @@ sealed class Program
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.
-    public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp<App>();
+
+    private static AppBuilder BuildAvaloniaApp<TApp>() where TApp : Application, new()
+        => AppBuilder.Configure<TApp>()
             .UsePlatformDetect()
             .AfterSetup(_ => WindowsPickerStorageProvider.Install())
             .With(new Win32PlatformOptions
@@ -110,4 +132,72 @@ sealed class Program
     {
         FontFallbacks = OperatingSystem.IsMacOS() ? new Themes.MacOSFontFallbacks() : null
     };
+
+    /// <summary>
+    /// Only used when portable storage is unusable. Skips the regular app startup
+    /// (which needs that storage), shows a localized error, then shuts down with 2.
+    /// </summary>
+    private sealed class StartupErrorApp : App
+    {
+        public StartupErrorApp()
+        {
+        }
+
+        public override void OnFrameworkInitializationCompleted()
+        {
+            if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            {
+                // The lifetime shows the main window before starting the dispatcher
+                // loop; MessageBox.ShowDialog needs a visible owner window.
+                desktop.MainWindow = new Window
+                {
+                    Title = "TSCutter",
+                    Width = 320,
+                    Height = 200,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                    ShowInTaskbar = false
+                };
+            }
+
+            // Post so the dialog is opened after the dispatcher main loop starts.
+            Dispatcher.UIThread.Post(ShowErrorDialogAndExit);
+        }
+
+        private async void ShowErrorDialogAndExit()
+        {
+            // Best effort: honor the user's saved language for the message.
+            try
+            {
+                App.ConfigService?.Load();
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+            }
+
+            try
+            {
+                var strings = LocalizationManager.Instance;
+                if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+                    desktop.MainWindow is { } owner)
+                {
+                    await MessageBox.ShowDialog(owner,
+                        string.Format(strings.String_Update_PortableStorageError, StartupErrorMessage),
+                        strings.String_Error,
+                        MessageBoxButtons.Ok, MessageBoxIcon.Error);
+                }
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error);
+            }
+            finally
+            {
+                if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+                    desktop.Shutdown(2);
+                else
+                    Environment.Exit(2);
+            }
+        }
+    }
 }

@@ -307,6 +307,7 @@
     <x:String x:Key="String.Update.Downloading">正在下载更新…</x:String>
     <x:String x:Key="String.Update.Installing">正在安装更新，程序即将重新启动。</x:String>
     <x:String x:Key="String.Update.Error">更新失败: {0}。您可以从发布页面下载。</x:String>
+    <x:String x:Key="String.Update.PortableStorageError">便携数据文件夹不可用：{0}。程序即将关闭。</x:String>
     <x:String x:Key="String.Update.FailedTitle">更新失败</x:String>
     <x:String x:Key="String.RawCutter.Title">TS 原始流截取</x:String>
     <x:String x:Key="String.RawCutter.FilePath">文件路径:</x:String>

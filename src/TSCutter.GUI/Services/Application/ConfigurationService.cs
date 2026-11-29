@@ -54,8 +54,6 @@ public class ConfigurationService : IConfigurationService
             {
                 var json = File.ReadAllText(_configPath);
                 CurrentConfig = JsonSerializer.Deserialize(json, AppJsonContext.Default.AppConfig) ?? CurrentConfig;
-                if (AppDataPaths.IsPortable)
-                    CurrentConfig.DropMissingPaths();
             }
         }
         catch (Exception ex)

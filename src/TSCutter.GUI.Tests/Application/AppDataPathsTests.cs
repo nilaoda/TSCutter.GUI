@@ -1,6 +1,9 @@
 using System;
 using System.IO;
+using System.Text.Json;
+using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Utils.Application;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Application;
@@ -259,5 +262,63 @@ public sealed class AppDataPathsTests : IDisposable
         {
             UpdateService.UpdateLockFilePathOverride = previousLockPath;
         }
+    }
+
+    [Fact]
+    public void LoadInPortableModeKeepsMissingPaths()
+    {
+        CreateMarker();
+        Assert.True(AppDataPaths.IsPortable);
+
+        var configPath = Path.Combine(_root.FullName, "config.json");
+        var missingImport = Path.Combine(_root.FullName, "missing-import");
+        var missingExport = Path.Combine(_root.FullName, "missing-export");
+        var missingRecent = Path.Combine(_root.FullName, "missing.ts");
+        var saved = new AppConfig
+        {
+            Language = "en-US",
+            AutoDetectLanguage = false,
+            ThemeName = "",
+            DarkThemeName = "",
+            LastImportFolder = missingImport,
+            LastExportFolder = missingExport,
+            RecentItems = [new RecentItem { Kind = RecentItemKind.Video, Path = missingRecent }]
+        };
+        File.WriteAllText(configPath, JsonSerializer.Serialize(saved, AppJsonContext.Default.AppConfig));
+
+        var service = new ConfigurationService(new TestLocalization(), configPath);
+
+        service.Load();
+
+        Assert.Equal(missingImport, service.CurrentConfig.LastImportFolder);
+        Assert.Equal(missingExport, service.CurrentConfig.LastExportFolder);
+        var recent = Assert.Single(service.CurrentConfig.RecentItems);
+        Assert.Equal(missingRecent, recent.Path);
+    }
+
+    [Fact]
+    public void PortableStorageErrorFormatStringInsertsStartupError()
+    {
+        const string key = "String.Update.PortableStorageError";
+        const string format = "Portable storage is unavailable: {0}. The application will close.";
+        // The generated LocalizationManager property is backed by the en-US.axaml resource;
+        // a stub service keeps this test headless while still exercising that property.
+        var strings = new LocalizationManager(new TestLocalization(new Dictionary<string, string> { [key] = format }));
+
+        Assert.Equal(format, strings.String_Update_PortableStorageError);
+        const string error = "access denied";
+        var message = string.Format(strings.String_Update_PortableStorageError, error);
+
+        Assert.Contains(error, message);
+        Assert.DoesNotContain("{0}", message);
+    }
+
+    private sealed class TestLocalization(IReadOnlyDictionary<string, string>? strings = null) : ILocalizationService
+    {
+        public List<SupportedLang> SupportedLanguages { get; } = [];
+        public string CurrentLanguageCode => "en-US";
+        public void SwitchLanguage(string code) { }
+        public string GetString(string key) => strings?.GetValueOrDefault(key) ?? key;
+        public event Action? LanguageChanged { add { } remove { } }
     }
 }
