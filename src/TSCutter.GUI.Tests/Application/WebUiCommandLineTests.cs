@@ -1,0 +1,185 @@
+using System.Net;
+using System.Text.Json;
+using TSCutter.GUI.Web;
+using Xunit;
+
+namespace TSCutter.GUI.Tests.Application;
+
+public sealed class WebUiCommandLineTests
+{
+    [Fact]
+    public void LaunchKeepsPairingModeAndExplicitlyEnablesAccounts()
+    {
+        var single = WebUiCommandLine.ParseLaunch(["--web-ui", "0", "input", "output"]);
+        Assert.False(single.Accounts);
+        Assert.False(single.AllowLan);
+        var multi = WebUiCommandLine.ParseLaunch(["--web-ui", "5360", "input", "output", "--accounts", "--lan", "--ipv6",
+            "--max-workers", "2", "--config", "users.json"]);
+        Assert.True(multi.Accounts);
+        Assert.True(multi.AllowLan);
+        Assert.True(multi.EnableIpv6);
+        Assert.Equal(2, multi.MaxWorkers);
+        Assert.Equal("users.json", multi.ConfigPath);
+    }
+
+    [Theory]
+    [InlineData("--ipv6")]
+    [InlineData("--accounts --accounts")]
+    [InlineData("--max-workers 2")]
+    [InlineData("--accounts --max-workers 17")]
+    [InlineData("--accounts --config")]
+    public void InvalidLaunchOptionsAreRejected(string options) =>
+        Assert.Throws<ArgumentException>(() => WebUiCommandLine.ParseLaunch(
+            new[] { "--web-ui", "0", "input", "output" }.Concat(options.Split(' ')).ToArray()));
+
+    [Fact]
+    public async Task CommandsManageAccountsAndOnlyPersistPasswordHashes()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--input", files.Root.FullName, "--output", files.Root.FullName, "--password-stdin");
+        var account = Assert.Single(files.Store.Read().Accounts);
+        Assert.Equal(files.Root.FullName, account.InputDirectory);
+        Assert.True(WebUiPassword.Verify("test-password", account.PasswordHash));
+        Assert.DoesNotContain("test-password", File.ReadAllText(files.Store.PathName));
+        Assert.DoesNotContain("test-password", files.Output.ToString());
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(files.Store.PathName));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("add", "ALICE", "--password-stdin"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("delete", "missing"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("password", "alice", "--unknown"));
+        var bytes = File.ReadAllBytes(files.Store.PathName);
+        await Assert.ThrowsAsync<ArgumentException>(() => WebUiCommandLine.RunUsersAsync(
+            ["--web-user", "password", "alice", "--password-stdin", "--config", files.Store.PathName], new StringReader("short"), files.Output));
+        Assert.Equal(bytes, File.ReadAllBytes(files.Store.PathName));
+        var mismatched = new Queue<string>(["first-password", "second-password"]);
+        await Assert.ThrowsAsync<ArgumentException>(() => WebUiCommandLine.RunUsersAsync(
+            ["--web-user", "password", "alice", "--config", files.Store.PathName], StringReader.Null, files.Output, mismatched.Dequeue));
+        Assert.Equal(bytes, File.ReadAllBytes(files.Store.PathName));
+
+        files.Store.SavePreferences(account.Id, "user-preferences");
+        await WebUiCommandLine.RunUsersAsync(["--web-user", "password", "alice", "--config", files.Store.PathName],
+            StringReader.Null, files.Output, () => "interactive-password");
+        Assert.True(WebUiPassword.Verify("interactive-password", Assert.Single(files.Store.Read().Accounts).PasswordHash));
+        Assert.DoesNotContain("interactive-password", files.Output.ToString());
+        await files.Command("disable", "alice");
+        Assert.False(Assert.Single(files.Store.Read().Accounts).Enabled);
+        await files.Command("enable", "alice");
+        Assert.True(Assert.Single(files.Store.Read().Accounts).Enabled);
+        Assert.Equal("user-preferences", Assert.Single(files.Store.Read().Accounts).Preferences);
+        await files.Command("list");
+        Assert.Contains("alice", files.Output.ToString());
+        Assert.DoesNotContain(account.PasswordHash, files.Output.ToString());
+        await files.Command("delete", "alice");
+        Assert.Empty(files.Store.Read().Accounts);
+        files.Store.SavePreferences(account.Id, "late-preferences");
+        Assert.Empty(files.Store.Read().Accounts);
+    }
+
+    [Fact]
+    public async Task ConcurrentPreferenceAndAccountChangesPreserveBothUpdates()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--password-stdin");
+        var id = Assert.Single(files.Store.Read().Accounts).Id;
+        await Task.WhenAll(Task.Run(() => files.Store.SavePreferences(id, "latest-preferences")),
+            Task.Run(() => files.Store.Update(config => config.Accounts[0] = config.Accounts[0] with { Enabled = false })));
+        var account = Assert.Single(files.Store.Read().Accounts);
+        Assert.False(account.Enabled);
+        Assert.Equal("latest-preferences", account.Preferences);
+        var before = File.ReadAllBytes(files.Store.PathName);
+        Assert.Throws<ArgumentException>(() => files.Store.Update(config => config.Accounts.Add(account)));
+        Assert.Equal(before, File.ReadAllBytes(files.Store.PathName));
+    }
+
+    [Fact]
+    public async Task HeadlessHostUsesAccountLoginAndReloadsOnlyAffectedUsers()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--password-stdin");
+        await files.Command("add", "bob", "--password-stdin");
+        var options = files.LaunchOptions;
+        await using var host = await WebUiHeadlessHost.StartAsync(options);
+        await Assert.ThrowsAsync<IOException>(() => WebUiHeadlessHost.StartAsync(options));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        var origin = new Uri($"http://127.0.0.1:{host.Port}");
+        using var alice = CreateBrowser(origin);
+        using var bob = CreateBrowser(origin);
+        using (var response = await alice.GetAsync("/auth", token))
+        {
+            Assert.Equal("login", await response.Content.ReadAsStringAsync(token));
+            Assert.Equal("accounts", Assert.Single(response.Headers.GetValues("X-TSCutter-Auth")));
+        }
+        using (var pair = await alice.PostAsync("/pair", new StringContent(""), token))
+            Assert.Equal(HttpStatusCode.NotFound, pair.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, await Login(alice, "alice", "test-password", token));
+        Assert.Equal(HttpStatusCode.OK, await Login(bob, "bob", "test-password", token));
+        await files.Command("disable", "alice");
+        await host.RefreshAccountsAsync();
+        Assert.Equal("login", await alice.GetStringAsync("/auth", token));
+        Assert.Equal("remembered", await bob.GetStringAsync("/auth", token));
+        await files.Command("enable", "alice");
+        await WebUiCommandLine.RunUsersAsync(["--web-user", "password", "alice", "--password-stdin", "--config", files.Store.PathName],
+            new StringReader("another-password"), files.Output);
+        await host.RefreshAccountsAsync();
+        Assert.Equal(HttpStatusCode.Unauthorized, await Login(alice, "alice", "test-password", token));
+        Assert.Equal(HttpStatusCode.OK, await Login(alice, "alice", "another-password", token));
+        await files.Command("delete", "alice");
+        await host.RefreshAccountsAsync();
+        Assert.Equal("login", await alice.GetStringAsync("/auth", token));
+        Assert.Equal("remembered", await bob.GetStringAsync("/auth", token));
+        await files.Command("add", "carol", "--password-stdin");
+        await host.RefreshAccountsAsync();
+        Assert.Equal(HttpStatusCode.OK, await Login(alice, "carol", "test-password", token));
+    }
+
+    [Fact]
+    public async Task HeadlessHostRejectsMissingOrCorruptAccountsWithoutFallingBackToPairing()
+    {
+        using var files = new AccountFiles();
+        await Assert.ThrowsAsync<ArgumentException>(() => WebUiHeadlessHost.StartAsync(files.LaunchOptions));
+        File.WriteAllText(files.Store.PathName, "{");
+        await Assert.ThrowsAsync<JsonException>(() => WebUiHeadlessHost.StartAsync(files.LaunchOptions));
+        File.Delete(files.Store.PathName);
+        await files.Command("add", "alice", "--password-stdin");
+        await files.Command("disable", "alice");
+        await Assert.ThrowsAsync<ArgumentException>(() => WebUiHeadlessHost.StartAsync(files.LaunchOptions));
+        await files.Command("enable", "alice");
+        await using var host = await WebUiHeadlessHost.StartAsync(files.LaunchOptions);
+        Assert.NotEqual(0, host.Port);
+    }
+
+    private static HttpClient CreateBrowser(Uri origin)
+    {
+        var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = origin };
+        client.DefaultRequestHeaders.Add("Origin", origin.GetLeftPart(UriPartial.Authority));
+        return client;
+    }
+
+    private static async Task<HttpStatusCode> Login(HttpClient browser, string name, string password, CancellationToken token)
+    {
+        using var response = await browser.PostAsync("/login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = name, ["password"] = password
+        }), token);
+        return response.StatusCode;
+    }
+
+    private sealed class AccountFiles : IDisposable
+    {
+        internal DirectoryInfo Root { get; } = Directory.CreateTempSubdirectory("tscutter-cli-accounts-");
+        internal WebUiAccountStore Store => new(Path.Combine(Root.FullName, "remote-editing.json"));
+        internal StringWriter Output { get; } = new();
+        internal WebUiLaunchOptions LaunchOptions => WebUiCommandLine.ParseLaunch(
+            ["--web-ui", "0", Root.FullName, Root.FullName, "--accounts", "--config", Store.PathName]);
+
+        internal Task<int> Command(params string[] args) => WebUiCommandLine.RunUsersAsync(
+            new[] { "--web-user" }.Concat(args).Concat(["--config", Store.PathName]).ToArray(), new StringReader("test-password"), Output);
+
+        public void Dispose()
+        {
+            Output.Dispose();
+            Root.Delete(recursive: true);
+        }
+    }
+}

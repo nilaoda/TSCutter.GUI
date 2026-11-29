@@ -67,13 +67,7 @@ internal sealed class WebUiLoginStore
     internal IReadOnlyList<string> UpdateAccounts(IEnumerable<WebUiAccount> configured)
     {
         var next = configured.ToArray();
-        if (next.Length > 32 || next.Any(account => account is null || !Guid.TryParseExact(account.Id, "N", out var id) || id.ToString("N") != account.Id ||
-                !WebUiPassword.ValidUserName(account.UserName) || !WebUiPassword.ValidHash(account.PasswordHash) ||
-                account.InputDirectory is { } directory && !Path.IsPathFullyQualified(directory) ||
-                account.OutputDirectory is { } output && !Path.IsPathFullyQualified(output)) ||
-            next.Select(account => account.Id).Distinct(StringComparer.Ordinal).Count() != next.Length ||
-            next.Select(account => account.UserName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != next.Length)
-            throw new ArgumentException("Invalid or duplicate Web UI accounts.");
+        ValidateAccounts(next);
 
         lock (gate)
         {
@@ -94,6 +88,19 @@ internal sealed class WebUiLoginStore
                 accounts.Add(account.Id, account);
             return invalidated;
         }
+    }
+
+    internal static void ValidateAccounts(IEnumerable<WebUiAccount> configured)
+    {
+        ArgumentNullException.ThrowIfNull(configured);
+        var next = configured.ToArray();
+        if (next.Length > 32 || next.Any(account => account is null || !Guid.TryParseExact(account.Id, "N", out var id) || id.ToString("N") != account.Id ||
+                !WebUiPassword.ValidUserName(account.UserName) || !WebUiPassword.ValidHash(account.PasswordHash) ||
+                account.InputDirectory is { } directory && !Path.IsPathFullyQualified(directory) ||
+                account.OutputDirectory is { } output && !Path.IsPathFullyQualified(output)) ||
+            next.Select(account => account.Id).Distinct(StringComparer.Ordinal).Count() != next.Length ||
+            next.Select(account => account.UserName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != next.Length)
+            throw new ArgumentException("Invalid or duplicate Web UI accounts.");
     }
 
     internal WebUiAccount? FindAccount(string id)
