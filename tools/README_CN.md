@@ -2,6 +2,24 @@
 
 [English](README.md) | 简体中文
 
+## Linux musl 发布包
+
+在匹配架构的 Linux 主机上使用 Docker 构建 `linux-musl-x64` 或
+`linux-musl-arm64` 包：
+
+```sh
+docker build --build-arg ALPINE_IMAGE='alpine:3.24.0@sha256:a2d49ea686c2adfe3c992e47dc3b5e7fa6e6b5055609400dc2acaeb241c829f4' \
+  --build-arg DOTNET_SDK_VERSION=11.0.100 \
+  -f tools/musl-static/Dockerfile -t tscutter-musl-build .
+docker run --rm -v "$PWD:/workspace" -w /workspace tscutter-musl-build \
+  sh tools/musl-static/build.sh linux-musl-x64
+```
+
+ARM64 构建需在原生 ARM64 主机上执行。脚本会下载固定版本的 FFmpeg 和
+Avalonia SDK，构建并验证静态发布文件，输出到 `artifact/`。程序以 static PIE
+形式静态链接 musl libc 和 OpenSSL。Invariant globalization 下，英文、简体中文和
+繁体中文界面仍可使用；数字和日期格式遵循 invariant 规则。包内 Inter 用作默认字体，中文等额外字形由 Fontconfig 和系统字体提供。无头验证不依赖 GPU 驱动或音频设备。
+
 ## 程序图标
 
 SVG 原稿位于 [design/icons/app/logo.svg](../design/icons/app/logo.svg)。安装 CairoSVG 和 Pillow 后，从仓库根目录生成各平台资源：

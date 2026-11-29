@@ -294,6 +294,11 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
         {
             socket.Abort();
         }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Console.Error.WriteLine($"Web UI connection failed: {error}");
+            socket.Abort();
+        }
         finally
         {
             pairing.Detach(connection);

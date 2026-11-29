@@ -214,7 +214,14 @@ public static class VersionChecker
         if (OperatingSystem.IsWindows())
             return arch == Architecture.X64 ? "win-x64" : arch == Architecture.Arm64 ? "win-arm64" : null;
         if (OperatingSystem.IsLinux())
-            return arch == Architecture.X64 ? "linux-x64" : arch == Architecture.Arm64 ? "linux-arm64" : null;
+        {
+            var isMusl = RuntimeInformation.RuntimeIdentifier.StartsWith("linux-musl-", StringComparison.OrdinalIgnoreCase);
+            if (arch == Architecture.X64)
+                return isMusl ? "linux-musl-x64" : "linux-x64";
+            if (arch == Architecture.Arm64)
+                return isMusl ? "linux-musl-arm64" : "linux-arm64";
+            return null;
+        }
         if (OperatingSystem.IsMacOS())
             return arch == Architecture.Arm64 ? "osx-arm64" : arch == Architecture.X64 ? "osx-x64" : null;
         return null;

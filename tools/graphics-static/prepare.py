@@ -12,12 +12,14 @@ LIBRARIES = {
     "win-arm64": ("libHarfBuzzSharp.lib", "skia.lib", "SkiaSharp.lib", "libANGLE_static.lib", "libGLESv2_static.lib"),
     "linux-x64": ("libHarfBuzzSharp.a", "libSkiaSharp.a", "libskia.a"),
     "linux-arm64": ("libHarfBuzzSharp.a", "libSkiaSharp.a", "libskia.a"),
+    "linux-musl-x64": ("libHarfBuzzSharp.a", "libSkiaSharp.a", "libskia.a"),
+    "linux-musl-arm64": ("libHarfBuzzSharp.a", "libSkiaSharp.a", "libskia.a"),
     "osx-arm64": ("libHarfBuzzSharp.a", "libSkiaSharp.a", "libskia.a", "libAvaloniaNative.a"),
     "osx-x64": ("libHarfBuzzSharp.a", "libSkiaSharp.a", "libskia.a", "libAvaloniaNative.a"),
 }
 
 
-def prepare(sdk, output, rid, ffmpeg=None):
+def prepare(sdk, output, rid, ffmpeg=None, system_lib_dir=None):
     sdk, output = sdk.resolve(), output.resolve()
     manifest = json.loads((sdk / "manifest.json").read_text(encoding="utf-8"))
     if manifest["rid"] != rid or rid not in LIBRARIES:
@@ -54,15 +56,21 @@ def prepare(sdk, output, rid, ffmpeg=None):
     libs = list(dict.fromkeys(name for entry in manifest["link"].values() for name in entry["libs"]))
     flags = []
     for name in libs:
+        library = name[2:] if name.startswith("-l") else name
         if rid.startswith("win-"):
             if not re.fullmatch(r"[A-Za-z0-9_]+[.]lib", name):
                 raise ValueError(f"Unexpected Windows system library: {name}")
             ET.SubElement(items, "NativeLibrary", Include=name)
-        elif name in {"m", "pthread", "dl", "c++", "objc"}:
-            flags.append("-l" + name)
-        elif ffmpeg and (ffmpeg / "lib" / f"lib{name}.a").is_file():
+        elif library in {"m", "pthread", "dl", "c++", "objc"}:
+            flags.append("-l" + library)
+        elif ffmpeg and (ffmpeg / "lib" / f"lib{library}.a").is_file():
             # FFmpeg's response file already links this bundled dependency statically.
             continue
+        elif rid.startswith("linux-musl-") and system_lib_dir:
+            archive = system_lib_dir / f"lib{library}.a"
+            if not archive.is_file():
+                raise ValueError(f"A musl static archive is required for graphics library {library}")
+            flags.append("-l" + library)
         else:
             raise ValueError(f"A bundled static dependency is required for graphics library {name}")
     if not rid.startswith("win-"):
@@ -90,8 +98,10 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rid", choices=LIBRARIES, required=True)
     parser.add_argument("--ffmpeg-sdk", type=Path)
+    parser.add_argument("--system-lib-dir", type=Path)
     args = parser.parse_args()
-    prepare(args.sdk, args.output, args.rid, args.ffmpeg_sdk.resolve() if args.ffmpeg_sdk else None)
+    prepare(args.sdk, args.output, args.rid, args.ffmpeg_sdk.resolve() if args.ffmpeg_sdk else None,
+            args.system_lib_dir.resolve() if args.system_lib_dir else None)
 
 
 if __name__ == "__main__":
