@@ -97,6 +97,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     private readonly int videoPid;
     private readonly HashSet<int> pesPids;
     private readonly HashSet<int> tablePids;
+    private readonly IReadOnlyList<(int Pid, byte[] Data)>? initialTables;
     private readonly bool hevc;
     private readonly bool h264;
     private readonly Dictionary<long, PesRecord> records = [];
@@ -135,9 +136,10 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     /// <param name="filter">多节目素材的节目过滤输出（已创建输出文件）；为 null 时直接写入 outputPath。</param>
     public FrameAccurateTsOutput(string sourcePath, string outputPath, TsPacketLayout layout, int videoPid,
         IEnumerable<int> pesPids, IEnumerable<int> tablePids, bool hevc, bool h264, ExportTsCheckSession? checkSession,
-        TsServiceFilterService.OutputContext? filter = null)
+        TsServiceFilterService.OutputContext? filter = null, IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null)
     {
         this.filter = filter;
+        this.initialTables = initialTables;
         this.layout = layout;
         this.videoPid = videoPid;
         this.pesPids = [.. pesPids];
@@ -1028,10 +1030,24 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         if (!started)
         {
             started = true;
-            // 开头补最近一份节目表原包，CC 与之后的源节目表包连续。
-            foreach (var (_, table) in lastTables)
-                foreach (var packet in table)
-                    Emit(packet);
+            if (initialTables is not null && filter is null)
+            {
+                // 补入已确认的完整节目表，后续源表的连续计数从补表末尾接续。
+                var continuity = new int[8192];
+                Array.Fill(continuity, -1);
+                Emit(TsProgramTablePacketizer.Create(initialTables, layout, arrivalHeader, continuity));
+                foreach (var (pid, _) in initialTables)
+                {
+                    var state = State(pid);
+                    state.LastOut = continuity[pid];
+                    state.Rebase = true;
+                }
+            }
+            // 保留已读到且不由补表替换的原表包，包括服务描述表。
+            foreach (var (pid, table) in lastTables)
+                if (initialTables is null || !initialTables.Any(item => item.Pid == pid))
+                    foreach (var packet in table)
+                        Emit(packet);
         }
         foreach (var packet in packets)
         {
