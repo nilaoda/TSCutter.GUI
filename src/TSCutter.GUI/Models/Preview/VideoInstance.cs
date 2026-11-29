@@ -61,6 +61,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         ? keyFrameGap * timeBase.num / (double)timeBase.den
         : 0;
     public bool Inited { get; private set; } = false;
+    internal bool HasIncompleteMatroska => inFc is InterruptibleInputFormatContext { HasIncompleteMatroska: true };
     public bool CanBinaryClip { get; private set; }
     /// <summary>H.264 或 MPEG-2 关键帧都是 P/B 条带的恢复点（逐行刷新）：单独从关键帧解码不完整，需预滚。</summary>
     internal bool UsesGradualRefresh { get; private set; }
@@ -225,6 +226,10 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                         () => activeReadDeadline?.ShouldInterrupt == true, syncOffset);
                 inFc.LoadStreamInfo();
                 activeReadDeadline!.ThrowIfInterrupted();
+                if (IsMainPreview && Disc is null && inFc.InputFormat?.Name == "matroska,webm" &&
+                    inFc is InterruptibleInputFormatContext matroska)
+                    matroska.HasIncompleteMatroska = MatroskaHeaderProbe.IsIncomplete(videoPath,
+                        () => activeReadDeadline.ThrowIfInterrupted());
                 return true;
             }, cancellationToken);
 

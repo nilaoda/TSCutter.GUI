@@ -436,9 +436,8 @@ public partial class MainWindowViewModel
             if (Interlocked.Read(ref playbackRequestGeneration) == requestGeneration && ReferenceEquals(instance, _videoInstance))
             {
                 StopPlaybackSession();
-                await ShowMessageAsync(exception is MediaReadTimeoutException
-                        ? LocalizationManager.Instance.String_MediaReadTimeout : exception.Message,
-                    LocalizationManager.Instance.String_FailedToDecode, MessageBoxIcon.Error);
+                await ShowMessageAsync(FormatDecodeFailure(exception),
+                    DecodeFailureTitle(exception), MessageBoxIcon.Error);
             }
         }
         finally
@@ -567,9 +566,7 @@ public partial class MainWindowViewModel
             return;
         StopPlaybackSession();
         await ShowMessageAsync(
-            exception is MediaReadTimeoutException
-                ? LocalizationManager.Instance.String_MediaReadTimeout
-                : exception.Message,
-            LocalizationManager.Instance.String_FailedToDecode, MessageBoxIcon.Error);
+            FormatDecodeFailure(exception),
+            DecodeFailureTitle(exception), MessageBoxIcon.Error);
     }
 }
