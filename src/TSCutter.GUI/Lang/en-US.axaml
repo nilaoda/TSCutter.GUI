@@ -210,6 +210,7 @@
     <x:String x:Key="String.MediaInfo.Failed">Failed to load media info:</x:String>
     <x:String x:Key="String.Export.Information">Information</x:String>
     <x:String x:Key="String.Export.Av3aConfigurationRecovered">AV3A container configuration was recovered from audio frame headers.</x:String>
+    <x:String x:Key="String.Export.TimestampsCorrected">Invalid source timestamps were adjusted to complete the export.</x:String>
     <x:String x:Key="String.ExportResult.TitleSuccess">Export complete</x:String>
     <x:String x:Key="String.ExportResult.TitleFailure">Export failed</x:String>
     <x:String x:Key="String.ExportResult.Location">Location</x:String>
@@ -1782,6 +1783,7 @@
     <x:String x:Key="String.Export_Tag_StartTimeZeroed">Start time zeroed</x:String>
     <x:String x:Key="String.Export_Tag_NullPacketsRemoved">Null packets removed</x:String>
     <x:String x:Key="String.Export_Tag_StuffingPacketsRemoved">Pure stuffing packets removed</x:String>
+    <x:String x:Key="String.Export_Tag_TimestampsCorrected">Timestamps corrected</x:String>
     <x:String x:Key="String.ChannelMerge.Button">Merge 5.1…</x:String>
     <x:String x:Key="String.ChannelMerge.ButtonTip">This program has three or more stereo tracks. Some broadcast feeds carry one 5.1 mix as three stereo tracks (L/R, C/LFE, Ls/Rs).&#10;Click to merge them into one 5.1 track on export.</x:String>
     <x:String x:Key="String.ChannelMerge.SummaryReplace">Set: merge to {0}, replace the originals</x:String>

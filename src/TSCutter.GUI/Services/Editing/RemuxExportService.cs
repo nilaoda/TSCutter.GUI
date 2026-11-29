@@ -198,7 +198,8 @@ internal sealed unsafe class RemuxExportService
             token.ThrowIfCancellationRequested();
             MediaFileAccess.Current.PublishOutput(temporary, request.OutputPath, overwrite: false);
             progress?.Report(new RemuxExportProgress(100, bytes / Math.Max(timer.Elapsed.TotalSeconds, 0.001), 0));
-            return prepared.Any(item => item.ConfigurationRecovered) ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None;
+            return (prepared.Any(item => item.ConfigurationRecovered) ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
+                   (timestampWarningReported.Any(corrected => corrected) ? ExportModifiers.TimestampsCorrected : ExportModifiers.None);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)
         {

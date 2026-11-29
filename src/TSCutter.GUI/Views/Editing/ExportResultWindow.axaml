@@ -7,6 +7,16 @@
         CanMinimize="False" CanMaximize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Title="{Binding Title}">
     <Window.Styles>
+        <Style Selector="Border.export-tag">
+            <Setter Property="BorderBrush" Value="{DynamicResource AppSecondaryTextBrush}" />
+        </Style>
+        <Style Selector="Border.export-tag.warning">
+            <Setter Property="BorderBrush" Value="{DynamicResource AppStatusWarningForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppStatusWarningBackgroundBrush}" />
+        </Style>
+        <Style Selector="Border.export-tag.warning > TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource AppStatusWarningForegroundBrush}" />
+        </Style>
         <!-- 信息行：标签列共享宽度；隐藏的行不占位，行间距由下边距提供。 -->
         <Style Selector="Grid.row">
             <Setter Property="Margin" Value="0,0,0,6" />
@@ -37,15 +47,15 @@
             </Viewbox>
             <StackPanel Grid.Column="1" Spacing="6">
                 <SelectableTextBlock Text="{Binding FileName}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
-                <ItemsControl ItemsSource="{Binding Tags}" IsVisible="{Binding HasTags}">
+                <ItemsControl ItemsSource="{Binding TagViews}" IsVisible="{Binding HasTags}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Border BorderThickness="1" BorderBrush="{DynamicResource AppSecondaryTextBrush}"
+                        <DataTemplate x:DataType="vm:ExportTagView">
+                            <Border Classes="export-tag" Classes.warning="{Binding IsWarning}" BorderThickness="1"
                                     CornerRadius="3" Padding="6,1" Margin="0,0,6,0">
-                                <TextBlock Text="{Binding}" FontSize="11" />
+                                <TextBlock Text="{Binding Text}" FontSize="11" />
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -120,7 +130,11 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Classes="label" Text="{DynamicResource String.Export.Information}" />
-                <SelectableTextBlock Grid.Column="1" Text="{Binding InformationText}" TextWrapping="Wrap" />
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <SelectableTextBlock Text="{Binding NormalInformationText}" IsVisible="{Binding HasNormalInformation}" TextWrapping="Wrap" />
+                    <SelectableTextBlock Text="{Binding TimestampWarningText}" IsVisible="{Binding HasTimestampCorrection}" TextWrapping="Wrap"
+                                         Foreground="{DynamicResource AppStatusWarningForegroundBrush}" />
+                </StackPanel>
             </Grid>
             <Grid Classes="row" IsVisible="{Binding HasCheck}">
                 <Grid.ColumnDefinitions>

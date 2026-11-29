@@ -94,7 +94,7 @@ public sealed class ExportResultTests
     }
 
     [Fact]
-    public async Task RecoveredConfigurationIsNormalInformationInResultsAndRecordSummaries()
+    public async Task ExportInformationIsIncludedInResultsAndRecordSummaries()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch<bool>(() =>
@@ -122,6 +122,19 @@ public sealed class ExportResultTests
                 Assert.Equal(ExportRecordsWindowViewModel.BuildSummaryText(record), result.BuildSummaryText());
                 Assert.Equal(new[] { strings.String_Export_Kind_Mp4Remux }, result.Tags);
                 Assert.Empty(result.ErrorText);
+                Assert.False(result.HasTimestampCorrection);
+                Assert.DoesNotContain(result.TagViews, tag => tag.IsWarning);
+
+                var corrected = new ExportRecord
+                {
+                    OutputPath = "corrected.mp4", Kind = ExportKind.Mp4Remux,
+                    Modifiers = ExportModifiers.TimestampsCorrected
+                };
+                result.Initialize(new ExportResultInfo { OutputPath = corrected.OutputPath, Success = true, Record = corrected });
+                Assert.Equal(strings.String_Export_Tag_TimestampsCorrected, Assert.Single(result.TagViews, tag => tag.IsWarning).Text);
+                Assert.Equal(strings.String_Export_TimestampsCorrected, result.InformationText);
+                Assert.Contains(strings.String_Export_TimestampsCorrected, result.BuildSummaryText());
+                Assert.Equal(ExportRecordsWindowViewModel.BuildSummaryText(corrected), result.BuildSummaryText());
 
                 // 没有记录时仍使用本次导出的说明；失败和没有补齐配置的导出不显示说明。
                 foreach (var (success, modifiers) in new[]

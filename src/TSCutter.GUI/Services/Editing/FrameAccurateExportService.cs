@@ -612,6 +612,7 @@ internal sealed unsafe class FrameAccurateExportService
             done = total;
             Report(100, FrameAccuratePhase.Finishing, encodedBefore, copiedBefore);
             return (configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
+                   (writer.TimestampsCorrected ? ExportModifiers.TimestampsCorrected : ExportModifiers.None) |
                    (native && preparedTables is not null
                        ? currentProgramOnly ? ExportModifiers.ProgramOnly : ExportModifiers.TablesSupplemented
                        : ExportModifiers.None);
@@ -1946,6 +1947,7 @@ internal sealed unsafe class FrameAccurateExportService
         private readonly bool[] timestampWarningReported = new bool[output->nb_streams];
         private readonly Packet scratch = new();
         public long Bytes { get; private set; }
+        public bool TimestampsCorrected => timestampWarningReported.Any(corrected => corrected);
         /// <summary>TS → TS 按源传输包写出时的输出；为 null 时经 ffmpeg 复用器写出。</summary>
         public FrameAccurateTsOutput? Ts { get; init; }
         public AVFormatContext* Output => output;
