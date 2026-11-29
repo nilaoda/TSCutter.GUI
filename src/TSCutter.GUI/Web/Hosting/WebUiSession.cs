@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -73,19 +72,16 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
 
     public static WebUiSession Configure(string[] args)
     {
-        if (args.Length is < 4 or > 6 || args.Skip(4).Any(flag => flag is not ("--lan" or "--ipv6")) ||
-            args.Skip(4).Distinct().Count() != args.Length - 4 ||
-            args.Skip(4).Contains("--ipv6") && !args.Skip(4).Contains("--lan") ||
-            !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var port) ||
-            (port != 0 && port is < 1024 or > 65535))
-            throw new ArgumentException("Usage: --web-ui <port> <input-directory> <output-directory> [--lan [--ipv6]]");
+        var options = WebUiCommandLine.ParseLaunch(args);
+        if (options.Accounts)
+            throw new ArgumentException("Account mode requires the multi-user host.");
 
         var configuredKey = Environment.GetEnvironmentVariable("TSCUTTER_WEB_ACCESS_KEY");
         if (configuredKey is not null && (configuredKey.Length != 64 || !configuredKey.All(Uri.IsHexDigit)))
             throw new ArgumentException("TSCUTTER_WEB_ACCESS_KEY must contain 64 hexadecimal characters.");
 
-        Current = new WebUiSession(new MediaWorkspace(args[2], args[3]), port,
-            configuredKey, args.Skip(4).Contains("--lan"), args.Skip(4).Contains("--ipv6"));
+        Current = new WebUiSession(new MediaWorkspace(options.InputDirectory, options.OutputDirectory), options.Port,
+            configuredKey, options.AllowLan, options.EnableIpv6);
         return Current;
     }
 

@@ -83,7 +83,7 @@ Official packages include the required [FFmpeg runtime](https://github.com/nilao
 
 Windows, macOS and Linux downloads are available for x64 and Arm64. The macOS package requires macOS 14 or later. The Linux glibc package requires glibc 2.39 or later, which is available in Ubuntu 24.04.
 
-The Windows, macOS and Linux desktop apps all support WebUI. Start the service from **Tools → Remote Editing**. The `linux-musl-x64` and `linux-musl-arm64` packages run headless and use `--web-ui` to start a single-user service. The musl packages use installed system fonts for Chinese text. See the [remote editing guide](docs/USAGE.md#remote-editing) and [musl build instructions](tools/README.md#linux-musl-packages).
+The Windows, macOS and Linux desktop apps all support WebUI. Start the service from **Tools → Remote Editing**. The `linux-musl-x64` and `linux-musl-arm64` packages run headless and use `--web-ui`; add `--accounts` for multi-user account login and manage users with `--web-user`. The musl packages use installed system fonts for Chinese text. See the [remote editing guide](docs/USAGE.md#remote-editing) and [musl build instructions](tools/README.md#linux-musl-packages).
 
 On x64, the CPU must support SSE4.2 and POPCNT (x86-64-v2). Unsupported CPUs include Intel Core 2 and Atom models before 2013, and AMD Athlon 64, Phenom, Athlon II, A-series 3000 and E-series (Bobcat); on these the app exits right after launch, so use version 0.7.1 or earlier. Apple silicon and Arm64 are not affected.
 

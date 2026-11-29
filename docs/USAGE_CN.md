@@ -87,9 +87,34 @@ TS/M2TS 片段缺少完整节目表时，导出提示会根据切点附近可恢
 
 服务使用 HTTP，其他设备访问时需允许宿主网页端口的 TCP 入站流量。默认监听 IPv4；需要 IPv6 时，允许局域网访问并勾选 **启用 IPv6 监听**，该选项默认关闭。启用后在同一端口监听 IPv4 和 IPv6，地址列表会包含可用 IPv6 地址。IPv6 网址需要方括号，例如 `http://[2001:db8::1]:5360/`。
 
-### 命令行单用户入口
+### 命令行入口
 
-`TSCutterGUI --web-ui <端口> <素材目录> <导出目录> [--lan [--ipv6]]` 启动单用户服务，使用终端输出的配对码，不使用桌面端账号。不加 `--lan` 时只监听 IPv4 回环地址；`--lan` 允许 IPv4 局域网访问，`--lan --ipv6` 同时启用 IPv4 和 IPv6。在终端输入 `pair` 可生成新码，撤销已配对浏览器的授权并断开当前连接。在安装 .NET 11 SDK 的开发环境中，也可向 `dotnet TSCutterGUI.dll` 传入相同参数。
+无头服务统一使用 `--web-ui` 启动，musl 包也适用。素材目录和导出目录必须已存在。端口填 `0` 时自动分配，也可指定 1024 至 65535。不加 `--lan` 时只监听 IPv4 回环地址；`--lan` 允许 IPv4 局域网访问，`--lan --ipv6` 同时启用 IPv4 和 IPv6。
+
+需要账号登录时，先添加用户，再带上 `--accounts` 启动：
+
+```sh
+TSCutterGUI --web-user add alice
+TSCutterGUI --web-ui 5360 /data/media /data/exports --accounts --lan
+```
+
+添加账号时会要求输入两遍密码，输入内容不显示。浏览器直接使用账号密码登录，无需配对码。账号、目录权限和独立编辑进程与桌面端服务一致。账号默认使用启动时指定的两个目录，也可在添加时通过 `--input <目录>`、`--output <目录>` 分别指定。分配的两个目录均可打开、保存和替换文件，管理员负责账号之间的目录隔离。
+
+在另一个终端管理账号：
+
+```sh
+TSCutterGUI --web-user list
+TSCutterGUI --web-user password alice
+TSCutterGUI --web-user disable alice
+TSCutterGUI --web-user enable alice
+TSCutterGUI --web-user delete alice
+```
+
+运行中的 `--accounts` 服务监听账号配置变更，合并短时间内的重复通知后应用，无需定时读取配置。重置密码会撤销该账号的登录；禁用或删除账号还会停止其工作区，其他账号不受影响。最多支持 32 个账号。`--max-workers <1-16>` 设置保留的编辑进程上限，默认使用远程设置中的值，未配置时为四个。编辑进程按需启动，共用宿主的 CPU 和内存。按 Ctrl+C 或发送 SIGTERM 可停止服务及所有工作区。
+
+这些命令与桌面端共用 `remote-editing.json` 账号配置。桌面端服务运行期间，账号仍通过桌面的管理窗口修改。需要独立配置时，在账号命令和 `--web-ui ... --accounts` 启动命令中指定同一个 `--config <路径>`。账号命令会加锁读取并更新最新文件，保留同时保存的用户偏好。手工修改目录分配或连接设置后需重启服务。自动化脚本可为 `add` 和 `password` 添加 `--password-stdin`，从标准输入读取一行密码。配置中只保存加盐哈希。参数说明见 `--web-user --help` 和 `--web-ui --help`。在安装 .NET 11 SDK 的开发环境中，也可向 `dotnet TSCutterGUI.dll` 传入相同参数。
+
+不带 `--accounts` 时，`TSCutterGUI --web-ui <端口> <素材目录> <导出目录> [--lan [--ipv6]]` 启动单用户服务，使用终端输出的配对码，不使用桌面端账号。在终端输入 `pair` 可生成新码，撤销已配对浏览器的授权并断开当前连接。
 
 ## 删除模式
 

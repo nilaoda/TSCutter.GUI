@@ -83,7 +83,7 @@ TSCutter.GUI 是一款跨平台视频剪辑工具，支持快速的关键帧剪�
 
 Windows、macOS 和 Linux 都提供 x64 和 Arm64 版。macOS 版需要 macOS 14 或更高版本。Linux glibc 版需要 glibc 2.39 或更高版本，Ubuntu 24.04 已满足这一要求。
 
-Windows、macOS 和 Linux 桌面版都支持 WebUI，从 **工具 → 远程剪辑** 启动服务。Linux 的 `linux-musl-x64` 和 `linux-musl-arm64` 是无头包，通过 `--web-ui` 启动单用户服务。musl 包使用系统字体显示中文。详见 [远程剪辑指南](docs/USAGE_CN.md#远程剪辑)和 [musl 构建说明](tools/README_CN.md#linux-musl-发布包)。
+Windows、macOS 和 Linux 桌面版都支持 WebUI，从 **工具 → 远程剪辑** 启动服务。Linux 的 `linux-musl-x64` 和 `linux-musl-arm64` 是无头包，通过 `--web-ui` 启动；添加 `--accounts` 可启用多用户账号登录，使用 `--web-user` 管理账号。musl 包使用系统字体显示中文。详见 [远程剪辑指南](docs/USAGE_CN.md#远程剪辑)和 [musl 构建说明](tools/README_CN.md#linux-musl-发布包)。
 
 x64 电脑的 CPU 需支持 SSE4.2 和 POPCNT（x86-64-v2）。不支持的有 Intel Core 2、2013 年以前的 Atom，以及 AMD Athlon 64、Phenom、Athlon II、A 系列 3000 和 E 系列（Bobcat）；在这些 CPU 上程序打开后会直接退出，请使用 0.7.1 或更早的版本。苹果芯片和 Arm64 设备不受影响。
 

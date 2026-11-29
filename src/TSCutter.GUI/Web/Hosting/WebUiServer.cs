@@ -111,6 +111,13 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
         catch { await server.DisposeAsync(); throw; }
     }
 
+    internal async Task WaitForShutdownAsync()
+    {
+        var running = app ?? throw new InvalidOperationException("The Web UI service has not started.");
+        using var registration = running.Lifetime.ApplicationStopping.Register(StopWithOwner);
+        await running.WaitForShutdownAsync();
+    }
+
     internal async Task UpdateAccountsAsync(IEnumerable<WebUiAccount> accounts)
     {
         var next = accounts.ToArray();
