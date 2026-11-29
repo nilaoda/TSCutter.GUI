@@ -1,8 +1,8 @@
 # Remote editing
 
-Run TSCutter.GUI on one computer as the host, and other devices can sign in from a browser to open media, mark cuts and export clips remotely. Each account has its own editing process and can access only the folders assigned to it.
+Start remote editing from the desktop settings, or run TSCutter.GUI from the command line without a desktop environment. Other devices connect to the host in a browser to open media, mark cuts and export clips. In account mode, each account has its own editing process and can access only its assigned folders.
 
-## Start and sign in
+## Start and sign in from the desktop
 
 1. On the host, open **Tools → Remote Editing**. Select existing default open and save folders. They can be the same or contain one another.
 2. Add usernames and passwords under **User accounts**. Each account can use the global default folders or have its own.
@@ -27,7 +27,7 @@ Default folders, connection settings, accounts and account preferences are saved
 
 ## Workspaces and sign-in
 
-Each account has its own editing process, state and preferences.
+Each account has its own editing process, state and preferences. The browser cannot close the main editor window or exit the app; child dialogs close normally, and administrators stop workspaces.
 
 - Disconnecting or signing out keeps the workspace. Resetting a password revokes that account's logins and disconnects its browser, and also keeps the workspace.
 - Stopping a workspace, disabling or deleting its account, stopping the service or exiting the host discards unsaved edits and remote saved-frame templates. Saved projects and exported files stay on disk.
@@ -65,10 +65,48 @@ Video is sent over WebSocket using software-encoded H.264 by default, at up to 6
 
 The service uses HTTP. Allow inbound TCP traffic on the web port for other devices to connect. IPv4 is used by default. To add IPv6, allow LAN access and select **Enable IPv6 listening** (off by default); both address families then share the same port, and the address list includes available IPv6 addresses. IPv6 URLs need square brackets, for example `http://[2001:db8::1]:5360/`.
 
-## Single-user command line
+## Command line and headless deployment
+
+Windows, macOS and Linux can all start the remote service with `--web-ui`, without opening a desktop window. Use the fully static musl packages on musl-based systems such as Alpine and OpenWrt; these packages support headless WebUI only. See [Getting started](./getting-started) for package selection.
+
+### Startup parameters
 
 ```sh
 TSCutterGUI --web-ui <port> <media-folder> <export-folder> [--lan [--ipv6]]
 ```
 
-Starts a single-user service that signs in with the pairing code printed in the terminal; desktop accounts are not used. Without `--lan` it listens only on the IPv4 loopback address; `--lan` allows IPv4 LAN access, and `--lan --ipv6` enables both IPv4 and IPv6. Enter `pair` to generate a new code, which also revokes paired browsers and disconnects the current one.
+- Use port `0` to assign a port automatically, or specify 1024–65535.
+- The two folder arguments set the default open and save folders. They must exist, and can be the same or contain one another.
+- Without `--lan`, the service listens only on IPv4 loopback. `--lan` allows IPv4 LAN access; `--lan --ipv6` enables both IPv4 and IPv6.
+
+### Multi-user account mode
+
+Add an account, then start the service with `--accounts`:
+
+```sh
+TSCutterGUI --web-user add alice
+TSCutterGUI --web-ui 5360 /data/media /data/exports --accounts --lan
+```
+
+The add command prompts for a password twice without echo. Browsers sign in with the username and password, without a pairing code. Folder access, separate workspaces and login state work as in the desktop account service. Accounts inherit the startup folders unless `--input <directory>` and/or `--output <directory>` are supplied when adding them.
+
+Manage accounts from another terminal while the service is running:
+
+```sh
+TSCutterGUI --web-user list
+TSCutterGUI --web-user password alice
+TSCutterGUI --web-user disable alice
+TSCutterGUI --web-user enable alice
+TSCutterGUI --web-user delete alice
+```
+
+The running headless account service applies account changes through filesystem notifications, without restarting or periodically reading the configuration. Resetting a password revokes that user's logins; disabling or deleting an account also stops its workspace. Other users are unaffected. Manage accounts in the desktop settings window while a desktop service is running.
+
+- Up to 32 accounts are supported. `--max-workers <1-16>` sets the retained editor process limit; otherwise the saved setting is used, or four when none is configured. On-demand startup and idle reclamation follow the rules above.
+- The command line shares `remote-editing.json` with the desktop. For a separate configuration, pass the same `--config <path>` to account commands and the startup command with `--accounts`. Restart the service after manually changing folder assignments or connection settings.
+- For automation, `add` and `password` accept `--password-stdin` to read one password line from standard input. Only salted password hashes are stored.
+- Ctrl+C and SIGTERM stop the service and its workspaces. See `--web-ui --help` and `--web-user --help` for full syntax.
+
+### Single-user pairing mode
+
+Without `--accounts`, sign in with the pairing code printed in the terminal; desktop accounts are not used. Enter `pair` to generate a new code, revoke paired browser access and disconnect the current browser.

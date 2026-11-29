@@ -52,7 +52,7 @@ features:
     linkText: TS tools
   - icon: 🌐
     title: Remote editing
-    details: Run it on a host and edit from any browser, with separate accounts limited to their assigned folders.
+    details: Host on a desktop or headless server and edit in a browser, with separate user workspaces and assigned folders.
     link: /en/guide/remote
     linkText: Remote editing
 ---

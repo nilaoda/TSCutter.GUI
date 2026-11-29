@@ -4,7 +4,9 @@ TSCutter.GUI is a cross-platform video editor with fast keyframe cutting, frame-
 
 ## Download
 
-Download the latest Beta for your platform from [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest). Packages are built for x64 and Arm64 on Windows, macOS and Linux. Linux packages require glibc 2.39 or later (for example, Ubuntu 24.04), and macOS packages require macOS 14 or later.
+Download the latest Beta for your platform from [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest). Packages are built for x64 and Arm64 on Windows, macOS and Linux. Standard Linux packages require glibc 2.39 or later (for example, Ubuntu 24.04), and macOS packages require macOS 14 or later.
+
+For headless deployment on musl-based systems such as Alpine and OpenWrt, choose the fully static `linux-musl-x64` or `linux-musl-arm64` package. These packages support headless WebUI only. Other platform packages also start the remote service with `--web-ui`; see [Remote editing](./remote).
 
 Official packages link [FFmpeg](https://github.com/nilaoda/FFmpegSharedLibraries) statically into the app, so no separate runtime is needed; on Windows the package is a single executable plus third-party notices.
 

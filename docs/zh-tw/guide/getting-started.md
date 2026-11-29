@@ -4,7 +4,9 @@ TSCutter.GUI 是一款跨平台影片剪輯工具，支援快速的關鍵影格�
 
 ## 下載
 
-從 [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest) 下載對應平台的最新 Beta 版。釋出包涵蓋 Windows、macOS 和 Linux 的 x64 與 Arm64：Linux 版需要 glibc 2.39 或更新版本（例如 Ubuntu 24.04），macOS 版需要 macOS 14 或更新版本。
+從 [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest) 下載對應平台的最新 Beta 版。釋出包涵蓋 Windows、macOS 和 Linux 的 x64 與 Arm64：Linux 一般包需要 glibc 2.39 或更新版本（例如 Ubuntu 24.04），macOS 版需要 macOS 14 或更新版本。
+
+無桌面部署到 Alpine、OpenWrt 等 musl 系統時，選擇 `linux-musl-x64` 或 `linux-musl-arm64` 全靜態包，僅支援無頭 WebUI。其他平台包也支援透過 `--web-ui` 啟動遠端服務，操作見 [遠端剪輯](./remote)。
 
 官方釋出包已將 [FFmpeg](https://github.com/nilaoda/FFmpegSharedLibraries) 靜態連結進程式，無需另行安裝執行庫；Windows 版就是一個可執行檔，附帶第三方聲明。
 
