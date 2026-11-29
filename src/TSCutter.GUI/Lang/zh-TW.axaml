@@ -1625,7 +1625,7 @@
     <x:String x:Key="String.ExportSpace.Warning">目標磁碟的剩餘空間可能不足以完成這次匯出。匯出途中空間用盡會導致匯出失敗，建議先釋放空間或改用其他儲存位置。</x:String>
     <x:String x:Key="String.ExportSpace.Volume">{0}：需要約 {1}，可用 {2}</x:String>
     <x:String x:Key="String.ExportSpace.VolumeFiles">{0}：{3} 個檔案需要約 {1}，可用 {2}</x:String>
-    <x:String x:Key="String.ExportSpace.Note">所需空間為估算值，已包含預留量。</x:String>
+    <x:String x:Key="String.ExportSpace.Note">所需空間依匯出方式估算，實際檔案大小可能有所不同。</x:String>
     <x:String x:Key="String.ExportSpace.Continue">仍要匯出</x:String>
     <x:String x:Key="String.Export.DiskFull">目標磁碟空間已滿，匯出未完成。請釋放空間或改用其他儲存位置後重試。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.Invalid">匯出工作無效。請檢查輸出檔案副檔名和所選片段。</x:String>

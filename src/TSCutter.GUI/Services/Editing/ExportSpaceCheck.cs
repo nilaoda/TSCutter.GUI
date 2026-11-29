@@ -39,7 +39,7 @@ internal readonly record struct ExportSpaceDemand(long Bytes, long MarginBytes)
     public long RequiredBytes => Bytes + MarginBytes;
 }
 
-/// <summary>一个卷上本次导出需要的空间（含余量与保留量）超过了可用空间。</summary>
+/// <summary>一个卷上本次导出需要的空间（含估算余量）超过了可用空间。</summary>
 internal sealed record ExportSpaceShortage(string VolumeRoot, long RequiredBytes, long AvailableBytes, int OutputCount);
 
 /// <summary>
@@ -50,9 +50,6 @@ internal sealed record ExportSpaceShortage(string VolumeRoot, long RequiredBytes
 /// </summary>
 internal static class ExportSpaceCheck
 {
-    /// <summary>每个卷额外保留的空间，留给文件系统元数据与估算之外的小文件。</summary>
-    public const long ReserveBytes = 256L << 20;
-
     /// <summary>读取可用空间（可能访问网络盘）的等待上限，超时按无法判断处理。</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
 
@@ -164,7 +161,7 @@ internal static class ExportSpaceCheck
     }
 
     /// <summary>
-    /// 按执行顺序计算各卷累计占用的最大值，返回空间不足的卷。每个卷另加 <see cref="ReserveBytes"/>。
+    /// 按执行顺序计算各卷累计占用的最大值，包含各输出的估算余量，返回空间不足的卷。
     /// 读取可用空间与来源文件长度都会访问磁盘，应在后台线程调用。
     /// </summary>
     public static IReadOnlyList<ExportSpaceShortage> FindShortages(IEnumerable<ExportSizeTask> tasks,
@@ -229,8 +226,8 @@ internal static class ExportSpaceCheck
             };
         }
         return order.Select(id => volumes[id])
-            .Where(volume => volume.Peak + ReserveBytes > volume.Available)
-            .Select(volume => new ExportSpaceShortage(volume.Root, volume.Peak + ReserveBytes, volume.Available,
+            .Where(volume => volume.Peak > volume.Available)
+            .Select(volume => new ExportSpaceShortage(volume.Root, volume.Peak, volume.Available,
                 volume.Count))
             .ToArray();
     }

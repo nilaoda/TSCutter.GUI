@@ -1625,7 +1625,7 @@
     <x:String x:Key="String.ExportSpace.Warning">目标磁盘的剩余空间可能不够完成这次导出。导出途中空间用尽会导致导出失败，建议先释放空间或换一个保存位置。</x:String>
     <x:String x:Key="String.ExportSpace.Volume">{0}：需要约 {1}，可用 {2}</x:String>
     <x:String x:Key="String.ExportSpace.VolumeFiles">{0}：{3} 个文件需要约 {1}，可用 {2}</x:String>
-    <x:String x:Key="String.ExportSpace.Note">所需空间为估算值，已包含余量。</x:String>
+    <x:String x:Key="String.ExportSpace.Note">所需空间按导出方式估算，实际文件大小可能有所不同。</x:String>
     <x:String x:Key="String.ExportSpace.Continue">仍然导出</x:String>
     <x:String x:Key="String.Export.DiskFull">目标磁盘空间已满，导出没有完成。请释放空间或换一个保存位置后重试。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.Invalid">导出任务无效。请检查输出文件扩展名和所选片段。</x:String>
