@@ -195,8 +195,7 @@ public sealed class MediaOutputTests : IDisposable
             var task = new ExportSizeTask(target, source,
                 [new ExportSizeSegment(0, 4, 0, 1)],
                 ExportSizeAccuracy.Exact);
-            DiskSpaceInfo? Probe(string _) => new("A", "A:",
-                ExportSpaceCheck.ReserveBytes + 1);
+            DiskSpaceInfo? Probe(string _) => new("A", "A:", 1);
             Assert.Single(ExportSpaceCheck.FindShortages([task], null, Probe, _ => "A"));
             restricted.GrantOverwrite(target);
             Assert.Empty(ExportSpaceCheck.FindShortages([task], null, Probe, _ => "A"));

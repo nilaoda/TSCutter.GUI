@@ -70,6 +70,24 @@ public sealed class ExportSpaceCheckTests : IDisposable
         Assert.Equal(192_000, m2ts.Bytes);
     }
 
+    [Theory]
+    [InlineData(false, 4 * Mb)]
+    [InlineData(true, 4 * Mb + 419_431)]
+    public void SmallExportsUseTheirSizeAndAccuracyMargin(bool approximate, long required)
+    {
+        var source = CreateSource(8 * Mb);
+        var task = new ExportSizeTask(Output(), source,
+            [new ExportSizeSegment(0, 4 * Mb, 0, 4)],
+            approximate ? ExportSizeAccuracy.Approximate : ExportSizeAccuracy.Exact);
+        IReadOnlyList<ExportSpaceShortage> Check(long available) =>
+            ExportSpaceCheck.FindShortages([task], null, _ => new DiskSpaceInfo("A", "A:", available));
+
+        Assert.Empty(Check(49 * Mb));
+        Assert.Empty(Check(required));
+        var shortage = Assert.Single(Check(required - 1));
+        Assert.Equal(required, shortage.RequiredBytes);
+    }
+
     [Fact]
     public void MissingPositionsFallBackToTheShareOfTheSourceDuration()
     {
@@ -150,9 +168,9 @@ public sealed class ExportSpaceCheckTests : IDisposable
         var mountedA = Path.Combine(_directory, "d");
         DiskSpaceInfo? Probe(string path) => Path.GetDirectoryName(path) switch
         {
-            var dir when dir == volumeA => new DiskSpaceInfo("A", "A:", 900 * Mb),
+            var dir when dir == volumeA => new DiskSpaceInfo("A", "A:", 750 * Mb),
             // 同一个卷经挂载文件夹访问：标识相同，显示的根目录不同。
-            var dir when dir == mountedA => new DiskSpaceInfo("A", "B:/mnt/a", 900 * Mb),
+            var dir when dir == mountedA => new DiskSpaceInfo("A", "B:/mnt/a", 750 * Mb),
             var dir when dir == volumeB => new DiskSpaceInfo("B", "B:", 10_000 * Mb),
             _ => null
         };
@@ -163,11 +181,11 @@ public sealed class ExportSpaceCheckTests : IDisposable
             Make(volumeA, "1.ts", 400 * Mb), Make(volumeB, "2.ts", 900 * Mb), Make(volumeA, "3.ts", 400 * Mb),
             Make(unknown, "4.ts", 1_000 * Mb)
         };
-        // 两项各自都放得下，合计加上保留量后超过可用空间。
+        // 两项各自都放得下，合计后超过可用空间。
         var shortage = Assert.Single(ExportSpaceCheck.FindShortages(tasks, null, Probe));
         Assert.Equal("A:", shortage.VolumeRoot);
-        Assert.Equal(800 * Mb + ExportSpaceCheck.ReserveBytes, shortage.RequiredBytes);
-        Assert.Equal(900 * Mb, shortage.AvailableBytes);
+        Assert.Equal(800 * Mb, shortage.RequiredBytes);
+        Assert.Equal(750 * Mb, shortage.AvailableBytes);
         Assert.Equal(2, shortage.OutputCount);
         Assert.Empty(ExportSpaceCheck.FindShortages(tasks.Take(2), null, Probe));
         var mounted = Assert.Single(ExportSpaceCheck.FindShortages([tasks[0], Make(mountedA, "5.ts", 400 * Mb)], null, Probe));
@@ -181,7 +199,7 @@ public sealed class ExportSpaceCheckTests : IDisposable
         var source = CreateSource(400 * Mb);
         var old = CreateSource(400 * Mb);
         var task = new ExportSizeTask(old, source, [new ExportSizeSegment(0, 100 * Mb, 0, 1)], ExportSizeAccuracy.Exact);
-        // 删除旧输出释放的空间也可以满足保留余量，不能额外要求当前空闲空间达到保留量。
+        // 覆盖任务按删除旧输出后实际增加的占用检查。
         DiskSpaceInfo? Probe(string _) => new("A", "A:", 10 * Mb);
         Assert.Empty(ExportSpaceCheck.FindShortages([task], null, Probe, _ => "A"));
         Assert.Single(ExportSpaceCheck.FindShortages([task], null, Probe, _ => "B"));
@@ -196,9 +214,9 @@ public sealed class ExportSpaceCheckTests : IDisposable
         ExportSizeTask Task(string path, long bytes) => new(path, source,
             [new ExportSizeSegment(0, bytes, 0, 1)], ExportSizeAccuracy.Exact);
         var tasks = new[] { Task(Output(), 15 * Mb), Task(old, 5 * Mb) };
-        DiskSpaceInfo? Probe(string _) => new("A", "A:", ExportSpaceCheck.ReserveBytes + 10 * Mb);
+        DiskSpaceInfo? Probe(string _) => new("A", "A:", 10 * Mb);
         var shortage = Assert.Single(ExportSpaceCheck.FindShortages(tasks, null, Probe, _ => "A"));
-        Assert.Equal(ExportSpaceCheck.ReserveBytes + 15 * Mb, shortage.RequiredBytes);
+        Assert.Equal(15 * Mb, shortage.RequiredBytes);
         Assert.Empty(ExportSpaceCheck.FindShortages(tasks.Reverse(), null, Probe, _ => "A"));
     }
 
@@ -213,7 +231,7 @@ public sealed class ExportSpaceCheckTests : IDisposable
             new ExportSizeTask(Output(), laterSource, [new ExportSizeSegment(0, 1, 0, 1)], ExportSizeAccuracy.Exact)
         };
         Assert.Single(ExportSpaceCheck.FindShortages(tasks, null,
-            _ => new DiskSpaceInfo("A", "A:", ExportSpaceCheck.ReserveBytes + Mb), _ => "A"));
+            _ => new DiskSpaceInfo("A", "A:", Mb), _ => "A"));
     }
 
     [Fact]

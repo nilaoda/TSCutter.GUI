@@ -1625,7 +1625,7 @@
     <x:String x:Key="String.ExportSpace.Warning">The destination may not have enough free space for this export. If the disk fills up partway through, the export fails. Free up some space or choose another location.</x:String>
     <x:String x:Key="String.ExportSpace.Volume">{0}: needs about {1}, {2} available</x:String>
     <x:String x:Key="String.ExportSpace.VolumeFiles">{0}: {3} files need about {1}, {2} available</x:String>
-    <x:String x:Key="String.ExportSpace.Note">The required space is an estimate that includes a safety margin.</x:String>
+    <x:String x:Key="String.ExportSpace.Note">Space requirements are estimated for the selected export mode. Actual file sizes may vary.</x:String>
     <x:String x:Key="String.ExportSpace.Continue">Export Anyway</x:String>
     <x:String x:Key="String.Export.DiskFull">The destination disk is full, so the export did not finish. Free up some space or choose another location, then try again.</x:String>
     <x:String x:Key="String.FrameAccurate.Error.Invalid">The export request is invalid. Check the output file extension and the selected clips.</x:String>
