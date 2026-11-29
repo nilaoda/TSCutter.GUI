@@ -83,6 +83,8 @@ public partial class MainWindow : ClassicWindow
             CustomTheme.IsWindows11(ActualThemeVariant))
             Height = 772;
 
+        PropertyChanged += OnInitialVisibilityChanged;
+
         if (OperatingSystem.IsMacOS() && WebUiSession.Current is null)
         {
             var menuBar = new MacOSMenuBar(this, AppMenu, AppMenuFrame);
