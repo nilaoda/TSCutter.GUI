@@ -1942,6 +1942,8 @@ internal sealed unsafe class FrameAccurateExportService
         : IDisposable
     {
         private readonly long[] lastDts = Enumerable.Repeat(FF.AV_NOPTS_VALUE, (int)output->nb_streams).ToArray();
+        private readonly bool[] segmentTrackStarted = new bool[output->nb_streams];
+        private readonly bool[] timestampWarningReported = new bool[output->nb_streams];
         private readonly Packet scratch = new();
         public long Bytes { get; private set; }
         /// <summary>TS → TS 按源传输包写出时的输出；为 null 时经 ffmpeg 复用器写出。</summary>
@@ -1956,7 +1958,8 @@ internal sealed unsafe class FrameAccurateExportService
         public long SegmentLength { get; set; }
         private long spliceFirstDts = FF.AV_NOPTS_VALUE;
         private long splicePreviousDts = FF.AV_NOPTS_VALUE;
-        private bool lastVideoWasNativeCopy;
+        private bool lastVideoWasCopy;
+        private bool splicePrerollFinished;
         // H.264 复制区从普通 I 帧开始时的改写状态（改为 IDR、frame_num 重编号），每个片段重新开始。
         private H264Splice.CopyRewriter? h264Rewriter;
         // 改写出的 IDR 在 1、2 间交替，与 x264 首个 IDR（0）及相邻的改写 IDR 都不同。
@@ -1970,10 +1973,12 @@ internal sealed unsafe class FrameAccurateExportService
         {
             SourceStart = sourceStart;
             Offset = offset;
+            Array.Clear(segmentTrackStarted);
             var timeBase = output->streams[map.VideoOutput]->time_base;
             spliceFirstDts = Rescale(firstSourceDts - sourceStart + offset, context.Video->time_base, timeBase);
             splicePreviousDts = lastDts[map.VideoOutput];
-            lastVideoWasNativeCopy = false;
+            lastVideoWasCopy = false;
+            splicePrerollFinished = false;
             h264Rewriter = null;
             h264Renumberer = null;
         }
@@ -1997,7 +2002,9 @@ internal sealed unsafe class FrameAccurateExportService
             packet->duration = Rescale(sourceDuration, source, timeBase);
             packet->pos = -1;
             var splice = Rescale(Offset, source, timeBase);
-            if (splicePreviousDts != FF.AV_NOPTS_VALUE && spliceFirstDts <= splicePreviousDts && packet->dts < splice)
+            if (packet->dts >= splice)
+                splicePrerollFinished = true;
+            if (!splicePrerollFinished && splicePreviousDts != FF.AV_NOPTS_VALUE && spliceFirstDts <= splicePreviousDts && packet->dts < splice)
             {
                 // 片段开头的解码预滚与上一片段的解码时间重叠：把预滚压入拼接点前的可用间隔，
                 // 只改 DTS，保留 PTS 与压缩数据。
@@ -2009,13 +2016,17 @@ internal sealed unsafe class FrameAccurateExportService
                 if (packet->dts >= splice || packet->dts > packet->pts)
                     throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "splice");
             }
-            if (context.DtsCorrection > 0 && packet->dts > packet->pts)
+            var copied = kind != TsVideoPiece.Encoded;
+            var repairCopy = Ts is null && copied && lastVideoWasCopy;
+            if (context.DtsCorrection > 0 && packet->dts > packet->pts && !repairCopy)
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "video DTS correction");
-            // HEVC 原包连续复制区的 DTS 可由解复用器根据 PTS 推算，允许相等。
-            // 重编码画面、片段及重编码与复制的交界仍要求严格递增；DTS 倒退始终拒绝。
-            var nativeCopy = Ts is not null && context.Hevc && kind != TsVideoPiece.Encoded;
-            CheckDts(packet, index, strict: !nativeCopy || !lastVideoWasNativeCopy);
-            lastVideoWasNativeCopy = nativeCopy;
+            // 原包 TS 的连续复制区保留源 DTS，包括相等和倒退；经复用器时告警并校正。
+            // 重编码画面、片段及重编码与复制的交界仍要求严格递增。
+            if (Ts is not null && copied && lastVideoWasCopy)
+                lastDts[index] = packet->dts;
+            else
+                CheckDts(packet, index, strict: true, repairCopy: repairCopy);
+            lastVideoWasCopy = copied;
             if (Ts is not null)
             {
                 Ts.Video(kind, sourcePosition, new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts, packet->dts,
@@ -2031,10 +2042,19 @@ internal sealed unsafe class FrameAccurateExportService
         /// <summary>写出其他轨道（音频、字幕）的包；sourcePosition 为源 PES 的位置，按传输包写出时用。</summary>
         public void Write(AVPacket* packet, int index, bool strict, long sourcePosition)
         {
+            // 原包 TS 的音频在片段内保留源时间戳，包括多帧 PES 展开后已有的重叠或倒退。
+            // 每段首包仍与上一段检查衔接；经复用器写出的连续复制包告警并校正。
+            if (Ts is not null && output->streams[index]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+            {
+                if (!segmentTrackStarted[index])
+                    CheckDts(packet, index, strict);
+                else
+                    lastDts[index] = packet->dts;
+            }
             // DVB 字幕的显示集可能有重叠时间；按源传输包写出时保留原顺序与时间戳。
-            // 其他轨道及经复用器写出的路径仍检查 DTS，避免放过音视频时钟异常。
-            if (Ts is null || output->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_DVB_SUBTITLE)
-                CheckDts(packet, index, strict);
+            else if (Ts is null || output->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_DVB_SUBTITLE)
+                CheckDts(packet, index, strict, repairCopy: Ts is null && segmentTrackStarted[index]);
+            segmentTrackStarted[index] = true;
             if (Ts is not null)
             {
                 Ts.Other(sourcePosition, new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts, packet->dts);
@@ -2049,8 +2069,14 @@ internal sealed unsafe class FrameAccurateExportService
         /// <summary>该输出轨道上一包的 DTS；还没有写出时为 AV_NOPTS_VALUE。</summary>
         public long LastDts(int index) => lastDts[index];
 
-        private void CheckDts(AVPacket* packet, int index, bool strict)
+        private void CheckDts(AVPacket* packet, int index, bool strict, bool repairCopy = false)
         {
+            if (repairCopy)
+            {
+                strict &= (output->oformat->flags & ffmpeg.AVFMT_TS_NONSTRICT) == 0;
+                MuxTimestampCorrection.CorrectAndWarn(packet, lastDts[index], strict, index,
+                    ref timestampWarningReported[index]);
+            }
             if (lastDts[index] != FF.AV_NOPTS_VALUE && (packet->dts < lastDts[index] || strict && packet->dts == lastDts[index]))
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp,
                     $"#{index}: DTS {packet->dts} <= {lastDts[index]}");

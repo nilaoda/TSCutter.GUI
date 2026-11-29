@@ -225,14 +225,14 @@ public sealed class FrameAccurateTsOutputTests
         try
         {
             File.Copy(Path.Combine(NativeTestEnvironment.FixtureDirectory("subtitles"), "bitmap.ts"), source);
-            var subtitles = ReadDvbSubtitles(source);
+            var subtitles = ReadTrackPackets(source, AVCodecID.AV_CODEC_ID_DVB_SUBTITLE);
             Assert.True(subtitles.Count >= 5);
             // 清屏之后的新显示集比清屏早 10ms，模拟广播字幕的时间重叠。
             var bytes = File.ReadAllBytes(source);
             Assert.Equal(1, TsTimestampFieldCodec.RewritePesTimestamps(
                 bytes.AsSpan((int)subtitles[4].Position, 188), subtitles[3].Pts - 900 - subtitles[4].Pts));
             File.WriteAllBytes(source, bytes);
-            subtitles = ReadDvbSubtitles(source);
+            subtitles = ReadTrackPackets(source, AVCodecID.AV_CODEC_ID_DVB_SUBTITLE);
             Assert.True(subtitles[4].Dts < subtitles[3].Dts);
             var frames = FrameAccurateExportTests.Decode(source, out _).OrderBy(frame => frame.Pts).ToList();
             var start = frames[3].Pts;
@@ -241,7 +241,7 @@ public sealed class FrameAccurateTsOutputTests
             var segment = new FrameAccurateExportSegment(source, start, end, FrameAccurateExportTests.Settings(source));
             await new FrameAccurateExportService().ExportAsync(new(output, merge ? [segment, segment] : [segment]));
             var expected = subtitles.Where(packet => packet.Pts >= start && packet.Pts <= end).ToList();
-            var actual = ReadDvbSubtitles(output);
+            var actual = ReadTrackPackets(output, AVCodecID.AV_CODEC_ID_DVB_SUBTITLE);
             Assert.Equal(expected.Count * (merge ? 2 : 1), actual.Count);
             for (var i = 0; i < actual.Count; i++)
             {
@@ -259,7 +259,7 @@ public sealed class FrameAccurateTsOutputTests
     [InlineData(0, false)]
     [InlineData(0, true)]
     [InlineData(-900, false)]
-    public async Task HevcNativeCopyKeepsEqualDtsAndRejectsBackwardsDts(int difference, bool merge)
+    public async Task HevcNativeCopyKeepsEqualAndBackwardsSourceDts(int difference, bool merge)
     {
         static unsafe long ReadDts(Packet packet) => ((AVPacket*)packet)->dts;
         var source = Temporary(".ts");
@@ -294,13 +294,6 @@ public sealed class FrameAccurateTsOutputTests
             }
             Assert.NotEqual(long.MinValue, injectedPts);
             File.WriteAllBytes(source, bytes);
-            if (difference < 0)
-            {
-                var error = await Assert.ThrowsAsync<FrameAccurateExportException>(() => Export(source, output, frames[17], frames[^23]));
-                Assert.Equal(FrameAccurateExportError.NonMonotonicTimestamp, error.Code);
-                Assert.False(File.Exists(output));
-                return;
-            }
             var service = new FrameAccurateExportService();
             var segment = new FrameAccurateExportSegment(source, frames[17], frames[^23], FrameAccurateExportTests.Settings(source));
             await service.ExportAsync(new(output, merge ? [segment, segment] : [segment]));
@@ -318,7 +311,7 @@ public sealed class FrameAccurateTsOutputTests
                 if (packet.StreamIndex != outputVideo)
                     continue;
                 var offset = matched * duration;
-                if (packet.Pts == injectedPts + offset && ReadDts(packet) == previousDts + offset)
+                if (packet.Pts == injectedPts + offset && ReadDts(packet) == previousDts + difference + offset)
                     matched++;
             }
             Assert.Equal(merge ? 2 : 1, matched);
@@ -327,9 +320,10 @@ public sealed class FrameAccurateTsOutputTests
     }
 
     [NativeMediaTheory("frameaccurate")]
-    [InlineData(0)]
-    [InlineData(1)]
-    public async Task StillRejectsVideoAndAudioDtsRegressions(int streamIndex)
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    public async Task NativeTsCopyKeepsSourceRegressions(int streamIndex, bool merge)
     {
         var source = Temporary(".ts");
         var output = Temporary(".ts");
@@ -338,6 +332,7 @@ public sealed class FrameAccurateTsOutputTests
             var fixture = Fixture("h264.ts");
             var frames = FrameAccurateExportTests.DecodeFrames(fixture);
             var bytes = File.ReadAllBytes(fixture);
+            long injectedPts = 0;
             using (var input = FormatContext.OpenInputUrl(fixture))
             {
                 input.LoadStreamInfo();
@@ -361,6 +356,7 @@ public sealed class FrameAccurateTsOutputTests
                         Assert.Equal(1, TsTimestampFieldCodec.RewritePesTimestamps(body, previousDts - 900 - currentDts,
                             dts >= 0 ? dts : pts, -1));
                         injected = true;
+                        injectedPts = packet.Pts;
                         break;
                     }
                     previousDts = currentDts;
@@ -368,18 +364,44 @@ public sealed class FrameAccurateTsOutputTests
                 Assert.True(injected);
             }
             File.WriteAllBytes(source, bytes);
-            var error = await Assert.ThrowsAsync<FrameAccurateExportException>(() => Export(source, output, frames[17], frames[^23]));
-            Assert.Equal(FrameAccurateExportError.NonMonotonicTimestamp, error.Code);
-            Assert.False(File.Exists(output));
+            var settings = FrameAccurateExportTests.Settings(source);
+            var segment = new FrameAccurateExportSegment(source, frames[17], frames[^23], settings);
+            var request = new FrameAccurateExportRequest(output, merge ? [segment, segment] : [segment]);
+            var service = new FrameAccurateExportService();
+            if (streamIndex == 0)
+            {
+                var originalVideo = ReadTrackPackets(source, AVCodecID.AV_CODEC_ID_H264).Single(packet => packet.Pts == injectedPts);
+                await service.ExportAsync(request);
+                var actualVideo = ReadTrackPackets(output, AVCodecID.AV_CODEC_ID_H264).Single(packet => packet.Pts == injectedPts);
+                Assert.Equal(originalVideo.Dts, actualVideo.Dts);
+                Assert.Equal(originalVideo.Data, actualVideo.Data);
+                return;
+            }
+            var duration = frames[^23] - frames[17] + frames[1] - frames[0];
+            var expected = ReadTrackPackets(source, AVCodecID.AV_CODEC_ID_AAC)
+                .Where(packet => packet.Pts >= frames[17] && packet.Pts < frames[17] + duration).ToList();
+            Assert.Contains(Enumerable.Range(1, expected.Count - 1), i => expected[i].Dts < expected[i - 1].Dts);
+            await service.ExportAsync(request);
+            Assert.All(service.Reports, report => Assert.True(report.EncodedFrames > 0 && report.CopiedPackets > 0));
+            var actual = ReadTrackPackets(output, AVCodecID.AV_CODEC_ID_AAC);
+            Assert.Equal(expected.Count * (merge ? 2 : 1), actual.Count);
+            for (var i = 0; i < actual.Count; i++)
+            {
+                var original = expected[i % expected.Count];
+                var offset = i / expected.Count * duration;
+                Assert.Equal(original.Pts + offset, actual[i].Pts);
+                Assert.Equal(original.Dts + offset, actual[i].Dts);
+                Assert.Equal(original.Data, actual[i].Data);
+            }
         }
         finally { File.Delete(source); File.Delete(output); }
     }
 
-    private static unsafe List<(long Pts, long Dts, long Position, byte[] Data)> ReadDvbSubtitles(string path)
+    private static unsafe List<(long Pts, long Dts, long Position, byte[] Data)> ReadTrackPackets(string path, AVCodecID codec)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();
-        var index = input.Streams.Single(stream => stream.Codecpar?.CodecId == AVCodecID.AV_CODEC_ID_DVB_SUBTITLE).Index;
+        var index = input.Streams.Single(stream => stream.Codecpar?.CodecId == codec).Index;
         var result = new List<(long, long, long, byte[])>();
         foreach (var packet in input.ReadPackets())
         {

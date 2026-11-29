@@ -151,6 +151,7 @@ internal sealed unsafe class RemuxExportService
             var timer = Stopwatch.StartNew();
             var lastReport = TimeSpan.Zero;
             var lastDts = Enumerable.Repeat(FF.AV_NOPTS_VALUE, first.Streams.Length).ToArray();
+            var timestampWarningReported = new bool[first.Streams.Length];
             var initialCompositionOffsets = Enumerable.Repeat(FF.AV_NOPTS_VALUE, first.Streams.Length).ToArray();
             double offset = 0;
             long bytes = 0;
@@ -160,7 +161,7 @@ internal sealed unsafe class RemuxExportService
                 var item = prepared[segmentIndex];
                 token.ThrowIfCancellationRequested();
                 EnsureUnchanged(item);
-                var actualEnd = CopyPackets(output, item, offset, lastDts, initialCompositionOffsets, subtitleOrder, hevc, token, (time, size) =>
+                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, hevc, token, (time, size) =>
                 {
                     bytes += size;
                     if (timer.Elapsed - lastReport < TimeSpan.FromMilliseconds(100))
@@ -788,7 +789,7 @@ internal sealed unsafe class RemuxExportService
     }
 
     private static double CopyPackets(AVFormatContext* output, PreparedSegment item, double offset, long[] lastDts,
-        long[] initialCompositionOffsets, long[] subtitleOrder, HevcMp4PacketConverter?[] hevc, CancellationToken token, Action<double, int> report)
+        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, HevcMp4PacketConverter?[] hevc, CancellationToken token, Action<double, int> report)
     {
         var pgs = ReadPgsPreroll(item, token);
         var timeline = item.Segment.Settings.Disc is { Kind: DiscKind.BluRay } disc ? disc.CreateTimeline() : null;
@@ -832,6 +833,8 @@ internal sealed unsafe class RemuxExportService
         var videoSegments = new DiscSegment?[item.Streams.Length];
         var endFrameWritten = new bool[item.Streams.Length];
         var packetsWritten = new int[item.Streams.Length];
+        var needsTimestampBoundaryCheck = Enumerable.Repeat(true, item.Streams.Length).ToArray();
+        var splicePrerollFinished = new bool[item.Streams.Length];
         var nextSourceDts = item.StartDts.ToArray();
         var sourceStartDts = item.StartDts.ToArray();
         var finished = new bool[item.Streams.Length];
@@ -861,6 +864,7 @@ internal sealed unsafe class RemuxExportService
                 {
                     if (!timeline.Continues(activeSegment, segment))
                     {
+                        Array.Fill(needsTimestampBoundaryCheck, true);
                         var transition = segment.RelativeStart90k / 90_000.0;
                         if (transition < item.End)
                             foreach (var subtitleIndex in pgs.Keys.ToArray())
@@ -1078,7 +1082,9 @@ internal sealed unsafe class RemuxExportService
             {
                 var firstDts = Ticks(Seconds(sourceStartDts[index], stream->time_base) - item.Start + offset, timeBase);
                 var splice = Ticks(offset, timeBase);
-                if (firstDts <= previousDts[index] && raw->dts < splice)
+                if (raw->dts >= splice)
+                    splicePrerollFinished[index] = true;
+                if (!splicePrerollFinished[index] && firstDts <= previousDts[index] && raw->dts < splice)
                 {
                     // 不同帧率或重排序延迟会让下一段预滚与上一段 DTS 重叠。
                     // 将这段预滚压入拼接前的可用间隔，保留 PTS 和压缩包内容。
@@ -1103,8 +1109,13 @@ internal sealed unsafe class RemuxExportService
             }
             if (isPgs)
                 (raw->pts, raw->dts) = PgsTimestamps(raw->pts, raw->dts, lastDts[index]);
-            if (lastDts[index] != FF.AV_NOPTS_VALUE && (raw->dts < lastDts[index] ||
-                raw->dts == lastDts[index] && type is AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO))
+            var strict = type is AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO;
+            if (!needsTimestampBoundaryCheck[index])
+            {
+                strict &= (output->oformat->flags & ffmpeg.AVFMT_TS_NONSTRICT) == 0;
+                MuxTimestampCorrection.CorrectAndWarn(raw, lastDts[index], strict, index, ref timestampWarningReported[index]);
+            }
+            if (lastDts[index] != FF.AV_NOPTS_VALUE && (raw->dts < lastDts[index] || strict && raw->dts == lastDts[index]))
                 throw new RemuxExportException(RemuxExportError.NonMonotonicTimestamp, $"#{stream->index}");
             lastDts[index] = raw->dts;
             raw->stream_index = index;
@@ -1112,6 +1123,7 @@ internal sealed unsafe class RemuxExportService
             var size = raw->size;
             FFmpegException.Check(FF.av_interleaved_write_frame(output, hevc[index] is { } converter ? converter.Convert(raw) : raw));
             packetsWritten[index]++;
+            needsTimestampBoundaryCheck[index] = false;
             // DVD 的短 GOP 可能在下一关键包之后才输出前导画面，始终读到显示时间更晚的画面为止。
             var discMpeg2 = item.Segment.Settings.Disc is not null && stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_MPEG2VIDEO;
             if (isEndFrame && (discMpeg2 || item.EndHasLeading[index]))
