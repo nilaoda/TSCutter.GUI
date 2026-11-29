@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
 
@@ -66,7 +67,7 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
             foreach (var account in config.Accounts.Where(account => account.Enabled))
                 _ = WebUiServer.CreateWorkspace(workspace, account);
             var workers = options.MaxWorkers ?? config.MaxWorkers;
-            var preferences = ReadPreferences(store.PathName);
+            var preferences = ReadPreferences(options, store);
             var dark = preferences.ThemeVariantMode == ThemeVariantMode.Dark;
             var logins = new WebUiLoginStore();
             logins.UpdateAccounts(config.Accounts);
@@ -196,9 +197,12 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    private static AppConfig ReadPreferences(string remotePath)
+    private static AppConfig ReadPreferences(WebUiLaunchOptions options, WebUiAccountStore store)
     {
-        var path = Path.Combine(Path.GetDirectoryName(remotePath)!, "config.json");
+        // 显式 --config 时偏好与账号文件保持同目录；默认路径则跟随标记选择的数据根目录。
+        var path = options.ConfigPath == WebUiAccountStore.DefaultPath
+            ? AppDataPaths.GetPath(Environment.SpecialFolder.ApplicationData, "config.json")
+            : Path.Combine(Path.GetDirectoryName(store.PathName)!, "config.json");
         try
         {
             return File.Exists(path) ? JsonSerializer.Deserialize(File.ReadAllText(path), AppJsonContext.Default.AppConfig) ?? new AppConfig() : new AppConfig();
