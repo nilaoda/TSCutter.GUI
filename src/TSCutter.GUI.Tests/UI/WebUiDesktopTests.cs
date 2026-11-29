@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 using Avalonia.Media.Imaging;
@@ -11,8 +12,14 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Splat;
+using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Themes;
+using TSCutter.GUI.Utils.Files;
+using TSCutter.GUI.Views;
 using TSCutter.GUI.Web;
 using Xunit;
 
@@ -21,6 +28,68 @@ namespace TSCutter.GUI.Tests.UI;
 [Collection("Avalonia UI")]
 public sealed class WebUiDesktopTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MainWindowCloseFollowsDesktopAndRemoteLifetimes(bool remote)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var directory = Directory.CreateTempSubdirectory("tscutter-web-close-");
+            var current = typeof(WebUiSession).GetProperty(nameof(WebUiSession.Current))!;
+            var previous = WebUiSession.Current;
+            MainWindow? window = null;
+            ClassicWindow? child = null;
+            try
+            {
+                current.SetValue(null, remote
+                    ? new WebUiSession(new MediaWorkspace(directory.FullName, directory.FullName), 0, null, false)
+                    : null);
+                new App().Initialize();
+                Locator.CurrentMutable.RegisterConstant<IConfigurationService>(
+                    new ConfigurationService(App.LocalizationService, persistent: false));
+                window = new MainWindow();
+                window.Show();
+                child = new ClassicWindow { Width = 200, Height = 100 };
+                child.Show(window);
+                foreach (var theme in new[] { ClassicTheme.Standard, CustomTheme.Windows11 })
+                {
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme;
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    child.UpdateLayout();
+                    var close = window.GetVisualDescendants().OfType<Button>()
+                        .Single(button => button.Name == "PART_CloseButton");
+                    Assert.Equal(!remote, close.IsEnabled);
+                    Assert.Equal(!remote, window.FindControl<MenuItem>("ExitMenu")!.IsEnabled);
+                    Assert.True(child.GetVisualDescendants().OfType<Button>()
+                        .Single(button => button.Name == "PART_CloseButton").IsEnabled);
+                }
+                child.Close();
+                Assert.False(child.IsVisible);
+                window.Close();
+                Assert.Equal(remote, window.IsVisible);
+                if (remote)
+                {
+                    // 宿主结束工作区使用应用关闭原因，允许完成窗口和编辑资源的清理。
+                    typeof(Window).GetMethod("CloseCore", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(window, [WindowCloseReason.ApplicationShutdown, true, false]);
+                    Assert.False(window.IsVisible);
+                }
+            }
+            finally
+            {
+                current.SetValue(null, previous);
+                child?.Close();
+                window?.Close();
+                directory.Delete(recursive: true);
+            }
+        }, CancellationToken.None);
+    }
+
     [Fact]
     public async Task SceneNotificationsFollowWindowsAndModelsWithoutFeedingBackFromCapture()
     {
