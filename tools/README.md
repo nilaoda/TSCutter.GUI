@@ -2,6 +2,28 @@
 
 English | [简体中文](README_CN.md)
 
+## Linux musl packages
+
+Build the static `linux-musl-x64` or `linux-musl-arm64` package on a matching
+Linux host with Docker:
+
+```sh
+docker build --build-arg ALPINE_IMAGE='alpine:3.24.0@sha256:a2d49ea686c2adfe3c992e47dc3b5e7fa6e6b5055609400dc2acaeb241c829f4' \
+  --build-arg DOTNET_SDK_VERSION=11.0.100 \
+  -f tools/musl-static/Dockerfile -t tscutter-musl-build .
+docker run --rm -v "$PWD:/workspace" -w /workspace tscutter-musl-build \
+  sh tools/musl-static/build.sh linux-musl-x64
+```
+
+Use `linux-musl-arm64` on a native ARM64 host. The script downloads the pinned
+FFmpeg and Avalonia SDK releases, builds and verifies the static publish, and
+writes it to `artifact/`. Packages statically link musl libc and OpenSSL as
+static PIE executables. Invariant globalization keeps UI translations available
+for English, Simplified Chinese and Traditional Chinese; number and date
+formatting follows invariant rules. The embedded Inter font is the startup default. Fontconfig and installed system fonts provide
+additional glyphs such as Chinese. The headless verification
+does not use a GPU driver or audio device.
+
 ## Application icons
 
 The SVG source is [design/icons/app/logo.svg](../design/icons/app/logo.svg).

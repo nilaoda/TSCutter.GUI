@@ -11,6 +11,8 @@ TSCutter.GUI is a cross-platform video editor with fast keyframe cutting, frame-
 
 **[Download the latest Beta](https://github.com/nilaoda/TSCutter.GUI/releases/latest)** · [User guide](docs/USAGE.md) · [Report an issue](https://github.com/nilaoda/TSCutter.GUI/issues)
 
+To start the headless WebUI on Linux, run `TSCutterGUI --web-ui <port> <media-folder> <export-folder> [--lan [--ipv6]]`. Use `0` to assign a port automatically, or choose a port from 1024 to 65535. The two arguments name existing directories for opening media and saving exports, and can point to the same directory. The service listens on loopback by default. Use `--lan` to allow LAN access over IPv4, and add `--ipv6` to enable IPv6 as well.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/dark_en.png">
   <img alt="Smart cut with frame thumbnails and multiple selected clips in the Windows 11 theme" src="img/light_en.png">
@@ -79,7 +81,9 @@ Cut TS/M2TS, remux MP4/MOV and MKV/WebM, and preview other video formats support
 
 Official packages include the required [FFmpeg runtime](https://github.com/nilaoda/FFmpegSharedLibraries); no separate FFmpeg installation is needed.
 
-Packages are built for x64 and Arm64 on Windows, Linux and macOS. Linux packages require glibc 2.39 or later (for example, Ubuntu 24.04); macOS packages require macOS 14 or later.
+Windows, macOS and Linux downloads are available for x64 and Arm64. The macOS package requires macOS 14 or later. The Linux glibc package requires glibc 2.39 or later, which is available in Ubuntu 24.04.
+
+The Windows, macOS and Linux desktop apps all support WebUI. Start the service from **Tools → Remote Editing**. The `linux-musl-x64` and `linux-musl-arm64` packages run headless and use `--web-ui`; add `--accounts` for multi-user account login and manage users with `--web-user`. The musl packages use installed system fonts for Chinese text. See the [remote editing guide](docs/USAGE.md#remote-editing) and [musl build instructions](tools/README.md#linux-musl-packages).
 
 On x64, the CPU must support SSE4.2 and POPCNT (x86-64-v2). Unsupported CPUs include Intel Core 2 and Atom models before 2013, and AMD Athlon 64, Phenom, Athlon II, A-series 3000 and E-series (Bobcat); on these the app exits right after launch, so use version 0.7.1 or earlier. Apple silicon and Arm64 are not affected.
 

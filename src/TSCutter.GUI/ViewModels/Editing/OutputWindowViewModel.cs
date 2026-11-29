@@ -533,7 +533,10 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         });
         var source = request.Segments[0].SourcePath;
         request = request with { NormalizeTimestamps = timestampNormalizationApprovedSources.Contains(source) };
-        var modifiers = await new FrameAccurateExportService().ExportAsync(request, progress, _cts.Token, checkSession);
+        var preparedTables = AddsProgramTablesTo(request.OutputPath) || RecoveredProgramFor(request.OutputPath) is not null
+            ? RecoveryForOutput(request.OutputPath) : null;
+        var modifiers = await new FrameAccurateExportService().ExportAsync(request, progress, _cts.Token, checkSession,
+            preparedTables, RecoveredProgramFor(request.OutputPath) is not null);
         _rebuildModifiers |= modifiers;
     }
 

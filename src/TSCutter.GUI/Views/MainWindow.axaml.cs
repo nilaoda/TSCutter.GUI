@@ -62,6 +62,8 @@ public partial class MainWindow : ClassicWindow
             () => IsVideoFullScreen || !IsLocalEditorLocked && DataContext is MainWindowViewModel { IsVideoInitialized: true });
         InitializeComponent();
         WebUiMenu.IsVisible = WebUiSession.Current is null;
+        ExitMenu.IsEnabled = WebUiMenu.IsVisible;
+        Classes.Set("web-ui-main-window", !WebUiMenu.IsVisible);
         if (WebUiMenu.IsVisible)
         {
             UpdateWebUiRunningNotice();
@@ -80,6 +82,8 @@ public partial class MainWindow : ClassicWindow
         if (CustomTheme.IsWindows8(ActualThemeVariant) || CustomTheme.IsWindows10(ActualThemeVariant) ||
             CustomTheme.IsWindows11(ActualThemeVariant))
             Height = 772;
+
+        PropertyChanged += OnInitialVisibilityChanged;
 
         if (OperatingSystem.IsMacOS() && WebUiSession.Current is null)
         {
@@ -356,6 +360,12 @@ public partial class MainWindow : ClassicWindow
 
     private async void Window_OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        // 远程主窗口由宿主控制生命周期，浏览器中的关闭请求不能结束工作区。
+        if (WebUiSession.Current is not null && e.CloseReason == WindowCloseReason.WindowClosing)
+        {
+            e.Cancel = true;
+            return;
+        }
         HideDropMask();
         var remoteRunning = WebUiLauncher.IsRunning;
         if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.HasUnsavedProjectChanges))

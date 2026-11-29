@@ -24,6 +24,27 @@ class UnixStaticLinkTests(unittest.TestCase):
             self.assertIn(sdk / "compiler/libstdc++.a", archives)
             self.assertNotIn("-lass", flags)
 
+    def test_musl_resolves_static_gcc_archives_and_uses_profile_static_pie(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sdk = Path(directory)
+            (sdk / "lib").mkdir()
+            (sdk / "lib/libavcodec.a").touch()
+            runtime = lambda name: sdk / "compiler" / f"lib{name}.a"
+            flags, archives = resolve_flags(
+                ["-lavcodec", "-Wl,-Bstatic", "-lstdc++", "-lssp_nonshared", "-lgcc_s",
+                 "-latomic", "-static-libgcc", "-static-libstdc++", "-static-pie", "-pthread"],
+                sdk, "linux-musl", runtime)
+            self.assertEqual("-Wl,--start-group", flags[0])
+            self.assertEqual("-Wl,--end-group", flags[-1])
+            self.assertIn(sdk / "compiler/libstdc++.a", archives)
+            self.assertIn(sdk / "compiler/libssp_nonshared.a", archives)
+            self.assertIn(sdk / "compiler/libgcc_eh.a", archives)
+            self.assertIn(sdk / "compiler/libatomic.a", archives)
+            self.assertNotIn("-static-pie", flags)
+            self.assertNotIn("-Wl,-Bstatic", flags)
+            with self.assertRaises(ValueError):
+                resolve_flags(["-Wl,-Bdynamic"], sdk, "linux-musl", runtime)
+
     def test_macos_preserves_frameworks_and_system_cpp_runtime(self):
         with tempfile.TemporaryDirectory() as directory:
             flags, _ = resolve_flags(["-framework", "CoreVideo", "-lc++", "-lm"], Path(directory), "macos")

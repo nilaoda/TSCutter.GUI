@@ -3,7 +3,10 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using System;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Threading;
 using Classic.CommonControls;
 using Classic.CommonControls.Dialogs;
 using Avalonia.Headless;
@@ -61,32 +64,63 @@ sealed class Program
             return Utils.Media.NativeGraphicsSmokeTest.Run();
 #endif
 #if TSCUTTER_FFMPEG_STATIC
+        if (args.Length == 1 && args[0] == "--verify-static-musl-runtime")
+            return Utils.Application.MuslRuntimeSmokeTest.Run();
         if (args.Length > 0 && args[0] == "--verify-static-ffmpeg")
             return args.Length == 2 ? FFmpeg.FFmpegStaticSmokeTest.Run(args[1]) : 2;
 #endif
-        if (args is ["--web-ui", ..])
+        if (args is ["--web-ui", ..] or ["--web-user", ..])
         {
-            try
-            {
-                var session = WebUiSession.Configure(args);
-                MediaFileAccess.ConfigureForProcess(new MediaFileAccess(session.Workspace, LocalizeWorkspaceError));
-            }
-            catch (Exception error) when (error is ArgumentException or System.IO.IOException or UnauthorizedAccessException)
-            {
-                Console.Error.WriteLine(error.Message);
-                return 2;
-            }
-
-            return AppBuilder.Configure<App>()
-                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-                .UseSkia()
-                .UseWebUiRendering()
-                .WithInterFont()
-                .With(CreateFontManagerOptions())
-                .StartWithClassicDesktopLifetime([]);
+#if TSCUTTER_MUSL
+            // 新建线程使用明确的栈大小，避免无头 UI 依赖 musl 对进程主线程栈边界的探测。
+            var exitCode = 0;
+            var uiThread = new Thread(() => exitCode = RunWebUi(args), 8 * 1024 * 1024);
+            uiThread.Start();
+            uiThread.Join();
+            return exitCode;
+#else
+            return RunWebUi(args);
+#endif
         }
 
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    private static int RunWebUi(string[] args)
+    {
+        try
+        {
+            if (args is ["--web-user", ..])
+                return WebUiCommandLine.RunUsersAsync(args, Console.In, Console.Out,
+                    Console.IsInputRedirected ? null : WebUiCommandLine.ReadPassword).GetAwaiter().GetResult();
+            if (args is ["--web-ui", "--help"])
+            {
+                Console.WriteLine(WebUiCommandLine.LaunchUsage);
+                return 0;
+            }
+            var options = WebUiCommandLine.ParseLaunch(args);
+            if (options.Accounts)
+                return WebUiHeadlessHost.RunAsync(options).GetAwaiter().GetResult();
+            var session = WebUiSession.Configure(args);
+            MediaFileAccess.ConfigureForProcess(new MediaFileAccess(session.Workspace, LocalizeWorkspaceError));
+            if (Environment.GetEnvironmentVariable("TSCUTTER_WEB_STACK_DIAGNOSTICS") == "1")
+            {
+                Console.Error.WriteLine($"Web UI stack probe at startup: thread={Thread.CurrentThread.ManagedThreadId}; threadPool={Thread.CurrentThread.IsThreadPoolThread}; sufficient={System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()}");
+            }
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or JsonException)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 2;
+        }
+
+        return AppBuilder.Configure<App>()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+            .UseSkia()
+            .UseWebUiRendering()
+            .WithInterFont()
+            .With(CreateFontManagerOptions())
+            .StartWithClassicDesktopLifetime([]);
     }
 
     private static string LocalizeWorkspaceError(MediaFileAccessError error)
@@ -130,6 +164,9 @@ sealed class Program
 
     internal static Avalonia.Media.FontManagerOptions CreateFontManagerOptions() => new()
     {
+#if TSCUTTER_MUSL
+        DefaultFamilyName = "fonts:Inter#Inter",
+#endif
         FontFallbacks = OperatingSystem.IsMacOS() ? new Themes.MacOSFontFallbacks() : null
     };
 

@@ -38,6 +38,10 @@
     <x:String x:Key="String.FailedToDecode">解碼失敗</x:String>
     <x:String x:Key="String.FailedToLoadVideo">無法載入影片</x:String>
     <x:String x:Key="String.NoVideoStream">所選檔案不包含視訊軌。</x:String>
+    <x:String x:Key="String.Matroska.IncompleteTitle">MKV 檔案不完整</x:String>
+    <x:String x:Key="String.Matroska.IncompleteWarning">MKV 檔頭宣告的資料或跳轉索引超出實際檔案長度，&#10;檔案可能尚未下載完成或已遭截斷。&#10;&#10;顯示時長可能不準確，跳轉可能緩慢或失敗。&#10;&#10;請補齊檔案，或重新封裝現有內容以重建索引。</x:String>
+    <x:String x:Key="String.Matroska.SeekFailed">無法定位到此位置。&#10;這份 MKV 檔案不完整，記錄的時長或跳轉索引可能失效。&#10;&#10;請嘗試較早的位置；補齊檔案，&#10;或重新封裝現有內容以重建索引。</x:String>
+    <x:String x:Key="String.Preview.SeekFailedTitle">無法定位</x:String>
     <x:String x:Key="String.MediaReadTimeout">讀取視訊逾時。請嘗試定位到其他位置，或檢查檔案是否加密或損壞。</x:String>
     <x:String x:Key="String.ScrambledTs">檔案包含加密（加擾）的 TS 載荷，無法預覽。預覽前需要先解密。</x:String>
     <x:String x:Key="String.TsExport.Checking">正在檢查匯出片段…</x:String>
@@ -206,6 +210,7 @@
     <x:String x:Key="String.MediaInfo.Failed">無法載入媒體資訊:</x:String>
     <x:String x:Key="String.Export.Information">說明</x:String>
     <x:String x:Key="String.Export.Av3aConfigurationRecovered">已從音訊影格標頭補齊 AV3A 封裝設定。</x:String>
+    <x:String x:Key="String.Export.TimestampsCorrected">來源時間戳存在異常，已調整後繼續輸出。</x:String>
     <x:String x:Key="String.ExportResult.TitleSuccess">匯出完成</x:String>
     <x:String x:Key="String.ExportResult.TitleFailure">匯出失敗</x:String>
     <x:String x:Key="String.ExportResult.Location">位置</x:String>
@@ -743,6 +748,8 @@
     <x:String x:Key="String.TsCheck.Status.Failed">掃描失敗：{0}</x:String>
     <x:String x:Key="String.TsCheck.Status.Exported">報告已匯出：{0}</x:String>
     <x:String x:Key="String.TsCheck.Timeline.EstimatedNotice">偵測到時鐘不連續，圖表已使用估算的 0-based 時間軸；詳細資料中的原始時間戳保持不變。</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.MediaClockNotice">PCR 與媒體時鐘不一致，圖表已參考同一節目的 DTS 估算時間軸；原始時間戳保持不變。</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.UnreliableNotice">部分區間缺少可靠時鐘，圖表按段顯示，僅供參考；未自動修復來源時間戳。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.RepairCandidateNotice">偵測到可能可校正的 PCR 時間軸異常；修復視窗會進一步分析後再決定是否輸出。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.NoRepairCandidateNotice">偵測到時鐘不連續，但未發現可由時間軸工具校正的 PCR 偏移；請先檢查詳細資料中的傳輸錯誤或遺失封包。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.Repair">修復時間軸...</x:String>
@@ -1631,7 +1638,7 @@
     <x:String x:Key="String.ExportSpace.Warning">目標磁碟的剩餘空間可能不足以完成這次匯出。匯出途中空間用盡會導致匯出失敗，建議先釋放空間或改用其他儲存位置。</x:String>
     <x:String x:Key="String.ExportSpace.Volume">{0}：需要約 {1}，可用 {2}</x:String>
     <x:String x:Key="String.ExportSpace.VolumeFiles">{0}：{3} 個檔案需要約 {1}，可用 {2}</x:String>
-    <x:String x:Key="String.ExportSpace.Note">所需空間為估算值，已包含預留量。</x:String>
+    <x:String x:Key="String.ExportSpace.Note">所需空間依匯出方式估算，實際檔案大小可能有所不同。</x:String>
     <x:String x:Key="String.ExportSpace.Continue">仍要匯出</x:String>
     <x:String x:Key="String.Export.DiskFull">目標磁碟空間已滿，匯出未完成。請釋放空間或改用其他儲存位置後重試。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.Invalid">匯出工作無效。請檢查輸出檔案副檔名和所選片段。</x:String>
@@ -1784,6 +1791,7 @@
     <x:String x:Key="String.Export_Tag_StartTimeZeroed">起始時間歸零</x:String>
     <x:String x:Key="String.Export_Tag_NullPacketsRemoved">去除空封包</x:String>
     <x:String x:Key="String.Export_Tag_StuffingPacketsRemoved">去除純填充封包</x:String>
+    <x:String x:Key="String.Export_Tag_TimestampsCorrected">已校正時間戳</x:String>
     <x:String x:Key="String.ChannelMerge.Button">合併 5.1…</x:String>
     <x:String x:Key="String.ChannelMerge.ButtonTip">目前節目有三條以上立體聲音軌。有些廣播訊號用三條立體聲承載一條 5.1（L/R、C/LFE、Ls/Rs）。&#10;點擊設定匯出時把它們合併為一條 5.1 音軌。</x:String>
     <x:String x:Key="String.ChannelMerge.SummaryReplace">已設定：合併為 {0}，取代原軌</x:String>

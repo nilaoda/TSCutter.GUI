@@ -18,6 +18,7 @@ def compiler_archive(name):
 def resolve_flags(flags, sdk, platform, resolve_runtime=None):
     resolve_runtime = resolve_runtime or compiler_archive
     result, archives = [], []
+    is_linux = platform in {"linux", "linux-musl"}
     system = {"m", "c", "dl", "pthread", "rt", "util"}
     if platform == "macos":
         system |= {"c++", "objc", "System", "iconv", "icucore"}
@@ -41,7 +42,7 @@ def resolve_flags(flags, sdk, platform, resolve_runtime=None):
             candidate = sdk / "lib" / f"lib{name}.a"
             if candidate.is_file():
                 archive = candidate.resolve()
-            elif platform == "linux" and name in {"stdc++", "gcc", "gcc_s", "atomic"}:
+            elif is_linux and name in {"stdc++", "gcc", "gcc_s", "atomic", "ssp_nonshared"}:
                 archive = resolve_runtime("gcc_eh" if name == "gcc_s" else name)
             elif name not in system:
                 raise FileNotFoundError(f"Static SDK does not contain lib{name}.a")
@@ -51,6 +52,10 @@ def resolve_flags(flags, sdk, platform, resolve_runtime=None):
                 raise FileNotFoundError(f"Cannot relocate SDK archive: {flag}")
         elif flag in {"-static-libgcc", "-static-libstdc++"}:
             continue  # Compiler runtimes are resolved to explicit archives on Linux.
+        elif platform == "linux-musl" and flag in {"-static-pie", "-Wl,-Bstatic"}:
+            continue  # NativeAOT 发布配置负责最终的 static PIE 链接。
+        elif platform == "linux-musl" and flag == "-Wl,-Bdynamic":
+            raise ValueError("Dynamic library linking is not supported for the static musl target")
         elif flag != "-pthread":
             raise ValueError(f"Unsupported FFmpeg SDK linker option: {flag}")
         if archive is not None:
@@ -58,7 +63,7 @@ def resolve_flags(flags, sdk, platform, resolve_runtime=None):
             archives.append(archive)
         else:
             result.append(flag)
-    if platform == "linux":
+    if is_linux:
         # Rescan codec/font archives and their C++ support for circular references.
         result = ["-Wl,--start-group", *result, "-Wl,--end-group"]
     return result, list(dict.fromkeys(archives))

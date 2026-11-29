@@ -358,6 +358,10 @@ internal sealed partial class WebUiDesktop(IClassicDesktopStyleApplicationLifeti
                     break;
                 }
                 capturedWindow = target;
+                if (Environment.GetEnvironmentVariable("TSCUTTER_WEB_STACK_DIAGNOSTICS") == "1")
+                {
+                    Console.Error.WriteLine($"Web UI stack probe before mouse-down: thread={Environment.CurrentManagedThreadId}; threadPool={Thread.CurrentThread.IsThreadPoolThread}; sufficient={System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()}");
+                }
                 target.MouseDown(localPointer, button, modifiers);
                 break;
             case "up":

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.InteropServices;
 using Xunit;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Utils.Application;
@@ -144,7 +145,20 @@ public class VersionCheckerTests
     [Fact]
     public void CurrentRid_IsSupportedOnKnownPlatforms()
     {
-        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        if (OperatingSystem.IsLinux())
+        {
+            var architecture = RuntimeInformation.ProcessArchitecture switch
+            {
+                Architecture.X64 => "x64",
+                Architecture.Arm64 => "arm64",
+                _ => null
+            };
+            var prefix = RuntimeInformation.RuntimeIdentifier.StartsWith("linux-musl-", StringComparison.OrdinalIgnoreCase)
+                ? "linux-musl"
+                : "linux";
+            Assert.Equal(architecture is null ? null : $"{prefix}-{architecture}", VersionChecker.CurrentRid);
+        }
+        else if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
             Assert.NotNull(VersionChecker.CurrentRid);
     }
 

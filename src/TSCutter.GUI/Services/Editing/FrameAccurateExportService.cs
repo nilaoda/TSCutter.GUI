@@ -10,6 +10,8 @@ using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Editing;
+using TSCutter.GUI.Models.TransportStream.Analysis;
+using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Services.TransportStream.Processing;
 using TSCutter.GUI.Utils.Discs;
@@ -20,6 +22,12 @@ using TSCutter.GUI.Utils.TransportStream.Packets;
 using FF = TSCutter.GUI.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Services.Editing;
+
+internal sealed record FrameAccurateExportPreparation(bool NeedsTimestampNormalization,
+    long? MissingProgramTablePosition = null, int? ProgramId = null)
+{
+    internal bool MissingProgramTables => MissingProgramTablePosition is not null;
+}
 
 /// <summary>
 /// 帧精确剪辑（界面中为“智能剪辑”）：起点到下一个可衔接关键帧、最后一个可衔接关键帧到终点的画面解码后重新编码，
@@ -50,14 +58,19 @@ internal sealed unsafe class FrameAccurateExportService
     internal IReadOnlyList<FrameAccurateSegmentReport> Reports => reports;
 
     public Task<ExportModifiers> ExportAsync(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress = null,
-        CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null) =>
-        Task.Run(() => Export(request, progress, cancellationToken, checkSession), cancellationToken);
+        CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null,
+        TsProgramTableRecovery? preparedTables = null, bool currentProgramOnly = false) =>
+        Task.Run(() => Export(request, progress, cancellationToken, checkSession, preparedTables, currentProgramOnly), cancellationToken);
 
     /// <summary>只读取切点窗口的视频包时间戳，不验证衔接点、不创建编码器或输出文件。</summary>
-    internal Task<bool> NeedsTimestampNormalizationAsync(FrameAccurateExportRequest request, CancellationToken token)
+    internal async Task<bool> NeedsTimestampNormalizationAsync(FrameAccurateExportRequest request, CancellationToken token) =>
+        (await PrepareAsync(request, token, inspectProgramTables: false).ConfigureAwait(false)).NeedsTimestampNormalization;
+
+    internal Task<FrameAccurateExportPreparation> PrepareAsync(FrameAccurateExportRequest request, CancellationToken token,
+        bool inspectProgramTables = true)
     {
         if (request.Segments.FirstOrDefault() is not { Settings.Container: "ts" or "m2ts" } first)
-            return Task.FromResult(false);
+            return Task.FromResult(new FrameAccurateExportPreparation(false));
         return Task.Run(() =>
         {
             try
@@ -74,8 +87,10 @@ internal sealed unsafe class FrameAccurateExportService
                 var context = new SpliceContext(input, video, 0, video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC);
                 List<VideoPacket>? scanned = null;
                 var reachedEof = false;
+                var positions = new Dictionary<long, long>();
                 var targets = request.Segments.SelectMany(segment => segment.EndPts is { } end
                     ? new[] { segment.StartPts, end } : new[] { segment.StartPts }).Distinct().Order().ToList();
+                var targetSet = inspectProgramTables ? targets.ToHashSet() : [];
                 // 与导出相同：逐行刷新码流以恢复点作随机访问点，否则扫描找不到 I 帧而报错。
                 if (context.Mpeg2 || video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264)
                     context.GradualRefresh = DetectGradualRefresh(context, targets[0], token);
@@ -90,12 +105,38 @@ internal sealed unsafe class FrameAccurateExportService
                     if (context.MaxDtsAfterPts > context.Ticks(MaximumDtsCorrectionSeconds))
                         throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "video DTS offset");
                     if (context.MaxDtsAfterPts > context.Ticks(0.001))
-                        return true;
+                        return new FrameAccurateExportPreparation(true);
+                    if (inspectProgramTables)
+                        foreach (var packet in packets)
+                            if (packet.Position >= 0 && targetSet.Contains(packet.Pts))
+                                positions.TryAdd(packet.Pts, packet.Position);
                     scanned = packets;
                     reachedEof = eof;
                 }
                 token.ThrowIfCancellationRequested();
-                return false;
+                if (!inspectProgramTables || first.Settings.Disc is not null || request.NormalizeTimestamps ||
+                    raw->nb_programs > 1 && FindProgram(raw, index) != null)
+                    return new FrameAccurateExportPreparation(false);
+                using var source = MediaFileUtil.OpenRead(first.SourcePath);
+                var layout = TsPacketLayout.Detect(source, token);
+                if (!FrameAccurateTsOutput.CanUse(layout, first.Settings.Container))
+                    return new FrameAccurateExportPreparation(false);
+                var ranges = request.Segments.Select(segment =>
+                {
+                    if (!positions.TryGetValue(segment.StartPts, out var start) ||
+                        segment.EndPts is { } end && !positions.ContainsKey(end))
+                        throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound);
+                    var from = layout.AlignPosition(start);
+                    var to = segment.EndPts is { } endPts
+                        ? Math.Min(source.Length, layout.AlignPosition(positions[endPts]) + (segment.EndExclusive ? 0 : layout.PacketSize))
+                        : source.Length;
+                    // 显示顺序与源包顺序可不同；短片段不反向扫描源包。
+                    return (Start: from, End: Math.Max(from, to));
+                }).ToArray();
+                if (TsExportProgramTableProbe.HasTables(source, ranges, layout, token))
+                    return new FrameAccurateExportPreparation(false);
+                var program = FindProgram(raw, index);
+                return new FrameAccurateExportPreparation(false, ranges[0].Start, program == null ? null : program->id);
             }
             catch (FFmpegException) when (token.IsCancellationRequested)
             {
@@ -195,7 +236,8 @@ internal sealed unsafe class FrameAccurateExportService
     }
 
     private ExportModifiers Export(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress,
-        CancellationToken token, ExportTsCheckSession? checkSession)
+        CancellationToken token, ExportTsCheckSession? checkSession, TsProgramTableRecovery? preparedTables,
+        bool currentProgramOnly)
     {
         Validate(request);
         token.ThrowIfCancellationRequested();
@@ -386,6 +428,20 @@ internal sealed unsafe class FrameAccurateExportService
             if (isTsOutput && !native && FrameAccurateVideoEncoder.DolbyVisionConfiguration(video->codecpar) != null)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, settings.Container,
                     FrameAccurateSupport.DolbyVisionContainer);
+            IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null;
+            TsCheckResult? recoveredCatalog = null;
+            if (preparedTables is not null)
+            {
+                preparedTables.ValidateSource(sourcePath);
+                if (native)
+                {
+                    if (currentProgramOnly)
+                        recoveredCatalog = preparedTables.GetProgramCatalog(sourcePath, preparedTables.CutPosition,
+                            preparedTables.CurrentProgramId ?? throw new TsClipMergeException(TsClipMergeErrorCode.ProgramTablesUnavailable), token);
+                    else
+                        initialTables = preparedTables.GetTables(sourcePath, preparedTables.CutPosition);
+                }
+            }
             token.ThrowIfCancellationRequested();
             MediaFileAccess.Current.BeginMediaOutput(request.OutputPath, request.Segments.Select(segment => segment.SourcePath));
             if (native)
@@ -399,14 +455,14 @@ internal sealed unsafe class FrameAccurateExportService
                     tables.Add(program->pmt_pid);
                 // 多节目：只输出预览视频所在节目，节目表按该节目重建（与关键帧剪辑的按节目导出相同）。
                 TsServiceFilterService.OutputContext? filter = null;
-                if (rawInput->nb_programs > 1 && program != null)
-                    filter = TsProgramClipExportService.OpenWriterAsync(sourcePath, temporary, program->id, token, checkSession)
+                if ((rawInput->nb_programs > 1 || recoveredCatalog is not null) && program != null)
+                    filter = TsProgramClipExportService.OpenWriterAsync(sourcePath, temporary, program->id, token, checkSession, recoveredCatalog)
                         .GetAwaiter().GetResult();
                 try
                 {
                     tsOutput = new FrameAccurateTsOutput(sourcePath, temporary, packetLayout, video->id,
                         MediaPids(rawInput, settings.StreamIndices), tables, hevc,
-                        video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264, checkSession, filter);
+                        video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264, checkSession, filter, initialTables);
                 }
                 catch
                 {
@@ -555,7 +611,11 @@ internal sealed unsafe class FrameAccurateExportService
             MediaFileAccess.Current.PublishOutput(temporary, request.OutputPath, overwrite: false);
             done = total;
             Report(100, FrameAccuratePhase.Finishing, encodedBefore, copiedBefore);
-            return configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None;
+            return (configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
+                   (writer.TimestampsCorrected ? ExportModifiers.TimestampsCorrected : ExportModifiers.None) |
+                   (native && preparedTables is not null
+                       ? currentProgramOnly ? ExportModifiers.ProgramOnly : ExportModifiers.TablesSupplemented
+                       : ExportModifiers.None);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)
         {
@@ -849,7 +909,7 @@ internal sealed unsafe class FrameAccurateExportService
     /// 画面的显示时间取第一场；规划中的画面边界、终点与时长都按画面计算。
     /// </summary>
     private readonly record struct VideoPacket(long Pts, long Dts, long Duration, bool RandomAccess, bool Key, bool Open,
-        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false);
+        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false, long Position = -1);
 
     /// <summary>
     /// 衔接点：GroupStart 为该 GOP（含前导画面）最早的显示时间；开放 GOP 的复制只能从 I 帧本身的显示时间开始。
@@ -1554,11 +1614,17 @@ internal sealed unsafe class FrameAccurateExportService
                 var firstIdr = -1;
                 var after = 0;
                 H264Splice.PictureInfo? firstField = null;
+                long sourcePosition = -1;
                 foreach (var packet in input.ReadPackets())
                 {
                     token.ThrowIfCancellationRequested();
                     AVPacket* p = packet;
-                    if (p->stream_index != video->index || p->pts == FF.AV_NOPTS_VALUE)
+                    if (p->stream_index != video->index)
+                        continue;
+                    // 同一 PES 的后续访问单元沿用首包位置，与原包导出时的位置登记一致。
+                    if (p->pos >= 0)
+                        sourcePosition = p->pos;
+                    if (p->pts == FF.AV_NOPTS_VALUE)
                         continue;
                     var data = new ReadOnlySpan<byte>(p->data, p->size);
                     var (idr, open, candidate, refresh) = context.Classify(data, (p->flags & 1) != 0);
@@ -1582,7 +1648,7 @@ internal sealed unsafe class FrameAccurateExportService
                         firstField = picture.Field && !secondField ? picture : null;
                     }
                     packets.Add(new VideoPacket(p->pts, p->dts, p->duration, idr, (p->flags & 1) != 0, open, candidate,
-                        secondField, p->size, refresh));
+                        secondField, p->size, refresh, sourcePosition));
                     if (!secondField && p->pts > target)
                         after++;
                     if (p->pts > target && Confirmed(context, packets, confirmAfter ?? target) || after * frame > limit)
@@ -1877,8 +1943,11 @@ internal sealed unsafe class FrameAccurateExportService
         : IDisposable
     {
         private readonly long[] lastDts = Enumerable.Repeat(FF.AV_NOPTS_VALUE, (int)output->nb_streams).ToArray();
+        private readonly bool[] segmentTrackStarted = new bool[output->nb_streams];
+        private readonly bool[] timestampWarningReported = new bool[output->nb_streams];
         private readonly Packet scratch = new();
         public long Bytes { get; private set; }
+        public bool TimestampsCorrected => timestampWarningReported.Any(corrected => corrected);
         /// <summary>TS → TS 按源传输包写出时的输出；为 null 时经 ffmpeg 复用器写出。</summary>
         public FrameAccurateTsOutput? Ts { get; init; }
         public AVFormatContext* Output => output;
@@ -1891,7 +1960,8 @@ internal sealed unsafe class FrameAccurateExportService
         public long SegmentLength { get; set; }
         private long spliceFirstDts = FF.AV_NOPTS_VALUE;
         private long splicePreviousDts = FF.AV_NOPTS_VALUE;
-        private bool lastVideoWasNativeCopy;
+        private bool lastVideoWasCopy;
+        private bool splicePrerollFinished;
         // H.264 复制区从普通 I 帧开始时的改写状态（改为 IDR、frame_num 重编号），每个片段重新开始。
         private H264Splice.CopyRewriter? h264Rewriter;
         // 改写出的 IDR 在 1、2 间交替，与 x264 首个 IDR（0）及相邻的改写 IDR 都不同。
@@ -1905,10 +1975,12 @@ internal sealed unsafe class FrameAccurateExportService
         {
             SourceStart = sourceStart;
             Offset = offset;
+            Array.Clear(segmentTrackStarted);
             var timeBase = output->streams[map.VideoOutput]->time_base;
             spliceFirstDts = Rescale(firstSourceDts - sourceStart + offset, context.Video->time_base, timeBase);
             splicePreviousDts = lastDts[map.VideoOutput];
-            lastVideoWasNativeCopy = false;
+            lastVideoWasCopy = false;
+            splicePrerollFinished = false;
             h264Rewriter = null;
             h264Renumberer = null;
         }
@@ -1932,7 +2004,9 @@ internal sealed unsafe class FrameAccurateExportService
             packet->duration = Rescale(sourceDuration, source, timeBase);
             packet->pos = -1;
             var splice = Rescale(Offset, source, timeBase);
-            if (splicePreviousDts != FF.AV_NOPTS_VALUE && spliceFirstDts <= splicePreviousDts && packet->dts < splice)
+            if (packet->dts >= splice)
+                splicePrerollFinished = true;
+            if (!splicePrerollFinished && splicePreviousDts != FF.AV_NOPTS_VALUE && spliceFirstDts <= splicePreviousDts && packet->dts < splice)
             {
                 // 片段开头的解码预滚与上一片段的解码时间重叠：把预滚压入拼接点前的可用间隔，
                 // 只改 DTS，保留 PTS 与压缩数据。
@@ -1944,13 +2018,17 @@ internal sealed unsafe class FrameAccurateExportService
                 if (packet->dts >= splice || packet->dts > packet->pts)
                     throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "splice");
             }
-            if (context.DtsCorrection > 0 && packet->dts > packet->pts)
+            var copied = kind != TsVideoPiece.Encoded;
+            var repairCopy = Ts is null && copied && lastVideoWasCopy;
+            if (context.DtsCorrection > 0 && packet->dts > packet->pts && !repairCopy)
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "video DTS correction");
-            // HEVC 原包连续复制区的 DTS 可由解复用器根据 PTS 推算，允许相等。
-            // 重编码画面、片段及重编码与复制的交界仍要求严格递增；DTS 倒退始终拒绝。
-            var nativeCopy = Ts is not null && context.Hevc && kind != TsVideoPiece.Encoded;
-            CheckDts(packet, index, strict: !nativeCopy || !lastVideoWasNativeCopy);
-            lastVideoWasNativeCopy = nativeCopy;
+            // 原包 TS 的连续复制区保留源 DTS，包括相等和倒退；经复用器时告警并校正。
+            // 重编码画面、片段及重编码与复制的交界仍要求严格递增。
+            if (Ts is not null && copied && lastVideoWasCopy)
+                lastDts[index] = packet->dts;
+            else
+                CheckDts(packet, index, strict: true, repairCopy: repairCopy);
+            lastVideoWasCopy = copied;
             if (Ts is not null)
             {
                 Ts.Video(kind, sourcePosition, new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts, packet->dts,
@@ -1966,10 +2044,19 @@ internal sealed unsafe class FrameAccurateExportService
         /// <summary>写出其他轨道（音频、字幕）的包；sourcePosition 为源 PES 的位置，按传输包写出时用。</summary>
         public void Write(AVPacket* packet, int index, bool strict, long sourcePosition)
         {
+            // 原包 TS 的音频在片段内保留源时间戳，包括多帧 PES 展开后已有的重叠或倒退。
+            // 每段首包仍与上一段检查衔接；经复用器写出的连续复制包告警并校正。
+            if (Ts is not null && output->streams[index]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+            {
+                if (!segmentTrackStarted[index])
+                    CheckDts(packet, index, strict);
+                else
+                    lastDts[index] = packet->dts;
+            }
             // DVB 字幕的显示集可能有重叠时间；按源传输包写出时保留原顺序与时间戳。
-            // 其他轨道及经复用器写出的路径仍检查 DTS，避免放过音视频时钟异常。
-            if (Ts is null || output->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_DVB_SUBTITLE)
-                CheckDts(packet, index, strict);
+            else if (Ts is null || output->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_DVB_SUBTITLE)
+                CheckDts(packet, index, strict, repairCopy: Ts is null && segmentTrackStarted[index]);
+            segmentTrackStarted[index] = true;
             if (Ts is not null)
             {
                 Ts.Other(sourcePosition, new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts, packet->dts);
@@ -1984,8 +2071,14 @@ internal sealed unsafe class FrameAccurateExportService
         /// <summary>该输出轨道上一包的 DTS；还没有写出时为 AV_NOPTS_VALUE。</summary>
         public long LastDts(int index) => lastDts[index];
 
-        private void CheckDts(AVPacket* packet, int index, bool strict)
+        private void CheckDts(AVPacket* packet, int index, bool strict, bool repairCopy = false)
         {
+            if (repairCopy)
+            {
+                strict &= (output->oformat->flags & ffmpeg.AVFMT_TS_NONSTRICT) == 0;
+                MuxTimestampCorrection.CorrectAndWarn(packet, lastDts[index], strict, index,
+                    ref timestampWarningReported[index]);
+            }
             if (lastDts[index] != FF.AV_NOPTS_VALUE && (packet->dts < lastDts[index] || strict && packet->dts == lastDts[index]))
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp,
                     $"#{index}: DTS {packet->dts} <= {lastDts[index]}");

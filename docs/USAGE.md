@@ -87,9 +87,34 @@ For recoverable playback or delivery errors, the browser retains the last pictur
 
 The service uses HTTP. Allow inbound TCP traffic on the configured web port for other devices to connect. IPv4 is enabled by default. To add IPv6, allow LAN access and select **Enable IPv6 listening**, which is off by default. Both address families use the same port, and the address list includes available IPv6 addresses when enabled. IPv6 URLs need square brackets, for example `http://[2001:db8::1]:5360/`.
 
-### Single-user command line
+### Command line
 
-`TSCutterGUI --web-ui <port> <media-folder> <export-folder> [--lan [--ipv6]]` starts a single-user service using the pairing code printed in the terminal. It does not use desktop accounts. Without `--lan`, it listens only on the IPv4 loopback address; `--lan` allows IPv4 LAN access, and `--lan --ipv6` enables IPv4 and IPv6. Enter `pair` to generate a new code, revoke paired browser access and disconnect the current browser. In a development environment with the .NET 11 SDK installed, the same arguments can be passed to `dotnet TSCutterGUI.dll`.
+Use the same `--web-ui` entry point for headless services, including the musl packages. The media and export folders must exist. Use port `0` to assign a port automatically, or specify 1024–65535. Without `--lan`, the service listens only on IPv4 loopback; `--lan` allows IPv4 LAN access, and `--lan --ipv6` enables both IPv4 and IPv6.
+
+For account login, add a user and start with `--accounts`:
+
+```sh
+TSCutterGUI --web-user add alice
+TSCutterGUI --web-ui 5360 /data/media /data/exports --accounts --lan
+```
+
+The add command prompts for a password twice without displaying it. Browsers sign in with the username and password; no pairing code is used. Accounts, folder permissions and separate editing processes work the same as in the desktop service. Accounts inherit the two startup folders unless `--input <directory>` and/or `--output <directory>` are supplied when adding them. Both assigned folders allow opening, saving and replacing files; administrators are responsible for isolating accounts.
+
+Manage accounts from another terminal:
+
+```sh
+TSCutterGUI --web-user list
+TSCutterGUI --web-user password alice
+TSCutterGUI --web-user disable alice
+TSCutterGUI --web-user enable alice
+TSCutterGUI --web-user delete alice
+```
+
+A running `--accounts` service listens for account configuration changes and applies them after a short notification-coalescing delay, without periodically reading the configuration. Resetting a password revokes that user's logins; disabling or deleting an account also stops its workspace. Other users are unaffected. Up to 32 accounts are supported. `--max-workers <1-16>` sets the limit of retained editing processes; the default is four, or the value saved in the remote settings. These processes start on demand and share the host's CPU and memory. Press Ctrl+C or send SIGTERM to stop the service and its workspaces.
+
+The commands share the desktop's `remote-editing.json` account configuration. While a desktop service is running, manage its accounts in the desktop settings window. Use `--config <path>` on both account commands and `--web-ui ... --accounts` for an independent configuration. Account commands update the latest file under a lock, preserving concurrently saved user preferences. Manual changes to folder assignments or connection settings require restarting the service. For automation, `add` and `password` accept `--password-stdin` to read one password line from standard input. Passwords are stored only as salted hashes. Use `--web-user --help` or `--web-ui --help` for syntax. In a .NET 11 SDK environment, the same arguments can be passed to `dotnet TSCutterGUI.dll`.
+
+Without `--accounts`, `TSCutterGUI --web-ui <port> <media-folder> <export-folder> [--lan [--ipv6]]` starts a single-user service using the pairing code printed in the terminal. It does not use desktop accounts. Enter `pair` to generate a new code, revoke paired browser access and disconnect the current browser.
 
 ## Remove mode
 

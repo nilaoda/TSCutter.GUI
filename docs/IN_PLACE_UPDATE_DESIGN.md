@@ -325,6 +325,10 @@ the sibling staging folder, and the temporary copy is renamed into place. On any
 failure the backups are moved back in reverse order. Unrelated files in the
 install folder are left untouched. The executable bit is reapplied and the app
 is relaunched with the original arguments via the shared `Relaunch` helper.
+If the executable was renamed, the package's `TSCutterGUI` entry is installed
+under the running executable's actual name. Replacement, rollback, permission
+restoration and relaunch all use that target. A name that conflicts with another
+package entry is rejected before replacement starts.
 
 ### 6.3 macOS
 

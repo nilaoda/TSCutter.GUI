@@ -3,6 +3,7 @@ using System;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.GUI.FFmpeg.NativeMethods;
 using TSCutter.GUI.Models.Discs;
+using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Utils.Media;
@@ -40,6 +41,7 @@ internal sealed unsafe class InterruptibleInputFormatContext : FormatContext
 
     /// <summary>DVD 标题的统一时间轴：各次定位后的时间戳按已读到的关键帧校正；其他来源为 null。</summary>
     public Discs.DvdTimeline? DvdTimeline { get; }
+    internal bool HasIncompleteMatroska { get; set; }
 
     /// <summary>
     /// DVD-Video 的视频只允许 MPEG-2 主档次主级别（MP@ML），dvdvideo 解复用器不填档次与级别；按规范补上，
@@ -110,7 +112,11 @@ internal sealed unsafe class InterruptibleInputFormatContext : FormatContext
                 : context->streams[streamIndex]->time_base;
             timestamp = Math.Max(0, timestamp - timeBase.den / Math.Max(1, timeBase.num));
         }
-        base.SeekFrame(timestamp, streamIndex, flags);
+        try { base.SeekFrame(timestamp, streamIndex, flags); }
+        catch (FFmpegException exception) when (HasIncompleteMatroska && exception.ErrorCode == -1)
+        {
+            throw new IncompleteMatroskaSeekException(exception);
+        }
         DvdTimeline?.Reset();
     }
 

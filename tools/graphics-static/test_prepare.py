@@ -69,6 +69,29 @@ class GraphicsSdkTests(unittest.TestCase):
             flags = shlex.split((root / "output/graphics-link.rsp").read_text())
             self.assertEqual(["-lpthread", "-ldl"], flags)
 
+    def test_musl_linker_flags_resolve_bundled_archives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk, manifest = self.make_sdk(root, "linux-musl-x64")
+            manifest["link"]["skia"]["libs"] = [
+                "pthread", "fontconfig", "dl", "-lfontconfig", "-lfreetype", "-lbz2",
+                "-lpng16", "-lz", "-lbrotlidec", "-lbrotlicommon", "-lexpat", "-lm"]
+            self.save(sdk, manifest)
+            ffmpeg = root / "ffmpeg"
+            (ffmpeg / "lib").mkdir(parents=True)
+            for name in ("fontconfig", "freetype", "expat"):
+                (ffmpeg / "lib" / f"lib{name}.a").touch()
+            system = root / "musl-system-libs"
+            system.mkdir()
+            with self.assertRaises(ValueError):
+                prepare(sdk, root / "output", "linux-musl-x64", ffmpeg, system)
+            for name in ("bz2", "png16", "z", "brotlidec", "brotlicommon"):
+                (system / f"lib{name}.a").touch()
+            prepare(sdk, root / "output", "linux-musl-x64", ffmpeg, system)
+            flags = shlex.split((root / "output/graphics-link.rsp").read_text())
+            self.assertEqual(["-lpthread", "-ldl", "-lbz2", "-lpng16", "-lz", "-lbrotlidec",
+                              "-lbrotlicommon", "-lm"], flags)
+
     def test_macos_rejects_corrupted_static_metal_support(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
