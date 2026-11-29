@@ -47,6 +47,39 @@ public sealed class TsCheckTimelineTests
         }, CancellationToken.None);
     }
 
+    [Fact]
+    public async Task TimelineClockNoticeDoesNotChangeVerdictOrOfferSourceRepair()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(new LocalizationService());
+            var result = CreateResult(184);
+            result.TimelineUsesEstimatedClock = true;
+            result.TimelineUsesMediaClock = true;
+            var viewModel = new TsCheckWindowViewModel(null!);
+
+            viewModel.Initialize(result);
+
+            Assert.True(viewModel.ShowTimelineNotice);
+            Assert.False(viewModel.CanRepairTimeline);
+            var mediaNotice = viewModel.TimelineNoticeText;
+            Assert.Equal(TsCheckVerdict.Pass, viewModel.Verdict);
+
+            result.TimelineClockUnreliable = true;
+            viewModel.Initialize(result);
+            Assert.True(viewModel.ShowTimelineNotice);
+            Assert.NotEqual(mediaNotice, viewModel.TimelineNoticeText);
+            Assert.False(viewModel.CanRepairTimeline);
+            Assert.Equal(TsCheckVerdict.Pass, viewModel.Verdict);
+
+            viewModel.Initialize(CreateResult(184));
+            Assert.False(viewModel.ShowTimelineNotice);
+        }, CancellationToken.None);
+    }
+
     private static TsCheckResult CreateResult(double avPayloadBytes)
     {
         var result = new TsCheckResult { FilePath = "sample.ts", FileSize = 376 };

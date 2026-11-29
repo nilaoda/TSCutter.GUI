@@ -152,6 +152,14 @@ public partial class TsCheckWindowViewModel : ViewModelBase, IModalDialogViewMod
     private bool _hasEstimatedTimeline;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowTimelineNotice), nameof(TimelineNoticeText))]
+    private bool _hasMediaTimeline;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowTimelineNotice), nameof(TimelineNoticeText))]
+    private bool _hasUnreliableTimeline;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanRepairTimeline), nameof(ShowTimelineNotice), nameof(TimelineNoticeText))]
     [NotifyCanExecuteChangedFor(nameof(RepairTimelineCommand))]
     private bool _hasTimelineRepairCandidate;
@@ -214,12 +222,14 @@ public partial class TsCheckWindowViewModel : ViewModelBase, IModalDialogViewMod
     public bool CanCopySelectedLocation => HasResult && !IsScanning && SelectedEventRow is not null;
     // 只有快速扫描确认存在可进一步分析的 PCR 间隔偏差时，才显示修复入口；
     // 单纯因 TEI/丢包导致的估算时间轴只提供说明，避免把传输错误误导成可修复的时钟问题。
-    // 显式 discontinuity 也可能让图表采用估算横轴，但它本身不是错误。
-    // 只有同时存在可供用户检查的诊断项时才显示说明，避免“通过且详情为空”仍提示 PCR 有问题。
-    public bool ShowTimelineNotice => HasTimelineRepairCandidate ||
+    // 媒体时钟估算和缺少可靠时钟只说明图表精度，不改变检测结论；旧的包速率估算仍结合诊断项提示。
+    public bool ShowTimelineNotice => HasMediaTimeline || HasUnreliableTimeline || HasTimelineRepairCandidate ||
                                       HasEstimatedTimeline && (ErrorCount > 0 || WarningCount > 0);
     public bool CanRepairTimeline => HasResult && !IsScanning && HasTimelineRepairCandidate;
-    public string TimelineNoticeText => HasTimelineRepairCandidate
+    public string TimelineNoticeText => HasUnreliableTimeline
+        ? _text.Strings.String_TsCheck_Timeline_UnreliableNotice
+        : HasMediaTimeline ? _text.Strings.String_TsCheck_Timeline_MediaClockNotice
+        : HasTimelineRepairCandidate
         ? HasEstimatedTimeline
             ? _text.Strings.String_TsCheck_Timeline_EstimatedNotice
             : _text.Strings.String_TsCheck_Timeline_RepairCandidateNotice
@@ -257,6 +267,7 @@ public partial class TsCheckWindowViewModel : ViewModelBase, IModalDialogViewMod
         Verdict = null;
         HasBroadcastTime = false;
         HasEstimatedTimeline = false;
+        HasMediaTimeline = HasUnreliableTimeline = false;
         HasTimelineRepairCandidate = false;
         BroadcastTimeText = string.Empty;
         StatusText = _text.Strings.String_TsCheck_Status_Scanning;
@@ -322,6 +333,8 @@ public partial class TsCheckWindowViewModel : ViewModelBase, IModalDialogViewMod
         TimelineBuckets = result.Timeline.ToArray();
         TimelineEvents = result.Events.ToArray();
         HasEstimatedTimeline = result.TimelineUsesEstimatedClock;
+        HasMediaTimeline = result.TimelineUsesMediaClock;
+        HasUnreliableTimeline = result.TimelineClockUnreliable;
         HasTimelineRepairCandidate = result.TimelineHasRepairCandidate;
         RebuildTimelineStreams();
         ErrorCount = _result.ErrorCount;
