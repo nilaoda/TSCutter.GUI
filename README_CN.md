@@ -11,6 +11,8 @@ TSCutter.GUI 是一款跨平台视频剪辑工具，支持快速的关键帧剪�
 
 **[下载最新 Beta 版](https://github.com/nilaoda/TSCutter.GUI/releases/latest)** · [使用指南](docs/USAGE_CN.md) · [反馈问题](https://github.com/nilaoda/TSCutter.GUI/issues)
 
+在 Linux 上启动无头 WebUI，运行 `TSCutterGUI --web-ui <端口> <素材目录> <导出目录> [--lan [--ipv6]]`。端口填 `0` 时自动分配，也可指定 1024 至 65535 之间的端口。素材目录和导出目录分别用于打开素材和保存导出文件，请指定已有目录，两者可以相同。服务默认仅监听本机，添加 `--lan` 可通过 IPv4 从局域网访问，同时添加 `--ipv6` 可启用 IPv6。
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/dark_cn.png">
   <img alt="Windows 11 主题下的智能剪辑：逐帧缩略图与多个选中片段" src="img/light_cn.png">
@@ -79,7 +81,9 @@ TSCutter.GUI 是一款跨平台视频剪辑工具，支持快速的关键帧剪�
 
 官方发布包已内置所需的 [FFmpeg 运行库](https://github.com/nilaoda/FFmpegSharedLibraries)，无需另行安装。
 
-构建目标覆盖 Windows、Linux 和 macOS 的 x64 与 Arm64。Linux 发布包要求 glibc 2.39 或更高版本（例如 Ubuntu 24.04），macOS 发布包要求 macOS 14 或更高版本。
+Windows、macOS 和 Linux 都提供 x64 和 Arm64 版。macOS 版需要 macOS 14 或更高版本。Linux glibc 版需要 glibc 2.39 或更高版本，Ubuntu 24.04 已满足这一要求。
+
+Windows、macOS 和 Linux 桌面版都支持 WebUI，从 **工具 → 远程剪辑** 启动服务。Linux 的 `linux-musl-x64` 和 `linux-musl-arm64` 是无头包，通过 `--web-ui` 启动单用户服务。musl 包使用系统字体显示中文。详见 [远程剪辑指南](docs/USAGE_CN.md#远程剪辑)和 [musl 构建说明](tools/README_CN.md#linux-musl-发布包)。
 
 x64 电脑的 CPU 需支持 SSE4.2 和 POPCNT（x86-64-v2）。不支持的有 Intel Core 2、2013 年以前的 Atom，以及 AMD Athlon 64、Phenom、Athlon II、A 系列 3000 和 E 系列（Bobcat）；在这些 CPU 上程序打开后会直接退出，请使用 0.7.1 或更早的版本。苹果芯片和 Arm64 设备不受影响。
 

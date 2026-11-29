@@ -10,20 +10,26 @@ on:
         default: true
 
 env:
-  DOTNET_SDK_VERSION: 11.x
+  DOTNET_SDK_VERSION: '11.0.100'
+  DOTNET_INSTALL_DIR: ${{ github.workspace }}/.build/dotnet
   ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
-  FFMPEG_RUNTIME_WIN_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261123/ffmpeg-runtime-win64-gpl-static-9.0.2.zip
-  FFMPEG_RUNTIME_LINUX_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261123/ffmpeg-runtime-linux-x64-gpl-static-9.0.2.zip
-  FFMPEG_RUNTIME_OSX_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261123/ffmpeg-runtime-osx-arm64-gpl-static-9.0.2.zip
-  FFMPEG_RUNTIME_WIN_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261123/ffmpeg-runtime-win-arm64-gpl-static-9.0.2.zip
-  FFMPEG_RUNTIME_LINUX_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261123/ffmpeg-runtime-linux-arm64-gpl-static-9.0.2.zip
-  FFMPEG_RUNTIME_OSX_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261123/ffmpeg-runtime-osx-x64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_WIN_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-win64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_LINUX_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-linux-x64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_OSX_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-osx-arm64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_WIN_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-win-arm64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_LINUX_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-linux-arm64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_OSX_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-osx-x64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_LINUX_MUSL_X64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-linux-musl-x64-gpl-static-9.0.2.zip
+  FFMPEG_RUNTIME_LINUX_MUSL_ARM64_URL: https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261128/ffmpeg-runtime-linux-musl-arm64-gpl-static-9.0.2.zip
   GRAPHICS_SDK_WIN_X64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-win-x64-all.zip
   GRAPHICS_SDK_LINUX_X64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-linux-x64-all.zip
   GRAPHICS_SDK_OSX_ARM64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-osx-arm64-all.zip
   GRAPHICS_SDK_WIN_ARM64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-win-arm64-all.zip
   GRAPHICS_SDK_LINUX_ARM64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-linux-arm64-all.zip
   GRAPHICS_SDK_OSX_X64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-osx-x64-all.zip
+  GRAPHICS_SDK_LINUX_MUSL_X64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-linux-musl-x64-all.zip
+  GRAPHICS_SDK_LINUX_MUSL_ARM64_URL: https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/avalonia-native-linux-musl-arm64-all.zip
+  MUSL_ALPINE_IMAGE: alpine:3.24.0@sha256:a2d49ea686c2adfe3c992e47dc3b5e7fa6e6b5055609400dc2acaeb241c829f4
 
 jobs:
   release-info:
@@ -32,7 +38,6 @@ jobs:
       version: ${{ steps.metadata.outputs.version }}
       stage: ${{ steps.metadata.outputs.stage }}
       tag: ${{ steps.metadata.outputs.tag }}
-      sdk-version: ${{ steps.metadata.outputs.sdk-version }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up dotnet
@@ -43,7 +48,7 @@ jobs:
         id: metadata
         shell: bash
         run: |
-          dotnet msbuild src/TSCutter.GUI/TSCutter.GUI.csproj -nologo -getProperty:Version,ReleaseStage,ReleaseTag,NETCoreSdkVersion > "$RUNNER_TEMP/release-info.json"
+          dotnet msbuild src/TSCutter.GUI/TSCutter.GUI.csproj -nologo -getProperty:Version,ReleaseStage,ReleaseTag > "$RUNNER_TEMP/release-info.json"
           python3 - <<'PYTHON'
           import json
           import os
@@ -54,13 +59,12 @@ jobs:
           version = properties["Version"]
           stage = properties["ReleaseStage"]
           tag = properties["ReleaseTag"]
-          sdk = properties["NETCoreSdkVersion"]
           if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
               raise ValueError("Release version must contain three numeric components")
           if stage != "Beta" or tag != f"v{version}":
               raise ValueError("Unexpected Beta release metadata")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"version={version}\nstage={stage}\ntag={tag}\nsdk-version={sdk}\n")
+              output.write(f"version={version}\nstage={stage}\ntag={tag}\n")
           PYTHON
 
       - name: Generate shared third-party notices
@@ -87,7 +91,7 @@ jobs:
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ needs.release-info.outputs.sdk-version }}
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - uses: actions/setup-python@v5
         with:
@@ -189,7 +193,7 @@ jobs:
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ needs.release-info.outputs.sdk-version }}
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - uses: actions/setup-python@v5
         with:
@@ -300,7 +304,7 @@ jobs:
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ needs.release-info.outputs.sdk-version }}
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - name: Prepare FFmpeg static SDK [linux-x64]
         run: |
@@ -358,7 +362,7 @@ jobs:
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ needs.release-info.outputs.sdk-version }}
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - name: Prepare FFmpeg static SDK [linux-arm64]
         run: |
@@ -403,6 +407,108 @@ jobs:
           path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-arm64_${{ needs.release-info.outputs.version }}.zip
           retention-days: 1
 
+  build-linux-musl-x64:
+    runs-on: ubuntu-24.04
+    needs: release-info
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y strace zip fontconfig fonts-dejavu-core
+
+      - name: Build Alpine NativeAOT image
+        run: |
+          docker build --build-arg ALPINE_IMAGE="$MUSL_ALPINE_IMAGE" --build-arg DOTNET_SDK_VERSION="$DOTNET_SDK_VERSION" -f tools/musl-static/Dockerfile -t tscutter-musl-build .
+
+      - name: Build and verify [linux-musl-x64]
+        run: |
+          mkdir -p "$RUNNER_TEMP/musl-sdk/home" "$RUNNER_TEMP/musl-sdk/dotnet-home"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/tmp/tscutter" \
+            -w /workspace \
+            -e HOME=/tmp/tscutter/musl-sdk/home \
+            -e DOTNET_CLI_HOME=/tmp/tscutter/musl-sdk/dotnet-home \
+            -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+            -e FFMPEG_RUNTIME_URL="$FFMPEG_RUNTIME_LINUX_MUSL_X64_URL" \
+            -e GRAPHICS_SDK_URL="$GRAPHICS_SDK_LINUX_MUSL_X64_URL" \
+            tscutter-musl-build sh tools/musl-static/build.sh linux-musl-x64 /tmp/tscutter/musl-sdk/linux-musl-x64
+          python3 tools/musl-static/verify.py --executable artifact/TSCutterGUI --rid linux-musl-x64 --sdk "$RUNNER_TEMP/musl-sdk/linux-musl-x64/ffmpeg-static"
+
+      - name: Download third-party notices [linux-musl-x64]
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+          path: artifact
+
+      - name: Package [linux-musl-x64]
+        run: |
+          cd artifact
+          cat ../tools/musl-static/THIRD_PARTY_LICENSES.txt >> THIRD_PARTY_NOTICES.txt
+          zip -r ../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-x64_${{ needs.release-info.outputs.version }}.zip . -x "*.dbg" "MUSL_BUILD_MANIFEST.txt"
+
+      - name: Upload Artifact [linux-musl-x64]
+        uses: actions/upload-artifact@v4
+        with:
+          name: TSCutter.GUI_linux-musl-x64
+          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-x64_${{ needs.release-info.outputs.version }}.zip
+          retention-days: 1
+
+  build-linux-musl-arm64:
+    runs-on: ubuntu-24.04-arm
+    needs: release-info
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y strace zip fontconfig fonts-dejavu-core
+
+      - name: Build Alpine NativeAOT image
+        run: |
+          docker build --build-arg ALPINE_IMAGE="$MUSL_ALPINE_IMAGE" --build-arg DOTNET_SDK_VERSION="$DOTNET_SDK_VERSION" -f tools/musl-static/Dockerfile -t tscutter-musl-build .
+
+      - name: Build and verify [linux-musl-arm64]
+        run: |
+          mkdir -p "$RUNNER_TEMP/musl-sdk/home" "$RUNNER_TEMP/musl-sdk/dotnet-home"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/tmp/tscutter" \
+            -w /workspace \
+            -e HOME=/tmp/tscutter/musl-sdk/home \
+            -e DOTNET_CLI_HOME=/tmp/tscutter/musl-sdk/dotnet-home \
+            -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+            -e FFMPEG_RUNTIME_URL="$FFMPEG_RUNTIME_LINUX_MUSL_ARM64_URL" \
+            -e GRAPHICS_SDK_URL="$GRAPHICS_SDK_LINUX_MUSL_ARM64_URL" \
+            tscutter-musl-build sh tools/musl-static/build.sh linux-musl-arm64 /tmp/tscutter/musl-sdk/linux-musl-arm64
+          python3 tools/musl-static/verify.py --executable artifact/TSCutterGUI --rid linux-musl-arm64 --sdk "$RUNNER_TEMP/musl-sdk/linux-musl-arm64/ffmpeg-static"
+
+      - name: Download third-party notices [linux-musl-arm64]
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+          path: artifact
+
+      - name: Package [linux-musl-arm64]
+        run: |
+          cd artifact
+          cat ../tools/musl-static/THIRD_PARTY_LICENSES.txt >> THIRD_PARTY_NOTICES.txt
+          zip -r ../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-arm64_${{ needs.release-info.outputs.version }}.zip . -x "*.dbg" "MUSL_BUILD_MANIFEST.txt"
+
+      - name: Upload Artifact [linux-musl-arm64]
+        uses: actions/upload-artifact@v4
+        with:
+          name: TSCutter.GUI_linux-musl-arm64
+          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-arm64_${{ needs.release-info.outputs.version }}.zip
+          retention-days: 1
+
   build-mac-arm64:
     runs-on: macos-15
     needs: release-info
@@ -415,7 +521,7 @@ jobs:
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ needs.release-info.outputs.sdk-version }}
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - name: Prepare FFmpeg static SDK [osx-arm64]
         run: |
@@ -524,7 +630,7 @@ jobs:
       - name: Set up dotnet
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ needs.release-info.outputs.sdk-version }}
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - name: Prepare FFmpeg static SDK [osx-x64]
         run: |
@@ -626,7 +732,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    needs: [build-win-x64, build-win-arm64, build-linux-x64, build-linux-arm64, build-mac-arm64, build-mac-x64, release-info]
+    needs: [build-win-x64, build-win-arm64, build-linux-x64, build-linux-arm64, build-linux-musl-x64, build-linux-musl-arm64, build-mac-arm64, build-mac-x64, release-info]
 
     steps:
       - name: Fetch artifacts
@@ -645,7 +751,7 @@ jobs:
           root = os.environ["GITHUB_WORKSPACE"]
           version = "${{ needs.release-info.outputs.version }}"
           tag = "${{ needs.release-info.outputs.tag }}"
-          rids = ["win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64", "osx-x64"]
+          rids = ["win-x64", "win-arm64", "linux-x64", "linux-arm64", "linux-musl-x64", "linux-musl-arm64", "osx-arm64", "osx-x64"]
           assets = {}
           sums = []
           for rid in rids:
@@ -678,7 +784,7 @@ jobs:
           tag: ${{ needs.release-info.outputs.tag }}
           commit: ${{ github.sha }}
           name: ${{ needs.release-info.outputs.stage }} ${{ needs.release-info.outputs.version }}
-          artifacts: "TSCutter.GUI_linux-x64/*,TSCutter.GUI_linux-arm64/*,TSCutter.GUI_osx-arm64/*,TSCutter.GUI_osx-x64/*,TSCutter.GUI_win-x64/*,TSCutter.GUI_win-arm64/*,update-manifest.json,SHA256SUMS.txt"
+          artifacts: "TSCutter.GUI_linux-x64/*,TSCutter.GUI_linux-arm64/*,TSCutter.GUI_linux-musl-x64/*,TSCutter.GUI_linux-musl-arm64/*,TSCutter.GUI_osx-arm64/*,TSCutter.GUI_osx-x64/*,TSCutter.GUI_win-x64/*,TSCutter.GUI_win-arm64/*,update-manifest.json,SHA256SUMS.txt"
           draft: false
           prerelease: false
           makeLatest: true

@@ -23,5 +23,6 @@
 
 # Generated build and test artifacts
 /artifacts/
+/artifact/
 /src/TSCutter.GUI/artifact/
 /.build/

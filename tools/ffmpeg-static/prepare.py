@@ -186,7 +186,11 @@ def main():
     platform = {"win32": "windows", "linux": "linux", "darwin": "macos"}.get(sys.platform)
     if platform in ("linux", "macos"):
         from unix import prepare
-        prepare(sdk, output, platform)
+        target = platform
+        manifest = sdk / "manifest.txt"
+        if platform == "linux" and manifest.is_file() and "Target: linux-musl" in manifest.read_text(encoding="utf-8"):
+            target = "linux-musl"
+        prepare(sdk, output, target)
         return
     if platform != "windows":
         parser.error("Unsupported host platform")
