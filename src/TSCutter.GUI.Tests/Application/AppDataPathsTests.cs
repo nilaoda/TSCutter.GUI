@@ -306,10 +306,13 @@ public sealed class AppDataPathsTests : IDisposable
         var strings = new LocalizationManager(new TestLocalization(new Dictionary<string, string> { [key] = format }));
 
         Assert.Equal(format, strings.String_Update_PortableStorageError);
-        const string error = "access denied";
+        // StartupError is a raw reason; the localized format string supplies the
+        // "unavailable" prefix once, so formatting must not duplicate either part.
+        const string error = "Access denied";
         var message = string.Format(strings.String_Update_PortableStorageError, error);
 
-        Assert.Contains(error, message);
+        Assert.Equal(1, message.Split(error).Length - 1);
+        Assert.Equal(1, message.Split("unavailable").Length - 1);
         Assert.DoesNotContain("{0}", message);
     }
 

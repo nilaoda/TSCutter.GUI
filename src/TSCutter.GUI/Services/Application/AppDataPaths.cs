@@ -153,8 +153,7 @@ public static class AppDataPaths
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SystemException)
         {
-            StartupError = $"Portable storage is unavailable: {ex.Message}";
-            Console.Error.WriteLine(StartupError);
+            StartupError = ex.Message;
         }
     }
 
