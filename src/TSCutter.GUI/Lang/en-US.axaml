@@ -742,6 +742,8 @@
     <x:String x:Key="String.TsCheck.Status.Failed">Scan failed: {0}</x:String>
     <x:String x:Key="String.TsCheck.Status.Exported">Report exported: {0}</x:String>
     <x:String x:Key="String.TsCheck.Timeline.EstimatedNotice">A clock discontinuity was detected. The chart uses an estimated 0-based timeline; original timestamps remain in Details.</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.MediaClockNotice">PCR and media clocks disagree. The chart uses DTS from the same program to estimate its timeline; source timestamps are unchanged.</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.UnreliableNotice">Some intervals lack a reliable clock. The chart is shown in segments for reference; source timestamps have not been repaired.</x:String>
     <x:String x:Key="String.TsCheck.Timeline.RepairCandidateNotice">A potentially correctable PCR timeline anomaly was detected. The repair window will analyze it before enabling output.</x:String>
     <x:String x:Key="String.TsCheck.Timeline.NoRepairCandidateNotice">A clock discontinuity was detected, but no PCR offset suitable for timeline repair was found. Check transport errors or packet loss in Details first.</x:String>
     <x:String x:Key="String.TsCheck.Timeline.Repair">Repair Timeline...</x:String>

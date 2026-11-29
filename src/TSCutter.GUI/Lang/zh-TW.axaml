@@ -742,6 +742,8 @@
     <x:String x:Key="String.TsCheck.Status.Failed">掃描失敗：{0}</x:String>
     <x:String x:Key="String.TsCheck.Status.Exported">報告已匯出：{0}</x:String>
     <x:String x:Key="String.TsCheck.Timeline.EstimatedNotice">偵測到時鐘不連續，圖表已使用估算的 0-based 時間軸；詳細資料中的原始時間戳保持不變。</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.MediaClockNotice">PCR 與媒體時鐘不一致，圖表已參考同一節目的 DTS 估算時間軸；原始時間戳保持不變。</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.UnreliableNotice">部分區間缺少可靠時鐘，圖表按段顯示，僅供參考；未自動修復來源時間戳。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.RepairCandidateNotice">偵測到可能可校正的 PCR 時間軸異常；修復視窗會進一步分析後再決定是否輸出。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.NoRepairCandidateNotice">偵測到時鐘不連續，但未發現可由時間軸工具校正的 PCR 偏移；請先檢查詳細資料中的傳輸錯誤或遺失封包。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.Repair">修復時間軸...</x:String>

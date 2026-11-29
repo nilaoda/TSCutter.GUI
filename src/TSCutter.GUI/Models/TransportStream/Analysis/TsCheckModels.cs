@@ -205,6 +205,10 @@ public sealed class TsCheckResult
     public TsBroadcastTimeAnchor? LastBroadcastTime { get; set; }
     public int TimelineReferencePcrPid { get; set; } = -1;
     public bool TimelineUsesEstimatedClock { get; set; }
+    // 图表参考同节目 DTS 估算横轴，源时间戳保持不变。
+    public bool TimelineUsesMediaClock { get; set; }
+    // 缺少可靠时钟的区间按段展示，不增加错误或警告计数。
+    public bool TimelineClockUnreliable { get; set; }
     // 仅表示 PCR 相邻样本相对稳定包速率存在明显偏差，不代表所有时钟不连续都可修复。
     public bool TimelineHasRepairCandidate { get; set; }
     public int ErrorCount => TotalErrorCount;

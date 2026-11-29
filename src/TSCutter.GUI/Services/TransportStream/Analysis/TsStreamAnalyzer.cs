@@ -11,6 +11,7 @@ using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Services.TransportStream.Repair;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
+using TSCutter.GUI.Utils.TransportStream.Analysis;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 
 namespace TSCutter.GUI.Services.TransportStream.Analysis;
@@ -68,7 +69,9 @@ public sealed class TsStreamAnalyzer : IDisposable
     private bool _sdtSeen;
     private int _timelineReferencePcrPid = -1;
     private bool _timelineStarted;
-    private double _timelineLastClockSeconds;
+    private readonly TsTimelineClock _timelineClock = new();
+    private int _timelineMediaPid = -1;
+    private int _timelineProgramNumber = -1;
     private double _timelineLastDisplaySeconds;
     private double _timelineSecondsPerPacket;
     private double _timelineBucketStartSeconds;
@@ -107,7 +110,7 @@ public sealed class TsStreamAnalyzer : IDisposable
         TsStreamAnalyzeFeatures.AvSyncValidation);
 
     private bool NeedsPesProcessing => NeedsPesTimestampProcessing ||
-                                       HasFeature(TsStreamAnalyzeFeatures.PesSizeValidation);
+                                       HasFeature(TsStreamAnalyzeFeatures.PesSizeValidation | TsStreamAnalyzeFeatures.Timeline);
 
     public async Task<TsCheckResult> AnalyzeAsync(
         string filePath,
@@ -342,7 +345,8 @@ public sealed class TsStreamAnalyzer : IDisposable
         _sdtSeen = false;
         _timelineReferencePcrPid = -1;
         _timelineStarted = false;
-        _timelineLastClockSeconds = 0;
+        _timelineClock.Reset();
+        _timelineMediaPid = _timelineProgramNumber = -1;
         _timelineLastDisplaySeconds = 0;
         _timelineSecondsPerPacket = 0;
         _timelineBucketStartSeconds = 0;
@@ -682,7 +686,7 @@ public sealed class TsStreamAnalyzer : IDisposable
         if (HasFeature(TsStreamAnalyzeFeatures.Timeline))
             // 图表内部只关心 PCR 的相邻间隔，不能使用会在 PTS 起点之前截为 0 的展示时间。
             // 否则录制开头正常的 PTS/PCR 偏移会被误判为时钟停滞，进而错误标记为估算时间轴。
-            UpdateTimeline(pid, pcr / 90_000.0, discontinuity);
+            UpdateTimeline(pid, pcr, discontinuity);
         if (HasFeature(TsStreamAnalyzeFeatures.AvSyncValidation) &&
             _pcrPidPrograms.TryGetValue(pid, out var programNumber) && _result.Programs[programNumber].PcrPid == pid)
             CheckAvSyncAtPcr(programNumber, pcr, fileOffset);
@@ -941,6 +945,8 @@ public sealed class TsStreamAnalyzer : IDisposable
         }
         if (catalogChanged)
             _lastCatalogChangePacket = _packetIndex;
+        if ((rebuildDefinitions || syncTracksChanged) && programNumber == _timelineProgramNumber)
+            SelectTimelineMedia(program);
         // PCR 或参与同步比较的轨道变化后，按新节目表重新选择视频 PID 和建立基线。
         if (HasFeature(TsStreamAnalyzeFeatures.AvSyncValidation) &&
             (syncTracksChanged || previousSyncTracks is { Count: > 0 }))
@@ -1053,7 +1059,7 @@ public sealed class TsStreamAnalyzer : IDisposable
         else if (!payloadIsReliable)
             state.DiscardPes();
 
-        if (!NeedsPesTimestampProcessing)
+        if (!NeedsPesTimestampProcessing && !(HasFeature(TsStreamAnalyzeFeatures.Timeline) && pid == _timelineMediaPid))
             return;
 
         // 仅解析 PES 头中的 PTS/DTS，不读取 ES 帧内容，扫描速度不受编码复杂度和分辨率影响。
@@ -1248,6 +1254,10 @@ public sealed class TsStreamAnalyzer : IDisposable
             rawPts = TsTimestampFieldCodec.ReadPesTimestamp(payload[9..14]);
         if (flags == 0x03 && payload.Length >= 19)
             rawDts = TsTimestampFieldCodec.ReadPesTimestamp(payload[14..19]);
+
+        if (rawDts is { } timelineDts && pid == _timelineMediaPid &&
+            state.Summary.ScrambledPayloadPacketCount == 0)
+            _timelineClock.ObserveDts(timelineDts, _packetIndex);
 
         if (rawPts is not null)
         {
@@ -1519,6 +1529,9 @@ public sealed class TsStreamAnalyzer : IDisposable
 
         if (TsTimelineRepairService.IsTransportDamage(type))
         {
+            if (pid < 0 || pid == _timelineMediaPid || pid == _timelineReferencePcrPid ||
+                _streamPidPrograms.TryGetValue(pid, out var timelineProgram) && timelineProgram == _timelineProgramNumber)
+                _timelineClock.MarkDamage(packetIndex);
             if (pid < 0)
                 _lastGlobalTransportDamagePacket = packetIndex;
             else
@@ -1660,7 +1673,7 @@ public sealed class TsStreamAnalyzer : IDisposable
         _result.GlobalWarningCount = _globalWarningCount;
     }
 
-    private void UpdateTimeline(int pid, double clockSeconds, bool discontinuity)
+    private void UpdateTimeline(int pid, long pcr90k, bool discontinuity)
     {
         // 码率以首个已确认的节目 PCR 为参考时钟，避免多个节目交错 PCR 导致时间轴来回跳动。
         if (_timelineReferencePcrPid < 0)
@@ -1669,44 +1682,56 @@ public sealed class TsStreamAnalyzer : IDisposable
                 return;
             _timelineReferencePcrPid = pid;
             _result.TimelineReferencePcrPid = pid;
-            StartTimeline(clockSeconds);
+            StartTimeline(pcr90k);
             return;
         }
         if (pid != _timelineReferencePcrPid || !_timelineStarted)
             return;
 
-        var rawIntervalDuration = clockSeconds - _timelineLastClockSeconds;
-        var clockIsAbnormal = rawIntervalDuration <= 0 ||
-                              rawIntervalDuration > TimestampJumpThresholdSeconds;
-        var startsNewSegment = discontinuity || clockIsAbnormal;
-        var displayIntervalDuration = rawIntervalDuration;
-        if (clockIsAbnormal)
-        {
-            // PCR 跳变只影响原始时钟。图表横轴使用最近正常 PCR 间隔推算本段长度，
-            // 既避免数秒/数小时的异常空白，也不丢弃跳变边界之间已经统计的 TS 包。
-            displayIntervalDuration = _timelineSecondsPerPacket > 0
-                ? _timelineIntervalPacketCount * _timelineSecondsPerPacket
-                : 0;
-            _result.TimelineUsesEstimatedClock = true;
-        }
-        else if (_timelineIntervalPacketCount > 0)
-        {
-            var currentSecondsPerPacket = rawIntervalDuration / _timelineIntervalPacketCount;
-            // 轻量指数平滑能吸收录制抖动，同时不需要为普通快速扫描保存 PCR 样本。
-            _timelineSecondsPerPacket = _timelineSecondsPerPacket <= 0
-                ? currentSecondsPerPacket
-                : _timelineSecondsPerPacket * 0.875 + currentSecondsPerPacket * 0.125;
-        }
+        if (_timelineClock.TryAdvance(pcr90k, _packetIndex, discontinuity,
+                _timelineSecondsPerPacket, out var interval))
+            ApplyTimelineInterval(interval);
+    }
 
-        AppendTimelineInterval(displayIntervalDuration);
-        _timelineLastClockSeconds = clockSeconds;
-        _timelineLastDisplaySeconds += Math.Max(0, displayIntervalDuration);
-
-        if (startsNewSegment)
+    private void SelectTimelineMedia(TsCheckProgramSummary program)
+    {
+        var selected = -1;
+        if (program.PcrPid == _timelineReferencePcrPid)
         {
-            // 曲线在异常或显式 discontinuity 边界处断开，避免用直线暗示跨段连续。
+            // Streams 保留已见 PID，当前 PMT 的轨道以 StreamDefinitions 为准。
+            foreach (var streamPid in program.StreamDefinitions.Keys)
+            {
+                var type = program.Streams[streamPid];
+                if (TsStreamTypes.IsVideo(type))
+                {
+                    selected = streamPid;
+                    break;
+                }
+                if (selected < 0 && TsStreamTypes.IsAudio(type, _pidStates[streamPid].Summary.SupplementaryStreamType))
+                    selected = streamPid;
+            }
+        }
+        if (selected == _timelineMediaPid)
+            return;
+        _timelineMediaPid = selected;
+        _timelineClock.ResetMedia();
+    }
+
+    private void ApplyTimelineInterval(TsTimelineClock.Interval interval)
+    {
+        _result.TimelineUsesEstimatedClock |= interval.Estimated;
+        _result.TimelineUsesMediaClock |= interval.MediaClock;
+        _result.TimelineClockUnreliable |= interval.Unreliable;
+        if (interval.Seconds > 0 && _timelineIntervalPacketCount > 0)
+        {
+            var secondsPerPacket = interval.Seconds / _timelineIntervalPacketCount;
+            _timelineSecondsPerPacket = _timelineSecondsPerPacket <= 0 ? secondsPerPacket
+                : _timelineSecondsPerPacket * 0.875 + secondsPerPacket * 0.125;
+        }
+        AppendTimelineInterval(interval.Seconds);
+        _timelineLastDisplaySeconds += Math.Max(0, interval.Seconds);
+        if (interval.Break)
             _timelineSegment++;
-        }
     }
 
     private void AppendTimelineInterval(double intervalDuration)
@@ -1740,10 +1765,19 @@ public sealed class TsStreamAnalyzer : IDisposable
         ResetTimelineIntervalCounters();
     }
 
-    private void StartTimeline(double clockSeconds)
+    private void StartTimeline(long pcr90k)
     {
         _timelineStarted = true;
-        _timelineLastClockSeconds = clockSeconds;
+        // 多节目可共用 PCR PID，固定使用首个匹配节目，避免后续 PMT 覆盖映射后混入另一节目的 DTS。
+        foreach (var program in _result.Programs.Values)
+        {
+            if (program.PcrPid != _timelineReferencePcrPid)
+                continue;
+            _timelineProgramNumber = program.ProgramNumber;
+            SelectTimelineMedia(program);
+            break;
+        }
+        _timelineClock.Start(pcr90k, _packetIndex);
         _timelineLastDisplaySeconds = 0;
         _timelineBucketStartSeconds = 0;
         ResetTimelineCounters();
@@ -1753,11 +1787,8 @@ public sealed class TsStreamAnalyzer : IDisposable
     {
         if (!_timelineStarted)
             return;
-        var pendingDuration = _timelineSecondsPerPacket > 0
-            ? _timelineIntervalPacketCount * _timelineSecondsPerPacket
-            : 0;
-        AppendTimelineInterval(pendingDuration);
-        FlushTimelineBucket(_timelineLastDisplaySeconds + pendingDuration - _timelineBucketStartSeconds);
+        ApplyTimelineInterval(_timelineClock.Finish(_packetIndex - 1, _timelineSecondsPerPacket));
+        FlushTimelineBucket(_timelineLastDisplaySeconds - _timelineBucketStartSeconds);
         ResetTimelineIntervalCounters();
         _timelineStarted = false;
     }

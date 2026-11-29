@@ -678,6 +678,172 @@ public sealed class TsStreamAnalyzerTests
         Assert.InRange(result.Pids[videoPid].Bitrate / result.Pids[audioPid].Bitrate, 2.9, 3.1);
     }
 
+    [Theory]
+    [InlineData(0, 0, true, false, false)]
+    [InlineData(90_000, 0, true, true, false)]
+    [InlineData(90_000, 90_000, true, false, false)]
+    [InlineData(90_000, 0, false, false, true)]
+    public void TimelineOnlyUsesContinuousDtsToConfirmPcrJumps(
+        long pcrJump, long dtsJump, bool includeDts, bool mediaClock, bool unreliable)
+    {
+        var packets = CreateTimelinePackets(pcrJump, dtsJump, includeDts).ToArray();
+        var result = AnalyzeInMemory(packets);
+        var withoutTimeline = AnalyzeInMemory(packets, TsStreamAnalyzeFeatures.Default & ~TsStreamAnalyzeFeatures.Timeline);
+
+        Assert.Equal(mediaClock, result.TimelineUsesMediaClock);
+        Assert.Equal(unreliable, result.TimelineClockUnreliable);
+        var expectedSeconds = 119 * 0.02 + (mediaClock ? dtsJump : pcrJump) * 2 / 90_000.0;
+        // PCR 与 DTS 分包到达，切换到媒体估算时允许一个采样周期的相位差。
+        if (mediaClock)
+            Assert.InRange(result.Timeline[^1].EndSeconds, expectedSeconds - 0.02, expectedSeconds + 0.02);
+        else
+            Assert.Equal(expectedSeconds, result.Timeline[^1].EndSeconds, 6);
+        Assert.Equal(withoutTimeline.ErrorCount, result.ErrorCount);
+        Assert.Equal(withoutTimeline.WarningCount, result.WarningCount);
+        Assert.Equal(withoutTimeline.Events.Select(item => (item.Type, item.Occurrences)),
+            result.Events.Select(item => (item.Type, item.Occurrences)));
+        Assert.Equal(packets.Length - 4, result.Timeline.Sum(bucket => bucket.TotalPacketCount), 6);
+        if (pcrJump == 0)
+        {
+            Assert.False(result.TimelineUsesEstimatedClock);
+            // 稳定时钟允许包间距变化，重复的 discontinuity 不应把连续曲线切碎。
+            Assert.Single(result.Timeline.Select(bucket => bucket.Segment).Distinct());
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TimelineDoesNotCompressPcrJumpAcrossDamageOrBackwardDts(bool transportDamage)
+    {
+        var packets = CreateTimelinePackets(90_000, 0, true).ToArray();
+        // 在首次可疑 PCR 之前破坏媒体时钟佐证，避免把真正损坏的边界当作可修正跳变。
+        var pesIndex = Enumerable.Range(0, packets.Length).Where(index => packets[index][2] == 0x01 &&
+            (packets[index][1] & 0x40) != 0).ElementAt(transportDamage ? 19 : 20);
+        if (transportDamage)
+            packets[pesIndex][1] |= 0x80;
+        else
+            WritePts(packets[pesIndex].AsSpan(18, 5), 0);
+
+        var result = AnalyzeInMemory(packets);
+
+        Assert.True(result.TimelineClockUnreliable);
+        Assert.True(result.Timeline[^1].EndSeconds > 3.3);
+        Assert.Equal(transportDamage ? 1 : 0, Count(result, TsCheckEventType.TransportError));
+    }
+
+    [Fact]
+    public void TimelineDoesNotUseDtsFromVideoRemovedByPmtUpdate()
+    {
+        var packets = CreateTimelinePackets(90_000, 0, true).ToList();
+        var updateIndex = Enumerable.Range(0, packets.Count).Where(index => packets[index][2] == 0x01 &&
+            (packets[index][1] & 0x40) != 0).ElementAt(15);
+        packets.Insert(updateIndex, CreatePsiPacket(0x1000, 1,
+            BuildPmtSection(0x0103, 1, [(TsStreamTypes.H264, 0x0102)])));
+
+        var result = AnalyzeInMemory(packets);
+
+        Assert.False(result.TimelineUsesMediaClock);
+        Assert.True(result.TimelineClockUnreliable);
+        Assert.Equal(4.38, result.Timeline[^1].EndSeconds, 6);
+    }
+
+    [Fact]
+    public void TimelineReportsDamageAfterTheLastPcrWhileUsingMediaClock()
+    {
+        var packets = CreateTimelinePackets(90_000, 0, true)
+            .Append(CreatePacket(0x0101, 8, transportError: true));
+
+        var result = AnalyzeInMemory(packets);
+
+        Assert.True(result.TimelineUsesMediaClock);
+        Assert.True(result.TimelineClockUnreliable);
+        Assert.Equal(1, Count(result, TsCheckEventType.TransportError));
+    }
+
+    [Fact]
+    public void TimelineDoesNotUseAnotherProgramsDtsEvenWhenPcrPidIsShared()
+    {
+        var packets = CreateTimelinePackets(90_000, 0, false).ToList();
+        packets[0] = CreatePsiPacket(0, 0, AppendCrc([
+            0x00, 0xB0, 0x11, 0x00, 0x01, 0xC1, 0x00, 0x00,
+            0x00, 0x01, 0xF0, 0x00, 0x00, 0x02, 0xF0, 0x01
+        ]));
+        // 第二节目共用 PCR PID，但它的连续 DTS 不能替第一个节目证明时间轴连续。
+        var secondPmt = BuildPmtSection(0x0103, (TsStreamTypes.H264, 0x0201));
+        secondPmt[4] = 2;
+        packets.Insert(2, CreatePsiPacket(0x1001, 0, AppendCrc(secondPmt[..^4])));
+        var sample = 0;
+        for (var index = 3; index < packets.Count; index++)
+        {
+            if (packets[index][2] != 0x01 || (packets[index][1] & 0x40) == 0)
+                continue;
+            var otherPes = CreatePesPacket(0x0201, sample, sample * 1_800L);
+            otherPes[11] = 0xC0;
+            otherPes[12] = 10;
+            otherPes[13] |= 0x10;
+            WritePts(otherPes.AsSpan(18, 5), sample++ * 1_800L);
+            otherPes[18] = (byte)((otherPes[18] & 0x0F) | 0x10);
+            packets.Insert(++index, otherPes);
+        }
+
+        var result = AnalyzeInMemory(packets);
+
+        Assert.False(result.TimelineUsesMediaClock);
+        Assert.True(result.TimelineClockUnreliable);
+        Assert.Equal(4.38, result.Timeline[^1].EndSeconds, 6);
+    }
+
+    private static TsCheckResult AnalyzeInMemory(IEnumerable<byte[]> packets,
+        TsStreamAnalyzeFeatures features = TsStreamAnalyzeFeatures.Default)
+    {
+        using var analyzer = new TsStreamAnalyzer();
+        analyzer.BeginSession("timeline.ts", new TsStreamAnalyzeOptions { Features = features });
+        analyzer.AppendOutput(packets.SelectMany(packet => packet).ToArray());
+        return analyzer.CompleteSession();
+    }
+
+    private static IEnumerable<byte[]> CreateTimelinePackets(long pcrJump, long dtsJump, bool includeDts)
+    {
+        const int pcrPid = 0x0103;
+        const int videoPid = 0x0101;
+        // 从回绕前开始，覆盖 PCR 和 DTS 各自的 33 位回绕展开。
+        const long origin = (1L << 33) - 9_000;
+        yield return CreatePsiPacket(0, 0, BuildPatSection(0x1000));
+        yield return CreatePsiPacket(0x1000, 0, BuildPmtSection(pcrPid, (TsStreamTypes.H264, videoPid)));
+        var fillerCounter = 0;
+        for (var sample = 0; sample < 120; sample++)
+        {
+            var jumps = (sample >= 20 ? 1 : 0) + (sample >= 60 ? 1 : 0);
+            var timestamp = origin + sample * 1_800L + jumps * dtsJump;
+            var pes = CreatePesPacket(videoPid, sample, timestamp);
+            if (includeDts)
+            {
+                pes[11] = 0xC0;
+                pes[12] = 10;
+                pes[13] |= 0x10;
+                WritePts(pes.AsSpan(18, 5), timestamp);
+                pes[18] = (byte)((pes[18] & 0x0F) | 0x10);
+            }
+            yield return pes;
+            // 包间距变化模拟 VBR，不依赖恒定包速率判断 PCR 是否异常。
+            for (var filler = 0; filler < sample % 7; filler++)
+                yield return CreatePacket(0x1FFF, fillerCounter++);
+            var pcr = CreatePacket(pcrPid, sample, pcrBase: origin + sample * 1_800L + jumps * pcrJump);
+            pcr[5] |= 0x80;
+            yield return pcr;
+            if (sample < 119)
+            {
+                // PCR 比 PES 更频繁，确认媒体时钟后需要等待新的 DTS，期间不能丢弃包计数。
+                var extraPcr = CreatePacket(pcrPid, sample, pcrBase: origin + sample * 1_800L + jumps * pcrJump + 900);
+                extraPcr[3] = 0x20;
+                extraPcr[4] = 183;
+                extraPcr[5] |= 0x80;
+                yield return extraPcr;
+            }
+        }
+    }
+
     private static int Count(TsCheckResult result, TsCheckEventType type) => result.Events
         .Where(item => item.Type == type)
         .Sum(item => item.Occurrences);
