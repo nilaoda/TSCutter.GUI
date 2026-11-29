@@ -2514,10 +2514,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             Console.WriteLine(exception);
             if (!ReferenceEquals(instance, _videoInstance)) return;
             await ShowMessageAsync(
-                exception is MediaReadTimeoutException
-                    ? LocalizationManager.Instance.String_MediaReadTimeout
-                    : exception.Message,
-                LocalizationManager.Instance.String_FailedToDecode,
+                FormatDecodeFailure(exception),
+                DecodeFailureTitle(exception),
                 MessageBoxIcon.Error);
         }
         finally
@@ -2743,8 +2741,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             Console.WriteLine(e);
             if (propagateFailure) throw;
             await ShowMessageAsync(
-                e is MediaReadTimeoutException ? LocalizationManager.Instance.String_MediaReadTimeout : e.Message,
-                LocalizationManager.Instance.String_FailedToDecode, MessageBoxIcon.Error);
+                FormatDecodeFailure(e),
+                DecodeFailureTitle(e), MessageBoxIcon.Error);
         }
         finally
         {
@@ -2864,6 +2862,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 // 发送消息通知 View 执行 FitCommand
                 WeakReferenceMessenger.Default.Send(new FitMessage());
             });
+            if (_videoInstance is { HasIncompleteMatroska: true })
+                await ShowMessageAsync(LocalizationManager.Instance.String_Matroska_IncompleteWarning,
+                    LocalizationManager.Instance.String_Matroska_IncompleteTitle, MessageBoxIcon.Warning);
             return true;
         }
         catch (Exception e)
@@ -2923,10 +2924,21 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
     }
 
+    private static string FormatDecodeFailure(Exception exception) => exception switch
+    {
+        IncompleteMatroskaSeekException => LocalizationManager.Instance.String_Matroska_SeekFailed,
+        MediaReadTimeoutException => LocalizationManager.Instance.String_MediaReadTimeout,
+        _ => exception.Message
+    };
+
+    private static string DecodeFailureTitle(Exception exception) => exception is IncompleteMatroskaSeekException
+        ? LocalizationManager.Instance.String_Preview_SeekFailedTitle : LocalizationManager.Instance.String_FailedToDecode;
+
     private static string FormatPreviewFailure(Exception exception) => exception switch
     {
         NotSupportedException => exception.Message,
         MediaReadTimeoutException => LocalizationManager.Instance.String_MediaReadTimeout,
+        IncompleteMatroskaSeekException => LocalizationManager.Instance.String_Matroska_SeekFailed,
         ScrambledTsException => LocalizationManager.Instance.String_ScrambledTs,
         NoVideoStreamException => LocalizationManager.Instance.String_NoVideoStream,
         VideoDecoderUnavailableException decoder => string.Format(

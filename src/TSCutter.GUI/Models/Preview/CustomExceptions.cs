@@ -18,3 +18,6 @@ public sealed class ScrambledTsException()
 
 public sealed class MediaReadTimeoutException()
     : TimeoutException("Reading the video timed out. Try seeking to another position or check whether the file is encrypted or damaged.");
+
+public sealed class IncompleteMatroskaSeekException(Exception innerException)
+    : Exception("Unable to seek in the incomplete MKV file. Its duration or seek index may be invalid.", innerException);

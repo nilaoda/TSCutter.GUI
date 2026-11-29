@@ -5,6 +5,8 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
+using Classic.CommonControls.Dialogs;
+using TSCutter.GUI.Utils.Application;
 using Splat;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Themes;
@@ -22,6 +24,44 @@ namespace TSCutter.GUI.Tests.UI;
 [Collection("Avalonia UI")]
 public sealed class DialogCloseTests
 {
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("zh-CN")]
+    [InlineData("zh-TW")]
+    public async Task IncompleteMatroskaMessagesFitACompactDialog(string language)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage(language);
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var strings = new LocalizationManager(locale);
+            var owner = new ClassicWindow();
+            owner.Show();
+            try
+            {
+                foreach (var message in new[] { strings.String_Matroska_IncompleteWarning, strings.String_Matroska_SeekFailed })
+                {
+                    var pending = MessageBox.ShowDialog(owner, message, strings.String_Matroska_IncompleteTitle,
+                        MessageBoxButtons.Ok, MessageBoxIcon.Warning);
+                    var dialog = owner.OwnedWindows.Single();
+                    try
+                    {
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.InRange(dialog.Bounds.Width, 1, 700);
+                        Assert.InRange(dialog.Bounds.Height, 80, 420);
+                    }
+                    finally { dialog.Close(); }
+                    await pending;
+                }
+            }
+            finally { owner.Close(); }
+        }, CancellationToken.None);
+    }
+
     [Fact]
     public async Task BusyToolsFinishClosingAfterCancellationWithoutAnotherClick()
     {

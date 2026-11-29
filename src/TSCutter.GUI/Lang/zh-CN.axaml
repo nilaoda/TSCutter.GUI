@@ -38,6 +38,10 @@
     <x:String x:Key="String.FailedToDecode">解码失败</x:String>
     <x:String x:Key="String.FailedToLoadVideo">无法加载视频</x:String>
     <x:String x:Key="String.NoVideoStream">所选文件不包含视频轨道。</x:String>
+    <x:String x:Key="String.Matroska.IncompleteTitle">MKV 文件不完整</x:String>
+    <x:String x:Key="String.Matroska.IncompleteWarning">MKV 文件头声明的数据或跳转索引超出实际文件长度，&#10;文件可能尚未下载完成或已被截断。&#10;&#10;显示时长可能不准确，跳转可能缓慢或失败。&#10;&#10;请补齐文件，或重新封装现有内容以重建索引。</x:String>
+    <x:String x:Key="String.Matroska.SeekFailed">无法定位到该位置。&#10;这份 MKV 文件不完整，记录的时长或跳转索引可能失效。&#10;&#10;请尝试较早的位置；补齐文件，&#10;或重新封装现有内容以重建索引。</x:String>
+    <x:String x:Key="String.Preview.SeekFailedTitle">无法定位</x:String>
     <x:String x:Key="String.MediaReadTimeout">读取视频超时。请尝试定位到其他位置，或检查文件是否加密或损坏。</x:String>
     <x:String x:Key="String.ScrambledTs">文件包含加密（加扰）的 TS 载荷，无法预览。预览前需要先解密。</x:String>
     <x:String x:Key="String.TsExport.Checking">正在检查导出片段…</x:String>

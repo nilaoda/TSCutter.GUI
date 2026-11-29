@@ -259,10 +259,9 @@ public partial class MainWindowViewModel
         {
             Console.WriteLine(exception);
             if (ReferenceEquals(video, _videoInstance))
-                await ShowMessageAsync(exception is MediaReadTimeoutException
-                        ? LocalizationManager.Instance.String_MediaReadTimeout
-                        : LocalizationManager.Instance.String_Navigate_FrameStepFailed,
-                    LocalizationManager.Instance.String_FailedToDecode, MessageBoxIcon.Error);
+                await ShowMessageAsync(exception is MediaReadTimeoutException or IncompleteMatroskaSeekException
+                        ? FormatDecodeFailure(exception) : LocalizationManager.Instance.String_Navigate_FrameStepFailed,
+                    DecodeFailureTitle(exception), MessageBoxIcon.Error);
         }
         finally
         {
