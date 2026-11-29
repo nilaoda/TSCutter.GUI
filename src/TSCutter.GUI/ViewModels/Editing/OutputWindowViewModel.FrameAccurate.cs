@@ -28,6 +28,25 @@ public partial class OutputWindowViewModel
         timestampsPrepared = true;
     }
 
+    private readonly List<(FrameAccurateExportRequest Request, FrameAccurateExportPreparation Preparation)> frameAccuratePreparations = [];
+
+    private async Task<FrameAccurateExportPreparation> PrepareFrameAccurateAsync(FrameAccurateExportRequest request,
+        CancellationToken token)
+    {
+        // 保存路径可在准备后选择；切点、来源与输出格式相同的任务复用同一次检查。
+        foreach (var (previous, preparation) in frameAccuratePreparations)
+            if (previous.Segments.Count == request.Segments.Count && previous.Segments.Zip(request.Segments).All(pair =>
+                MediaFileUtil.PathsEqual(pair.First.SourcePath, pair.Second.SourcePath) &&
+                pair.First.StartPts == pair.Second.StartPts && pair.First.EndPts == pair.Second.EndPts &&
+                pair.First.EndExclusive == pair.Second.EndExclusive &&
+                pair.First.Settings.VideoIndex == pair.Second.Settings.VideoIndex &&
+                pair.First.Settings.Container == pair.Second.Settings.Container && pair.First.Settings.Disc == pair.Second.Settings.Disc))
+                return preparation;
+        var result = await new FrameAccurateExportService().PrepareAsync(request, token).ConfigureAwait(false);
+        frameAccuratePreparations.Add((request, result));
+        return result;
+    }
+
     internal async Task<IReadOnlyList<string>> FindTimestampNormalizationSourcesAsync(CancellationToken token)
     {
         var requests = new List<FrameAccurateExportRequest>();
@@ -55,7 +74,7 @@ public partial class OutputWindowViewModel
             try
             {
                 if (!sources.Contains(source) &&
-                    await new FrameAccurateExportService().NeedsTimestampNormalizationAsync(request, token).ConfigureAwait(false))
+                    (await PrepareFrameAccurateAsync(request, token).ConfigureAwait(false)).NeedsTimestampNormalization)
                     sources.Add(source);
             }
             catch (Exception exception) when (batch && exception is IOException or UnauthorizedAccessException or

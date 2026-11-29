@@ -10,6 +10,8 @@ using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Editing;
+using TSCutter.GUI.Models.TransportStream.Analysis;
+using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Services.TransportStream.Processing;
 using TSCutter.GUI.Utils.Discs;
@@ -20,6 +22,12 @@ using TSCutter.GUI.Utils.TransportStream.Packets;
 using FF = TSCutter.GUI.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Services.Editing;
+
+internal sealed record FrameAccurateExportPreparation(bool NeedsTimestampNormalization,
+    long? MissingProgramTablePosition = null, int? ProgramId = null)
+{
+    internal bool MissingProgramTables => MissingProgramTablePosition is not null;
+}
 
 /// <summary>
 /// 帧精确剪辑（界面中为“智能剪辑”）：起点到下一个可衔接关键帧、最后一个可衔接关键帧到终点的画面解码后重新编码，
@@ -50,14 +58,19 @@ internal sealed unsafe class FrameAccurateExportService
     internal IReadOnlyList<FrameAccurateSegmentReport> Reports => reports;
 
     public Task<ExportModifiers> ExportAsync(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress = null,
-        CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null) =>
-        Task.Run(() => Export(request, progress, cancellationToken, checkSession), cancellationToken);
+        CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null,
+        TsProgramTableRecovery? preparedTables = null, bool currentProgramOnly = false) =>
+        Task.Run(() => Export(request, progress, cancellationToken, checkSession, preparedTables, currentProgramOnly), cancellationToken);
 
     /// <summary>只读取切点窗口的视频包时间戳，不验证衔接点、不创建编码器或输出文件。</summary>
-    internal Task<bool> NeedsTimestampNormalizationAsync(FrameAccurateExportRequest request, CancellationToken token)
+    internal async Task<bool> NeedsTimestampNormalizationAsync(FrameAccurateExportRequest request, CancellationToken token) =>
+        (await PrepareAsync(request, token, inspectProgramTables: false).ConfigureAwait(false)).NeedsTimestampNormalization;
+
+    internal Task<FrameAccurateExportPreparation> PrepareAsync(FrameAccurateExportRequest request, CancellationToken token,
+        bool inspectProgramTables = true)
     {
         if (request.Segments.FirstOrDefault() is not { Settings.Container: "ts" or "m2ts" } first)
-            return Task.FromResult(false);
+            return Task.FromResult(new FrameAccurateExportPreparation(false));
         return Task.Run(() =>
         {
             try
@@ -74,8 +87,10 @@ internal sealed unsafe class FrameAccurateExportService
                 var context = new SpliceContext(input, video, 0, video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC);
                 List<VideoPacket>? scanned = null;
                 var reachedEof = false;
+                var positions = new Dictionary<long, long>();
                 var targets = request.Segments.SelectMany(segment => segment.EndPts is { } end
                     ? new[] { segment.StartPts, end } : new[] { segment.StartPts }).Distinct().Order().ToList();
+                var targetSet = inspectProgramTables ? targets.ToHashSet() : [];
                 // 与导出相同：逐行刷新码流以恢复点作随机访问点，否则扫描找不到 I 帧而报错。
                 if (context.Mpeg2 || video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264)
                     context.GradualRefresh = DetectGradualRefresh(context, targets[0], token);
@@ -90,12 +105,38 @@ internal sealed unsafe class FrameAccurateExportService
                     if (context.MaxDtsAfterPts > context.Ticks(MaximumDtsCorrectionSeconds))
                         throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "video DTS offset");
                     if (context.MaxDtsAfterPts > context.Ticks(0.001))
-                        return true;
+                        return new FrameAccurateExportPreparation(true);
+                    if (inspectProgramTables)
+                        foreach (var packet in packets)
+                            if (packet.Position >= 0 && targetSet.Contains(packet.Pts))
+                                positions.TryAdd(packet.Pts, packet.Position);
                     scanned = packets;
                     reachedEof = eof;
                 }
                 token.ThrowIfCancellationRequested();
-                return false;
+                if (!inspectProgramTables || first.Settings.Disc is not null || request.NormalizeTimestamps ||
+                    raw->nb_programs > 1 && FindProgram(raw, index) != null)
+                    return new FrameAccurateExportPreparation(false);
+                using var source = MediaFileUtil.OpenRead(first.SourcePath);
+                var layout = TsPacketLayout.Detect(source, token);
+                if (!FrameAccurateTsOutput.CanUse(layout, first.Settings.Container))
+                    return new FrameAccurateExportPreparation(false);
+                var ranges = request.Segments.Select(segment =>
+                {
+                    if (!positions.TryGetValue(segment.StartPts, out var start) ||
+                        segment.EndPts is { } end && !positions.ContainsKey(end))
+                        throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound);
+                    var from = layout.AlignPosition(start);
+                    var to = segment.EndPts is { } endPts
+                        ? Math.Min(source.Length, layout.AlignPosition(positions[endPts]) + (segment.EndExclusive ? 0 : layout.PacketSize))
+                        : source.Length;
+                    // 显示顺序与源包顺序可不同；短片段不反向扫描源包。
+                    return (Start: from, End: Math.Max(from, to));
+                }).ToArray();
+                if (TsExportProgramTableProbe.HasTables(source, ranges, layout, token))
+                    return new FrameAccurateExportPreparation(false);
+                var program = FindProgram(raw, index);
+                return new FrameAccurateExportPreparation(false, ranges[0].Start, program == null ? null : program->id);
             }
             catch (FFmpegException) when (token.IsCancellationRequested)
             {
@@ -195,7 +236,8 @@ internal sealed unsafe class FrameAccurateExportService
     }
 
     private ExportModifiers Export(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress,
-        CancellationToken token, ExportTsCheckSession? checkSession)
+        CancellationToken token, ExportTsCheckSession? checkSession, TsProgramTableRecovery? preparedTables,
+        bool currentProgramOnly)
     {
         Validate(request);
         token.ThrowIfCancellationRequested();
@@ -386,6 +428,20 @@ internal sealed unsafe class FrameAccurateExportService
             if (isTsOutput && !native && FrameAccurateVideoEncoder.DolbyVisionConfiguration(video->codecpar) != null)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, settings.Container,
                     FrameAccurateSupport.DolbyVisionContainer);
+            IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null;
+            TsCheckResult? recoveredCatalog = null;
+            if (preparedTables is not null)
+            {
+                preparedTables.ValidateSource(sourcePath);
+                if (native)
+                {
+                    if (currentProgramOnly)
+                        recoveredCatalog = preparedTables.GetProgramCatalog(sourcePath, preparedTables.CutPosition,
+                            preparedTables.CurrentProgramId ?? throw new TsClipMergeException(TsClipMergeErrorCode.ProgramTablesUnavailable), token);
+                    else
+                        initialTables = preparedTables.GetTables(sourcePath, preparedTables.CutPosition);
+                }
+            }
             token.ThrowIfCancellationRequested();
             MediaFileAccess.Current.BeginMediaOutput(request.OutputPath, request.Segments.Select(segment => segment.SourcePath));
             if (native)
@@ -399,14 +455,14 @@ internal sealed unsafe class FrameAccurateExportService
                     tables.Add(program->pmt_pid);
                 // 多节目：只输出预览视频所在节目，节目表按该节目重建（与关键帧剪辑的按节目导出相同）。
                 TsServiceFilterService.OutputContext? filter = null;
-                if (rawInput->nb_programs > 1 && program != null)
-                    filter = TsProgramClipExportService.OpenWriterAsync(sourcePath, temporary, program->id, token, checkSession)
+                if ((rawInput->nb_programs > 1 || recoveredCatalog is not null) && program != null)
+                    filter = TsProgramClipExportService.OpenWriterAsync(sourcePath, temporary, program->id, token, checkSession, recoveredCatalog)
                         .GetAwaiter().GetResult();
                 try
                 {
                     tsOutput = new FrameAccurateTsOutput(sourcePath, temporary, packetLayout, video->id,
                         MediaPids(rawInput, settings.StreamIndices), tables, hevc,
-                        video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264, checkSession, filter);
+                        video->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264, checkSession, filter, initialTables);
                 }
                 catch
                 {
@@ -555,7 +611,10 @@ internal sealed unsafe class FrameAccurateExportService
             MediaFileAccess.Current.PublishOutput(temporary, request.OutputPath, overwrite: false);
             done = total;
             Report(100, FrameAccuratePhase.Finishing, encodedBefore, copiedBefore);
-            return configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None;
+            return (configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
+                   (native && preparedTables is not null
+                       ? currentProgramOnly ? ExportModifiers.ProgramOnly : ExportModifiers.TablesSupplemented
+                       : ExportModifiers.None);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)
         {
@@ -849,7 +908,7 @@ internal sealed unsafe class FrameAccurateExportService
     /// 画面的显示时间取第一场；规划中的画面边界、终点与时长都按画面计算。
     /// </summary>
     private readonly record struct VideoPacket(long Pts, long Dts, long Duration, bool RandomAccess, bool Key, bool Open,
-        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false);
+        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false, long Position = -1);
 
     /// <summary>
     /// 衔接点：GroupStart 为该 GOP（含前导画面）最早的显示时间；开放 GOP 的复制只能从 I 帧本身的显示时间开始。
@@ -1554,11 +1613,17 @@ internal sealed unsafe class FrameAccurateExportService
                 var firstIdr = -1;
                 var after = 0;
                 H264Splice.PictureInfo? firstField = null;
+                long sourcePosition = -1;
                 foreach (var packet in input.ReadPackets())
                 {
                     token.ThrowIfCancellationRequested();
                     AVPacket* p = packet;
-                    if (p->stream_index != video->index || p->pts == FF.AV_NOPTS_VALUE)
+                    if (p->stream_index != video->index)
+                        continue;
+                    // 同一 PES 的后续访问单元沿用首包位置，与原包导出时的位置登记一致。
+                    if (p->pos >= 0)
+                        sourcePosition = p->pos;
+                    if (p->pts == FF.AV_NOPTS_VALUE)
                         continue;
                     var data = new ReadOnlySpan<byte>(p->data, p->size);
                     var (idr, open, candidate, refresh) = context.Classify(data, (p->flags & 1) != 0);
@@ -1582,7 +1647,7 @@ internal sealed unsafe class FrameAccurateExportService
                         firstField = picture.Field && !secondField ? picture : null;
                     }
                     packets.Add(new VideoPacket(p->pts, p->dts, p->duration, idr, (p->flags & 1) != 0, open, candidate,
-                        secondField, p->size, refresh));
+                        secondField, p->size, refresh, sourcePosition));
                     if (!secondField && p->pts > target)
                         after++;
                     if (p->pts > target && Confirmed(context, packets, confirmAfter ?? target) || after * frame > limit)

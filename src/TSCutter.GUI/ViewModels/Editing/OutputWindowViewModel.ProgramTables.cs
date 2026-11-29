@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.TransportStream.Processing;
+using TSCutter.GUI.Models.Editing;
+using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Files;
 
@@ -64,16 +66,18 @@ public partial class OutputWindowViewModel
         IProgress<ExportPreparationProgress>? progress, CancellationToken token)
     {
         ProgramTableWarnings = [];
+        frameAccuratePreparations.Clear();
         // 开始检查前固定任务快照，检查过程不读取界面集合，也不阻塞界面线程。
         var merge = _mergeRequest;
-        if (IsRawByteRange || _mediaRequest is not null || _frameAccurateRequest is not null || merge?.ProgramId is not null)
+        var frameAccurateMerge = _frameAccurateRequest;
+        if (IsRawByteRange || _mediaRequest is not null || merge?.ProgramId is not null)
             return Task.FromResult<IReadOnlyList<string>>([]);
         var batch = IsBatchMode;
         var tasks = batch ? _tasks.ToArray() :
             [new BatchTask(SourceFilePath!, OutputPath!, StartPosition, EndPosition, ProgramId, RemuxSettings,
-                AudioDelayProgramId: AudioDelayProgramId, FrameAccurate: FrameAccurate)];
-        // 帧精确导出由复用器重新生成节目表，不需要补充原始节目表。
-        if (merge is null && tasks.All(task => task.RemuxSettings is not null || task.ProgramId is not null || task.FrameAccurate is not null))
+                AudioDelayProgramId: AudioDelayProgramId, FrameAccurate: FrameAccurate, StartPts: StartPts, EndPts: EndPts)];
+        if (merge is null && frameAccurateMerge is null && tasks.All(task =>
+                task.FrameAccurate is null && (task.RemuxSettings is not null || task.ProgramId is not null)))
             return Task.FromResult<IReadOnlyList<string>>([]);
         return Task.Run<IReadOnlyList<string>>(async () =>
         {
@@ -89,7 +93,16 @@ public partial class OutputWindowViewModel
                 }
                 return recovery;
             }
-            if (merge is not null)
+            if (frameAccurateMerge is not null)
+            {
+                progress?.Report(new(0, 1, Path.GetFileName(frameAccurateMerge.OutputPath)));
+                var preparation = await PrepareFrameAccurateAsync(frameAccurateMerge, token).ConfigureAwait(false);
+                if (preparation.MissingProgramTablePosition is { } cut)
+                    warnings.Add(new(frameAccurateMerge.OutputPath, await RecoverAsync(
+                        frameAccurateMerge.Segments[0].SourcePath, cut, preparation.ProgramId).ConfigureAwait(false)));
+                progress?.Report(new(1, 1, Path.GetFileName(frameAccurateMerge.OutputPath)));
+            }
+            else if (merge is not null)
             {
                 progress?.Report(new(0, 1, Path.GetFileName(merge.SourcePath)));
                 if (!await TsExportProgramTableProbe.HasTablesAsync(merge, token).ConfigureAwait(false))
@@ -114,7 +127,18 @@ public partial class OutputWindowViewModel
                     var missingTables = false;
                     try
                     {
-                        if (task.RemuxSettings is null && task.ProgramId is null && task.FrameAccurate is null &&
+                        if (task.FrameAccurate is { } settings)
+                        {
+                            var preparation = await PrepareFrameAccurateAsync(new(task.DestinationPath,
+                                [new(task.SourcePath, task.StartPts, task.EndPts, settings)]), token).ConfigureAwait(false);
+                            if (preparation.MissingProgramTablePosition is { } cut)
+                            {
+                                missingTables = true;
+                                warnings.Add(new(task.DestinationPath, await RecoverAsync(task.SourcePath,
+                                    cut, preparation.ProgramId).ConfigureAwait(false)));
+                            }
+                        }
+                        else if (task.RemuxSettings is null && task.ProgramId is null &&
                             !await TsExportProgramTableProbe.HasTablesAsync(task.SourcePath,
                                 task.StartPosition, task.EndPosition, token).ConfigureAwait(false))
                         {
@@ -125,7 +149,7 @@ public partial class OutputWindowViewModel
                     }
                     catch (Exception exception) when (batch &&
                         exception is IOException or UnauthorizedAccessException or ArgumentException or
-                            NotSupportedException or TsClipMergeException)
+                            NotSupportedException or TsClipMergeException or FFmpegException or FrameAccurateExportException)
                     {
                         // 已确认缺表的任务即使恢复探测失败也保留提示，避免未经确认直接导出。
                         if (missingTables)
