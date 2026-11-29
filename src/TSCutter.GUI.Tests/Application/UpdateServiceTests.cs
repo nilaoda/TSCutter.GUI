@@ -359,7 +359,7 @@ public class UpdateServiceTests
             File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "old exe");
             File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "new exe");
             // Release packages do not ship a marker. Even if one sneaks into the
-            // payload, a normal install (no marker, no opt-out) must stay normal.
+            // payload, a normal install (no marker) must stay normal.
             File.WriteAllText(Path.Combine(payload, AppDataPaths.MarkerFileName), "");
 
             var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder);
@@ -367,6 +367,34 @@ public class UpdateServiceTests
 
             Assert.Equal("new exe", File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
             Assert.False(File.Exists(Path.Combine(install, AppDataPaths.MarkerFileName)));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LinuxUpdate_CarriesInstallMarker()
+    {
+        var root = Directory.CreateTempSubdirectory("tscutter-linux-carried-marker-");
+        try
+        {
+            var install = Path.Combine(root.FullName, "install");
+            var package = Path.Combine(Path.GetDirectoryName(install)!, ".TSCutter.GUI.update-1");
+            var payload = Path.Combine(package, "payload");
+            Directory.CreateDirectory(install);
+            Directory.CreateDirectory(payload);
+            File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "old exe");
+            File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "new exe");
+            // The install is already portable; its marker must survive the update.
+            File.WriteAllText(Path.Combine(install, AppDataPaths.MarkerFileName), "portable");
+
+            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder);
+            UpdateService.ApplyUnixUpdate(staged, [], relaunch: false);
+
+            Assert.Equal("new exe", File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
+            Assert.Equal("portable", File.ReadAllText(Path.Combine(install, AppDataPaths.MarkerFileName)));
         }
         finally
         {
@@ -390,8 +418,8 @@ public class UpdateServiceTests
             File.WriteAllText(Path.Combine(sourceBundle, "TSCutterGUI"), "new exe");
             File.WriteAllText(Path.Combine(targetBundle, "TSCutterGUI"), "old exe");
             File.WriteAllText(Path.Combine(install, "obsolete.txt"), "old");
-            File.WriteAllText(Path.Combine(install, AppDataPaths.MarkerFileName), "");
-            // On macOS the data folder is beside the bundle, not inside it.
+            // On macOS the marker and data folder live beside the bundle, not inside it.
+            File.WriteAllText(Path.Combine(root.FullName, AppDataPaths.MarkerFileName), "");
             var data = Path.Combine(root.FullName, "data");
             Directory.CreateDirectory(data);
             File.WriteAllText(Path.Combine(data, "config.json"), "settings");
@@ -401,45 +429,9 @@ public class UpdateServiceTests
 
             Assert.Equal("new exe", File.ReadAllText(Path.Combine(targetBundle, "TSCutterGUI")));
             Assert.False(File.Exists(Path.Combine(install, "obsolete.txt")));
-            Assert.True(File.Exists(Path.Combine(install, AppDataPaths.MarkerFileName)));
+            Assert.True(File.Exists(Path.Combine(root.FullName, AppDataPaths.MarkerFileName)));
             Assert.Equal("settings", File.ReadAllText(Path.Combine(data, "config.json")));
             Assert.False(Directory.Exists(Path.Combine(package, "rollback")));
-        }
-        finally
-        {
-            root.Delete(recursive: true);
-        }
-    }
-
-    [Fact]
-    public void MacUpdate_RemovesMarkerFromIncomingBundleWhenOptedOut()
-    {
-        var root = Directory.CreateTempSubdirectory("tscutter-mac-optout-");
-        try
-        {
-            var install = Path.Combine(root.FullName, "TSCutter.GUI.app");
-            var package = Path.Combine(root.FullName, ".TSCutter.GUI.update-1");
-            var payload = Path.Combine(package, "payload");
-            var incomingBundle = Path.Combine(payload, "TSCutter.GUI.app");
-            var sourceBundle = Path.Combine(incomingBundle, "Contents", "MacOS");
-            var targetBundle = Path.Combine(install, "Contents", "MacOS");
-            Directory.CreateDirectory(sourceBundle);
-            Directory.CreateDirectory(targetBundle);
-            File.WriteAllText(Path.Combine(sourceBundle, "TSCutterGUI"), "new exe");
-            File.WriteAllText(Path.Combine(targetBundle, "TSCutterGUI"), "old exe");
-            // The real macOS package layout puts the marker inside the bundle.
-            File.WriteAllText(Path.Combine(incomingBundle, AppDataPaths.MarkerFileName), "");
-            // The user deleted the marker from the installed bundle. On macOS the
-            // data folder is beside the bundle.
-            var dataDirectory = Path.Combine(root.FullName, AppDataPaths.DataDirectoryName);
-            Directory.CreateDirectory(dataDirectory);
-            File.WriteAllText(Path.Combine(dataDirectory, AppDataPaths.OptOutFileName), "");
-
-            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.MacAppBundle);
-            UpdateService.ApplyUnixUpdate(staged, [], relaunch: false);
-
-            Assert.False(File.Exists(Path.Combine(install, AppDataPaths.MarkerFileName)));
-            Assert.Equal("new exe", File.ReadAllText(Path.Combine(targetBundle, "TSCutterGUI")));
         }
         finally
         {
@@ -463,14 +455,14 @@ public class UpdateServiceTests
             Directory.CreateDirectory(targetBundle);
             File.WriteAllText(Path.Combine(sourceBundle, "TSCutterGUI"), "new exe");
             File.WriteAllText(Path.Combine(targetBundle, "TSCutterGUI"), "old exe");
-            // A normal install has no marker and no opt-out. Even if the incoming
-            // release bundle carries a marker, it must not turn the install portable.
-            File.WriteAllText(Path.Combine(incomingBundle, AppDataPaths.MarkerFileName), "");
+            // A normal install has no marker. Even if the incoming package carries
+            // one beside its bundle, it must not turn the install portable.
+            File.WriteAllText(Path.Combine(payload, AppDataPaths.MarkerFileName), "");
 
             var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.MacAppBundle);
             UpdateService.ApplyUnixUpdate(staged, [], relaunch: false);
 
-            Assert.False(File.Exists(Path.Combine(install, AppDataPaths.MarkerFileName)));
+            Assert.False(File.Exists(Path.Combine(root.FullName, AppDataPaths.MarkerFileName)));
             Assert.Equal("new exe", File.ReadAllText(Path.Combine(targetBundle, "TSCutterGUI")));
         }
         finally
@@ -495,15 +487,15 @@ public class UpdateServiceTests
             Directory.CreateDirectory(targetBundle);
             File.WriteAllText(Path.Combine(sourceBundle, "TSCutterGUI"), "new exe");
             File.WriteAllText(Path.Combine(targetBundle, "TSCutterGUI"), "old exe");
-            // The install is already portable; the incoming bundle has no marker
-            // and there is no opt-out beside it, so the choice must be preserved.
-            File.WriteAllText(Path.Combine(install, AppDataPaths.MarkerFileName), "");
+            // The install is already portable; its marker lives beside the bundle.
+            // The incoming package has no marker, so the choice must be preserved.
+            File.WriteAllText(Path.Combine(root.FullName, AppDataPaths.MarkerFileName), "");
 
             var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.MacAppBundle);
             UpdateService.ApplyUnixUpdate(staged, [], relaunch: false);
 
             Assert.Equal("new exe", File.ReadAllText(Path.Combine(targetBundle, "TSCutterGUI")));
-            Assert.True(File.Exists(Path.Combine(install, AppDataPaths.MarkerFileName)));
+            Assert.True(File.Exists(Path.Combine(root.FullName, AppDataPaths.MarkerFileName)));
         }
         finally
         {

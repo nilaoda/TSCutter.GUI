@@ -26,9 +26,15 @@ sealed class Program
             return UpdateService.RunWindowsHelper(args[1], args[2], args[3], args[4], args[5],
                 args.Skip(7).ToArray(), args[6]);
 
-        // A "TSCutter.GUI.portable" marker beside the executable moves all app data
-        // into a data folder next to the install; seed it before any service reads a path.
+        // A "TSCutter.GUI.portable" marker beside the executable (or beside the
+        // macOS bundle) moves app data into a data folder next to the install;
+        // seed it before any service reads a path.
         AppDataPaths.Initialize();
+        if (!string.IsNullOrEmpty(AppDataPaths.StartupError))
+        {
+            Console.Error.WriteLine(AppDataPaths.StartupError);
+            return 2;
+        }
 
 #if TSCUTTER_GRAPHICS_STATIC
         if (args.Length == 1 && args[0] == "--verify-static-graphics")

@@ -237,6 +237,16 @@ public sealed class UpdateService
     }
 
     /// <summary>
+    /// Directory that holds the portable marker for an install. On macOS it sits
+    /// beside the .app bundle with the data folder, never at the bundle root;
+    /// elsewhere it sits at the install root next to the executable.
+    /// </summary>
+    private static string GetMarkerDirectory(string installRoot, StagedUpdateLayout layout) =>
+        layout == StagedUpdateLayout.MacAppBundle
+            ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(installRoot)) ?? installRoot
+            : installRoot;
+
+    /// <summary>
     /// Applies a staged package. On Windows a short-lived copy of the current
     /// executable is started with --apply-update; the caller must shut down
     /// immediately so that the helper can replace the running file.
@@ -457,18 +467,22 @@ public sealed class UpdateService
             {
                 // A .app bundle is self-contained: swap it as a whole so files
                 // removed in the new release do not linger inside the bundle.
-                // Portable data lives beside the bundle and is untouched, so a
-                // signed bundle never has to be modified at runtime.
-                // The marker lives at the bundle root. Preserve the installation's
-                // choice: carry an existing marker forward, and remove a marker from
-                // the incoming bundle when the current install has none. A normal
-                // install without an opt-out must not become portable by update.
-                var stagedMarker = Path.Combine(sourceRoot, AppDataPaths.MarkerFileName);
-                var installMarker = Path.Combine(staged.InstallRoot, AppDataPaths.MarkerFileName);
+                // The marker lives beside the bundle with the portable data, so
+                // the swap leaves it untouched and never edits a signed bundle.
+                // Read/write it in the bundle's parent directory: carry an existing
+                // marker forward, and make sure a marker in the incoming package
+                // cannot turn a normal install portable.
+                var installMarker = Path.Combine(GetMarkerDirectory(staged.InstallRoot, staged.Layout),
+                    AppDataPaths.MarkerFileName);
+                var stagedMarker = Path.Combine(GetMarkerDirectory(sourceRoot, staged.Layout),
+                    AppDataPaths.MarkerFileName);
                 if (File.Exists(installMarker))
                     File.Copy(installMarker, stagedMarker, overwrite: true);
                 else if (File.Exists(stagedMarker))
                     TryDelete(stagedMarker);
+                // A marker inside the incoming bundle belongs to the old layout;
+                // it must not end up inside the newly installed bundle.
+                TryDelete(Path.Combine(sourceRoot, AppDataPaths.MarkerFileName));
                 SwapDirectories(sourceRoot, staged.InstallRoot, Path.Combine(backupRoot, "install"),
                     () => FinishUnixUpdate(staged, relaunchArgs, relaunch));
             }
@@ -491,9 +505,10 @@ public sealed class UpdateService
     {
         var replaced = new List<(string Backup, string Target)>();
         var created = new List<string>();
-        // An update must preserve the install's choice: a marker in the package
-        // never turns a normal installation portable.
-        var installHasMarker = File.Exists(Path.Combine(staged.InstallRoot, AppDataPaths.MarkerFileName));
+        // Preserve the install's choice: a package marker is ignored on a normal
+        // install and carried forward on a portable one.
+        var installHasMarker = File.Exists(Path.Combine(GetMarkerDirectory(staged.InstallRoot, staged.Layout),
+            AppDataPaths.MarkerFileName));
         try
         {
             foreach (var source in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories)
