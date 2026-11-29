@@ -107,6 +107,9 @@ public sealed class UpdateService
             ExtractSafely(archivePath, payload);
             var layout = DetectLayout(payload);
             var installRoot = _installRootOverride ?? GetInstallRoot(layout);
+            var executableName = layout == StagedUpdateLayout.WindowsExe ? WindowsExecutable : UnixExecutable;
+            if (layout == StagedUpdateLayout.LinuxFolder && Environment.ProcessPath is { } processPath)
+                executableName = Path.GetFileName(processPath);
 
             return new StagedUpdate
             {
@@ -114,7 +117,7 @@ public sealed class UpdateService
                 PackageDirectory = packageDirectory,
                 Layout = layout,
                 InstallRoot = installRoot,
-                ExecutableName = layout == StagedUpdateLayout.WindowsExe ? WindowsExecutable : UnixExecutable
+                ExecutableName = executableName
             };
         }
         catch
@@ -468,6 +471,11 @@ public sealed class UpdateService
     private static void ApplyLinuxFiles(StagedUpdate staged, string sourceRoot, string backupRoot,
         IReadOnlyList<string> relaunchArgs, bool relaunch)
     {
+        // A renamed executable must not share a target with another package entry.
+        if (staged.ExecutableName != UnixExecutable && Directory.EnumerateFileSystemEntries(sourceRoot)
+                .Any(path => Path.GetFileName(path) == staged.ExecutableName))
+            throw new InvalidDataException("The executable name conflicts with another file in the update package.");
+
         var replaced = new List<(string Backup, string Target)>();
         var created = new List<string>();
         try
@@ -476,6 +484,8 @@ public sealed class UpdateService
                          .OrderBy(path => path, StringComparer.Ordinal))
             {
                 var relative = Path.GetRelativePath(sourceRoot, source);
+                if (relative == UnixExecutable)
+                    relative = staged.ExecutableName;
                 var target = Path.Combine(staged.InstallRoot, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if (File.Exists(target))
@@ -518,18 +528,13 @@ public sealed class UpdateService
 
     private static void FinishUnixUpdate(StagedUpdate staged, IReadOnlyList<string> relaunchArgs, bool relaunch)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            var relativeExecutable = staged.Layout == StagedUpdateLayout.MacAppBundle
-                ? Path.Combine("Contents", "MacOS", UnixExecutable)
-                : UnixExecutable;
-            SetExecutableBit(Path.Combine(staged.InstallRoot, relativeExecutable));
-        }
-        if (!relaunch)
-            return;
         var launchedExecutable = staged.Layout == StagedUpdateLayout.MacAppBundle
             ? Path.Combine(staged.InstallRoot, "Contents", "MacOS", UnixExecutable)
-            : Path.Combine(staged.InstallRoot, UnixExecutable);
+            : Path.Combine(staged.InstallRoot, staged.ExecutableName);
+        if (!OperatingSystem.IsWindows())
+            SetExecutableBit(launchedExecutable);
+        if (!relaunch)
+            return;
         var launched = Relaunch(launchedExecutable, relaunchArgs, staged.InstallRoot)
             ?? throw new InvalidOperationException("The updated application did not start.");
         using (launched)
