@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using TSCutter.GUI.Web;
+using TSCutter.GUI.Utils.Application;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Application;
@@ -42,6 +43,7 @@ public sealed class WebUiCommandLineTests
         Assert.True(WebUiPassword.Verify("test-password", account.PasswordHash));
         Assert.DoesNotContain("test-password", File.ReadAllText(files.Store.PathName));
         Assert.DoesNotContain("test-password", files.Output.ToString());
+        Assert.DoesNotContain(account.PasswordHash, files.Output.ToString());
         if (!OperatingSystem.IsWindows())
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(files.Store.PathName));
         await Assert.ThrowsAsync<ArgumentException>(() => files.Command("add", "ALICE", "--password-stdin"));
@@ -65,10 +67,12 @@ public sealed class WebUiCommandLineTests
         Assert.False(Assert.Single(files.Store.Read().Accounts).Enabled);
         await files.Command("enable", "alice");
         Assert.True(Assert.Single(files.Store.Read().Accounts).Enabled);
-        Assert.Equal("user-preferences", Assert.Single(files.Store.Read().Accounts).Preferences);
-        await files.Command("list");
-        Assert.Contains("alice", files.Output.ToString());
-        Assert.DoesNotContain(account.PasswordHash, files.Output.ToString());
+        var saved = Assert.Single(files.Store.Read().Accounts);
+        Assert.Equal("user-preferences", saved.Preferences);
+        using var listing = new StringWriter();
+        await WebUiCommandLine.RunUsersAsync(["--web-user", "list", "--config", files.Store.PathName], StringReader.Null, listing);
+        Assert.Contains("alice", listing.ToString());
+        Assert.DoesNotContain(saved.PasswordHash, listing.ToString());
         await files.Command("delete", "alice");
         Assert.Empty(files.Store.Read().Accounts);
         files.Store.SavePreferences(account.Id, "late-preferences");
@@ -114,22 +118,26 @@ public sealed class WebUiCommandLineTests
             Assert.Equal(HttpStatusCode.NotFound, pair.StatusCode);
         Assert.Equal(HttpStatusCode.OK, await Login(alice, "alice", "test-password", token));
         Assert.Equal(HttpStatusCode.OK, await Login(bob, "bob", "test-password", token));
+        await WebUiCommandLine.RunUsersAsync(["--web-user", "password", "alice", "--password-stdin", "--config", files.Store.PathName],
+            new StringReader("another-password"), files.Output);
+        await WaitForAccountsAsync(host, files.Store, token);
+        Assert.Equal("login", await alice.GetStringAsync("/auth", token));
+        Assert.Equal("remembered", await bob.GetStringAsync("/auth", token));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Login(alice, "alice", "test-password", token));
+        Assert.Equal(HttpStatusCode.OK, await Login(alice, "alice", "another-password", token));
         await files.Command("disable", "alice");
-        await host.RefreshAccountsAsync();
+        await WaitForAccountsAsync(host, files.Store, token);
         Assert.Equal("login", await alice.GetStringAsync("/auth", token));
         Assert.Equal("remembered", await bob.GetStringAsync("/auth", token));
         await files.Command("enable", "alice");
-        await WebUiCommandLine.RunUsersAsync(["--web-user", "password", "alice", "--password-stdin", "--config", files.Store.PathName],
-            new StringReader("another-password"), files.Output);
-        await host.RefreshAccountsAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, await Login(alice, "alice", "test-password", token));
+        await WaitForAccountsAsync(host, files.Store, token);
         Assert.Equal(HttpStatusCode.OK, await Login(alice, "alice", "another-password", token));
         await files.Command("delete", "alice");
-        await host.RefreshAccountsAsync();
+        await WaitForAccountsAsync(host, files.Store, token);
         Assert.Equal("login", await alice.GetStringAsync("/auth", token));
         Assert.Equal("remembered", await bob.GetStringAsync("/auth", token));
         await files.Command("add", "carol", "--password-stdin");
-        await host.RefreshAccountsAsync();
+        await WaitForAccountsAsync(host, files.Store, token);
         Assert.Equal(HttpStatusCode.OK, await Login(alice, "carol", "test-password", token));
     }
 
@@ -147,6 +155,35 @@ public sealed class WebUiCommandLineTests
         await files.Command("enable", "alice");
         await using var host = await WebUiHeadlessHost.StartAsync(files.LaunchOptions);
         Assert.NotEqual(0, host.Port);
+    }
+
+    [Fact]
+    public async Task AccountWatcherHandlesInPlaceEditsDeletionAndRecreation()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--password-stdin");
+        await using var host = await WebUiHeadlessHost.StartAsync(files.LaunchOptions);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var original = File.ReadAllBytes(files.Store.PathName);
+        var config = files.Store.Read();
+        config.Accounts[0] = config.Accounts[0] with { Enabled = false };
+        File.WriteAllText(files.Store.PathName, JsonSerializer.Serialize(config, AppJsonContext.Default.RemoteEditingConfig));
+        await WaitForAccountsAsync(host, files.Store, token);
+        Assert.False(Assert.Single(host.Accounts).Enabled);
+        File.Delete(files.Store.PathName);
+        await WaitForAccountsAsync(host, files.Store, token);
+        Assert.Empty(host.Accounts);
+        File.WriteAllBytes(files.Store.PathName, original);
+        await WaitForAccountsAsync(host, files.Store, token);
+        Assert.True(Assert.Single(host.Accounts).Enabled);
+    }
+
+    private static async Task WaitForAccountsAsync(WebUiHeadlessHost host, WebUiAccountStore store, CancellationToken token)
+    {
+        var expected = store.Read().Accounts;
+        while (!host.Accounts.SequenceEqual(expected))
+            await Task.Delay(20, token);
     }
 
     private static HttpClient CreateBrowser(Uri origin)

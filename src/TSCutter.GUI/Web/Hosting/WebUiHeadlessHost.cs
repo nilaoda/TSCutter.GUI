@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Utils.Application;
@@ -16,7 +18,17 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
     private readonly WebUiAccountStore store;
     private readonly WebUiServer server;
     private readonly FileStream owner;
+    private readonly CancellationTokenSource stopping = new();
+    private readonly Channel<bool> changes = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
+    {
+        SingleReader = true,
+        FullMode = BoundedChannelFullMode.DropWrite
+    });
     private WebUiAccount[] accounts;
+    private FileSystemWatcher? watcher;
+    private Task? refreshing;
+    private int restartWatcher;
+    private int disposed;
 
     private WebUiHeadlessHost(WebUiAccountStore store, WebUiLoginStore logins, WebUiServer server, FileStream owner)
     {
@@ -28,6 +40,7 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
     }
 
     internal int Port => server.Port;
+    internal IReadOnlyList<WebUiAccount> Accounts => Volatile.Read(ref accounts);
 
     internal static async Task<WebUiHeadlessHost> StartAsync(WebUiLaunchOptions options, CancellationToken token = default)
     {
@@ -61,6 +74,7 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
                 WebUiPreferences.CreateSnapshot(preferences), dark ? preferences.DarkThemeName : preferences.ThemeName,
                 preferences.Language, dark, EnableIpv6: options.EnableIpv6), logins);
             host = new WebUiHeadlessHost(store, logins, server, owner);
+            host.RestartWatching();
             await server.StartAsync(token);
             store.Update(current =>
             {
@@ -71,6 +85,7 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
                 current.EnableIpv6 = options.EnableIpv6;
                 current.MaxWorkers = workers;
             });
+            host.refreshing = host.RefreshAsync(host.stopping.Token);
             return host;
         }
         catch
@@ -90,13 +105,13 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
         }
     }
 
-    internal async Task RefreshAccountsAsync()
+    private async Task RefreshAccountsAsync()
     {
         var next = store.Read().Accounts.ToArray();
         if (next.SequenceEqual(accounts))
             return;
         await server.UpdateAccountsAsync(next);
-        accounts = next;
+        Volatile.Write(ref accounts, next);
     }
 
     private void SavePreferences(string id, string preferences)
@@ -117,34 +132,64 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
         foreach (var address in WebUiHttp.GetAddresses(options.AllowLan, options.EnableIpv6))
             Console.WriteLine($"Web UI: {new UriBuilder("http", address.ToString(), host.Port).Uri.AbsoluteUri}");
         Console.WriteLine("Sign in with a Web UI account. Press Ctrl+C to stop.");
-        using var stopping = new CancellationTokenSource();
-        var refreshing = host.RefreshAsync(stopping.Token);
-        try
-        {
-            await host.server.WaitForShutdownAsync();
-        }
-        finally
-        {
-            await stopping.CancelAsync();
-            await refreshing;
-        }
+        await host.server.WaitForShutdownAsync();
         return 0;
     }
 
-    private async Task RefreshAsync(CancellationToken token)
+    private void RestartWatching()
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        watcher?.Dispose();
+        watcher = null;
+        var next = new FileSystemWatcher(Path.GetDirectoryName(store.PathName)!, Path.GetFileName(store.PathName))
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
+        };
+        next.Changed += OnConfigurationChanged;
+        next.Created += OnConfigurationChanged;
+        next.Deleted += OnConfigurationChanged;
+        next.Renamed += OnConfigurationChanged;
+        next.Error += (_, error) =>
+        {
+            Console.Error.WriteLine($"Web UI account watcher failed: {error.GetException().Message}");
+            Interlocked.Exchange(ref restartWatcher, 1);
+            changes.Writer.TryWrite(true);
+        };
         try
         {
-            while (await timer.WaitForNextTickAsync(token))
+            next.EnableRaisingEvents = true;
+            watcher = next;
+            // 监听建立后再核对一次配置，覆盖启动和重建监听期间的变更。
+            changes.Writer.TryWrite(true);
+        }
+        catch { next.Dispose(); throw; }
+    }
+
+    private void OnConfigurationChanged(object sender, FileSystemEventArgs args) => changes.Writer.TryWrite(true);
+
+    private async Task RefreshAsync(CancellationToken token)
+    {
+        try
+        {
+            while (await changes.Reader.WaitToReadAsync(token))
             {
+                // 合并短时间内的重复通知，持续写入也只等待一个合并窗口。
+                await Task.Delay(100, token);
+                while (changes.Reader.TryRead(out _)) { }
                 try
                 {
+                    if (Interlocked.Exchange(ref restartWatcher, 0) != 0)
+                        RestartWatching();
                     await RefreshAccountsAsync();
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
                 {
                     Console.Error.WriteLine($"Could not reload Web UI accounts: {error.Message}");
+                    if (watcher is null)
+                    {
+                        Interlocked.Exchange(ref restartWatcher, 1);
+                        await Task.Delay(1000, token);
+                        changes.Writer.TryWrite(true);
+                    }
                 }
             }
         }
@@ -167,14 +212,27 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
         try
         {
-            await server.DisposeAsync();
+            await stopping.CancelAsync();
+            if (refreshing is not null)
+                await refreshing;
         }
         finally
         {
-            server.PreferencesChanged -= SavePreferences;
-            owner.Dispose();
+            watcher?.Dispose();
+            try
+            {
+                await server.DisposeAsync();
+            }
+            finally
+            {
+                server.PreferencesChanged -= SavePreferences;
+                owner.Dispose();
+                stopping.Dispose();
+            }
         }
     }
 }
