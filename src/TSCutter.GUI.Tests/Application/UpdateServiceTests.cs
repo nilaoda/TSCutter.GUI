@@ -13,12 +13,14 @@ public class UpdateServiceTests
 {
     private const string PackageName = "TSCutter.GUI_Beta_9.9.9_win-x64.zip";
 
-    [Fact]
-    public async Task PrepareAsync_VerifiesChecksumAndExtractsPayload()
+    [Theory]
+    [InlineData(StagedUpdateLayout.WindowsExe, "TSCutterGUI.exe")]
+    [InlineData(StagedUpdateLayout.LinuxFolder, "TSCutterGUI")]
+    public async Task PrepareAsync_VerifiesChecksumAndExtractsPayload(StagedUpdateLayout layout, string packageExecutable)
     {
         var zip = CreateZip(new Dictionary<string, string>
         {
-            ["TSCutterGUI.exe"] = "new executable",
+            [packageExecutable] = "new executable",
             ["THIRD_PARTY_NOTICES.txt"] = "notices"
         });
         var (root, installRoot) = CreateTempInstall();
@@ -29,8 +31,10 @@ public class UpdateServiceTests
 
             var staged = await service.PrepareAsync(info);
             Assert.Equal(installRoot, staged.InstallRoot);
-            Assert.Equal(StagedUpdateLayout.WindowsExe, staged.Layout);
-            Assert.Equal("new executable", File.ReadAllText(Path.Combine(staged.PayloadDirectory, "TSCutterGUI.exe")));
+            Assert.Equal(layout, staged.Layout);
+            Assert.Equal(layout == StagedUpdateLayout.LinuxFolder ? Path.GetFileName(Environment.ProcessPath) : packageExecutable,
+                staged.ExecutableName);
+            Assert.Equal("new executable", File.ReadAllText(Path.Combine(staged.PayloadDirectory, packageExecutable)));
         }
         finally
         {
@@ -217,8 +221,10 @@ public class UpdateServiceTests
         }
     }
 
-    [Fact]
-    public void ApplyUnixUpdate_ReplacesOnlyPackageFilesAndCleansUpDefaultBackup()
+    [Theory]
+    [InlineData("TSCutterGUI")]
+    [InlineData("剪辑 工具")]
+    public void ApplyUnixUpdate_ReplacesOnlyPackageFilesAndCleansUpDefaultBackup(string executableName)
     {
         var root = Directory.CreateTempSubdirectory("tscutter-linux-apply-");
         try
@@ -228,17 +234,21 @@ public class UpdateServiceTests
             var payload = Path.Combine(package, "payload");
             Directory.CreateDirectory(Path.Combine(install, "notes"));
             Directory.CreateDirectory(payload);
-            File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "old exe");
+            File.WriteAllText(Path.Combine(install, executableName), "old exe");
+            if (executableName != "TSCutterGUI")
+                File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "unrelated file");
             File.WriteAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt"), "old notices");
             File.WriteAllText(Path.Combine(install, "other-tool"), "keep me");
             File.WriteAllText(Path.Combine(install, "notes", "todo.txt"), "keep me too");
             File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "new exe");
             File.WriteAllText(Path.Combine(payload, "THIRD_PARTY_NOTICES.txt"), "new notices");
 
-            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder);
+            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder, executableName);
             UpdateService.ApplyUnixUpdate(staged, [], relaunch: false);
 
-            Assert.Equal("new exe", File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
+            Assert.Equal("new exe", File.ReadAllText(Path.Combine(install, executableName)));
+            if (executableName != "TSCutterGUI")
+                Assert.Equal("unrelated file", File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
             Assert.Equal("new notices", File.ReadAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt")));
             Assert.Equal("keep me", File.ReadAllText(Path.Combine(install, "other-tool")));
             Assert.Equal("keep me too", File.ReadAllText(Path.Combine(install, "notes", "todo.txt")));
@@ -263,7 +273,7 @@ public class UpdateServiceTests
             Directory.CreateDirectory(install);
             Directory.CreateDirectory(Path.Combine(install, "collision"));
             Directory.CreateDirectory(payload);
-            File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "old exe");
+            File.WriteAllText(Path.Combine(install, "剪辑 工具"), "old exe");
             File.WriteAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt"), "old notices");
             File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "new exe");
             File.WriteAllText(Path.Combine(payload, "THIRD_PARTY_NOTICES.txt"), "new notices");
@@ -271,15 +281,44 @@ public class UpdateServiceTests
             // A directory at the target path makes the final rename fail last.
             File.WriteAllText(Path.Combine(payload, "collision"), "new file");
 
-            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder);
+            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder, "剪辑 工具");
             Assert.ThrowsAny<Exception>(() => UpdateService.ApplyUnixUpdate(staged, [], relaunch: false));
 
-            Assert.Equal("old exe", File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
+            Assert.Equal("old exe", File.ReadAllText(Path.Combine(install, "剪辑 工具")));
+            Assert.False(File.Exists(Path.Combine(install, "TSCutterGUI")));
             Assert.Equal("old notices", File.ReadAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt")));
             Assert.False(File.Exists(Path.Combine(install, "AAA-added.txt")));
             Assert.True(Directory.Exists(Path.Combine(install, "collision")));
             Assert.False(Directory.Exists(Path.Combine(package, "rollback")));
             Assert.Empty(Directory.EnumerateFiles(install, "*.new.*", SearchOption.AllDirectories));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ApplyUnixUpdate_RejectsExecutableNameCollisionBeforeReplacingFiles()
+    {
+        var root = Directory.CreateTempSubdirectory("tscutter-linux-name-collision-");
+        try
+        {
+            var install = Path.Combine(root.FullName, "install");
+            var package = Path.Combine(root.FullName, ".TSCutter.GUI.update-1");
+            var payload = Path.Combine(package, "payload");
+            Directory.CreateDirectory(install);
+            Directory.CreateDirectory(payload);
+            File.WriteAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt"), "old exe");
+            File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "new exe");
+            File.WriteAllText(Path.Combine(payload, "THIRD_PARTY_NOTICES.txt"), "new notices");
+
+            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder,
+                "THIRD_PARTY_NOTICES.txt");
+            Assert.Throws<InvalidDataException>(() => UpdateService.ApplyUnixUpdate(staged, [], relaunch: false));
+
+            Assert.Equal("old exe", File.ReadAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt")));
+            Assert.False(File.Exists(Path.Combine(install, "TSCutterGUI")));
         }
         finally
         {
@@ -304,10 +343,12 @@ public class UpdateServiceTests
             File.WriteAllText(Path.Combine(payload, "TSCutterGUI"),
                 "#!/bin/sh\nprintf '%s' \"$*\" > \"" + argsFile.Replace("\"", "\\\"") + "\"\n");
 
-            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder);
+            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder, "剪辑 工具");
             UpdateService.ApplyUnixUpdate(staged, ["plain", "path with space", "--flag"], relaunch: true);
 
             Assert.Equal("plain path with space --flag", File.ReadAllText(argsFile));
+            Assert.True(File.Exists(Path.Combine(install, "剪辑 工具")));
+            Assert.False(File.Exists(Path.Combine(install, "TSCutterGUI")));
         }
         finally
         {
@@ -328,15 +369,16 @@ public class UpdateServiceTests
             var payload = Path.Combine(package, "payload");
             Directory.CreateDirectory(install);
             Directory.CreateDirectory(payload);
-            File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "#!/bin/sh\nexit 0\n");
+            File.WriteAllText(Path.Combine(install, "剪辑 工具"), "#!/bin/sh\nexit 0\n");
             File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "#!/bin/sh\nexit 1\n");
 
-            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder);
+            var staged = CreateStagedUpdate(package, payload, install, StagedUpdateLayout.LinuxFolder, "剪辑 工具");
             Assert.Throws<InvalidOperationException>(
                 () => UpdateService.ApplyUnixUpdate(staged, [], relaunch: true));
 
             Assert.Equal("#!/bin/sh\nexit 0\n",
-                File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
+                File.ReadAllText(Path.Combine(install, "剪辑 工具")));
+            Assert.False(File.Exists(Path.Combine(install, "TSCutterGUI")));
             Assert.False(Directory.Exists(Path.Combine(package, "rollback")));
         }
         finally
@@ -414,13 +456,13 @@ public class UpdateServiceTests
     }
 
     private static StagedUpdate CreateStagedUpdate(string package, string payload, string install,
-        StagedUpdateLayout layout) => new()
+        StagedUpdateLayout layout, string? executableName = null) => new()
     {
         PackageDirectory = package,
         PayloadDirectory = payload,
         InstallRoot = install,
         Layout = layout,
-        ExecutableName = layout == StagedUpdateLayout.WindowsExe ? "TSCutterGUI.exe" : "TSCutterGUI"
+        ExecutableName = executableName ?? (layout == StagedUpdateLayout.WindowsExe ? "TSCutterGUI.exe" : "TSCutterGUI")
     };
 
     private static (DirectoryInfo Root, string InstallRoot) CreateTempInstall()
