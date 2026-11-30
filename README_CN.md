@@ -4,6 +4,7 @@
   <p><a href="README.md">English</a> | <strong>中文版</strong></p>
   <p>
     <a href="https://discord.gg/qG7kk9GQ44"><img src="https://img.shields.io/badge/Discord-Community-5865F2?logo=discord&amp;logoColor=white" alt="加入 Discord 社区"></a>
+    <a href="https://buymeacoffee.com/nilaoda"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&amp;logoColor=black" alt="请我喝杯咖啡，支持项目开发"></a>
   </p>
 </div>
 
