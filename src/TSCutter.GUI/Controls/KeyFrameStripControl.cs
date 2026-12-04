@@ -81,10 +81,10 @@ public sealed class KeyFrameStripControl : Control
     private const ulong PreciseWheelIdleMs = 250;
     private ulong? lastWheelStep;
     private ulong? lastPreciseWheelEvent;
-    private double windowsWheelLastAmount;
-    private double windowsWheelPeak;
-    private double windowsWheelTrough;
-    private int windowsWheelReboundEvents;
+    private double preciseWheelLastAmount;
+    private double preciseWheelPeak;
+    private double preciseWheelTrough;
+    private int preciseWheelReboundEvents;
     private static readonly IBrush TypeBadgeBrush = new SolidColorBrush(Color.FromArgb(190, 0, 0, 0)).ToImmutable();
 
     // 波形条：缩略图区域不变，加在下方；上留 2px 间距、条高 18px，与节目带一致。
@@ -411,51 +411,49 @@ public sealed class KeyFrameStripControl : Control
             lastPreciseWheelEvent = null;
         if (amount == 0)
             return false;
+        var previousEvent = lastPreciseWheelEvent ?? (windowsWheel ? lastWheelStep : null);
+        var recent = previousEvent is { } lastEvent && timestamp >= lastEvent && timestamp - lastEvent < PreciseWheelIdleMs;
         if (windowsWheel && !precise)
         {
             // Windows 每刻度为 120，Avalonia 换算后的整数仍按普通滚轮处理；小数表示高精度滚动。
             // 远程输入已换算过单位，须使用其显式标记，不能再次按 Windows 原始单位推断。
-            var previous = lastPreciseWheelEvent ?? lastWheelStep;
-            var recent = previous is { } last && timestamp >= last && timestamp - last < PreciseWheelIdleMs;
-            if (amount != Math.Truncate(amount) || lastPreciseWheelEvent.HasValue && recent)
-            {
-                precise = true;
-                var magnitude = Math.Abs(amount);
-                var restart = false;
-                if (recent && lastPreciseWheelEvent.HasValue)
-                {
-                    restart = amount * windowsWheelLastAmount < 0;
-                    // 惯性降至峰值四分之一后，连续两条事件回升到谷值四倍，视为再次滑动。
-                    // 单条合并消息的尖峰不重启，避免惯性尾部偶发抖动导致重复定位。
-                    if (!restart && windowsWheelTrough <= windowsWheelPeak / 4 && magnitude >= windowsWheelTrough * 4)
-                    {
-                        windowsWheelReboundEvents++;
-                        restart = windowsWheelReboundEvents >= 2;
-                    }
-                    else if (!restart)
-                    {
-                        windowsWheelReboundEvents = 0;
-                        if (magnitude > windowsWheelPeak)
-                            windowsWheelPeak = windowsWheelTrough = magnitude;
-                        else
-                            windowsWheelTrough = Math.Min(windowsWheelTrough, magnitude);
-                    }
-                }
-                if (!recent || !lastPreciseWheelEvent.HasValue || restart)
-                {
-                    windowsWheelPeak = windowsWheelTrough = magnitude;
-                    windowsWheelReboundEvents = 0;
-                }
-                windowsWheelLastAmount = amount;
-                if (restart)
-                    lastPreciseWheelEvent = null;
-                // 手势可能先发整数再发小数；首步已移动时，后续事件归入同一次手势。
-                else if (recent)
-                    lastPreciseWheelEvent = previous;
-            }
+            precise = amount != Math.Truncate(amount) || lastPreciseWheelEvent.HasValue && recent;
         }
         if (precise)
         {
+            var magnitude = Math.Abs(amount);
+            var restart = false;
+            // 浏览器没有原生手势阶段，与 Windows 高精度输入共用重新滑动、换向的判定。
+            if (phase == 0 && recent && lastPreciseWheelEvent.HasValue)
+            {
+                restart = amount * preciseWheelLastAmount < 0;
+                // 惯性降至峰值四分之一后，连续两条事件回升到谷值四倍，视为再次滑动。
+                // 单条合并消息的尖峰不重启，避免惯性尾部偶发抖动导致重复定位。
+                if (!restart && preciseWheelTrough <= preciseWheelPeak / 4 && magnitude >= preciseWheelTrough * 4)
+                {
+                    preciseWheelReboundEvents++;
+                    restart = preciseWheelReboundEvents >= 2;
+                }
+                else if (!restart)
+                {
+                    preciseWheelReboundEvents = 0;
+                    if (magnitude > preciseWheelPeak)
+                        preciseWheelPeak = preciseWheelTrough = magnitude;
+                    else
+                        preciseWheelTrough = Math.Min(preciseWheelTrough, magnitude);
+                }
+            }
+            if (phase != 0 || !recent || !lastPreciseWheelEvent.HasValue || restart)
+            {
+                preciseWheelPeak = preciseWheelTrough = magnitude;
+                preciseWheelReboundEvents = 0;
+            }
+            preciseWheelLastAmount = amount;
+            if (restart)
+                lastPreciseWheelEvent = null;
+            // Windows 手势可能先发整数再发小数；首步已移动时，后续事件归入同一次手势。
+            else if (recent)
+                lastPreciseWheelEvent = previousEvent;
             var previous = lastPreciseWheelEvent;
             lastPreciseWheelEvent = timestamp;
             // 无原生手势标记时按空闲间隔分组，同一次连续滑动不再触发定位。

@@ -81,7 +81,7 @@ public sealed class KeyFrameStripWheelTests
     }
 
     [Fact]
-    public async Task PreciseGestureKeepsOneStepUntilScrollingStops()
+    public async Task NativeGesturePhaseKeepsOneStepDespiteDirectionAndModifierChanges()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch(() =>
@@ -89,17 +89,17 @@ public sealed class KeyFrameStripWheelTests
             var strip = new KeyFrameStripControl { WheelStep = 3, ShiftWheelStep = 12 };
             var steps = new List<int>();
             strip.WheelStepRequested += (_, step) => steps.Add(step);
-            strip.ApplyWheel(new Vector(0, -0.02), KeyModifiers.None, 1000, precise: true);
-            strip.ApplyWheel(new Vector(0, 8), KeyModifiers.Shift, 1020, precise: true);
+            strip.ApplyWheel(new Vector(0, -0.02), KeyModifiers.None, 1000, precise: true, phase: 1);
+            strip.ApplyWheel(new Vector(0, 8), KeyModifiers.Shift, 1020, precise: true, phase: 4);
             Assert.Equal(new[] { 3 }, steps);
-            strip.ApplyWheel(new Vector(0, -4), KeyModifiers.Shift, 2000, precise: true);
+            strip.ApplyWheel(new Vector(0, -4), KeyModifiers.Shift, 2000, precise: true, phase: 1);
             Assert.Equal(new[] { 3, 12 }, steps);
             strip.ReverseWheel = true;
-            strip.ApplyWheel(new Vector(0, -0.02), KeyModifiers.None, 3000, precise: true);
+            strip.ApplyWheel(new Vector(0, -0.02), KeyModifiers.None, 3000, precise: true, phase: 1);
             Assert.Equal(new[] { 3, 12, -3 }, steps);
             // 切回普通滚轮后仍按刻度处理，重新使用精细滚动则开始新手势。
             strip.ApplyWheel(new Vector(0, -0.2), KeyModifiers.None, 3020);
-            strip.ApplyWheel(new Vector(0, -0.02), KeyModifiers.None, 3040, precise: true);
+            strip.ApplyWheel(new Vector(0, -0.02), KeyModifiers.None, 3040, precise: true, phase: 1);
             Assert.Equal(new[] { 3, 12, -3, -3, -3 }, steps);
         }, CancellationToken.None);
     }
@@ -188,8 +188,10 @@ public sealed class KeyFrameStripWheelTests
         }, CancellationToken.None);
     }
 
-    [Fact]
-    public async Task WindowsContinuousGesturesCanRestartAndReverseWithoutAnIdleGap()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ContinuousGesturesCanRestartAndReverseWithoutAnIdleGap(bool windowsWheel)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch(() =>
@@ -198,7 +200,8 @@ public sealed class KeyFrameStripWheelTests
             var steps = new List<int>();
             strip.WheelStepRequested += (_, step) => steps.Add(step);
             void Scroll(int delta, ulong time) =>
-                strip.ApplyWheel(new Vector(0, delta / 120.0), KeyModifiers.None, time, windowsWheel: true);
+                strip.ApplyWheel(new Vector(0, delta / 120.0), KeyModifiers.None, time,
+                    precise: !windowsWheel, windowsWheel: windowsWheel);
             // 新日志中的起始波动不应拆成多次手势。
             Scroll(-1, 1000);
             Scroll(-108, 1038);
