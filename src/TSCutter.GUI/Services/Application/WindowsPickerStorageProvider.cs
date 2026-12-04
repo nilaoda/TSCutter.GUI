@@ -1,16 +1,18 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Platform;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 
 namespace TSCutter.GUI.Services.Application;
 
-// Windows IFileDialog 必须在 STA 中创建和显示，避免跨 COM apartment 代理与窗口激活消息互相等待。
+// Windows IFileDialog 在所属窗口的 UI 线程上创建和显示。Show 自带模态消息循环，界面照常刷新；
+// 对话框与所属窗口同属一个线程，刚关闭的模态窗口留下的激活、焦点和清理工作按顺序处理，
+// 不会与另一线程上的对话框交错，导致所属窗口已被禁用而对话框始终不出现。
 internal sealed class WindowsPickerStorageProvider(IStorageProvider inner) : IStorageProvider
 {
     internal static void Install()
@@ -49,25 +51,16 @@ internal sealed class WindowsPickerStorageProvider(IStorageProvider inner) : ISt
     public Task<IStorageFolder?> TryGetFolderFromPathAsync(Uri path) => inner.TryGetFolderFromPathAsync(path);
     public Task<IStorageFolder?> TryGetWellKnownFolderAsync(WellKnownFolder folder) => inner.TryGetWellKnownFolderAsync(folder);
 
-    internal static Task<T> RunPickerAsync<T>(Func<Task<T>> show)
-    {
-        if (!OperatingSystem.IsWindows())
-            return show();
-        return Task.Factory.StartNew(show, CancellationToken.None, TaskCreationOptions.DenyChildAttach, PickerScheduler.Instance).Unwrap();
-    }
+    internal static Task<T> RunPickerAsync<T>(Func<Task<T>> show) =>
+        Task.Factory.StartNew(show, CancellationToken.None, TaskCreationOptions.DenyChildAttach, PickerScheduler.Instance).Unwrap();
 
-    [SupportedOSPlatform("windows")]
     private sealed class PickerScheduler : TaskScheduler
     {
         internal static readonly PickerScheduler Instance = new();
 
-        protected override void QueueTask(Task task)
-        {
-            // Avalonia 的选择器通过当前调度器创建 LongRunning 任务；嵌套任务也必须使用 STA。
-            var thread = new Thread(() => TryExecuteTask(task)) { IsBackground = true, Name = "Windows file picker" };
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-        }
+        // Avalonia 的选择器通过当前调度器创建 LongRunning 任务显示对话框，这里同样排到 UI 线程。
+        // 总是排队而不在调用处直接执行，让触发它的点击、按键等输入处理先结束。
+        protected override void QueueTask(Task task) => Dispatcher.UIThread.Post(() => TryExecuteTask(task));
 
         protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
         protected override IEnumerable<Task> GetScheduledTasks() => [];
