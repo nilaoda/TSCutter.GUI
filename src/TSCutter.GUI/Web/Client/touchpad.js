@@ -99,7 +99,7 @@ class RemoteTouchpad {
         gesture.point = point;
         if (gesture.fingers === 2) {
             this.stage.dataset.touchpadGesture = "scroll";
-            this.emit("wheel", 0, 0, { dx: dx / 60, dy: dy / 60 });
+            this.emit("wheel", 0, 0, { dx: dx / 60, dy: dy / 60, precise: true });
             return;
         }
 

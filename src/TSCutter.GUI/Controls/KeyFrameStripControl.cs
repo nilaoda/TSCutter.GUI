@@ -78,10 +78,13 @@ public sealed class KeyFrameStripControl : Control
     public event EventHandler<int>? WheelStepRequested;
     /// <summary>普通滚轮导航的最小事件间隔。</summary>
     internal const ulong WheelIntervalMs = 16;
+    private const ulong PreciseWheelIdleMs = 250;
     private ulong? lastWheelStep;
-    private double preciseWheelDelta;
-    private bool preciseWheelShift;
-    private bool preciseWheelReverse;
+    private ulong? lastPreciseWheelEvent;
+    private double preciseWheelLastAmount;
+    private double preciseWheelPeak;
+    private double preciseWheelTrough;
+    private int preciseWheelReboundEvents;
     private static readonly IBrush TypeBadgeBrush = new SolidColorBrush(Color.FromArgb(190, 0, 0, 0)).ToImmutable();
 
     // 波形条：缩略图区域不变，加在下方；上留 2px 间距、条高 18px，与节目带一致。
@@ -380,41 +383,91 @@ public sealed class KeyFrameStripControl : Control
         e.Handled |= ApplyWheel(e);
     }
 
-    internal bool ApplyWheel(PointerWheelEventArgs e) =>
-        ApplyWheel(e.Delta, e.KeyModifiers, e.Timestamp, MacOSWheelInput.IsPrecise(this, e.Timestamp));
+    internal bool ApplyWheel(PointerWheelEventArgs e)
+    {
+        var input = WheelInput.Read(this, e.Timestamp);
+        // 间隔使用本地单调时钟，原始事件时间戳只用于匹配原生输入。
+        return ApplyWheel(e.Delta, e.KeyModifiers, (ulong)Environment.TickCount64,
+            input.Precise, input.Phase, input.Momentum,
+            windowsWheel: OperatingSystem.IsWindows() && WheelInput.RemoteInput is null);
+    }
 
     /// <summary>
-    /// 普通滚轮每个有效事件移动一个配置步长；macOS 精细滚动累计到一格后移动一次并清零。
-    /// 导航条、预览画面、时间轴和解码遮罩共用滚动累计量与步长、方向设置。
+    /// 普通滚轮每个有效事件移动一个配置步长；精细滚动每次连续手势只移动一次。
+    /// 导航条、预览画面、时间轴和解码遮罩共用手势状态与步长、方向设置。
     /// </summary>
-    internal bool ApplyWheel(Vector delta, KeyModifiers modifiers, ulong timestamp, bool precise = false)
+    internal bool ApplyWheel(Vector delta, KeyModifiers modifiers, ulong timestamp, bool precise = false,
+        ulong phase = 0, bool momentum = false, bool windowsWheel = false)
     {
         var shift = modifiers.HasFlag(KeyModifiers.Shift);
         // macOS 按住 Shift 滚动时系统把纵向滚动换成横向，增量落在 X 上。
         var amount = delta.Y != 0 ? delta.Y : shift ? delta.X : 0;
-        if (!IsEffectivelyEnabled || amount == 0)
+        if (!IsEffectivelyEnabled)
             return false;
+        if (precise && momentum)
+            return true;
+        // NSEventPhaseBegan (1) 开始新的手指滑动，即使前一次惯性尚未结束也能再次定位。
+        if (precise && (phase & 1) != 0)
+            lastPreciseWheelEvent = null;
+        if (amount == 0)
+            return false;
+        var previousEvent = lastPreciseWheelEvent ?? (windowsWheel ? lastWheelStep : null);
+        var recent = previousEvent is { } lastEvent && timestamp >= lastEvent && timestamp - lastEvent < PreciseWheelIdleMs;
+        if (windowsWheel && !precise)
+        {
+            // Windows 每刻度为 120，Avalonia 换算后的整数仍按普通滚轮处理；小数表示高精度滚动。
+            // 远程输入已换算过单位，须使用其显式标记，不能再次按 Windows 原始单位推断。
+            precise = amount != Math.Truncate(amount) || lastPreciseWheelEvent.HasValue && recent;
+        }
         if (precise)
         {
-            // 换向、改变加速键或反向设置时清掉余量，避免下一次操作被上一次的累计量影响。
-            if (preciseWheelDelta * amount < 0 || preciseWheelShift != shift || preciseWheelReverse != ReverseWheel)
-                preciseWheelDelta = 0;
-            preciseWheelShift = shift;
-            preciseWheelReverse = ReverseWheel;
-            preciseWheelDelta += amount;
-            // 容忍小数累加的舍入误差，避免已经滚满一格仍需再补一个事件。
-            if (Math.Abs(preciseWheelDelta) < 1 - 1e-9)
+            var magnitude = Math.Abs(amount);
+            var restart = false;
+            // 浏览器没有原生手势阶段，与 Windows 高精度输入共用重新滑动、换向的判定。
+            if (phase == 0 && recent && lastPreciseWheelEvent.HasValue)
+            {
+                restart = amount * preciseWheelLastAmount < 0;
+                // 惯性降至峰值四分之一后，连续两条事件回升到谷值四倍，视为再次滑动。
+                // 单条合并消息的尖峰不重启，避免惯性尾部偶发抖动导致重复定位。
+                if (!restart && preciseWheelTrough <= preciseWheelPeak / 4 && magnitude >= preciseWheelTrough * 4)
+                {
+                    preciseWheelReboundEvents++;
+                    restart = preciseWheelReboundEvents >= 2;
+                }
+                else if (!restart)
+                {
+                    preciseWheelReboundEvents = 0;
+                    if (magnitude > preciseWheelPeak)
+                        preciseWheelPeak = preciseWheelTrough = magnitude;
+                    else
+                        preciseWheelTrough = Math.Min(preciseWheelTrough, magnitude);
+                }
+            }
+            if (phase != 0 || !recent || !lastPreciseWheelEvent.HasValue || restart)
+            {
+                preciseWheelPeak = preciseWheelTrough = magnitude;
+                preciseWheelReboundEvents = 0;
+            }
+            preciseWheelLastAmount = amount;
+            if (restart)
+                lastPreciseWheelEvent = null;
+            // Windows 手势可能先发整数再发小数；首步已移动时，后续事件归入同一次手势。
+            else if (recent)
+                lastPreciseWheelEvent = previousEvent;
+            var previous = lastPreciseWheelEvent;
+            lastPreciseWheelEvent = timestamp;
+            // 无原生手势标记时按空闲间隔分组，同一次连续滑动不再触发定位。
+            // 每个事件都延后手势结束时间，长滑也不会周期性地重复跳转。
+            if (previous is { } last && (phase != 0 || timestamp >= last && timestamp - last < PreciseWheelIdleMs))
                 return true;
-            preciseWheelDelta = 0;
-            lastWheelStep = null;
         }
         else
         {
-            preciseWheelDelta = 0;
+            lastPreciseWheelEvent = null;
             if (lastWheelStep is { } last && timestamp >= last && timestamp - last < WheelIntervalMs)
                 return true;
-            lastWheelStep = timestamp;
         }
+        lastWheelStep = timestamp;
         // 向上滚 Delta.Y 为正（后退），向下滚为负（前进）。
         var direction = amount < 0 ? 1 : -1;
         if (ReverseWheel)

@@ -17,6 +17,7 @@ using Avalonia.Interactivity;
 using Classic.Avalonia.Theme;
 using SkiaSharp;
 using TSCutter.GUI.Themes;
+using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.Web;
 
@@ -370,7 +371,16 @@ internal sealed partial class WebUiDesktop(IClassicDesktopStyleApplicationLifeti
                 break;
             case "wheel":
                 var delta = new Vector(Math.Clamp(Number(input, "dx"), -8, 8), Math.Clamp(Number(input, "dy"), -8, 8));
-                target.MouseWheel(localPointer, delta, modifiers);
+                var previousWheelInput = WheelInput.RemoteInput;
+                WheelInput.RemoteInput = (target, Boolean(input, "precise"));
+                try
+                {
+                    target.MouseWheel(localPointer, delta, modifiers);
+                }
+                finally
+                {
+                    WheelInput.RemoteInput = previousWheelInput;
+                }
                 break;
             default:
                 target.MouseMove(localPointer, modifiers);
