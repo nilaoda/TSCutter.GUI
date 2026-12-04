@@ -7,19 +7,20 @@ namespace TSCutter.GUI.Utils.Application;
 /// <summary>读取原生或远程滚轮输入的连续滚动与手势信息。</summary>
 internal static class WheelInput
 {
-    // WebUI 同步分发输入时提供滚动单位；调用方处理后恢复，避免影响后续事件。
+    // WebUI 同步分发输入时提供滚动单位与浏览器时间；调用方处理后恢复，避免影响后续事件。
     [ThreadStatic]
-    internal static (TopLevel Root, bool Precise)? RemoteInput;
+    internal static (TopLevel Root, bool Precise, ulong? Timestamp)? RemoteInput;
 
-    public static (bool Precise, ulong Phase, bool Momentum) Read(Control control, ulong timestamp)
+    public static (bool Precise, ulong Phase, bool Momentum, ulong? Timestamp) Read(Control control, ulong timestamp)
     {
         var root = TopLevel.GetTopLevel(control);
         if (RemoteInput is { } remote && ReferenceEquals(remote.Root, root))
-            return (remote.Precise, 0, false);
+            return (remote.Precise, 0, false, remote.Timestamp);
         if (!OperatingSystem.IsMacOS() || root?.TryGetPlatformHandle() is not { HandleDescriptor: "NSWindow" } handle)
             return default;
         var app = Native.GetObject(Native.ApplicationClass, Native.SharedApplicationSelector);
-        return ReadEvent(Native.GetObject(app, Native.CurrentEventSelector), handle.Handle, timestamp);
+        var input = ReadEvent(Native.GetObject(app, Native.CurrentEventSelector), handle.Handle, timestamp);
+        return (input.Precise, input.Phase, input.Momentum, null);
     }
 
     internal static (bool Precise, ulong Phase, bool Momentum) ReadEvent(IntPtr ev, IntPtr window, ulong timestamp)

@@ -53,11 +53,11 @@ public sealed class WebUiDesktopTests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 var point = strip.TranslatePoint(new Point(10, 10), window)!.Value;
-                void Scroll(double amount)
+                void Scroll(double amount, double? timestamp = null)
                 {
                     using var input = JsonDocument.Parse(JsonSerializer.Serialize(new
                     {
-                        type = "wheel", x = point.X, y = point.Y, dx = 0, dy = amount, precise
+                        type = "wheel", x = point.X, y = point.Y, dx = 0, dy = amount, precise, timestamp
                     }));
                     desktop.HandleInput(input.RootElement);
                 }
@@ -90,7 +90,7 @@ public sealed class WebUiDesktopTests
                 Assert.Null(WheelInput.RemoteInput);
                 // 空闲后即使输入时间戳没有前进，也能在原区域继续滚动，无需点击别处。
                 Thread.Sleep(300);
-                WheelInput.RemoteInput = (window, precise);
+                WheelInput.RemoteInput = (window, precise, null);
                 try
                 {
                     strip.ApplyWheel(lastWheelInput!);
@@ -100,6 +100,16 @@ public sealed class WebUiDesktopTests
                 finally
                 {
                     WheelInput.RemoteInput = null;
+                }
+                if (precise)
+                {
+                    // 网络或宿主排队后集中处理，仍按浏览器的原始间隔区分两次滑动。
+                    Scroll(-0.02, 1000);
+                    Scroll(-0.02, 1020);
+                    Scroll(-0.02, 1400);
+                    Scroll(-0.02, 1420);
+                    Assert.Equal(expectedCount + 3, steps.Count);
+                    Assert.Null(WheelInput.RemoteInput);
                 }
             }
             finally

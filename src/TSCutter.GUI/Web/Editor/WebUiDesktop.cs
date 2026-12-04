@@ -372,7 +372,11 @@ internal sealed partial class WebUiDesktop(IClassicDesktopStyleApplicationLifeti
             case "wheel":
                 var delta = new Vector(Math.Clamp(Number(input, "dx"), -8, 8), Math.Clamp(Number(input, "dy"), -8, 8));
                 var previousWheelInput = WheelInput.RemoteInput;
-                WheelInput.RemoteInput = (target, Boolean(input, "precise"));
+                ulong? wheelTimestamp = input.TryGetProperty("timestamp", out var wheelTime) &&
+                    wheelTime.ValueKind == JsonValueKind.Number && wheelTime.TryGetDouble(out var milliseconds) &&
+                    double.IsFinite(milliseconds) && milliseconds >= 0 && milliseconds < ulong.MaxValue
+                    ? (ulong)milliseconds : null;
+                WheelInput.RemoteInput = (target, Boolean(input, "precise"), wheelTimestamp);
                 try
                 {
                     target.MouseWheel(localPointer, delta, modifiers);
