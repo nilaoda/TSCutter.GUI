@@ -280,6 +280,9 @@ internal sealed unsafe class FrameAccurateExportService
             var support = CheckSupport(input, settings.VideoIndex, settings.StreamIndices, settings.Container);
             if (support != FrameAccurateSupport.Supported)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, support.ToString(), support);
+            // 探测范围内没有读到数据的音轨缺少采样率等参数，写文件头前从输入补全（之后各步骤都会重新定位）。
+            if (dvdAnchor is null)
+                AudioStreamParameters.Recover(input, settings.StreamIndices, token);
             var video = rawInput->streams[settings.VideoIndex];
             var segments = request.Segments;
             if (dvdAnchor is { } anchor)
@@ -523,7 +526,13 @@ internal sealed unsafe class FrameAccurateExportService
                         FFmpegException.Check(FF.av_dict_copy(&output->metadata, program->metadata, 0));
                     }
                 }
-                FFmpegException.Check(FF.avformat_write_header(output, &options));
+                // 复用器拒绝写文件头时（如音轨缺少采样率）说明失败步骤与原因。
+                using (var logs = new FFmpegLogCapture())
+                {
+                    var result = FF.avformat_write_header(output, &options);
+                    if (result < 0)
+                        throw FFmpegException.FromErrorCode(result, WriteHeaderFailure(logs.Messages));
+                }
             }
             finally { FF.av_dict_free(&options); }
             if (dynamicBuffer)
@@ -1818,6 +1827,17 @@ internal sealed unsafe class FrameAccurateExportService
         if (videoOutput < 0)
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
         return new StreamMap(map, videoOutput);
+    }
+
+    /// <summary>写文件头失败的说明：步骤名加复用器的错误日志（去掉日志行的 [组件 @ 地址] 前缀）。</summary>
+    internal static string WriteHeaderFailure(string logs)
+    {
+        var reasons = logs.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => System.Text.RegularExpressions.Regex.Replace(line, @"^(\[[^\]]*\]\s*)+", ""))
+            .Where(line => line.Length > 0)
+            .Distinct();
+        var reason = string.Join("; ", reasons);
+        return reason.Length == 0 ? "Writing the output header failed:" : $"Writing the output header failed ({reason}):";
     }
 
     private static void ReplaceExtradata(AVCodecParameters* parameters, byte[] data)
