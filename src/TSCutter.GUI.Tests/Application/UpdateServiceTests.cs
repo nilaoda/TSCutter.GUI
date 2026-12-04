@@ -9,9 +9,121 @@ using Xunit;
 
 namespace TSCutter.GUI.Tests.Application;
 
-public class UpdateServiceTests
+public class UpdateServiceTests : IDisposable
 {
     private const string PackageName = "TSCutter.GUI_Beta_9.9.9_win-x64.zip";
+
+    private readonly DirectoryInfo _recordRoot = Directory.CreateTempSubdirectory("tscutter-staging-record-");
+    private readonly string _previousRecordPath = UpdateService.StagingRecordFilePath;
+
+    public UpdateServiceTests()
+    {
+        UpdateService.StagingRecordFilePath = Path.Combine(_recordRoot.FullName, "update-staging.txt");
+    }
+
+    public void Dispose()
+    {
+        UpdateService.StagingRecordFilePath = _previousRecordPath;
+        _recordRoot.Delete(recursive: true);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_RecordsStagingFolder()
+    {
+        var zip = CreateZip(new Dictionary<string, string> { ["TSCutterGUI.exe"] = "new" });
+        var (root, installRoot) = CreateTempInstall();
+        try
+        {
+            var staged = await CreateService(zip, installRoot)
+                .PrepareAsync(CreateInfo(Convert.ToHexString(SHA256.HashData(zip)), zip.Length));
+
+            Assert.Equal([staged.PackageDirectory], File.ReadAllLines(UpdateService.StagingRecordFilePath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task PrepareAsync_FailureRemovesStagingFolderAndRecord()
+    {
+        var zip = CreateZip(new Dictionary<string, string> { ["TSCutterGUI.exe"] = "new" });
+        var (root, installRoot) = CreateTempInstall();
+        try
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => CreateService(zip, installRoot)
+                .PrepareAsync(CreateInfo(new string('0', 64), zip.Length)));
+
+            Assert.Empty(Directory.EnumerateDirectories(root.FullName, ".TSCutter.GUI.update-*", SearchOption.AllDirectories));
+            Assert.False(File.Exists(UpdateService.StagingRecordFilePath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RemoveStaleStagingFolders_MacBundleChecksOnlyRecordedFolders()
+    {
+        var root = Directory.CreateTempSubdirectory("tscutter-cleanup-");
+        try
+        {
+            var bundle = Directory.CreateDirectory(Path.Combine(root.FullName, "TSCutter.GUI.app")).FullName;
+            var stale = CreateStagingFolder(root.FullName, "stale", DateTime.UtcNow.AddDays(-2));
+            var recent = CreateStagingFolder(root.FullName, "recent", DateTime.UtcNow);
+            var unrecorded = CreateStagingFolder(root.FullName, "unrecorded", DateTime.UtcNow.AddDays(-2));
+            var missing = Path.Combine(root.FullName, ".TSCutter.GUI.update-missing");
+            var unrelated = Directory.CreateDirectory(Path.Combine(root.FullName, "unrelated")).FullName;
+            Directory.SetCreationTimeUtc(unrelated, DateTime.UtcNow.AddDays(-2));
+            File.WriteAllLines(UpdateService.StagingRecordFilePath, [stale, recent, missing, unrelated]);
+
+            UpdateService.RemoveStaleStagingFolders(bundle, StagedUpdateLayout.MacAppBundle, DateTime.UtcNow.AddDays(-1));
+
+            Assert.False(Directory.Exists(stale));
+            Assert.True(Directory.Exists(recent));
+            Assert.True(Directory.Exists(unrecorded));
+            Assert.True(Directory.Exists(unrelated));
+            Assert.True(Directory.Exists(bundle));
+            Assert.Equal([recent], File.ReadAllLines(UpdateService.StagingRecordFilePath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RemoveStaleStagingFolders_InstallFolderLayoutListsInstallFolder()
+    {
+        var root = Directory.CreateTempSubdirectory("tscutter-cleanup-");
+        try
+        {
+            var installRoot = Directory.CreateDirectory(Path.Combine(root.FullName, "install")).FullName;
+            var stale = CreateStagingFolder(installRoot, "stale", DateTime.UtcNow.AddDays(-2));
+            var recent = CreateStagingFolder(installRoot, "recent", DateTime.UtcNow);
+            var besideInstall = CreateStagingFolder(root.FullName, "beside", DateTime.UtcNow.AddDays(-2));
+
+            UpdateService.RemoveStaleStagingFolders(installRoot, StagedUpdateLayout.LinuxFolder, DateTime.UtcNow.AddDays(-1));
+
+            Assert.False(Directory.Exists(stale));
+            Assert.True(Directory.Exists(recent));
+            Assert.True(Directory.Exists(besideInstall));
+            Assert.False(File.Exists(UpdateService.StagingRecordFilePath));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static string CreateStagingFolder(string parent, string name, DateTime createdUtc)
+    {
+        var path = Directory.CreateDirectory(Path.Combine(parent, ".TSCutter.GUI.update-" + name)).FullName;
+        Directory.SetCreationTimeUtc(path, createdUtc);
+        return path;
+    }
 
     [Theory]
     [InlineData(StagedUpdateLayout.WindowsExe, "TSCutterGUI.exe")]

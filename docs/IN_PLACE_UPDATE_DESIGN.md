@@ -263,7 +263,9 @@ browser fallback, so behavior never regresses.
    Linux it is created inside the install folder, because only files in that
    folder are replaced. On macOS it is a sibling of the `.app` bundle:
    `<parent of bundle>/.TSCutter.GUI.update-<guid>`. This keeps every rename on
-   the same filesystem, even when the app is on an external volume.
+   the same filesystem, even when the app is on an external volume. The full
+   path is also recorded in `update-staging.txt` under the app's local data
+   folder, so startup cleanup can find it without listing the bundle's parent.
 2. Stream the ZIP to `<file>.part` with `HttpCompletionOption.ResponseHeadersRead`;
    report progress from `Content-Length` (pattern used by existing `IProgress<T>`
    services). Rename to the final name on success.
@@ -355,7 +357,10 @@ browser, no quarantine attribute is added.
   Windows/Linux and in a sibling folder on macOS, so all renames stay on one
   filesystem; any failure deletes it and leaves the installed app untouched. On
   success the staging folder and helper copy are deleted; leftovers are removed
-  on the next launch.
+  on the next launch. On macOS startup cleanup only checks the recorded staging
+  paths and never lists the folder that holds the `.app`, because listing a
+  protected folder such as Downloads makes macOS ask the user for access.
+  Unrecorded leftovers beside the bundle are removed when the next update starts.
 - **Cleanup safety**: startup cleanup runs only when no update lock is held, and
   checks the age of each individual package folder rather than the shared Updates
   root, so an active download is never deleted.
