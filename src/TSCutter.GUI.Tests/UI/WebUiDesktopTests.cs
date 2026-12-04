@@ -17,6 +17,8 @@ using Classic.Avalonia.Theme;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Splat;
 using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Controls;
+using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Themes;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.Views;
@@ -28,6 +30,66 @@ namespace TSCutter.GUI.Tests.UI;
 [Collection("Avalonia UI")]
 public sealed class WebUiDesktopTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WheelInputGroupsContinuousScrollingOnTheThumbnailStrip(bool precise)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            var strip = new KeyFrameStripControl();
+            var window = new ClassicWindow { Content = strip };
+            using var lifetime = new WindowLifetime(window);
+            using var desktop = new WebUiDesktop(lifetime, window);
+            PointerWheelEventArgs? lastWheelInput = null;
+            strip.AddHandler(InputElement.PointerWheelChangedEvent, (_, e) => lastWheelInput = e, RoutingStrategies.Tunnel);
+            var steps = new List<int>();
+            strip.WheelStepRequested += (_, step) => steps.Add(step);
+            try
+            {
+                desktop.Initialize();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var point = strip.TranslatePoint(new Point(10, 10), window)!.Value;
+                using var input = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "wheel", x = point.X, y = point.Y, dx = 0, dy = -0.02, precise
+                }));
+                desktop.HandleInput(input.RootElement);
+                Assert.Equal(new[] { 1 }, steps);
+                // 精细滚动合并为一次，普通滚轮的连续刻度仍分别处理。
+                for (var index = 0; index < 8; index++)
+                {
+                    Thread.Sleep(20);
+                    desktop.HandleInput(input.RootElement);
+                }
+                var expectedCount = precise ? 1 : 9;
+                Assert.Equal(expectedCount, steps.Count);
+                Assert.All(steps, step => Assert.Equal(1, step));
+                Assert.Null(WheelInput.RemoteInput);
+                // 空闲后即使输入时间戳没有前进，也能在原区域继续滚动，无需点击别处。
+                Thread.Sleep(300);
+                WheelInput.RemoteInput = (window, precise);
+                try
+                {
+                    strip.ApplyWheel(lastWheelInput!);
+                    Assert.Equal(expectedCount + 1, steps.Count);
+                    Assert.Equal(1, steps[^1]);
+                }
+                finally
+                {
+                    WheelInput.RemoteInput = null;
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }, CancellationToken.None);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

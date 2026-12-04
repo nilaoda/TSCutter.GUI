@@ -730,8 +730,9 @@ for (const surface of [canvas, streamVideo]) {
     surface.addEventListener("contextmenu", event => event.preventDefault());
     surface.addEventListener("wheel", event => {
         event.preventDefault();
-        const scale = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 100 : 3;
-        send({ ...pointer(event, "wheel"), dx: -event.deltaX / scale, dy: -event.deltaY / scale });
+        const precise = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
+        const scale = precise ? 100 : 3;
+        send({ ...pointer(event, "wheel"), dx: -event.deltaX / scale, dy: -event.deltaY / scale, precise });
     }, { passive: false });
 }
 
