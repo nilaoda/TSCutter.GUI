@@ -119,7 +119,7 @@ public sealed class FrameAccurateWorkflowTests
 
     /// <summary>
     /// 在导航条上滚动滚轮（真实窗口事件）：两种剪辑模式均按关键帧移动，向下滚前进、向上滚后退；
-    /// 与图片预览相同，每个滚轮事件移动一格而不按增量大小换算（macOS 普通滚轮每格的增量常小于 1 且随加速变化）；
+    /// 普通鼠标每格使用整数增量，精细滚动的手势合并由专项测试覆盖；
     /// 定位期间继续滚动的格数累计后一次移动。
     /// </summary>
     [NativeMediaFact("frameaccurate")]
@@ -150,8 +150,8 @@ public sealed class FrameAccurateWorkflowTests
                 await Settle();
                 var strip = window.GetVisualDescendants().OfType<TSCutter.GUI.Controls.KeyFrameStripControl>().Single();
                 var center = strip.TranslatePoint(new Point(strip.Bounds.Width / 2, strip.Bounds.Height / 2), window)!.Value;
-                // 逐格滚动，相邻两格间隔超过忽略连续事件流的时长。
-                async Task Wheel(params double[] deltas)
+                // 使用普通鼠标的整数刻度，相邻两格超过最小步进间隔。
+                async Task Wheel(params int[] deltas)
                 {
                     foreach (var delta in deltas)
                     {
@@ -175,17 +175,17 @@ public sealed class FrameAccurateWorkflowTests
                 await Settle();
                 Assert.True(vm.UsesFrameAccurateCut);
                 await StepToAsync(vm, frames, 1.0, 40);
-                await Wheel(-0.2, -0.4, -0.2);
+                await Wheel(-1, -1, -1);
                 await WaitForFrame(vm, frames[120]);
-                await Wheel(0.2);
+                await Wheel(1);
                 await WaitForFrame(vm, frames[90]);
                 await StepToAsync(vm, frames, 1.0, 40);
-                await Wheel(0.2);
+                await Wheel(1);
                 await WaitForFrame(vm, frames[30]);
                 // 片头之前与片尾之后分别停在第一帧和最后一个关键帧。
-                await Wheel(Enumerable.Repeat(0.2, 6).ToArray());
+                await Wheel(Enumerable.Repeat(1, 6).ToArray());
                 await WaitForFrame(vm, frames[0]);
-                await Wheel(Enumerable.Repeat(-0.2, 15).ToArray());
+                await Wheel(Enumerable.Repeat(-1, 15).ToArray());
                 await WaitForFrame(vm, frames[(frames.Count - 1) / 30 * 30]);
             }
             finally
