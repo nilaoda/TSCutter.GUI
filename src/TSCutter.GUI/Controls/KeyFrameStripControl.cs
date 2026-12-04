@@ -386,8 +386,8 @@ public sealed class KeyFrameStripControl : Control
     internal bool ApplyWheel(PointerWheelEventArgs e)
     {
         var input = WheelInput.Read(this, e.Timestamp);
-        // 间隔使用本地单调时钟，原始事件时间戳只用于匹配原生输入。
-        return ApplyWheel(e.Delta, e.KeyModifiers, (ulong)Environment.TickCount64,
+        // 远程输入按浏览器原始间隔分组，避免网络或宿主排队压缩间隔；本地输入使用单调时钟。
+        return ApplyWheel(e.Delta, e.KeyModifiers, input.Timestamp ?? (ulong)Environment.TickCount64,
             input.Precise, input.Phase, input.Momentum,
             windowsWheel: OperatingSystem.IsWindows() && WheelInput.RemoteInput is null);
     }

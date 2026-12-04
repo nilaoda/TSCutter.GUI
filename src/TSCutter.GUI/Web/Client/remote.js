@@ -732,7 +732,7 @@ for (const surface of [canvas, streamVideo]) {
         event.preventDefault();
         const precise = event.deltaMode === WheelEvent.DOM_DELTA_PIXEL;
         const scale = precise ? 100 : 3;
-        send({ ...pointer(event, "wheel"), dx: -event.deltaX / scale, dy: -event.deltaY / scale, precise });
+        send({ ...pointer(event, "wheel"), dx: -event.deltaX / scale, dy: -event.deltaY / scale, precise, timestamp: event.timeStamp });
     }, { passive: false });
 }
 
