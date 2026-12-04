@@ -80,9 +80,19 @@ public sealed class UpdateService
         // stage there. macOS swaps the whole bundle, so staging must be a sibling
         // to keep the rename on one filesystem (an external volume is common).
         var currentInstallRoot = _installRootOverride ?? GetCurrentInstallRoot();
-        var packageDirectory = Path.Combine(GetStagingParent(currentInstallRoot),
-            StagingPrefix + Guid.NewGuid().ToString("N"));
+        var stagingParent = GetStagingParent(currentInstallRoot);
+        // 用户主动安装时本来就要写入这个文件夹，顺带清掉早期版本留下、没有记录的过期暂存目录。
+        try
+        {
+            RemoveStagingFolders(stagingParent, DateTime.UtcNow.AddDays(-1));
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Failed to clean stale update files: {ex.Message}");
+        }
+        var packageDirectory = Path.Combine(stagingParent, StagingPrefix + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(packageDirectory);
+        RecordStagingFolder(packageDirectory);
         var archivePath = Path.Combine(packageDirectory, asset.FileName + ".part");
 
         try
@@ -122,7 +132,7 @@ public sealed class UpdateService
         }
         catch
         {
-            TryDeleteDirectory(packageDirectory);
+            DeleteStagingFolder(packageDirectory);
             throw;
         }
     }
@@ -270,7 +280,7 @@ public sealed class UpdateService
             ReleaseUpdateLock();
         }
         // The new install is running; its staging files are no longer needed.
-        TryDeleteDirectory(staged.PackageDirectory);
+        DeleteStagingFolder(staged.PackageDirectory);
         return Task.CompletedTask;
     }
 
@@ -352,7 +362,7 @@ public sealed class UpdateService
             TryDelete(backup);
             if (noticeReplaced)
                 TryDelete(noticeBackup);
-            TryDeleteDirectory(packageDirectory);
+            DeleteStagingFolder(packageDirectory);
             ReleaseUpdateLock();
             return 0;
         }
@@ -376,7 +386,7 @@ public sealed class UpdateService
                 // Show the error in the restored version instead of just closing.
                 Relaunch(targetExe, relaunchArgs, Path.GetDirectoryName(targetExe)!);
             }
-            TryDeleteDirectory(packageDirectory);
+            DeleteStagingFolder(packageDirectory);
             ReleaseUpdateLock();
             return 1;
         }
@@ -670,14 +680,7 @@ public sealed class UpdateService
             }
 
             var cutoff = DateTime.UtcNow.AddDays(-1);
-            var installRoot = GetCurrentInstallRoot();
-            // Windows/Linux stage inside the install folder; macOS stages beside
-            // the bundle. Check both so leftovers from either layout are removed.
-            RemoveStagingFolders(installRoot, cutoff);
-            var installParent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(installRoot));
-            if (installParent is not null
-                && !string.Equals(installParent, installRoot, StringComparison.Ordinal))
-                RemoveStagingFolders(installParent, cutoff);
+            RemoveStaleStagingFolders(GetCurrentInstallRoot(), layout: null, cutoff);
 
             // Legacy temp layout from earlier builds: check each package folder,
             // not the shared Updates root, so an active download is not removed.
@@ -701,6 +704,35 @@ public sealed class UpdateService
         }
     }
 
+    /// <summary>
+    /// 删除早于 <paramref name="cutoff"/> 的暂存目录。暂存目录在安装文件夹内时直接列出安装文件夹；
+    /// macOS 的暂存目录在 .app 旁边，只按记录文件里的路径逐个检查，不列出 .app 所在的文件夹，
+    /// 以免启动时触发系统对“下载”等受保护文件夹的访问请求。
+    /// </summary>
+    internal static void RemoveStaleStagingFolders(string installRoot, StagedUpdateLayout? layout, DateTime cutoff)
+    {
+        if (string.Equals(GetStagingParent(installRoot, layout), installRoot, StringComparison.Ordinal))
+            RemoveStagingFolders(installRoot, cutoff);
+
+        lock (StagingRecordGate)
+        {
+            var recorded = ReadStagingRecords();
+            if (recorded.Count == 0)
+                return;
+            var kept = new List<string>();
+            foreach (var path in recorded)
+            {
+                if (!Directory.Exists(path))
+                    continue;
+                if (Directory.GetCreationTimeUtc(path) < cutoff)
+                    TryDeleteDirectory(path);
+                if (Directory.Exists(path))
+                    kept.Add(path);
+            }
+            WriteStagingRecords(kept);
+        }
+    }
+
     private static void RemoveStagingFolders(string directory, DateTime cutoff)
     {
         if (!Directory.Exists(directory))
@@ -708,6 +740,71 @@ public sealed class UpdateService
         foreach (var path in Directory.EnumerateDirectories(directory, StagingPrefix + "*"))
             if (Directory.GetCreationTimeUtc(path) < cutoff)
                 TryDeleteDirectory(path);
+    }
+
+    /// <summary>记录暂存目录的文件，每行一个完整路径。</summary>
+    internal static string StagingRecordFilePath { get; set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TSCutter.GUI", "update-staging.txt");
+
+    private static readonly Lock StagingRecordGate = new();
+
+    private static void RecordStagingFolder(string path)
+    {
+        try
+        {
+            lock (StagingRecordGate)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(StagingRecordFilePath)!);
+                File.AppendAllLines(StagingRecordFilePath, [path]);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Failed to record update staging folder: {ex.Message}");
+        }
+    }
+
+    /// <summary>删除暂存目录；删掉后同时从记录文件中移除，删不掉的留给下次启动清理。</summary>
+    private static void DeleteStagingFolder(string path)
+    {
+        TryDeleteDirectory(path);
+        if (Directory.Exists(path))
+            return;
+        try
+        {
+            lock (StagingRecordGate)
+            {
+                var recorded = ReadStagingRecords();
+                if (recorded.Remove(path))
+                    WriteStagingRecords(recorded);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Failed to update the staging folder record: {ex.Message}");
+        }
+    }
+
+    /// <summary>读取记录；只接受文件名带暂存前缀的绝对路径，避免记录文件被改动后误删其他目录。</summary>
+    private static List<string> ReadStagingRecords()
+    {
+        if (!File.Exists(StagingRecordFilePath))
+            return [];
+        return File.ReadAllLines(StagingRecordFilePath)
+            .Select(line => line.Trim())
+            .Where(line => Path.IsPathFullyQualified(line)
+                && Path.GetFileName(Path.TrimEndingDirectorySeparator(line)).StartsWith(StagingPrefix, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static void WriteStagingRecords(List<string> paths)
+    {
+        if (paths.Count == 0)
+            TryDelete(StagingRecordFilePath);
+        else
+            File.WriteAllLines(StagingRecordFilePath, paths);
     }
 
     internal static string UpdateLockFilePath { get; set; } = Path.Combine(

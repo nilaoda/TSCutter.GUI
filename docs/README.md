@@ -1,54 +1,26 @@
-# 工具设计与实现文档
+# Documentation
 
-本目录记录远程剪辑、TS 工具、媒体混流、智能剪辑与就地更新的设计思路、实现细节、处理流程及已知限制，供后续维护、评审和功能扩展时参考。
+English | [简体中文](README_CN.md) · [Back to README](../README.md)
 
-文档面向希望理解方案的开发者与高级用户，不以源码导读为目标，也不要求读者了解具体界面实现。
+## User guides
 
-## 使用指南
+- [User guide](USAGE.md) — editing, delete mode, playback, muxing and format limitations.
+- [Theme gallery](THEMES.md) — screenshots of each desktop theme.
 
-- [English](USAGE.md) · [简体中文](USAGE_CN.md)：剪辑、删除模式、播放、混流与格式限制。
+## Building and development
 
-## 文档列表
+- [Building and source layout](../src/README.md) — build steps and how the source is organized.
+- [Running tests](../src/TSCutter.GUI.Tests/README.md) — synthetic test media, FFmpeg runtime lookup and optional real samples.
+- [Release and test tools](../tools/README.md) — musl packages, icon generation and test media scripts.
+- [Native audio output bridge](../src/TSCutter.GUI/native/audio/README.md) — build requirements and the silent build option.
+- Desktop themes and icons (Chinese): [themes](../design/themes/README.md), [native title bar checks](../design/themes/native-window-behavior.md), [theme icons](../design/icons/README.md), [app icon](../design/icons/app/README.md).
+- [Screenshot footage sources](../img/SOURCES.md).
 
-- [远程剪辑设计方案](./远程剪辑设计方案.md)
-- [媒体混流工具实现说明](./媒体混流实现说明.md)
-- [智能剪辑实现说明](./智能剪辑实现说明.md)
-- [TS 多源修复设计方案](./TS多源修复设计方案.md)
-- [TS 快速检查设计方案](./TS快速检查设计方案.md)
-- [TS 时间轴修复设计方案](./TS时间轴修复设计方案.md)
-- [TS 流过滤设计方案](./TS流过滤设计方案.md)
-- [TS ES 提取器设计方案](./TSES提取器设计方案.md)
-- [TS 流编辑器设计方案](./TS流编辑器设计方案.md)
-- [TS 二进制合并设计方案](./TS二进制合并设计方案.md)
-- [TS 包查看器设计方案](./TS包查看器设计方案.md)
-- [杜比 E 转码设计方案](./杜比E转码设计方案.md)
-- [多轨合并为 5.1 设计方案](./多轨合并设计方案.md)
-- [就地更新设计方案（In-place update）](./IN_PLACE_UPDATE_DESIGN.md)
+## Design documents
 
-## 共同前提
+Design and implementation notes for each feature. Most are in Chinese; the [design document index](technical/README.md) also covers the shared TS concepts and design principles.
 
-以下基础概念用于 TS 工具文档，各工具的包步长支持范围以具体实现为准。媒体混流还涉及 MP4、MKV 等封装，其处理方式见对应实现说明。
-
-共同的基础概念包括：
-
-- **TS 包**：固定 188 字节，包含同步字节、PID、连续计数器、适配字段和负载。
-- **PID**：用于区分节目表、视频、音频、字幕、时钟及其他数据。
-- **PSI/SI**：PAT、PMT、SDT、EIT 等节目与业务信息。
-- **PES**：承载音视频等基本流，并可包含 PTS、DTS 等时间戳。
-- **ES**：去除 TS 和 PES 封装后的音视频基本流字节。
-- **PCR**：节目时钟参考，用于建立播放时间线和复用时序。
-
-## 设计原则
-
-TS 工具共享以下原则；媒体混流的字幕转换等处理另见其实现说明：
-
-1. **流式处理**：不将完整媒体文件读入内存。
-2. **性能优先**：以顺序读取、低分配和有限状态分析为主。
-3. **保守判断**：信息不足时宁可少报、少修，也不伪造无法确认的数据。
-4. **不做深度解码**：主要检查封装、连续性、时间戳和码流边界，不进行完整音视频解码。
-5. **输出可解释**：异常、自动依赖和修复结果都应能说明原因。
-6. **内存有界**：事件、时间轴、指纹与候选数据均应设置上限或压缩策略。
-
-## 文档边界
-
-这些文档描述当前方案的设计意图，不等同于 MPEG-TS 标准全文。涉及广播规范、编码语法或地区性扩展时，应以对应标准为最终依据。
+- Editing and export: [smart cut](technical/smart-cut.md), [remote editing](technical/remote-editing.md), [media muxing](technical/media-mux.md).
+- TS tools: [quick check](technical/ts-quick-check.md), [packet viewer](technical/ts-packet-viewer.md), [stream filter](technical/ts-stream-filter.md), [stream editor](technical/ts-stream-editor.md), [ES extractor](technical/ts-es-extractor.md), [timeline repair](technical/ts-timeline-repair.md), [multi-source repair](technical/ts-multi-source-repair.md), [binary merge](technical/ts-binary-merge.md).
+- Audio: [Dolby E transcoding](technical/dolby-e-transcode.md), [multitrack to 5.1](technical/multitrack-to-5-1.md).
+- Application (English): [in-place update](technical/in-place-update.md), [GPU preview presentation](technical/gpu-preview.md).
