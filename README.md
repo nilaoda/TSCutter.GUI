@@ -96,7 +96,7 @@ Choose from Windows Classic, XP, 7, 8, 10 and 11 themes, with separate light and
 
 - [User guide](docs/USAGE.md) — editing, playback, muxing and format limitations.
 - [Theme gallery](docs/THEMES.md).
-- [Tool design documents](docs/README.md) · [Building and source layout](src/README.md).
+- [Documentation index](docs/README.md) — design documents, building, testing and tools.
 
 Screenshot footage: NASA, [Earth Views from the ISS – No Music](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views). [Source and usage notes](img/SOURCES.md).
 

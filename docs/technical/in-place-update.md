@@ -1,6 +1,6 @@
 # In-place update design
 
-[Back to README](README.md)
+[Back to documentation](../README.md)
 
 This document records how the current "check for updates" feature works and how an
 in-place install path can be added to it. The new path is **additive**: every
@@ -11,7 +11,7 @@ fallback, Web-UI suppression, release layout) is preserved.
 
 The additive implementation is in place:
 
-- CI publishes `update-manifest.json` and `SHA256SUMS.txt` alongside the six packages.
+- CI publishes `update-manifest.json` and `SHA256SUMS.txt` alongside the eight packages.
 - `VersionChecker.CheckForUpdateAsync()` compares the tag from the GitHub release
   redirect with the installed version. It fetches release metadata and the manifest
   for that tag only when a newer version is available. Startup checks stay silent
@@ -105,8 +105,8 @@ response can never suggest a downgrade. This rule is covered by
 
 ### 1.4 Release artifacts
 
-`../.github/workflows/build-desktop.yml` publishes self-contained NativeAOT
-single-file builds for six RIDs. Asset names are already deterministic:
+`.github/workflows/build-desktop.yml` publishes self-contained NativeAOT
+single-file builds for eight RIDs. Asset names are already deterministic:
 
 `TSCutter.GUI_<Stage>_<rid>_<Version>.zip`, e.g. `TSCutter.GUI_Beta_win-x64_0.10.1.zip`.
 The client does not reconstruct this name: it trusts the file name in the release
@@ -115,7 +115,7 @@ manifest and verifies it against the release's asset list.
 | RID | ZIP payload |
 | --- | --- |
 | `win-x64`, `win-arm64` | `TSCutterGUI.exe` + `THIRD_PARTY_NOTICES.txt` |
-| `linux-x64`, `linux-arm64` | publish folder contents (`.dbg` excluded) |
+| `linux-x64`, `linux-arm64`, `linux-musl-x64`, `linux-musl-arm64` | publish folder contents (`.dbg` excluded) |
 | `osx-arm64`, `osx-x64` | `TSCutter.GUI.app` bundle |
 
 The release is tagged `v<Version>` and marked `makeLatest: true`. The workflow
@@ -156,7 +156,7 @@ one. The following behavior stays:
    keep their keys and values; new strings are added alongside them.
 8. `UpdatesInfoWindow` / `UpdatesInfoWindowViewModel` DI registrations and the
    dialog-close tests keep working.
-9. Release tag, stage, and all six asset filenames stay unchanged. The CI
+9. Release tag, stage, and all package filenames stay unchanged. The CI
    workflow gains an extra manifest asset; it does not rename or repackage
    existing assets.
 10. `ReleaseMetadata_MatchesCompiledVersion` keeps passing (Stage stays `Beta`).
@@ -206,7 +206,7 @@ Startup (existing)              New menu item: Check for Updates (Install)
    SkippedUpdateVersion (startup)
         |
    UpdatesInfoWindow
-        +-- Install now ------> UpdateService.DownloadAndPrepareAsync
+        +-- Install now ------> UpdateService.PrepareAsync
         |                          -> verify -> extract -> platform applier -> restart
         +-- Open in browser --> MainWindow.CheckUpdateCommand   (existing behavior)
         +-- Skip this version -> AppConfig.SkippedUpdateVersion
@@ -217,7 +217,7 @@ Existing Help → Check for Updates menu item: unchanged, always opens the brows
 
 ### 4.1 Release manifest
 
-Generated in the `release` job after all six artifacts are downloaded:
+Generated in the `release` job after all eight artifacts are downloaded:
 
 ```json
 {
@@ -229,6 +229,8 @@ Generated in the `release` job after all six artifacts are downloaded:
     "win-arm64": { "file": "TSCutter.GUI_Beta_win-arm64_0.10.1.zip", "size": 12345678, "sha256": "..." },
     "linux-x64": { "file": "TSCutter.GUI_Beta_linux-x64_0.10.1.zip", "size": 12345678, "sha256": "..." },
     "linux-arm64":{ "file": "TSCutter.GUI_Beta_linux-arm64_0.10.1.zip","size": 12345678, "sha256": "..." },
+    "linux-musl-x64":   { "file": "TSCutter.GUI_Beta_linux-musl-x64_0.10.1.zip",   "size": 12345678, "sha256": "..." },
+    "linux-musl-arm64": { "file": "TSCutter.GUI_Beta_linux-musl-arm64_0.10.1.zip", "size": 12345678, "sha256": "..." },
     "osx-arm64": { "file": "TSCutter.GUI_Beta_osx-arm64_0.10.1.zip",  "size": 12345678, "sha256": "..." },
     "osx-x64":   { "file": "TSCutter.GUI_Beta_osx-x64_0.10.1.zip",    "size": 12345678, "sha256": "..." }
   }
@@ -247,6 +249,8 @@ The client prefers the manifest asset (`browser_download_url` or a constructed
 | Windows | `Arm64` | `win-arm64` |
 | Linux (`OperatingSystem.IsLinux`) | `X64` | `linux-x64` |
 | Linux | `Arm64` | `linux-arm64` |
+| Linux musl (runtime identifier starts with `linux-musl-`) | `X64` | `linux-musl-x64` |
+| Linux musl | `Arm64` | `linux-musl-arm64` |
 | macOS (`OperatingSystem.IsMacOS`) | `Arm64` | `osx-arm64` |
 | macOS | `X64` | `osx-x64` |
 
@@ -257,7 +261,7 @@ browser fallback, so behavior never regresses.
 
 ## 5. Download and verification
 
-`UpdateService.DownloadAndPrepareAsync(UpdateInfo, IProgress<UpdateProgress>, CancellationToken)`:
+`UpdateService.PrepareAsync(UpdateInfo, IProgress<double>, CancellationToken)`:
 
 1. Create a staging folder named `.TSCutter.GUI.update-<guid>`. On Windows and
    Linux it is created inside the install folder, because only files in that
