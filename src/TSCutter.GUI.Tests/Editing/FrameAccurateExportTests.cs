@@ -511,6 +511,43 @@ public sealed class FrameAccurateExportTests
     }
 
     /// <summary>
+    /// 高码率 TS 的首个音频包在 FFmpeg 默认探测范围（5 MB）之后，探测后音轨没有采样率与声道数
+    /// （8K HEVC 广播、x264 ultrafast 录制常见）；导出时补全音轨参数，照常写出文件头并保留音轨。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("late-audio-h264.ts")]
+    [InlineData("late-audio-hevc.ts")]
+    public async Task CompletesAudioParametersMissingAfterProbe(string name)
+    {
+        var source = Fixture(name);
+        var output = Temporary("late-audio-cut.ts");
+        try
+        {
+            var settings = Settings(source);
+            using (var input = FormatContext.OpenInputUrl(source))
+            {
+                input.LoadStreamInfo();
+                var audio = input.GetAudioStream();
+                Assert.Equal(0, audio.Codecpar!.SampleRate);
+                Assert.Contains(audio.Index, settings.StreamIndices);
+            }
+            var frames = Decode(source, out _);
+            // 片头 10–24 与片尾 75–80 重编码，中间按 GOP 复制。
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [new FrameAccurateExportSegment(source, frames[10].Pts, frames[80].Pts, settings)]));
+            Decode(output, out var errors);
+            Assert.Equal(0, errors);
+            Assert.Equal(Enumerable.Range(10, 71), DecodeNumbers(output));
+            using var result = FormatContext.OpenInputUrl(output);
+            result.LoadStreamInfo();
+            var kept = result.GetAudioStream();
+            Assert.Equal(48000, kept.Codecpar!.SampleRate);
+            Assert.Contains(result.ReadPackets(), packet => packet.StreamIndex == kept.Index);
+        }
+        finally { File.Delete(output); }
+    }
+
+    /// <summary>
     /// 复制样本的视频，另加一条 20 位 302M 音轨：每 40 ms 一个 PES，AES3 头声明的长度与实际负载不符。
     /// </summary>
     private static unsafe void Write302mTransportStream(string source, string target)

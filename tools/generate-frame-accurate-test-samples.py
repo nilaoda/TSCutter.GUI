@@ -170,10 +170,28 @@ def main():
                     ["-flags", "+ildct+ilme"], ":tff=1:cabac=0:8x8dct=0")
     mpeg2_refresh(ffmpeg, root)
     mpeg2_refresh_numbered(ffmpeg, root)
+    # 高码率开头、音频较晚开始：首个音频包在文件约 6 MB 处，超出 FFmpeg 默认探测范围（5 MB），探测后音轨没有采样率。
+    # H.264 为 ultrafast 预设（Main、CAVLC、B 帧），HEVC 带 B 帧。
+    late_audio(ffmpeg, root, "late-audio-h264.ts", 0.84, 0.64,
+               ["-c:v", "libx264", "-preset", "ultrafast", "-crf", 8, "-g", 25, "-keyint_min", 25,
+                "-sc_threshold", 0, "-bf", 2])
+    late_audio(ffmpeg, root, "late-audio-hevc.ts", 0.76, 0.56,
+               ["-c:v", "libx265", "-preset", "ultrafast", "-crf", 4, "-x265-params",
+                "keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=2:repeat-headers=1:log-level=error"])
 
     for path in sorted(root.iterdir()):
         print(f"{path.name}: {path.stat().st_size} bytes")
     manifest.write_text(json.dumps({"formatVersion": 1}, indent=2) + "\n", encoding="utf-8")
+
+
+def late_audio(ffmpeg, root, name, noise_seconds, audio_offset, video_options, duration=4):
+    """640x360、25 帧/秒：前 noise_seconds 秒叠加强噪点（码率很高），音频从 audio_offset 秒开始。"""
+    ffmpeg("-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=25:duration={duration}",
+           "-itsoffset", audio_offset, "-f", "lavfi",
+           "-i", f"sine=frequency=440:sample_rate=48000:duration={duration - audio_offset}",
+           "-map", 0, "-map", 1,
+           "-vf", f"format=yuv420p,noise=alls=80:allf=t:enable='lt(t,{noise_seconds})',{FRAME_NUMBER}",
+           *video_options, "-c:a", "aac", "-b:a", "96k", root / name)
 
 
 class BitReader:
