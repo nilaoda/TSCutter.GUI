@@ -96,7 +96,7 @@ macOS 若因隔离属性被拦截，可执行 `xattr -dr com.apple.quarantine TS
 
 - [使用指南](docs/USAGE_CN.md)：剪辑、播放、混流及格式限制。
 - [主题图集](docs/THEMES_CN.md)。
-- [工具设计文档](docs/README.md) · [构建与源码结构](src/README_CN.md)。
+- [文档目录](docs/README_CN.md)：设计文档、构建、测试与工具说明。
 
 截图画面来源：NASA，[国际空间站地球影像（无配乐）](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views)。[素材来源与使用说明](img/SOURCES.md)。
 
