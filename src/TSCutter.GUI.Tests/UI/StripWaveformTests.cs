@@ -90,6 +90,69 @@ public sealed class StripWaveformTests
         }, CancellationToken.None);
     }
 
+    [Theory]
+    [InlineData(0.04)]
+    [InlineData(0.48)]
+    public async Task WaveformFollowsEveryThumbnailWhenSteppingWithUnequalIntervals(double unit)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            KeyFrameStripItem Frame(int index, bool current) =>
+                new(index, TimeSpan.FromSeconds(index * unit), null, current);
+            var strip = new KeyFrameStripControl
+            {
+                Items = [Frame(0, false), Frame(1, false), Frame(3, true), Frame(4, false), Frame(7, false)]
+            };
+            var window = new Window { Width = 600, Height = 200, Content = strip };
+            double XAt(double time)
+            {
+                var spans = strip.GetWaveformSpans(strip.GetTiles());
+                var span = spans.First(span => span.Start <= time && span.End >= time);
+                return span.Lane.Left + (time - span.Start) / (span.End - span.Start) * span.Lane.Width;
+            }
+            void CheckCenters()
+            {
+                foreach (var (item, bounds) in strip.GetTiles())
+                    Assert.Equal(bounds.Center.X, XAt(item.Timestamp.TotalSeconds), 6);
+            }
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                CheckCenters();
+                // 片头波形从首张画面的时间锚点开始，不向负时间延伸。
+                Assert.Equal(0, strip.GetWaveformSpans(strip.GetTiles())[0].Start);
+                var before = XAt(4.9 * unit);
+                var pitch = strip.GetTiles()[1].Bounds.X - strip.GetTiles()[0].Bounds.X;
+                strip.Items = [Frame(1, false), Frame(3, false), Frame(4, true), Frame(7, false), Frame(8, false)];
+                CheckCenters();
+                Assert.Equal(pitch, before - XAt(4.9 * unit), 6);
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public void ManualDelayUsesAudioBeforeAndAfterTheFirstVideoFrame()
+    {
+        var waveform = new StripWaveformViewModel();
+        var before = new float[AudioWaveformReader.BucketsPerSecond];
+        var after = new float[AudioWaveformReader.BucketsPerSecond];
+        before[750] = 0.7f;
+        after[250] = 0.5f;
+        var store = typeof(StripWaveformViewModel).GetMethod("Store", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        store.Invoke(waveform, [-1, before]);
+        store.Invoke(waveform, [0, after]);
+        waveform.SetOffset(0.25);
+        Assert.True(waveform.TryGetPeak(0, 0.001, out var delayed));
+        Assert.Equal(0.7f, delayed);
+        waveform.SetOffset(-0.25);
+        Assert.True(waveform.TryGetPeak(0, 0.001, out var advanced));
+        Assert.Equal(0.5f, advanced);
+    }
+
     [Fact]
     public void ReadAudioGapsUseTheBaselineWhileUnloadedRangesStayEmpty()
     {
@@ -107,25 +170,26 @@ public sealed class StripWaveformTests
     }
 
     [Fact]
-    public void SpanAcrossATimestampJumpIsCappedWhileRegularSpansStayUnchanged()
+    public void CenteredSpansStayBoundedAcrossTimestampJumps()
     {
         static KeyFrameStripItem Frame(double seconds) =>
             new((long)(seconds * 90000), TimeSpan.FromSeconds(seconds), null, false);
         var placeholder = new KeyFrameStripItem(long.MinValue, default, null, false);
         var limit = StripWaveformViewModel.MaximumSpanSeconds;
 
-        // 正常间隔照旧：到下一张为止，最后一张沿用前一段的长度；跨过跳变的一格只取开头一段。
+        // 正常间隔左右各取一半；跨过跳变的一侧受限，跳变后的画面不向前读空白。
         var frames = new[] { placeholder, Frame(1), Frame(2), Frame(20002), Frame(20003), placeholder };
         Assert.Null(StripWaveformViewModel.GetSpan(frames, 0));
-        Assert.Equal((1d, 2d), StripWaveformViewModel.GetSpan(frames, 1));
-        Assert.Equal((2d, 2 + limit), StripWaveformViewModel.GetSpan(frames, 2));
-        Assert.Equal((20002d, 20003d), StripWaveformViewModel.GetSpan(frames, 3));
-        Assert.Equal((20003d, 20004d), StripWaveformViewModel.GetSpan(frames, 4));
+        Assert.Equal((0.5d, 1.5d), StripWaveformViewModel.GetSpan(frames, 1));
+        Assert.Equal((1.5d, 2 + limit / 2), StripWaveformViewModel.GetSpan(frames, 2));
+        Assert.Equal((20002d, 20002.5d), StripWaveformViewModel.GetSpan(frames, 3));
+        Assert.Equal((20002.5d, 20003.5d), StripWaveformViewModel.GetSpan(frames, 4));
         Assert.Null(StripWaveformViewModel.GetSpan(frames, 5));
         Assert.Equal(4, StripWaveformViewModel.GetSpans(frames).Count);
+        Assert.Equal((0d, 0.5d), StripWaveformViewModel.GetSpan([Frame(0), Frame(1)], 0));
 
         // 跳变后的最后一张按前一段外推时同样受限，不会把读取范围再翻一倍。
-        Assert.Equal((20001d, 20001 + limit), StripWaveformViewModel.GetSpan([Frame(1), Frame(20001)], 1));
+        Assert.Equal((20001d, 20001 + limit / 2), StripWaveformViewModel.GetSpan([Frame(1), Frame(20001)], 1));
     }
 
     [NativeMediaFact("frameaccurate")]
@@ -236,6 +300,12 @@ public sealed class StripWaveformTests
                     Assert.InRange(peak, 0.05, 0.2);
                 }
                 Assert.False(waveform.TryGetPeak(40, 40.1, out _));
+                // 正延迟后的片头即使对应视频起点以前，也应是已读取的范围。
+                waveform.SetOffset(0.5);
+                waveform.Request(0, 1, 0);
+                await waveform.IdleTask;
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(waveform.TryGetPeak(0, 0.01, out _));
             }
             finally
             {
@@ -272,9 +342,9 @@ public sealed class StripWaveformTests
                 await vm.KeyFrameStrip.IdleTask;
                 var waveform = vm.KeyFrameStripWaveform;
                 Assert.True(waveform.IsAvailable);
-                // 导航条显示的各关键帧之后半秒处，范围跨过回绕点。
-                var seconds = vm.KeyFrameStrip.Items.Where(item => !item.IsPlaceholder)
-                    .Select(item => item.Timestamp.TotalSeconds + 0.5).ToArray();
+                // 导航条每格实际覆盖范围的中点，范围跨过回绕点。
+                var seconds = StripWaveformViewModel.GetSpans(vm.KeyFrameStrip.Items)
+                    .Select(span => (span.Start + span.End) / 2).ToArray();
                 Assert.Contains(seconds, second => second < 3.7);
                 Assert.Contains(seconds, second => second > 3.7);
                 for (var attempt = 0; attempt < 100 && !seconds.All(second => waveform.TryGetPeak(second, second + 0.1, out _)); attempt++)

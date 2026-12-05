@@ -77,20 +77,25 @@ public sealed class StripWaveformViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 第 <paramref name="index"/> 张画面下方的波形时间段：从这一帧到下一帧（最后一张沿用前一段的长度），
-    /// 最长 <see cref="MaximumSpanSeconds"/>。占位格或时间段为空时返回 null。
+    /// 第 <paramref name="index"/> 张画面下方的波形时间段：以画面时间为中心，左右各取相邻间隔的一半，
+    /// 边缘沿用已知一侧的间隔；最长 <see cref="MaximumSpanSeconds"/>，片头从 0 开始。
     /// </summary>
     internal static (double Start, double End)? GetSpan(IReadOnlyList<KeyFrameStripItem> frames, int index)
     {
         var item = frames[index];
         if (item.IsPlaceholder)
             return null;
-        var start = item.Timestamp.TotalSeconds;
-        var end = index + 1 < frames.Count && !frames[index + 1].IsPlaceholder
-            ? frames[index + 1].Timestamp.TotalSeconds
-            : index > 0 && !frames[index - 1].IsPlaceholder
-                ? start + (start - frames[index - 1].Timestamp.TotalSeconds) : start;
-        end = Math.Min(end, start + MaximumSpanSeconds);
+        var time = item.Timestamp.TotalSeconds;
+        double? previousInterval = index > 0 && !frames[index - 1].IsPlaceholder
+            ? time - frames[index - 1].Timestamp.TotalSeconds : null;
+        var nextInterval = index + 1 < frames.Count && !frames[index + 1].IsPlaceholder
+            ? frames[index + 1].Timestamp.TotalSeconds - time : previousInterval ?? 0;
+        previousInterval ??= nextInterval;
+        // 跳变后的画面不向前读取大段空白；向后仍保留有限的范围。
+        var before = previousInterval > 0 && previousInterval <= MaximumSpanSeconds ? previousInterval.Value / 2 : 0;
+        var after = Math.Clamp(nextInterval, 0, MaximumSpanSeconds) / 2;
+        var start = Math.Max(0, time - before);
+        var end = time + after;
         return end > start ? (start, end) : null;
     }
 
@@ -120,7 +125,8 @@ public sealed class StripWaveformViewModel : ObservableObject
         var visible = new HashSet<int>();
         foreach (var (spanStart, spanEnd) in spans)
         {
-            var start = Math.Max(0, spanStart - OffsetSeconds);
+            // 音频可能早于首张画面开始；正延迟会把这部分声音移入可见范围。
+            var start = spanStart - OffsetSeconds;
             var end = spanEnd - OffsetSeconds;
             if (!(end > start))
                 continue;
@@ -283,9 +289,16 @@ public sealed class StripWaveformViewModel : ObservableObject
         var last = Math.Max(first + 1, (long)Math.Ceiling((end - OffsetSeconds) * AudioWaveformReader.BucketsPerSecond));
         float[]? chunk = null;
         var chunkSecond = long.MinValue;
-        for (var bucket = Math.Max(0, first); bucket < last; bucket++)
+        for (var bucket = first; bucket < last; bucket++)
         {
             var second = bucket / AudioWaveformReader.BucketsPerSecond;
+            var index = bucket % AudioWaveformReader.BucketsPerSecond;
+            // C# 的负数整除向零截断，换成向下取整，才能读取视频起点之前的音频缓存。
+            if (index < 0)
+            {
+                second--;
+                index += AudioWaveformReader.BucketsPerSecond;
+            }
             if (second != chunkSecond)
             {
                 chunkSecond = second;
@@ -295,7 +308,7 @@ public sealed class StripWaveformViewModel : ObservableObject
                 return false;
             // 已完成读取的一秒中，没有采样的位置画在底线；不与尚未加载的范围混为一谈。
             found = true;
-            var value = chunk[bucket % AudioWaveformReader.BucketsPerSecond];
+            var value = chunk[index];
             if (float.IsNaN(value))
                 continue;
             peak = Math.Max(peak, value);
