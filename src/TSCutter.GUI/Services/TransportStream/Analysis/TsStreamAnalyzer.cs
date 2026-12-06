@@ -16,7 +16,7 @@ using TSCutter.GUI.Utils.TransportStream.Packets;
 
 namespace TSCutter.GUI.Services.TransportStream.Analysis;
 
-public sealed class TsStreamAnalyzer : IDisposable
+public sealed partial class TsStreamAnalyzer : IDisposable
 {
     public const int PacketSize = 188;
     private const int ReadBufferSize = PacketSize * 32_768;
@@ -271,6 +271,7 @@ public sealed class TsStreamAnalyzer : IDisposable
                 [_sessionScratchLength], GetEstimatedTime(), true);
         }
 
+        FinishSegmentReset(confirmed: false);
         if (!_options.InventoryOnly)
             ValidateCompletedScan(_sessionTotalBytes);
         CompleteResult(_stopRequested ? _result.BytesScanned : Math.Min(_sessionTotalBytes, _options.MaxBytes), false);
@@ -287,6 +288,7 @@ public sealed class TsStreamAnalyzer : IDisposable
             return _result;
         if (_result.FileSize == 0)
             _result.FileSize = _sessionTotalBytes;
+        FinishSegmentReset(confirmed: false);
         CompleteResult(_result.BytesScanned, cancelled: true);
         ReleaseSessionBuffer();
         return _result;
@@ -309,6 +311,7 @@ public sealed class TsStreamAnalyzer : IDisposable
 
     private void Reset(string displayName, IProgress<TsCheckProgress>? progress, TsStreamAnalyzeOptions? options)
     {
+        _segmentReset = null;
         _pidStates.Clear();
         Array.Clear(_pidStateLookup);
         _psiAssemblers.Clear();
@@ -340,6 +343,10 @@ public sealed class TsStreamAnalyzer : IDisposable
         _globalWarningCount = 0;
         _pendingProgressEvent = null;
         _options = options ?? new TsStreamAnalyzeOptions();
+        const TsStreamAnalyzeFeatures segmentFeatures = TsStreamAnalyzeFeatures.ContinuityValidation |
+            TsStreamAnalyzeFeatures.TimestampValidation | TsStreamAnalyzeFeatures.PesSizeValidation |
+            TsStreamAnalyzeFeatures.Timeline;
+        _detectSegmentResets = !_options.InventoryOnly && (_options.Features & segmentFeatures) == segmentFeatures;
         _lastCatalogChangePacket = 0;
         _stopRequested = false;
         _sdtSeen = false;
@@ -395,7 +402,14 @@ public sealed class TsStreamAnalyzer : IDisposable
         while (position + PacketStride <= data.Length)
         {
             if ((packetCounter++ & 0x3FFF) == 0)
+            {
                 cancellationToken.ThrowIfCancellationRequested();
+                // 复用扫描批次检查候选超时，普通 TS 包不增加独立的计时检查。
+                if (_segmentReset is { } pending &&
+                    (_packetIndex - pending.StartPacket > SegmentResetPacketLimit ||
+                     _lastKnownPcr90k - pending.Pcr90k > SegmentResetClockLimit90k))
+                    FinishSegmentReset(confirmed: false);
+            }
 
             if (data[position + _packetLayout.PrefixSize] != 0x47)
             {
@@ -453,6 +467,9 @@ public sealed class TsStreamAnalyzer : IDisposable
         var hasPayloadFlag = (info.AdaptationControl & 0x01) != 0;
 
         var state = GetPidState(pid);
+        // 分片必须从完整 PSI/PES 起点开始，只在起点核对候选，不逐包检查已确认的负载。
+        if (payloadStart && (_segmentReset is not null || pid == 0))
+            ObserveSegmentReset(packet, info, state, fileOffset);
         state.Summary.PacketCount++;
         if (_timelineStarted)
         {
@@ -507,7 +524,11 @@ public sealed class TsStreamAnalyzer : IDisposable
         }
 
         if (info.HasPayload && info.ScramblingControl >= 2)
+        {
+            if (_segmentReset is not null)
+                FinishSegmentReset(confirmed: false);
             state.Summary.ScrambledPayloadPacketCount++;
+        }
 
         var payloadOffset = info.PayloadOffset;
         var discontinuity = info.Discontinuity;
@@ -517,6 +538,7 @@ public sealed class TsStreamAnalyzer : IDisposable
 
         if (discontinuity)
         {
+            FinishSegmentReset(confirmed: false);
             state.ResetContinuity();
             state.ResetTimestamps();
             if (_psiAssemblers.TryGetValue(pid, out var discontinuousAssembler))
@@ -571,6 +593,13 @@ public sealed class TsStreamAnalyzer : IDisposable
                 // 的表不代表媒体重复或丢包；不同负载和媒体 PID 仍按原规则报告。
                 if (same && (pid == 0 || state.Summary.IsPmtPid) && IsValidRepeatedTable(packet))
                     return false;
+                if (!same && TryDeferSegmentContinuity(pid, state, counter, fileOffset))
+                {
+                    // 候选分片的新 PES 起点继续解析，分类等待其他轨道佐证。
+                    state.LastContinuityCounter = counter;
+                    packetBody.CopyTo(state.LastPacketBody);
+                    return true;
+                }
                 if (!same)
                 {
                     // 相同 CC 却包含不同 payload 时无法判断哪一份属于当前 PES，放弃长度结算以免二次误报。
@@ -590,15 +619,18 @@ public sealed class TsStreamAnalyzer : IDisposable
             else if (counter != expected)
             {
                 state.Summary.ContinuityErrors++;
-                // payload 已不连续，丢弃跨包的 PSI/PES 半成品，避免错误拼接出伪 section 或时间戳。
-                state.PesHeaderLength = 0;
-                state.DiscardPes();
-                if (_psiAssemblers.TryGetValue(pid, out var assembler))
-                    assembler.DiscardUntilPayloadStart();
-                var missingModulo = (counter - expected + 16) & 0x0F;
-                AddEvent(TsCheckSeverity.Error, TsCheckEventType.ContinuityGap, pid, _packetIndex, fileOffset,
-                    TsCheckMessageCode.ContinuityGap, [expected, counter, Math.Max(1, missingModulo)],
-                    GetPacketEventTime(state), true);
+                if (!TryDeferSegmentContinuity(pid, state, counter, fileOffset))
+                {
+                    // payload 已不连续，丢弃跨包的 PSI/PES 半成品，避免错误拼接出伪 section 或时间戳。
+                    state.PesHeaderLength = 0;
+                    state.DiscardPes();
+                    if (_psiAssemblers.TryGetValue(pid, out var assembler))
+                        assembler.DiscardUntilPayloadStart();
+                    var missingModulo = (counter - expected + 16) & 0x0F;
+                    AddEvent(TsCheckSeverity.Error, TsCheckEventType.ContinuityGap, pid, _packetIndex, fileOffset,
+                        TsCheckMessageCode.ContinuityGap, [expected, counter, Math.Max(1, missingModulo)],
+                        GetPacketEventTime(state), true);
+                }
             }
         }
 
@@ -796,6 +828,16 @@ public sealed class TsStreamAnalyzer : IDisposable
             return;
         }
 
+        if (_detectSegmentResets && (pid == 0 && section[0] == 0x00 ||
+            _pmtPidPrograms.ContainsKey(pid) && section[0] == 0x02))
+        {
+            var state = GetPidState(pid);
+            if (!section.SequenceEqual(state.LastPsiSection))
+            {
+                FinishSegmentReset(confirmed: false);
+                state.LastPsiSection = section.ToArray();
+            }
+        }
         if (pid == 0 && section[0] == 0x00)
             ParsePat(section);
         else if (_pmtPidPrograms.TryGetValue(pid, out var programNumber) && section[0] == 0x02)
@@ -1273,7 +1315,11 @@ public sealed class TsStreamAnalyzer : IDisposable
             if (state.PesActive)
                 state.PesStartTimeSeconds = ptsToSeconds(pts);
             if (HasFeature(TsStreamAnalyzeFeatures.AvSyncValidation))
-                UpdateStreamClock(state.Summary, pts);
+            {
+                var decodeTimestamp = rawDts is { } syncDts
+                    ? TsTimestampFieldCodec.UnwrapTimestamp(syncDts, state.LastRawDts, state.DtsWrapOffset) : pts;
+                UpdateStreamClock(state.Summary, pts, decodeTimestamp);
+            }
         }
 
         if (rawDts is not null)
@@ -1295,7 +1341,16 @@ public sealed class TsStreamAnalyzer : IDisposable
                     TsCheckMessageCode.DtsAfterPts, [(dts - state.LastPts90k) / 90_000.0], ptsToSeconds(state.LastPts90k), false);
             }
             state.LastDts90k = dts;
+            if (_detectSegmentResets)
+                state.ObserveDecodeTimestamp(dts);
         }
+        else if (_detectSegmentResets && rawPts is not null && state.Summary.StreamType is { } type &&
+                 TsStreamTypes.IsAudio(type, state.Summary.SupplementaryStreamType))
+        {
+            state.ObserveDecodeTimestamp(state.LastPts90k);
+        }
+        if (_segmentReset is { } candidate && candidate.RemainingPids == 0)
+            FinishSegmentReset(confirmed: true);
     }
 
     private static ResolvedStreamInfo ResolveStreamInfo(byte streamType, ReadOnlySpan<byte> descriptors)
@@ -1446,9 +1501,9 @@ public sealed class TsStreamAnalyzer : IDisposable
         }
     }
 
-    private void UpdateStreamClock(TsCheckPidSummary stream, long pts)
+    private void UpdateStreamClock(TsCheckPidSummary stream, long pts, long decodeTimestamp)
     {
-        // 用首个稳定的音视频 PTS 差建立基线，仅报告相对基线的漂移，避免误报合法固定延迟。
+        // PTS 差反映复用调度，不能单独证明音画错位；同时跟踪各轨道自己的时间戳步进。
         var pid = stream.Pid;
         if (stream.StreamType is not { } streamType ||
             !_streamPidPrograms.TryGetValue(pid, out var programNumber) ||
@@ -1459,7 +1514,16 @@ public sealed class TsStreamAnalyzer : IDisposable
 
         if (TsStreamTypes.IsVideo(streamType))
         {
-            if ((clock.VideoPid < 0 || clock.VideoPid == pid) && clock.VideoPts90k != pts)
+            if (clock.VideoPid >= 0 && clock.VideoPid != pid)
+                return;
+            clock.VideoTiming.Observe(decodeTimestamp);
+            clock.VideoComposition90k = pts - decodeTimestamp;
+            if (!clock.CompositionReferenceReady)
+            {
+                clock.MinimumVideoComposition90k = Math.Min(clock.MinimumVideoComposition90k, clock.VideoComposition90k);
+                clock.MaximumVideoComposition90k = Math.Max(clock.MaximumVideoComposition90k, clock.VideoComposition90k);
+            }
+            if (clock.VideoPts90k != pts)
             {
                 clock.VideoPid = pid;
                 clock.VideoPts90k = pts;
@@ -1473,6 +1537,7 @@ public sealed class TsStreamAnalyzer : IDisposable
                 audio = new AudioSyncState();
                 clock.AudioSyncStates.Add(pid, audio);
             }
+            audio.Timing.Observe(pts);
             if (audio.Pts90k != pts)
             {
                 audio.Pts90k = pts;
@@ -1499,10 +1564,15 @@ public sealed class TsStreamAnalyzer : IDisposable
                 audio.ResetWindow();
                 continue;
             }
-            if (audio.TryGetDrift(audio.Pts90k - clock.VideoPts90k, out var baseline, out var current))
+            var clockDifference = audio.Timing.Deviation90k is { } audioDeviation &&
+                                  clock.VideoTiming.Deviation90k is { } videoDeviation
+                ? (long?)(audioDeviation - videoDeviation - clock.VideoCompositionDeviation90k) : null;
+            if (audio.TryGetDrift(audio.Pts90k - clock.VideoPts90k, clockDifference, out var baseline, out var current))
                 AddEvent(TsCheckSeverity.Warning, TsCheckEventType.AvSyncDrift, pid, _packetIndex, fileOffset,
                     TsCheckMessageCode.AvSyncDrift, [baseline / 90.0, current / 90.0, (current - baseline) / 90.0],
                     ptsToSeconds(pcr), false);
+            if (audio.HasBaseline)
+                clock.CompositionReferenceReady = true;
         }
     }
 
@@ -1522,11 +1592,15 @@ public sealed class TsStreamAnalyzer : IDisposable
 
     private void AddEvent(
         TsCheckSeverity severity, TsCheckEventType type, int pid, long packetIndex,
-        long fileOffset, TsCheckMessageCode messageCode, object[] messageArguments, double? timeSeconds, bool estimated)
+        long fileOffset, TsCheckMessageCode messageCode, object[] messageArguments, double? timeSeconds, bool estimated,
+        double? timelineTimeSeconds = null)
     {
         if (_options.InventoryOnly)
             return;
 
+        // 其他异常会使候选边界失去可靠性，先按原始类别结算暂存的 CC 事件。
+        if (_segmentReset is not null && severity != TsCheckSeverity.Info)
+            FinishSegmentReset(confirmed: false);
         if (TsTimelineRepairService.IsTransportDamage(type))
         {
             if (pid < 0 || pid == _timelineMediaPid || pid == _timelineReferencePcrPid ||
@@ -1575,7 +1649,8 @@ public sealed class TsStreamAnalyzer : IDisposable
         TsCheckEvent? item = null;
         var isNewEvent = false;
         var mergeKey = (severity, type, pid);
-        if (_lastMergeableEvents.TryGetValue(mergeKey, out var previous))
+        if (type != TsCheckEventType.SegmentContinuityReset &&
+            _lastMergeableEvents.TryGetValue(mergeKey, out var previous))
         {
             // 同一损坏区域内的各 PID 会交错出现。按“级别、类型、PID”分别记住最近事件，
             // 可跨过其他 PID 的行继续合并，避免连续 TEI 尾段被拆成上千条详情。
@@ -1607,7 +1682,7 @@ public sealed class TsStreamAnalyzer : IDisposable
                     ? value + (_timelineOrigin90k == long.MinValue ? 0 : _timelineOrigin90k / 90_000.0)
                     : null,
                 TimeSeconds = timeSeconds,
-                TimelineTimeSeconds = GetTimelineDisplayTime(),
+                TimelineTimeSeconds = timelineTimeSeconds ?? GetTimelineDisplayTime(),
                 IsEstimatedTime = estimated,
                 MessageCode = messageCode,
                 MessageArguments = messageArguments
@@ -2033,6 +2108,13 @@ public sealed class TsStreamAnalyzer : IDisposable
         public TsCheckPidSummary Summary { get; } = summary;
         public bool HasContinuity;
         public int LastContinuityCounter;
+        // -2 等待当前候选的首包，-1 未参与；非负数为已核对的首包索引。
+        public long SegmentResetPacket = -1;
+        public long SegmentResetPayloadCount;
+        public byte[] LastPsiSection = [];
+        public long LastDecodeTimestamp90k = long.MinValue;
+        public long DecodeInterval90k;
+        public int StableDecodeIntervals;
         public byte[] LastPacketBody { get; } = new byte[PacketSize - 4];
         public long LastRawPcr = long.MinValue;
         public long PcrWrapOffset;
@@ -2067,11 +2149,28 @@ public sealed class TsStreamAnalyzer : IDisposable
 
         public void ResetContinuity() => HasContinuity = false;
 
+        public void ObserveDecodeTimestamp(long timestamp)
+        {
+            var interval = timestamp - LastDecodeTimestamp90k;
+            if (LastDecodeTimestamp90k != long.MinValue && interval > 0 && interval <= 22_500)
+            {
+                StableDecodeIntervals = Math.Abs(interval - DecodeInterval90k) <= 90
+                    ? Math.Min(StableDecodeIntervals + 1, 3) : 1;
+                DecodeInterval90k = interval;
+            }
+            else
+            {
+                StableDecodeIntervals = 0;
+            }
+            LastDecodeTimestamp90k = timestamp;
+        }
+
         public void DiscardUnreliablePayload()
         {
             // TEI 包不能作为下一包的连续性基线，也不能保留跨包 PES/音频探测的半成品；
             // 时间戳基线仍保留，使恢复后的可靠 PTS/PCR 若确有跳变仍能被正常报告。
             ResetContinuity();
+            StableDecodeIntervals = 0;
             PesHeaderLength = 0;
             DiscardPes();
             MpegAudioProbeTailLength = 0;
@@ -2079,6 +2178,8 @@ public sealed class TsStreamAnalyzer : IDisposable
 
         public void ResetTimestamps()
         {
+            LastDecodeTimestamp90k = long.MinValue;
+            StableDecodeIntervals = 0;
             LastRawPcr = LastRawPts = LastRawDts = long.MinValue;
             LastPcr90k = LastPts90k = LastDts90k = long.MinValue;
             PcrWrapOffset = PtsWrapOffset = DtsWrapOffset = 0;
@@ -2106,6 +2207,13 @@ public sealed class TsStreamAnalyzer : IDisposable
         public int VideoPid = -1;
         public long VideoPts90k = long.MinValue;
         public long VideoPtsPacketIndex = -1;
+        public SyncTimestampCadence VideoTiming { get; } = new();
+        public long VideoComposition90k;
+        public long MinimumVideoComposition90k = long.MaxValue;
+        public long MaximumVideoComposition90k = long.MinValue;
+        public bool CompositionReferenceReady;
+        public long VideoCompositionDeviation90k => CompositionReferenceReady
+            ? VideoComposition90k - Math.Clamp(VideoComposition90k, MinimumVideoComposition90k, MaximumVideoComposition90k) : 0;
         public Dictionary<int, AudioSyncState> AudioSyncStates { get; } = [];
         public long LastSyncSamplePcr90k = long.MinValue;
         public long LastSyncSamplePacketIndex;
@@ -2116,6 +2224,10 @@ public sealed class TsStreamAnalyzer : IDisposable
             VideoPts90k = long.MinValue;
             VideoPtsPacketIndex = -1;
             AudioSyncStates.Clear();
+            VideoTiming.Reset();
+            CompositionReferenceReady = false;
+            MinimumVideoComposition90k = long.MaxValue;
+            MaximumVideoComposition90k = long.MinValue;
             LastSyncSamplePcr90k = long.MinValue;
             LastSyncSamplePacketIndex = 0;
         }
@@ -2127,10 +2239,13 @@ public sealed class TsStreamAnalyzer : IDisposable
         private int _count;
         private int _next;
         private long? _baseline90k;
+        private long? _baselineClockDifference90k;
         private int _direction;
         private int _consecutive;
         public long Pts90k = long.MinValue;
         public long PtsPacketIndex = -1;
+        public SyncTimestampCadence Timing { get; } = new();
+        public bool HasBaseline => _baseline90k.HasValue;
 
         public void ResetWindow()
         {
@@ -2140,7 +2255,7 @@ public sealed class TsStreamAnalyzer : IDisposable
             _consecutive = 0;
         }
 
-        public bool TryGetDrift(long offset, out long baseline, out long median)
+        public bool TryGetDrift(long offset, long? clockDifference, out long baseline, out long median)
         {
             baseline = _baseline90k.GetValueOrDefault();
             median = 0;
@@ -2166,14 +2281,89 @@ public sealed class TsStreamAnalyzer : IDisposable
             if (!_baseline90k.HasValue)
             {
                 _baseline90k = median;
+                _baselineClockDifference90k = clockDifference;
                 return false;
             }
+            // 两条流的时间戳步进都未改变时，文件位置上的 PTS 差变化只是调度证据，不足以报告音画漂移。
+            if (clockDifference is { } difference && _baselineClockDifference90k is { } reference &&
+                (difference - reference) * _direction < AvDriftThreshold90k)
+                return false;
             // 连续同向变化由中位数确认。以确认后的偏移为新基线，同一音轨的持续错位只提示一次。
             if ((median - baseline) * _direction < AvDriftThreshold90k)
                 return false;
             _baseline90k = median;
+            _baselineClockDifference90k = clockDifference;
             _consecutive = 0;
             return true;
+        }
+    }
+
+    // 只在 PES 时间戳到达时维护固定状态，不按文件位置配对音视频，也不缓存或解码 ES。
+    private sealed class SyncTimestampCadence
+    {
+        private long _previous = long.MinValue;
+        private long _minimum = long.MaxValue;
+        private long _maximum;
+        private int _stableIntervals;
+        private long _origin;
+        private long _intervals;
+        private bool _unreliable;
+
+        public long? Deviation90k
+        {
+            get
+            {
+                if (_unreliable || _stableIntervals < 4)
+                    return null;
+                var elapsed = _previous - _origin;
+                // 保留参考区间，容纳分数帧率等情况下正常的 tick 取整，不把小数误差累计为漂移。
+                return elapsed - Math.Clamp(elapsed, _minimum * _intervals, _maximum * _intervals);
+            }
+        }
+
+        public void Observe(long timestamp)
+        {
+            if (timestamp == _previous || _unreliable)
+                return;
+            if (_previous == long.MinValue)
+            {
+                _previous = timestamp;
+                return;
+            }
+            var interval = timestamp - _previous;
+            _previous = timestamp;
+            if (interval <= 0)
+            {
+                // 没有 DTS 的重排序画面不能建立可靠步进参考，继续沿用原来的偏移检查。
+                _unreliable = true;
+                return;
+            }
+            if (_stableIntervals >= 4)
+            {
+                _intervals++;
+                return;
+            }
+            var minimum = Math.Min(_minimum, interval);
+            var maximum = Math.Max(_maximum, interval);
+            if (maximum - minimum > 90)
+            {
+                _minimum = _maximum = interval;
+                _stableIntervals = 1;
+                return;
+            }
+            _minimum = minimum;
+            _maximum = maximum;
+            _stableIntervals++;
+            _origin = timestamp;
+        }
+
+        public void Reset()
+        {
+            _previous = long.MinValue;
+            _minimum = long.MaxValue;
+            _maximum = _stableIntervals = 0;
+            _origin = _intervals = 0;
+            _unreliable = false;
         }
     }
 

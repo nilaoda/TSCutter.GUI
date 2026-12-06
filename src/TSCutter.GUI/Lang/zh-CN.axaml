@@ -806,6 +806,7 @@
     <x:String x:Key="String.TsCheck.Type.TrailingBytes">文件尾残缺包</x:String>
     <x:String x:Key="String.TsCheck.Type.TransportError">传输错误标志</x:String>
     <x:String x:Key="String.TsCheck.Type.ContinuityGap">连续计数器跳变</x:String>
+    <x:String x:Key="String.TsCheck.Type.SegmentContinuityReset">疑似分片 CC 重置</x:String>
     <x:String x:Key="String.TsCheck.Type.PesSizeMismatch">PES 长度不一致</x:String>
     <x:String x:Key="String.TsCheck.Type.DuplicatePacket">重复 TS 包</x:String>
     <x:String x:Key="String.TsCheck.Type.ConflictingDuplicate">冲突重复包</x:String>
@@ -833,6 +834,7 @@
     <x:String x:Key="String.TsCheck.Message.DuplicatePacket">检测到 CC={0} 的重复 payload 包。</x:String>
     <x:String x:Key="String.TsCheck.Message.ConflictingDuplicate">CC={0} 被不同的包数据重复使用。</x:String>
     <x:String x:Key="String.TsCheck.Message.ContinuityGap">预期 CC={0}，实际 CC={1}；疑似至少丢失 {2} 个包。</x:String>
+    <x:String x:Key="String.TsCheck.Message.SegmentContinuityReset">节目 {0} 疑似在分片拼接处重置连续计数器，PCR 与音视频解码时间戳连续。涉及 {1} 个 PID。CC（原值→实际值/预期值）及包索引：{2}。</x:String>
     <x:String x:Key="String.TsCheck.Message.PesSizeMismatch">PES 实际边界包含 {0} 字节，但 PES_packet_length 声明为 {1} 字节（相差 {2:+#;-#;0}）；可能存在载荷丢失、插入或 PES 边界错位。</x:String>
     <x:String x:Key="String.TsCheck.Message.PcrBackward">PCR 倒退 {0:0.000} 秒。</x:String>
     <x:String x:Key="String.TsCheck.Message.PcrJump">PCR 向前跳变 {0:0.000} 秒。</x:String>
