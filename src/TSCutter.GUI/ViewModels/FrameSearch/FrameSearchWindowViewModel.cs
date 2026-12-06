@@ -31,7 +31,7 @@ public sealed partial class FrameSearchWindowViewModel : ViewModelBase, IModalDi
     public bool EnableSdrToneMapping { get; set; } = true;
 
     public PreviewStreamSelection? StreamSelection { get; set; }
-    public TSCutter.GUI.Models.Discs.DiscInput? Disc { get; set; }
+    public DiscInput? Disc { get; set; }
 
     public event Action? RequestClose;
     public bool? DialogResult { get; private set; }

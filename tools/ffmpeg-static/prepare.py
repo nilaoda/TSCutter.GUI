@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from coff import normalize_archive
 
 
-def rebuild_ucrt_archive(ar, original, archive):
+def rebuild_ucrt_archive(ar, original, archive, excluded=()):
     """Replace the filtered archive without retaining members from earlier runs."""
     import tempfile
 
@@ -18,9 +18,11 @@ def rebuild_ucrt_archive(ar, original, archive):
         rebuilt = Path(extract_root) / archive.name
         listing = subprocess.check_output([ar, "t", original], text=True).split()
         stub_members = [m for m in listing if m.startswith("api-ms-win-crt-")]
-        wanted = [m for m in listing if not m.startswith("api-ms-win-crt-")]
+        # 除 api-set 导入桩外，也去掉定义 MSVC 运行时自有符号的成员，避免与 LIBCMT 重复定义。
+        wanted = [m for m in listing if not m.startswith("api-ms-win-crt-") and m not in excluded]
         print(f"Rebuilding {archive.name}: {len(listing)} members, "
-              f"dropping {len(stub_members)} api-set import stubs")
+              f"dropping {len(stub_members)} api-set import stubs and "
+              f"{len(listing) - len(stub_members) - len(wanted)} MSVC-owned members")
         chunks = []
         pos = 0
         while pos < len(wanted):
@@ -62,7 +64,14 @@ def prepare_windows_arm64(mingw, sdk, output):
                      "_IsExceptionObjectToBeDestroyed", "__current_exception",
                      "__current_exception_context", "__AdjustPointer",
                      "__FrameUnwindFilter", "__NLG_Return2", "__CxxFrameHandler3",
-                     "__std_type_info_compare"}
+                     "__std_type_info_compare",
+                     # MSVC 的 <corecrt_stdio_config.h> 把这两个函数定义为内联 COMDAT，LIBCMT 也提供；
+                     # 没有 MSVC 目标先定义它们时（如命令行），MinGW 的强定义会与运行时中的副本重复。
+                     "__local_stdio_printf_options", "__local_stdio_scanf_options",
+                     # MSVC 的 <stdio.h> 同样把它们定义为内联 COMDAT，NativeAOT 运行时链入的 undname.obj（libvcruntime）
+                     # 与 pal_icushim.c.obj 带有副本；clang 构建的 UCRT 补充成员是强定义，先被 FFmpeg 的引用拉入时与之重复。
+                     # 去掉这些成员后，FFmpeg 的引用解析到运行时中的副本。
+                     "snprintf", "vsnprintf", "fprintf"}
     symbols = subprocess.check_output([nm, "-A", "--defined-only", original], text=True)
     members = set()
     for line in symbols.splitlines():
@@ -78,7 +87,7 @@ def prepare_windows_arm64(mingw, sdk, output):
     # (llvm-ar writes a fresh symbol index on every create/insert).
     if not (sdk / "lib/libavcodec.a").is_file():
         raise FileNotFoundError("The SDK must contain lib/libavcodec.a")
-    rebuild_ucrt_archive(ar, original, archive)
+    rebuild_ucrt_archive(ar, original, archive, members)
     # The mingw-w64 CRT's Control Flow Guard support object conflicts with
     # MSVC's LIBCMT (NativeAOT links LIBCMT); delete it from the copy.
     mingwex_copy = output / "lib" / "libmingwex.a"
@@ -148,7 +157,13 @@ def prepare_windows_arm64(mingw, sdk, output):
         "int fstat64(int fd, struct stat64 *buf)\n"
         "{\n"
         "    return _fstat64(fd, (struct _stat64 *)buf);\n"
-        "}\n",
+        "}\n"
+        # mingw 头文件把 setjmp/longjmp 声明为从 UCRT DLL 导入，代码经 __imp_ 指针调用；这些指针只在上面去掉的
+        # api-set 导入桩里。静态 CRT 中二者是普通函数，这里按符号名提供指向它们的导入指针。
+        "extern char tscutter_setjmpex __asm__(\"_setjmpex\");\n"
+        "extern char tscutter_longjmp __asm__(\"longjmp\");\n"
+        "void *__imp__setjmpex = &tscutter_setjmpex;\n"
+        "void *__imp_longjmp = &tscutter_longjmp;\n",
         encoding="ascii")
     compat_obj = output / "compat-mingw.obj"
     subprocess.run([clang, "-O2", "-c", str(compat_source), "-o", str(compat_obj)], check=True)
@@ -208,7 +223,10 @@ def main():
                      "_IsExceptionObjectToBeDestroyed", "__current_exception",
                      "__current_exception_context", "__AdjustPointer",
                      "__FrameUnwindFilter", "__NLG_Return2", "__CxxFrameHandler3",
-                     "__std_type_info_compare"}
+                     "__std_type_info_compare",
+                     # MSVC 的 <corecrt_stdio_config.h> 把这两个函数定义为内联 COMDAT，LIBCMT 也提供；
+                     # 没有 MSVC 目标先定义它们时（如命令行），MinGW 的强定义会与运行时中的副本重复。
+                     "__local_stdio_printf_options", "__local_stdio_scanf_options"}
     symbols = subprocess.check_output([nm, "-A", "--defined-only", original], text=True)
     members = set()
     for line in symbols.splitlines():

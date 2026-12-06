@@ -72,6 +72,15 @@ public sealed class ExportRecordRegistryTests
         }
     }
 
+    internal static void AssertRegistered(ExportRecordRegistry registry, ExportTaskOutcome outcome, ExportModifiers expected)
+    {
+        Assert.True(outcome.Success);
+        var record = Assert.Single(registry.Records, record => record.Id == outcome.RecordId);
+        Assert.Equal(outcome.OutputPath, record.OutputPath);
+        Assert.Equal(outcome.Kind, record.Kind);
+        Assert.Equal((expected, expected), (outcome.Modifiers, record.Modifiers));
+    }
+
     private static ExportRecord CreateRecord(string outputPath, bool withResult) => new()
     {
         Timestamp = DateTime.Now,

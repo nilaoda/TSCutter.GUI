@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Preview;
 
 namespace TSCutter.GUI.Player.Diagnostics;

@@ -19,7 +19,7 @@ public sealed class TsRemuxServiceTests
     public void MissingServiceMetadataIsNotGeneratedByDefault()
     {
         var catalog = CreateCatalog();
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration());
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration());
 
         Assert.False(plan.NeedsSdt);
         Assert.DoesNotContain(0x0011, plan.StaticSectionsBySourcePid.Keys);
@@ -30,7 +30,7 @@ public sealed class TsRemuxServiceTests
     {
         var descriptors = BuildServiceDescriptor("Provider", "Service");
         var catalog = CreateCatalog(descriptors);
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(
             writeServiceName: true,
             serviceName: "Service",
             writeProviderName: true,
@@ -43,12 +43,12 @@ public sealed class TsRemuxServiceTests
     public void MissingProviderIsOnlyAddedWhenExplicitlyEnabled()
     {
         var catalog = CreateCatalog();
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(
             writeServiceName: true,
             serviceName: "Service"));
 
         var descriptors = Assert.Single(plan.Programs).ServiceDescriptors;
-        Assert.True(TsRemuxService.TryFindServiceDescriptor(
+        Assert.True(TsRemuxEngine.TryFindServiceDescriptor(
             descriptors, out _, out var provider, out var name));
         Assert.Equal(string.Empty, provider);
         Assert.Equal("Service", name);
@@ -65,9 +65,9 @@ public sealed class TsRemuxServiceTests
             providerName: "Provider",
             outputServiceType: 0x02);
 
-        var plan = new TsRemuxService().BuildPlan(catalog, configuration);
+        var plan = new TsRemuxEngine().BuildPlan(catalog, configuration);
 
-        Assert.True(TsRemuxService.TryFindServiceDescriptor(
+        Assert.True(TsRemuxEngine.TryFindServiceDescriptor(
             Assert.Single(plan.Programs).ServiceDescriptors,
             out var serviceType, out _, out _));
         Assert.Equal(0x02, serviceType);
@@ -76,9 +76,9 @@ public sealed class TsRemuxServiceTests
     [Fact]
     public void ExplicitServiceTypeCreatesMetadataWhenSourceDescriptorIsMissing()
     {
-        var plan = new TsRemuxService().BuildPlan(CreateCatalog(), CreateConfiguration(outputServiceType: 0x02));
+        var plan = new TsRemuxEngine().BuildPlan(CreateCatalog(), CreateConfiguration(outputServiceType: 0x02));
 
-        Assert.True(TsRemuxService.TryFindServiceDescriptor(
+        Assert.True(TsRemuxEngine.TryFindServiceDescriptor(
             Assert.Single(plan.Programs).ServiceDescriptors,
             out var serviceType, out var provider, out var name));
         Assert.Equal(0x02, serviceType);
@@ -93,7 +93,7 @@ public sealed class TsRemuxServiceTests
         var descriptors = BuildServiceDescriptor("Provider", "Service").Concat(malformedTail).ToArray();
         var catalog = CreateCatalog(descriptors);
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(
             writeServiceName: true,
             serviceName: "Renamed",
             writeProviderName: true,
@@ -101,7 +101,7 @@ public sealed class TsRemuxServiceTests
 
         var output = Assert.Single(plan.Programs).ServiceDescriptors;
         Assert.True(output.AsSpan().IndexOf(malformedTail) >= 0);
-        Assert.True(TsRemuxService.TryFindServiceDescriptor(output, out _, out _, out var name));
+        Assert.True(TsRemuxEngine.TryFindServiceDescriptor(output, out _, out _, out var name));
         Assert.Equal("Renamed", name);
     }
 
@@ -109,7 +109,7 @@ public sealed class TsRemuxServiceTests
     public void RemovingPcrCarrierKeepsClockAsPcrOnlyPid()
     {
         var catalog = CreateCatalog();
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(
             keepVideo: false,
             videoOutputPid: 0x0201,
             audioOutputPid: 0x0202));
@@ -125,7 +125,7 @@ public sealed class TsRemuxServiceTests
         var catalog = CreateCatalog();
         catalog.Programs[1].ProgramDescriptors = [0x09, 0x04, 0x01, 0x00, 0xE1, 0x10];
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration());
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration());
 
         Assert.Single(plan.Programs);
     }
@@ -136,7 +136,7 @@ public sealed class TsRemuxServiceTests
         var catalog = CreateCatalog(BuildServiceDescriptor("Provider", "Service"));
         catalog.Services[1].FreeCaMode = true;
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration());
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration());
 
         Assert.Single(plan.Programs);
     }
@@ -148,7 +148,7 @@ public sealed class TsRemuxServiceTests
         catalog.Pids[AudioPid].ScrambledPayloadPacketCount = 1;
 
         var exception = Assert.Throws<TsRemuxException>(() =>
-            new TsRemuxService().BuildPlan(catalog, CreateConfiguration()));
+            new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration()));
 
         Assert.Equal(TsRemuxErrorCode.EncryptedServiceUnsupported, exception.Code);
     }
@@ -159,9 +159,22 @@ public sealed class TsRemuxServiceTests
         var catalog = CreateCatalog();
         catalog.Pids[VideoPid].ScrambledPayloadPacketCount = 1;
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(keepVideo: false));
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(keepVideo: false));
 
         Assert.Contains(VideoPid, plan.PcrOnlySourcePids);
+    }
+
+    [Fact]
+    public void AProgramWithoutPcrKeepsTheNullPcrReference()
+    {
+        var catalog = CreateCatalog();
+        catalog.Programs[1].PcrPid = 0x1FFF;
+
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration());
+
+        Assert.Equal(0x1FFF, Assert.Single(plan.Programs).OutputPcrPid);
+        Assert.DoesNotContain(0x1FFF, plan.SourcePidMap.Keys);
+        Assert.Empty(plan.PcrOnlySourcePids);
     }
 
     [Fact]
@@ -169,7 +182,7 @@ public sealed class TsRemuxServiceTests
     {
         var catalog = CreateCatalog();
 
-        var exception = Assert.Throws<TsRemuxException>(() => new TsRemuxService().BuildPlan(
+        var exception = Assert.Throws<TsRemuxException>(() => new TsRemuxEngine().BuildPlan(
             catalog,
             CreateConfiguration(audioOutputPid: VideoPid)));
 
@@ -186,7 +199,7 @@ public sealed class TsRemuxServiceTests
             Descriptors = [0x52, 0x01, 0x07, 0x0A, 0x04, (byte)'e', (byte)'n', (byte)'g', 0x02]
         };
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(audioLanguage: "jpn"));
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(audioLanguage: "jpn"));
 
         var audio = Assert.Single(Assert.Single(plan.Programs).Streams, item => item.SourcePid == AudioPid);
         Assert.Equal([0x52, 0x01, 0x07, 0x0A, 0x04, (byte)'j', (byte)'p', (byte)'n', 0x02],
@@ -203,10 +216,10 @@ public sealed class TsRemuxServiceTests
             Descriptors = [0x52, 0x01, 0x07]
         };
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(audioLanguage: "chi"));
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(audioLanguage: "chi"));
 
         var audio = Assert.Single(Assert.Single(plan.Programs).Streams, item => item.SourcePid == AudioPid);
-        Assert.Equal([0x52, 0x01, 0x07, 0x0A, 0x03, (byte)'c', (byte)'h', (byte)'i'],
+        Assert.Equal([0x52, 0x01, 0x07, 0x0A, 0x04, (byte)'c', (byte)'h', (byte)'i', 0],
             audio.Definition.Descriptors);
     }
 
@@ -220,16 +233,33 @@ public sealed class TsRemuxServiceTests
             Descriptors = [0x52, 0x01, 0x07, 0x0A, 0x03, (byte)'e', (byte)'n', (byte)'g']
         };
 
-        var plan = new TsRemuxService().BuildPlan(catalog, CreateConfiguration(audioLanguage: string.Empty));
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(audioLanguage: string.Empty));
 
         var audio = Assert.Single(Assert.Single(plan.Programs).Streams, item => item.SourcePid == AudioPid);
         Assert.Equal([0x52, 0x01, 0x07], audio.Definition.Descriptors);
     }
 
+    [Theory]
+    [InlineData("jpn", "jpn")]
+    [InlineData("", "und")]
+    public void EditingDvbSubtitleLanguageKeepsPageIdentifiers(string requested, string expected)
+    {
+        var catalog = CreateCatalog();
+        catalog.Programs[1].StreamDefinitions[AudioPid] = new TsStreamDefinition
+        {
+            StreamType = TsStreamTypes.PrivateData,
+            Descriptors = [0x59, 0x08, (byte)'e', (byte)'n', (byte)'g', 0x10, 0x12, 0x34, 0x56, 0x78]
+        };
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(audioLanguage: requested));
+        var subtitle = Assert.Single(Assert.Single(plan.Programs).Streams, item => item.SourcePid == AudioPid);
+        Assert.Equal(expected, TsStreamAnalyzer.ReadStreamLanguage(subtitle.Definition));
+        Assert.Equal([0x10, 0x12, 0x34, 0x56, 0x78], subtitle.Definition.Descriptors[5..]);
+    }
+
     [Fact]
     public void ConfiguredTrackOrderControlsPmtStreamOrder()
     {
-        var plan = new TsRemuxService().BuildPlan(CreateCatalog(), CreateConfiguration(
+        var plan = new TsRemuxEngine().BuildPlan(CreateCatalog(), CreateConfiguration(
             videoOrder: 1,
             audioOrder: 0));
 
@@ -252,7 +282,7 @@ public sealed class TsRemuxServiceTests
     public void PreservePacketCountRejectsChangedServiceIdWhileKeepingEpg()
     {
         var catalog = CreateCatalog();
-        var exception = Assert.Throws<TsRemuxException>(() => new TsRemuxService().BuildPlan(
+        var exception = Assert.Throws<TsRemuxException>(() => new TsRemuxEngine().BuildPlan(
             catalog,
             CreateConfiguration(
                 outputServiceId: 2,
@@ -497,7 +527,7 @@ public sealed class TsRemuxServiceTests
     }
 
     [Fact]
-    public async Task TruncatedMetadataPesRemovesReplacedOutputAndTemporaryFile()
+    public async Task TruncatedMetadataPesKeepsTheExistingOutputAndRemovesTheTemporaryFile()
     {
         var directory = Directory.CreateTempSubdirectory("ts-remux-transfer-");
         try
@@ -526,13 +556,429 @@ public sealed class TsRemuxServiceTests
                 sourcePath, outputPath, catalog, CreateConfiguration(videoTransfer: TsRemuxTransferCharacteristic.Hlg)));
 
             Assert.Equal(TsRemuxErrorCode.TransferCharacteristicRewriteFailed, exception.Code);
-            Assert.False(File.Exists(outputPath));
-            Assert.Single(directory.GetFiles());
+            Assert.Equal(previousOutput, await File.ReadAllBytesAsync(outputPath));
+            Assert.Equal(2, directory.GetFiles().Length);
         }
         finally
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task AudioMovedToANewPidAfterTheProbeStopsTheEditAndKeepsTheExistingOutput()
+    {
+        var directory = Directory.CreateTempSubdirectory("ts-remux-tables-");
+        try
+        {
+            var head = CreateHead();
+            byte[][] tail =
+            [
+                CreatePsiPacket(SourcePmtPid, BuildPmt(1, audioPid: 0x0103)),
+                CreatePayloadPacket(VideoPid, 1),
+                CreatePayloadPacket(0x0103, 0),
+                CreatePayloadPacket(0x0103, 1)
+            ];
+            var catalog = await AnalyzeAsync([.. head.SelectMany(packet => packet)], includeServiceMetadata: false);
+            var data = head.Concat(tail).SelectMany(packet => packet).ToArray();
+            catalog.FileSize = data.Length;
+            var sourcePath = Path.Combine(directory.FullName, "source.ts");
+            var outputPath = Path.Combine(directory.FullName, "output.ts");
+            byte[] previousOutput = [0xAB, 0xCD];
+            await File.WriteAllBytesAsync(sourcePath, data);
+            await File.WriteAllBytesAsync(outputPath, previousOutput);
+
+            var exception = await Assert.ThrowsAsync<TsRemuxException>(() => new TsRemuxService().RemuxAsync(
+                sourcePath, outputPath, catalog, CreateConfiguration(videoOutputPid: 0x0201)));
+
+            Assert.Equal(TsRemuxErrorCode.ProgramTableChanged, exception.Code);
+            Assert.Equal(
+                new TsRemuxTableChange(1, TsRemuxTableChangeKind.StreamPidChanged, 4L * TsStreamAnalyzer.PacketSize,
+                    AudioPid, 0x0103, 0x03, 0x03),
+                exception.TableChange);
+            Assert.Equal(previousOutput, await File.ReadAllBytesAsync(outputPath));
+            Assert.Equal(data, await File.ReadAllBytesAsync(sourcePath));
+            Assert.Equal(2, directory.GetFiles().Length);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ASuccessfulEditReplacesTheExistingOutput()
+    {
+        var directory = Directory.CreateTempSubdirectory("ts-remux-replace-");
+        try
+        {
+            var data = CreateHead().SelectMany(packet => packet).ToArray();
+            var sourcePath = Path.Combine(directory.FullName, "source.ts");
+            var outputPath = Path.Combine(directory.FullName, "output.ts");
+            await File.WriteAllBytesAsync(sourcePath, data);
+            await File.WriteAllBytesAsync(outputPath, [0xAB, 0xCD]);
+            var catalog = await AnalyzeAsync(data, includeServiceMetadata: false);
+
+            var result = await new TsRemuxService().RemuxAsync(sourcePath, outputPath, catalog, CreateConfiguration());
+
+            Assert.Equal(result.BytesWritten, new FileInfo(outputPath).Length);
+            Assert.Equal(4 * TsStreamAnalyzer.PacketSize, result.BytesWritten);
+            Assert.Equal(2, directory.GetFiles().Length);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task TablesThatChangedWithinTheProbeAreReportedWhereTheFileStarts()
+    {
+        // 节目清单取探测范围内最后一版 PMT（音频 0x0103），文件开头生效的是旧版（音频 0x0102）。
+        byte[][] packets =
+        [
+            .. CreateHead(),
+            CreatePsiPacket(SourcePmtPid, BuildPmt(1, audioPid: 0x0103)),
+            CreatePayloadPacket(0x0103, 0)
+        ];
+        var catalog = await AnalyzeAsync([.. packets.SelectMany(packet => packet)], includeServiceMetadata: false);
+        Assert.Equal([VideoPid, 0x0103], catalog.Programs[1].StreamDefinitions.Keys.Order());
+
+        var exception = await Assert.ThrowsAsync<TsRemuxException>(() => RemuxAsync(packets, catalog,
+            new TsRemuxConfiguration
+            {
+                Services =
+                [
+                    new TsRemuxServiceConfiguration
+                    {
+                        SourceServiceId = 1, OutputServiceId = 1, OutputPmtPid = SourcePmtPid,
+                        WriteServiceName = false, ServiceName = "", WriteProviderName = false, ProviderName = "",
+                        Tracks =
+                        [
+                            new TsRemuxTrackConfiguration { SourcePid = VideoPid, OutputPid = VideoPid, Keep = true },
+                            new TsRemuxTrackConfiguration { SourcePid = 0x0103, OutputPid = 0x0103, Keep = true, Order = 1 }
+                        ]
+                    }
+                ]
+            }));
+
+        Assert.Equal(
+            new TsRemuxTableChange(1, TsRemuxTableChangeKind.StreamPidChanged, TsStreamAnalyzer.PacketSize,
+                0x0103, AudioPid, 0x03, 0x03, IsFirstTable: true),
+            exception.TableChange);
+    }
+
+    [Theory]
+    [InlineData("type", TsRemuxTableChangeKind.StreamTypeChanged)]
+    [InlineData("removed", TsRemuxTableChangeKind.StreamRemoved)]
+    [InlineData("added", TsRemuxTableChangeKind.StreamAdded)]
+    [InlineData("pcr", TsRemuxTableChangeKind.PcrPidChanged)]
+    [InlineData("program-descriptors", TsRemuxTableChangeKind.ProgramDescriptorsChanged)]
+    [InlineData("language", TsRemuxTableChangeKind.StreamDescriptorsChanged)]
+    [InlineData("pmt-pid", TsRemuxTableChangeKind.PmtPidChanged)]
+    [InlineData("withdrawn", TsRemuxTableChangeKind.ProgramRemoved)]
+    [InlineData("new-program", TsRemuxTableChangeKind.ProgramAdded)]
+    public async Task TableChangesTheFixedPlanCannotRepresentStopTheEdit(string change, TsRemuxTableChangeKind kind)
+    {
+        var table = change switch
+        {
+            "type" => CreatePsiPacket(SourcePmtPid, BuildPmt(1, audioType: 0x0F)),
+            "removed" => CreatePsiPacket(SourcePmtPid, BuildPmt(1, audioPid: -1)),
+            "added" => CreatePsiPacket(SourcePmtPid, BuildPmt(1, extraPid: 0x0104)),
+            "pcr" => CreatePsiPacket(SourcePmtPid, BuildPmt(1, pcrPid: AudioPid)),
+            "program-descriptors" => CreatePsiPacket(SourcePmtPid, BuildPmt(1, programDescriptors: [0x05, 4, 0x48, 0x44, 0x4D, 0x56])),
+            "language" => CreatePsiPacket(SourcePmtPid, BuildPmt(1, audioDescriptors: LanguageDescriptor("eng"))),
+            "pmt-pid" => CreatePsiPacket(0, BuildPat(1, (1, 0x0110))),
+            "withdrawn" => CreatePsiPacket(0, BuildPat(1)),
+            _ => CreatePsiPacket(0, BuildPat(1, (1, SourcePmtPid), (3, 0x0300)))
+        };
+
+        // 输出 PID 与节目号都改了，比较仍以源表为准。
+        var (error, _) = await RemuxAfterProbeAsync(
+            CreateHead(), [CreatePayloadPacket(VideoPid, 1), table, CreatePayloadPacket(AudioPid, 1)],
+            CreateConfiguration(outputServiceId: 5, outputPmtPid: 0x0200, videoOutputPid: 0x0201, audioOutputPid: 0x0202));
+
+        Assert.NotNull(error);
+        Assert.Equal(TsRemuxErrorCode.ProgramTableChanged, error.Code);
+        var tableChange = Assert.IsType<TsRemuxTableChange>(error.TableChange);
+        Assert.Equal(kind, tableChange.Kind);
+        Assert.Equal(kind == TsRemuxTableChangeKind.ProgramAdded ? 3 : 1, tableChange.ProgramNumber);
+        Assert.Equal(5L * TsStreamAnalyzer.PacketSize, tableChange.Offset);
+        Assert.False(tableChange.IsFirstTable);
+    }
+
+    [Theory]
+    [InlineData("resend")]
+    [InlineData("pmt-version")]
+    [InlineData("pat-version")]
+    [InlineData("not-yet-current")]
+    [InlineData("bad-crc")]
+    [InlineData("overridden-language")]
+    [InlineData("dropped-track")]
+    public async Task TableUpdatesThatKeepThePlanValidDoNotStopTheEdit(string change)
+    {
+        byte[][] tables = change switch
+        {
+            "resend" => [CreatePsiPacket(0, BuildPat(0, (1, SourcePmtPid))), CreatePsiPacket(SourcePmtPid, BuildPmt(0))],
+            "pmt-version" => [CreatePsiPacket(SourcePmtPid, BuildPmt(1))],
+            "pat-version" => [CreatePsiPacket(0, BuildPat(1, (1, SourcePmtPid)))],
+            "not-yet-current" => [CreatePsiPacket(SourcePmtPid, NotYetCurrent(BuildPmt(1, audioPid: 0x0103)))],
+            "bad-crc" => [CreatePsiPacket(SourcePmtPid, CorruptCrc(BuildPmt(1, audioPid: 0x0103)))],
+            "overridden-language" => [CreatePsiPacket(SourcePmtPid, BuildPmt(1, audioDescriptors: LanguageDescriptor("eng")))],
+            _ => [CreatePsiPacket(SourcePmtPid, BuildPmt(1, withVideo: false))]
+        };
+
+        var (error, output) = await RemuxAfterProbeAsync(
+            CreateHead(),
+            [.. tables, CreatePayloadPacket(VideoPid, 1), CreatePayloadPacket(AudioPid, 1), CreatePayloadPacket(AudioPid, 2)],
+            CreateConfiguration(
+                keepVideo: change != "dropped-track", outputServiceId: 5, outputPmtPid: 0x0200,
+                videoOutputPid: 0x0201, audioOutputPid: 0x0202,
+                audioLanguage: change == "overridden-language" ? "fra" : null));
+
+        Assert.Null(error);
+        Assert.Equal(3, SplitPackets(output).Count(packet => TsPacketParser.Parse(packet).Pid == 0x0202));
+    }
+
+    [Fact]
+    public async Task ChangesConfinedToADeletedProgramDoNotStopTheEdit()
+    {
+        var secondPmt = TsPsiSectionBuilder.BuildPmt(2, 0, 0x0301, [],
+            [new TsPsiSectionBuilder.PmtStream(0x0301, new TsStreamDefinition { StreamType = 0x1B })]);
+        var changedSecondPmt = TsPsiSectionBuilder.BuildPmt(2, 1, 0x0302, [],
+            [new TsPsiSectionBuilder.PmtStream(0x0302, new TsStreamDefinition { StreamType = 0x02 })]);
+        byte[][] head =
+        [
+            CreatePsiPacket(0, BuildPat(0, (1, SourcePmtPid), (2, 0x0300))),
+            CreatePsiPacket(SourcePmtPid, BuildPmt(0)),
+            CreatePsiPacket(0x0300, secondPmt),
+            CreatePayloadPacket(VideoPid, 0, pcrBase: 90_000),
+            CreatePayloadPacket(AudioPid, 0)
+        ];
+
+        // 只保留节目 1：节目 2 先换了流，随后被 PAT 撤销。
+        var (error, output) = await RemuxAfterProbeAsync(head,
+            [
+                CreatePsiPacket(0x0300, changedSecondPmt),
+                CreatePayloadPacket(AudioPid, 1),
+                CreatePsiPacket(0, BuildPat(1, (1, SourcePmtPid))),
+                CreatePayloadPacket(AudioPid, 2)
+            ],
+            CreateConfiguration());
+
+        Assert.Null(error);
+        Assert.Equal(3, SplitPackets(output).Count(packet => TsPacketParser.Parse(packet).Pid == AudioPid));
+    }
+
+    [Fact]
+    public async Task ChangesInAPmtSpanningSeveralPacketsAreFoundWhenTheSectionCompletes()
+    {
+        // 节目描述符让 PMT 占两个包；相同内容跨包重发不算变化，新增基本流在第二个包补全 section 时才生效。
+        byte[] programDescriptors = [0xF0, 200, .. Enumerable.Repeat((byte)0x11, 200)];
+        var original = CreatePsiPackets(SourcePmtPid, BuildPmt(0, programDescriptors: programDescriptors), 0);
+        var changed = CreatePsiPackets(SourcePmtPid, BuildPmt(1, programDescriptors: programDescriptors, extraPid: 0x0104), 4);
+        Assert.Equal(2, original.Length);
+        Assert.Equal(2, changed.Length);
+        byte[][] head =
+        [
+            CreatePsiPacket(0, BuildPat(0, (1, SourcePmtPid))),
+            .. original,
+            CreatePayloadPacket(VideoPid, 0, pcrBase: 90_000),
+            CreatePayloadPacket(AudioPid, 0)
+        ];
+
+        var (error, _) = await RemuxAfterProbeAsync(head,
+            [.. CreatePsiPackets(SourcePmtPid, BuildPmt(0, programDescriptors: programDescriptors), 2),
+             CreatePayloadPacket(AudioPid, 1), .. changed, CreatePayloadPacket(AudioPid, 2)],
+            CreateConfiguration());
+
+        Assert.NotNull(error);
+        Assert.Equal(
+            new TsRemuxTableChange(1, TsRemuxTableChangeKind.StreamAdded, 9L * TsStreamAnalyzer.PacketSize,
+                0x0104, NewStreamType: 0x06),
+            error.TableChange);
+    }
+
+    [Theory]
+    [InlineData(TsRemuxOutputMode.Compact, true)]
+    [InlineData(TsRemuxOutputMode.Compact, false)]
+    [InlineData(TsRemuxOutputMode.PreservePacketCount, true)]
+    [InlineData(TsRemuxOutputMode.PreservePacketCount, false)]
+    public async Task SdtDeclaresEitOnlyWhenTheOutputKeepsTheEpg(TsRemuxOutputMode mode, bool keepEpg)
+    {
+        var descriptors = BuildServiceDescriptor("Provider", "Service");
+        var sourcePackets = new[]
+        {
+            CreatePsiPacket(0, BuildPat(0, (1, SourcePmtPid))),
+            CreatePsiPacket(SourcePmtPid, BuildPmt(0)),
+            CreatePsiPacket(0x0011, TsPsiSectionBuilder.BuildSdt(
+                1, 0, 1, [new TsPsiSectionBuilder.SdtService(1, descriptors, true, true, 4, false)])),
+            CreatePsiPacket(0x0012, BuildEitSection(serviceId: 1)),
+            CreatePayloadPacket(VideoPid, 0, pcrBase: 90_000),
+            CreatePayloadPacket(AudioPid, 0)
+        };
+        var catalog = await AnalyzeAsync([.. sourcePackets.SelectMany(packet => packet)], includeServiceMetadata: true);
+        Assert.True(catalog.Services[1] is { EitSchedule: true, EitPresentFollowing: true });
+
+        var (_, output) = await RemuxAsync(sourcePackets, catalog,
+            CreateConfiguration(outputMode: mode, keepEpg: keepEpg, writeServiceName: true, serviceName: "Service",
+                writeProviderName: true, providerName: "Provider"));
+
+        var packets = SplitPackets(output);
+        var eit = packets.Where(packet => TsPacketParser.Parse(packet) is { Pid: 0x0012, HasPayload: true }).ToArray();
+        Assert.Equal(keepEpg ? 1 : 0, eit.Length);
+        if (keepEpg)
+            Assert.Equal(BuildEitSection(serviceId: 1), ReadSection(eit[0]));
+        var sdt = ReadSection(Assert.Single(packets, packet => TsPacketParser.Parse(packet).Pid == 0x0011));
+        Assert.True(TsPsiSectionBuilder.HasValidCrc(sdt));
+        Assert.Equal(1, (sdt[11] << 8) | sdt[12]);
+        Assert.Equal(keepEpg, (sdt[13] & 0x02) != 0);
+        Assert.Equal(keepEpg, (sdt[13] & 0x01) != 0);
+        Assert.Equal(4, sdt[14] >> 5);
+        Assert.Equal(descriptors, sdt.AsSpan(16, sdt[15]).ToArray());
+        if (mode == TsRemuxOutputMode.PreservePacketCount)
+            Assert.Equal(sourcePackets.Length, packets.Count);
+    }
+
+    [Fact]
+    public async Task DesktopAndCLIRewriteTransferCharacteristicsIdentically()
+    {
+        var directory = Directory.CreateTempSubdirectory("ts-remux-transfer-parity-");
+        try
+        {
+            byte[] pes = [0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1, 0, 0, 1, .. HlgSps, 0, 0, 1, 2, 1, 0xAA, 0x80];
+            var hevcPmt = TsPsiSectionBuilder.BuildPmt(1, 0, VideoPid, [],
+            [
+                new TsPsiSectionBuilder.PmtStream(VideoPid, new TsStreamDefinition { StreamType = TsStreamTypes.Hevc }),
+                new TsPsiSectionBuilder.PmtStream(AudioPid, new TsStreamDefinition { StreamType = 0x03 })
+            ]);
+            var data = new[]
+            {
+                CreatePsiPacket(0, BuildPat(0, (1, SourcePmtPid))),
+                CreatePsiPacket(SourcePmtPid, hevcPmt),
+                CreateVideoPacket(pes, 0, start: true),
+                CreatePayloadPacket(AudioPid, 0),
+                CreateVideoPacket(pes, 1, start: true),
+                CreatePayloadPacket(AudioPid, 1)
+            }.SelectMany(packet => packet).ToArray();
+            var sourcePath = Path.Combine(directory.FullName, "source.ts");
+            var desktopPath = Path.Combine(directory.FullName, "desktop.ts");
+            var cliPath = Path.Combine(directory.FullName, "cli.ts");
+            await File.WriteAllBytesAsync(sourcePath, data);
+            var catalog = await AnalyzeAsync(data, includeServiceMetadata: true);
+
+            await new TsRemuxService().RemuxAsync(sourcePath, desktopPath, catalog,
+                CreateConfiguration(videoTransfer: TsRemuxTransferCharacteristic.Bt709));
+            Assert.Equal(0, await TSCutter.CLI.CommandLine.RunAsync(
+                ["edit", sourcePath, "--transfer", "0x0101=BT709", "-o", cliPath, "--format", "json", "--lang", "en-US"],
+                CancellationToken.None));
+
+            var desktop = await File.ReadAllBytesAsync(desktopPath);
+            Assert.Equal(desktop, await File.ReadAllBytesAsync(cliPath));
+            var sourceVideo = SplitPackets(data).Where(packet => TsPacketParser.Parse(packet).Pid == VideoPid).ToArray();
+            var outputVideo = SplitPackets(desktop).Where(packet => TsPacketParser.Parse(packet).Pid == VideoPid).ToArray();
+            Assert.Equal(2, outputVideo.Length);
+            Assert.All(sourceVideo.Zip(outputVideo), pair => Assert.NotEqual(pair.First, pair.Second));
+            Assert.Equal(3, directory.GetFiles().Length);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static byte[][] CreateHead() =>
+    [
+        CreatePsiPacket(0, BuildPat(0, (1, SourcePmtPid))),
+        CreatePsiPacket(SourcePmtPid, BuildPmt(0)),
+        CreatePayloadPacket(VideoPid, 0, pcrBase: 90_000),
+        CreatePayloadPacket(AudioPid, 0)
+    ];
+
+    /// <summary>节目清单只取自 <paramref name="head"/>，模拟探测结束后才出现的变化。</summary>
+    private static async Task<(TsRemuxException? Error, byte[] Output)> RemuxAfterProbeAsync(
+        byte[][] head, byte[][] tail, TsRemuxConfiguration configuration)
+    {
+        var catalog = await AnalyzeAsync([.. head.SelectMany(packet => packet)], includeServiceMetadata: false);
+        var packets = head.Concat(tail).ToArray();
+        catalog.FileSize = packets.Length * TsStreamAnalyzer.PacketSize;
+        try
+        {
+            var (_, output) = await RemuxAsync(packets, catalog, configuration);
+            return (null, output);
+        }
+        catch (TsRemuxException error)
+        {
+            return (error, []);
+        }
+    }
+
+    private static byte[] BuildPat(byte version, params (int Program, int PmtPid)[] programs) =>
+        TsPsiSectionBuilder.BuildPat(1, version,
+            programs.Select(item => new TsPsiSectionBuilder.PatProgram(item.Program, item.PmtPid)).ToArray());
+
+    private static byte[] BuildPmt(
+        byte version,
+        int audioPid = AudioPid,
+        byte audioType = 0x03,
+        int pcrPid = VideoPid,
+        byte[]? audioDescriptors = null,
+        bool withVideo = true,
+        int extraPid = -1,
+        byte[]? programDescriptors = null)
+    {
+        var streams = new List<TsPsiSectionBuilder.PmtStream>();
+        if (withVideo)
+            streams.Add(new(VideoPid, new TsStreamDefinition { StreamType = 0x1B }));
+        if (audioPid >= 0)
+            streams.Add(new(audioPid, new TsStreamDefinition { StreamType = audioType, Descriptors = audioDescriptors ?? [] }));
+        if (extraPid >= 0)
+            streams.Add(new(extraPid, new TsStreamDefinition { StreamType = 0x06 }));
+        return TsPsiSectionBuilder.BuildPmt(1, version, pcrPid, programDescriptors ?? [], streams);
+    }
+
+    private static byte[] LanguageDescriptor(string code) => [0x0A, 4, (byte)code[0], (byte)code[1], (byte)code[2], 0];
+
+    private static byte[] NotYetCurrent(byte[] section)
+    {
+        section[5] &= 0xFE;
+        TsPsiSectionBuilder.WriteCrc(section);
+        return section;
+    }
+
+    private static byte[] CorruptCrc(byte[] section)
+    {
+        section[^1] ^= 0xFF;
+        return section;
+    }
+
+    private static byte[][] CreatePsiPackets(int pid, byte[] section, int counter)
+    {
+        var packets = new List<byte[]>();
+        for (var offset = 0; offset < section.Length;)
+        {
+            var packet = new byte[TsStreamAnalyzer.PacketSize];
+            Array.Fill(packet, (byte)0xFF);
+            packet[0] = 0x47;
+            packet[1] = (byte)((offset == 0 ? 0x40 : 0) | (pid >> 8));
+            packet[2] = (byte)pid;
+            packet[3] = (byte)(0x10 | ((counter + packets.Count) & 0x0F));
+            var start = 4;
+            if (offset == 0)
+                packet[start++] = 0;
+            var length = Math.Min(packet.Length - start, section.Length - offset);
+            section.AsSpan(offset, length).CopyTo(packet.AsSpan(start));
+            offset += length;
+            packets.Add(packet);
+        }
+        return [.. packets];
+    }
+
+    private static byte[] ReadSection(byte[] packet)
+    {
+        var info = TsPacketParser.Parse(packet);
+        var section = packet.AsSpan(info.PayloadOffset + 1 + packet[info.PayloadOffset]);
+        return section[..(3 + ((section[1] & 0x0F) << 8) + section[2])].ToArray();
     }
 
     private static byte[] CreateVideoPacket(ReadOnlySpan<byte> payload, int counter, bool start = false)

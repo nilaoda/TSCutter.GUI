@@ -412,6 +412,56 @@ public sealed class FrameAccurateTsOutputTests
         return result;
     }
 
+    /// <summary>
+    /// 多节目素材经节目过滤写出时，每段第一个写出位置回读切点之前的节目表使用本次导出的取消令牌：
+    /// 已取消时在回读处抛出取消异常；释放后源与输出文件都不再被占用。
+    /// </summary>
+    [Fact]
+    public async Task CancellationReachesTheProgramTableReadbackAtACut()
+    {
+        const int video = 0x100, audio = 0x101, other = 0x200;
+        var source = Temporary(".ts");
+        var output = Temporary(".ts");
+        byte[][] packets = [TableSection(0, 0x00, 1, [0, 1, 0xF0, 0x00, 0, 2, 0xF0, 0x01]),
+            TableSection(0x1000, 0x02, 1, [0xE1, 0x00, 0xF0, 0x00, 0x1B, 0xE1, 0x00, 0xF0, 0x00, 0x0F, 0xE1, 0x01, 0xF0, 0x00]),
+            TableSection(0x1001, 0x02, 2, [0xE2, 0x00, 0xF0, 0x00, 0x1B, 0xE2, 0x00, 0xF0, 0x00]),
+            MediaPacket(video), MediaPacket(audio), MediaPacket(other), MediaPacket(video)];
+        try
+        {
+            File.WriteAllBytes(source, packets.SelectMany(packet => packet).ToArray());
+            using var cancellation = new CancellationTokenSource();
+            var filter = await TsProgramClipExportService.OpenWriterAsync(source, output, 1, CancellationToken.None);
+            using (var writer = new FrameAccurateTsOutput(source, output, new TsPacketLayout(188, 0), video, [video, audio], [],
+                       false, false, null, filter, cancellationToken: cancellation.Token))
+            {
+                writer.BeginSegment(0, null, 0);
+                cancellation.Cancel();
+                Assert.ThrowsAny<OperationCanceledException>(() => writer.Demuxed(video, 6 * 188));
+            }
+        }
+        finally { File.Delete(source); File.Delete(output); }
+
+        static byte[] MediaPacket(int pid)
+        {
+            var packet = Enumerable.Repeat((byte)0xFF, 188).ToArray();
+            new byte[] { 0x47, (byte)(0x40 | (pid >> 8)), (byte)pid, 0x10, 0, 0, 1, (byte)(pid == audio ? 0xC0 : 0xE0), 0, 0, 0x80, 0, 0 }
+                .CopyTo(packet, 0);
+            return packet;
+        }
+
+        static byte[] TableSection(int pid, byte tableId, int extension, byte[] body)
+        {
+            var length = 5 + body.Length + 4;
+            byte[] section = [tableId, (byte)(0xB0 | (length >> 8)), (byte)length, (byte)(extension >> 8), (byte)extension,
+                0xC1, 0, 0, .. body, 0, 0, 0, 0];
+            TSCutter.Core.TransportStream.Psi.TsPsiCrc.Write(section);
+            var packet = Enumerable.Repeat((byte)0xFF, 188).ToArray();
+            new byte[] { 0x47, (byte)(0x40 | (pid >> 8)), (byte)pid, 0x10, 0 }.CopyTo(packet, 0);
+            section.CopyTo(packet, 5);
+            return packet;
+        }
+    }
+
     [Theory]
     [InlineData(188)]
     [InlineData(192)]
@@ -462,6 +512,52 @@ public sealed class FrameAccurateTsOutputTests
             Assert.Equal(packets.Take(4).SelectMany(packet => packet), File.ReadAllBytes(output));
         }
         finally { File.Delete(source); File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 帧精确 TS 输出写入调用方的流（命令行直接送往封装器）与写入文件的字节完全相同：按传输包写出的单节目与多节目输出，
+    /// 以及修正 DTS 时由复用器写出的输出。写入流时不创建输出文件。
+    /// </summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task WritingToAStreamMatchesTheFileOutput()
+    {
+        var fixture = Fixture("h264.ts");
+        var late = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            WriteLateDtsSource(fixture, late);
+            var twoPrograms = Fixture("two-programs.ts");
+            foreach (var (source, frameSource, normalize) in new[]
+                     {
+                         (fixture, fixture, false), (twoPrograms, twoPrograms, false), (late, fixture, true)
+                     })
+            {
+                var frames = FrameAccurateExportTests.DecodeFrames(frameSource);
+                // 多节目素材只导出第一个节目（经节目过滤写出）。
+                var settings = source == twoPrograms
+                    ? new FrameAccurateExportSettings { Container = "ts", VideoIndex = 0, StreamIndices = [0, 1] }
+                    : FrameAccurateExportTests.Settings(source);
+                var count = frames.Count;
+                var request = new FrameAccurateExportRequest(output,
+                [
+                    new(source, frames[count / 9], frames[count / 4], settings),
+                    new(source, frames[count / 2], frames[count * 2 / 3], settings)
+                ])
+                {
+                    NormalizeTimestamps = normalize
+                };
+                await new FrameAccurateExportService().ExportAsync(request);
+                var written = await File.ReadAllBytesAsync(output);
+                File.Delete(output);
+                using var stream = new MemoryStream();
+                await new FrameAccurateExportService().ExportAsync(request, transport: stream);
+                Assert.True(stream.CanWrite);
+                Assert.Equal(written, stream.ToArray());
+                Assert.False(File.Exists(output));
+            }
+        }
+        finally { File.Delete(late); File.Delete(output); }
     }
 
     [NativeMediaFact("frameaccurate")]
@@ -545,6 +641,64 @@ public sealed class FrameAccurateTsOutputTests
             Assert.Equal(Enumerable.Range(40, 61).Concat(Enumerable.Range(150, 81)), decoded.Select(frame => frame.Number));
         }
         finally { File.Delete(source); File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 视频 PID 为 0x0100（复用器 m2ts 模式固定的 PMT PID）的 M2TS 源：按传输包写出时保留源 PID 与节目表，
+    /// 去掉每包 4 字节前缀后与 188 字节源剪出的 TS 相同；修正 DTS 时由复用器写出，视频改用 0x1011，其余轨道沿用源 PID。
+    /// </summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task M2tsSourceWithVideoOnTheMuxerPmtPid()
+    {
+        var fixture = Fixture("h264.ts");
+        var source = Temporary(".m2ts");
+        var late = Temporary(".m2ts");
+        var output = Temporary(".m2ts");
+        var reference = Temporary(".ts");
+        try
+        {
+            await File.WriteAllBytesAsync(source,
+                (await File.ReadAllBytesAsync(fixture)).Chunk(188).SelectMany(packet => new byte[4].Concat(packet)).ToArray());
+            var (videoPid, audioPid, pmtPid) = Pids(fixture);
+            Assert.Equal(0x0100, videoPid);
+            var frames = FrameAccurateExportTests.DecodeFrames(fixture);
+            FrameAccurateExportSegment[] Segments(string path) =>
+            [
+                new(path, frames[40], frames[100], FrameAccurateExportTests.Settings(path)),
+                new(path, frames[150], frames[230], FrameAccurateExportTests.Settings(path))
+            ];
+            var expected = Enumerable.Range(40, 61).Concat(Enumerable.Range(150, 81));
+
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output, Segments(source)));
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(reference, Segments(fixture)));
+            Assert.Equal((videoPid, audioPid, pmtPid), Pids(output));
+            var m2ts = await File.ReadAllBytesAsync(output);
+            Assert.Equal(0, m2ts.Length % 192);
+            Assert.Equal(await File.ReadAllBytesAsync(reference),
+                m2ts.Chunk(192).SelectMany(packet => packet.Skip(4)).ToArray());
+            Assert.Equal(expected, FrameAccurateExportTests.Decode(output, out var errors).Select(frame => frame.Number));
+            Assert.Equal(0, errors);
+            File.Delete(output);
+
+            WriteLateDtsSource(source, late);
+            await new FrameAccurateExportService().ExportAsync(
+                new FrameAccurateExportRequest(output, Segments(late), NormalizeTimestamps: true));
+            Assert.Equal(0, new FileInfo(output).Length % 192);
+            Assert.Equal((0x1011, audioPid, 0x0100), Pids(output));
+            Assert.Equal(expected, FrameAccurateExportTests.Decode(output, out errors).Select(frame => frame.Number));
+            Assert.Equal(0, errors);
+        }
+        finally
+        {
+            File.Delete(source); File.Delete(late); File.Delete(output); File.Delete(reference);
+        }
+
+        static (int Video, int Audio, int Pmt) Pids(string path)
+        {
+            using var input = FormatContext.OpenInputUrl(path);
+            input.LoadStreamInfo();
+            return (input.GetVideoStream().Id, input.GetAudioStream().Id, input.Programs.Single().PmtPid);
+        }
     }
 
     /// <summary>每个 PES 的 DTS（没有时取 PTS）领先此前最近一个 PCR 的最小量（90 kHz）。</summary>

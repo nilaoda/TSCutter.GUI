@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Discs;
@@ -12,7 +11,7 @@ using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Editing;
 using Xunit;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Discs;
 

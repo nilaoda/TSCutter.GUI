@@ -356,7 +356,7 @@ public sealed class KeyFrameStripControl : Control
 
     // 删除范围统一用删除颜色，不随片段标注颜色变化，避免与保留片段混淆。
     private IBrush RangeBrush(KeyFrameRetentionRange range) => range.Removed ? RemovedBrush ?? Brushes.Red
-        : string.IsNullOrEmpty(range.Color) ? ClipBrush ?? Brushes.Green : ClipLabels.Brush(range.Color);
+        : string.IsNullOrEmpty(range.Color) ? ClipBrush ?? Brushes.Green : ClipLabelBrushes.Brush(range.Color);
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {

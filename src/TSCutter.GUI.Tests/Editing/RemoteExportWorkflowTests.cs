@@ -218,6 +218,89 @@ public sealed class RemoteExportWorkflowTests
         finally { root.Delete(recursive: true); }
     }
 
+    [NativeMediaTheory("remux")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExportAllAndSingleExportKeepTheSameTracks(bool frameAccurate)
+    {
+        var root = Directory.CreateTempSubdirectory("tscutter-track-selection-");
+        try
+        {
+            var source = Path.Combine(root.FullName, "source.ts");
+            File.Copy(Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "channel-merge.ts"), source);
+            var single = Path.Combine(root.FullName, "single.ts");
+            using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+            await session.Dispatch<bool>(async () =>
+            {
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                var locale = new LocalizationService();
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+                var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var app = new ThemeTestApplication { ApplicationLifetime = lifetime };
+                using var applicationScope = BindApplication(app);
+                app.RegisterServices();
+                app.Initialize();
+                locale.SwitchLanguage("en-US");
+                var owner = new ClassicWindow();
+                lifetime.MainWindow = owner;
+                owner.Show();
+
+                var manager = DispatchProxy.Create<IDialogManager, BatchDialogs>();
+                ((BatchDialogs)(object)manager).SavePath = single;
+                var dialogs = new DialogService(manager, viewModelFactory: type => Activator.CreateInstance(type)!);
+                var config = new RemoveModeWorkflowTests.MemoryConfiguration();
+                config.CurrentConfig.ClipCutMode = frameAccurate ? ClipCutMode.FrameAccurate : ClipCutMode.KeyFrame;
+                config.CurrentConfig.ShowExportResult = false;
+                var recovery = new ProjectRecoveryStore(Path.Combine(root.FullName, "recovery"), AppInstanceIdentity.Current, _ => false);
+                var main = new MainWindowViewModel(dialogs, config) { VideoPath = source, RecoveryStore = recovery };
+                try
+                {
+                    Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
+                    Assert.Equal(frameAccurate, main.UsesFrameAccurateCut);
+                    typeof(MainWindowViewModel).GetMethod("RestoreTsTrackSelection", Private)!.Invoke(main, [new[] { 0x102 }]);
+                    Assert.True(main.HasTsTrackSelection);
+                    var clip = new PickedClip
+                    {
+                        InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = -1, StartTime = 0, EndTime = main.DurationMax
+                    };
+                    main.Clips.Add(clip);
+                    main.SelectedClip = clip;
+                    await main.SaveVideoClickCommand.ExecuteAsync(null);
+                    Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
+                    var expected = await TrackPidsAsync(single);
+                    Assert.Contains(0x102, await TrackPidsAsync(source));
+                    Assert.DoesNotContain(0x102, expected);
+
+                    var exporting = main.ExportAllCommand.ExecuteAsync(null);
+                    owner.OwnedWindows.Single(window => window.IsVisible).Close(MessageBoxResult.Yes);
+                    await exporting.WaitAsync(TimeSpan.FromSeconds(20));
+                    Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
+                    Assert.NotEqual(single, clip.OutputFilePathStr);
+                    Assert.Equal(expected, await TrackPidsAsync(clip.OutputFilePathStr!));
+                }
+                finally
+                {
+                    await CloseAsync(main);
+                    lifetime.MainWindow = null;
+                    owner.Close();
+                }
+                return true;
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+
+        static async Task<int[]> TrackPidsAsync(string path)
+        {
+            using var analyzer = new TsStreamAnalyzer();
+            var catalog = await analyzer.AnalyzeAsync(path);
+            return catalog.Programs.Values.SelectMany(program => program.StreamDefinitions.Keys).Distinct().Order().ToArray();
+        }
+    }
+
     private static async Task CloseAsync(MainWindowViewModel main)
     {
         main.DiscardRecoveryOnExit();

@@ -13,7 +13,8 @@ public class FFmpegNativeBootstrapperTests
         Directory.CreateDirectory(directory);
         try
         {
-            var exception = Assert.Throws<DllNotFoundException>(() => FFmpegNativeBootstrapper.LoadDirectory(directory));
+            var exception = Assert.Throws<FFmpegRuntimeException>(() => FFmpegNativeBootstrapper.LoadDirectory(directory));
+            Assert.Equal(FFmpegRuntimeProblem.NotFound, exception.Problem);
             Assert.Contains(FFmpegNativeBootstrapper.LibraryFileName("avcodec", 63), exception.Message);
             Assert.Contains("complete matching runtime package", exception.Message);
         }

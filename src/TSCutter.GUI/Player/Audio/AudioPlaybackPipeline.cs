@@ -4,12 +4,10 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Utils.Media.DolbyE;
 using TSCutter.GUI.Player.Video;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Player.Audio;
 
@@ -156,28 +154,7 @@ internal sealed class AudioPlaybackPipeline : IAsyncDisposable
         return candidate is not null;
     }
 
-    internal static CodecContext? TryOpenDecoder(MediaStream stream)
-    {
-        if (stream.Codecpar is not { } parameters)
-            return null;
-        foreach (var codec in Codec.FindDecoders(parameters.CodecId))
-        {
-            CodecContext? candidate = null;
-            try
-            {
-                candidate = new CodecContext(codec);
-                candidate.FillParameters(parameters);
-                candidate.PacketTimeBase = stream.TimeBase;
-                candidate.Open();
-                return candidate;
-            }
-            catch
-            {
-                candidate?.Dispose();
-            }
-        }
-        return null;
-    }
+    internal static CodecContext? TryOpenDecoder(MediaStream stream) => AudioDecoder.TryOpen(stream);
 
     public async ValueTask EnqueuePacketAsync(Packet source, CancellationToken token)
     {

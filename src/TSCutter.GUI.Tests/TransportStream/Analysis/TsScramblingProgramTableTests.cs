@@ -31,7 +31,13 @@ public sealed class TsScramblingProgramTableTests
             packets.Add(Clear(VideoPid, i));
             packets.Add(Scrambled(i % 2 == 0 ? UnlistedPid : OtherUnlistedPid));
         }
-        Assert.False(ProbeFile(packets).HasScrambledPayload);
+        var result = ProbeFile(packets);
+        // 包级加扰标志仍然报告，只是不影响节目级结论。
+        Assert.True(result.HasScrambledPackets);
+        Assert.False(result.HasScrambledPayload);
+
+        using var clear = new MemoryStream(packets.Where(packet => (packet[3] & 0xC0) == 0).SelectMany(packet => packet).ToArray());
+        Assert.Equal(new TsScramblingResult(new TsPacketLayout(188, 0), false, false), TsScramblingDetector.Probe(clear));
     }
 
     [Theory]
@@ -92,7 +98,7 @@ public sealed class TsScramblingProgramTableTests
         }
     }
 
-    private static TsScramblingProbe.ProbeResult ProbeFile(IEnumerable<byte[]> packets)
+    private static TsScramblingResult ProbeFile(IEnumerable<byte[]> packets)
     {
         var path = Temporary();
         try

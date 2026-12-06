@@ -6,9 +6,9 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Editing;
 
@@ -66,30 +66,14 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(HasUnsavedProjectChanges));
     }
 
-    private IReadOnlyList<RemuxExportSegment> CreateMergedRemuxSegments(IEnumerable<PickedClip> clips)
-    {
-        var ranges = clips.OrderBy(clip => clip.StartTime).ToArray();
-        var merged = new List<RemuxExportSegment>();
-        foreach (var clip in ranges)
-        {
-            double? end = clip.EndPosition < 0 ? null : clip.EndTime;
-            var endSignature = clip.EndPosition < 0 ? null : clip.EndSignature;
-            if (merged.Count > 0 && (merged[^1].EndSeconds is null || clip.StartTime <= merged[^1].EndSeconds))
-            {
-                var previous = merged[^1];
-                // 合并重叠片段时终点取较晚者，签名随之取对应片段的终点。
-                var later = previous.EndSeconds is null || end is null ? null : (double?)Math.Max(previous.EndSeconds.Value, end.Value);
-                merged[^1] = previous with
-                {
-                    EndSeconds = later,
-                    EndSignature = later is null ? null : later == end ? endSignature : previous.EndSignature
-                };
-            }
-            else merged.Add(new RemuxExportSegment(clip.InFileInfo.FullName, clip.StartTime, end,
-                CurrentRemuxSettings!.Snapshot(), StartSignature: clip.StartSignature, EndSignature: endSignature));
-        }
-        return merged;
-    }
+    // 按开始时间排序，重叠或相接的片段合并；终点取较晚者，签名随之取对应片段的终点（与命令行共用同一规则）。
+    private IReadOnlyList<RemuxExportSegment> CreateMergedRemuxSegments(IEnumerable<PickedClip> clips) =>
+        ClipSegmentMerger.Merge(clips.Select(clip => ClipExportSegments.Remux(clip.InFileInfo.FullName,
+            ExportRange(clip), CurrentRemuxSettings!, endExclusive: false)));
+
+    private static KeptRange ExportRange(PickedClip clip) => new(
+        new(clip.StartTime, clip.StartPts, clip.StartPosition, clip.StartSignature),
+        clip.EndPosition < 0 ? null : new(clip.EndTime, clip.EndPts, clip.EndPosition, clip.EndSignature));
 
     /// <summary>静音检测：与预览相同地打开当前视频（文件或光盘），在后台抽样解码所选音轨。</summary>
     private static Func<IReadOnlyCollection<int>, IProgress<double>, CancellationToken, Task<IReadOnlyList<AudioTrackLevel>>>

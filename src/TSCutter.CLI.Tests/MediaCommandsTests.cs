@@ -1,0 +1,167 @@
+using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.IO;
+using TSCutter.FFmpeg.Muxing;
+using Xunit;
+
+namespace TSCutter.CLI.Tests;
+
+[Collection(nameof(ConsoleCollection))]
+public sealed class MediaCommandsTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"tscutter-media-{Guid.NewGuid():N}");
+
+    public MediaCommandsTests() => Directory.CreateDirectory(_directory);
+    public void Dispose() => Directory.Delete(_directory, recursive: true);
+
+    [Fact]
+    public async Task ReportAndIndexSyntaxAreCheckedBeforeOpeningTheInput()
+    {
+        var rejected = await RunAsync(1, "mediainfo", "missing.mkv", "--format", "kv");
+        Assert.Contains("Allowed values: text, json", rejected.Error);
+        Assert.Empty(rejected.Output);
+        foreach (var index in new[] { "-1", "2147483648", "0x2", "audio", "1:", ":1", "1:2:3" })
+            Assert.Contains("Invalid --track", (await RunAsync(1, "remux", "-i", "missing.mkv", "-o",
+                Path.Combine(_directory, "out.mp4"), "--track=" + index)).Error);
+        Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    [FFmpegMediaFact]
+    public async Task DefaultProbeIndicesDriveOrderedSelectionAndOnlySelectedTracksAreChecked()
+    {
+        var source = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FFmpegMediaFactAttribute.Sample))!, "remux", "multi.mkv");
+        var summary = await RunAsync(0, "probe", source, "--format", "json");
+        var service = new MediaMuxService();
+        var media = await service.ProbeAsync(source);
+        Assert.Equal(media.AllStreams.Select(stream => stream.Index), summary.Output.Report().Rows("tracks")
+            .Select(track => (int)track.Number("stream_index")));
+        Assert.DoesNotContain("General", summary.Output);
+        var video = media.Streams.First(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO);
+        var audio = media.Streams.Last(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO);
+        var subtitle = media.Streams.First(stream => !stream.CanCopyTo("mp4"));
+        var output = Path.Combine(_directory, "selected.mp4");
+        // 顺序故意不同于源文件，确认使用原始流索引且不重新排序。
+        await RunAsync(0, "remux", "-i", source, "-o", output, "--track", audio.Index.ToString(), "--track", video.Index.ToString());
+        var selected = await service.ProbeAsync(output);
+        Assert.Equal([audio.Type, video.Type], selected.Streams.Select(stream => stream.Type));
+        Assert.Equal([audio.CodecId, video.CodecId], selected.Streams.Select(stream => stream.CodecId));
+        Assert.Equal(audio.Language, selected.Streams[0].Language);
+
+        var rejected = Path.Combine(_directory, "rejected.mp4");
+        Assert.Contains("cannot hold these tracks", (await RunAsync(3, "remux", "-i", source, "-o", rejected,
+            "--track", video.Index.ToString(), "--track", subtitle.Index.ToString())).Error);
+        foreach (var indices in new[] { new[] { video.Index.ToString(), "0" + video.Index }, new[] { "999999" } })
+            await RunAsync(1, ["remux", "-i", source, "-o", rejected, .. indices.SelectMany(index => new[] { "--track", index })]);
+        Assert.Equal([output], Directory.GetFiles(_directory));
+
+        var json = (await RunAsync(0, "mediainfo", source, "--format", "json")).Output.Report();
+        Assert.Equal(1, json.Number("schema_version"));
+        Assert.Equal("mediainfo", json.Text("command"));
+        Assert.Equal(source, json.GetProperty("general").Text("complete_name"));
+        Assert.Equal(media.AllStreams.Select(stream => stream.Index), json.Rows("streams").Select(stream => (int)stream.Number("stream_index")));
+
+        var report = await RunAsync(0, "mediainfo", source);
+        Assert.StartsWith("General", report.Output);
+        Assert.Contains("English", report.Output);
+        Assert.DoesNotContain("input-format:", report.Output);
+        Assert.Equal(report.Output, (await RunAsync(0, "mediainfo", source, "--format", "text")).Output);
+    }
+
+    [FFmpegMediaFact]
+    public async Task OverwriteReplacesExistingCutAndRemuxTargets()
+    {
+        var source = Path.Combine(_directory, "recording.ts");
+        File.Copy(FFmpegMediaFactAttribute.Sample, source);
+        var cut = Path.Combine(_directory, "cut.mkv");
+        var remux = Path.Combine(_directory, "remux.mkv");
+        File.WriteAllText(cut, "existing");
+        File.WriteAllText(remux, "existing");
+        string[] cutArgs = ["cut", source, "-o", cut, "--range", "1:3"];
+        string[] remuxArgs = ["remux", "-i", source, "-o", remux];
+
+        Assert.Contains("add --overwrite", (await RunAsync(ExitCodes.FileError, cutArgs)).Error);
+        Assert.Contains("add --overwrite", (await RunAsync(ExitCodes.FileError, remuxArgs)).Error);
+        Assert.Contains("different file", (await RunAsync(ExitCodes.FileError, "remux", "-i", source, "-o", source,
+            "--overwrite")).Error);
+        Assert.Equal("existing", File.ReadAllText(cut));
+        Assert.Equal("existing", File.ReadAllText(remux));
+
+        await RunAsync(0, [.. cutArgs, "--overwrite"]);
+        await RunAsync(0, [.. remuxArgs, "--overwrite"]);
+        var service = new MediaMuxService();
+        Assert.NotEmpty((await service.ProbeAsync(cut)).Streams);
+        Assert.NotEmpty((await service.ProbeAsync(remux)).Streams);
+        Assert.Equal(File.ReadAllBytes(FFmpegMediaFactAttribute.Sample), File.ReadAllBytes(source));
+        Assert.Equal(["cut.mkv", "recording.ts", "remux.mkv"],
+            Directory.EnumerateFileSystemEntries(_directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [FFmpegMediaFact]
+    public async Task AudioCommandsReportCancellationDuringInputOpen()
+    {
+        var source = Path.Combine(_directory, "recording.ts");
+        File.Copy(FFmpegMediaFactAttribute.Sample, source);
+        var output = Path.Combine(_directory, "cut.ts");
+        var previous = MediaFileAccessHost.Current;
+        try
+        {
+            // audio 在重新打开媒体进行静音检测时取消，cut 在准备合并分析时取消。
+            foreach (var (open, args) in new (int Open, string[] Args)[]
+                     {
+                         (2, ["audio", source]),
+                         (1, ["cut", source, "-o", output, "--range", "1:3", "--merge-stereo", "auto"])
+                     })
+            {
+                using var cancellation = new CancellationTokenSource();
+                MediaFileAccessHost.Current = new CancelOnInputOpen(open, cancellation);
+                var result = await RunAsync(ExitCodes.Cancelled, cancellation.Token, args);
+                Assert.Equal("Cancelled.", result.Error.Trim());
+                Assert.Empty(result.Output);
+                using var released = File.Open(source, FileMode.Open, FileAccess.Read, FileShare.None);
+            }
+        }
+        finally
+        {
+            MediaFileAccessHost.Current = previous;
+        }
+        Assert.False(File.Exists(output));
+    }
+
+    private static Task<(string Output, string Error)> RunAsync(int expected, params string[] args) =>
+        RunAsync(expected, CancellationToken.None, args);
+
+    private static async Task<(string Output, string Error)> RunAsync(int expected, CancellationToken token, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var previous = (Console.Out, Console.Error);
+        try
+        {
+            Console.SetOut(output);
+            Console.SetError(error);
+            var code = await CommandLine.RunAsync([.. args, "--lang", "en-US"], token);
+            Assert.True(code == expected, $"exit {code}: {error} {output}");
+            return (output.ToString(), error.ToString());
+        }
+        finally
+        {
+            Console.SetOut(previous.Out);
+            Console.SetError(previous.Error);
+        }
+    }
+
+    private sealed class CancelOnInputOpen(int cancelOnOpen, CancellationTokenSource cancellation) : IMediaFileAccess
+    {
+        private int opens;
+        public bool IsRestricted => false;
+
+        public void DemandReadable(string path)
+        {
+            if (++opens == cancelOnOpen)
+                cancellation.Cancel();
+        }
+
+        public void DemandOutput(string path) => throw new NotSupportedException();
+        public void BeginMediaOutput(string path, IEnumerable<string> sources) => throw new NotSupportedException();
+        public void PublishOutput(string temporaryPath, string outputPath, bool overwrite) => throw new NotSupportedException();
+    }
+}

@@ -3,6 +3,7 @@ using FFmpeg.AutoGen.Abstractions;
 using Splat;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Media;
@@ -45,16 +46,20 @@ public sealed class TsTrackSelectionWorkflowTests
             }
             var length = new FileInfo(source).Length / 188 * 188;
             var plain = Path.Combine(directory, "plain.ts");
+            var program = Path.Combine(directory, "program.ts");
             var removed = Path.Combine(directory, "removed.ts");
             var delayed = Path.Combine(directory, "delayed.ts");
             var smart = Path.Combine(directory, "smart.ts");
             List<ExportTaskOutcome> outcomes = [];
+            var registry = new ExportRecordRegistry();
             await RunAsync(async () =>
             {
+                Locator.CurrentMutable.RegisterConstant(registry);
                 var output = new OutputWindowViewModel();
                 output.SetBatchTasks(
                 [
                     new(source, plain, 0, length),
+                    new(source, program, 0, length, ProgramId: 1),
                     new(source, removed, 0, length, ExcludedPids: [audioPid]),
                     new(source, delayed, 0, length, AudioDelayMs: 120),
                     new(source, smart, 0, -1, FrameAccurate: new FrameAccurateExportSettings
@@ -65,15 +70,21 @@ public sealed class TsTrackSelectionWorkflowTests
                 output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.Null(output.Exception);
-                Assert.Equal([0, 1, 2, 3], output.CompletedTaskIndices);
+                Assert.Equal([0, 1, 2, 3, 4], output.CompletedTaskIndices);
                 outcomes = output.Outcomes;
             });
 
             Assert.Equal((ExportKind.TsCopy, ExportModifiers.None), Describe(outcomes, plain));
+            Assert.Equal((ExportKind.TsPacket, ExportModifiers.ProgramOnly), Describe(outcomes, program));
             Assert.Equal((ExportKind.TsPacket, ExportModifiers.TracksSelected), Describe(outcomes, removed));
             Assert.Equal((ExportKind.TsPacket, ExportModifiers.AudioDelay), Describe(outcomes, delayed));
             Assert.Equal(120, outcomes.Single(outcome => outcome.OutputPath == delayed).AudioDelayMs);
             Assert.Equal((ExportKind.FrameAccurate, ExportModifiers.TracksSelected), Describe(outcomes, smart));
+            Assert.Equal(outcomes.Count, registry.Records.Count);
+            ExportRecordRegistryTests.AssertRegistered(registry, outcomes[0], ExportModifiers.None);
+            ExportRecordRegistryTests.AssertRegistered(registry, outcomes[1], ExportModifiers.ProgramOnly);
+            ExportRecordRegistryTests.AssertRegistered(registry, outcomes[2], ExportModifiers.TracksSelected);
+            ExportRecordRegistryTests.AssertRegistered(registry, outcomes[3], ExportModifiers.AudioDelay);
 
             // 删包与其他包不变由重组层的单元测试覆盖，这里只确认两条导出路径的输出都没有这条音轨。
             foreach (var path in new[] { removed, smart })

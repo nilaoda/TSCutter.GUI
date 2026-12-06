@@ -3,6 +3,15 @@ name: Build and Release
 on:
   workflow_dispatch:
     inputs:
+      build_target:
+        description: Build the desktop app (gui), the command-line tool (cli) or both
+        required: true
+        type: choice
+        options:
+          - gui
+          - cli
+          - both
+        default: both
       publish_release:
         description: Publish GitHub release after build
         required: true
@@ -67,13 +76,20 @@ jobs:
               output.write(f"version={version}\nstage={stage}\ntag={tag}\n")
           PYTHON
 
-      - name: Generate shared third-party notices
+      # 桌面包附带完整声明；命令行包只附带链入可执行文件的组件，Linux 全静态包另含 Fontconfig、Expat 与 OpenSSL。
+      - name: Generate third-party notices
         run: |
-          dotnet restore src/TSCutter.GUI/TSCutter.GUI.csproj -r linux-x64 -property:Configuration=Release -property:SelfContained=true -property:PublishAot=false -property:PublishTrimmed=false
-          dotnet msbuild src/TSCutter.GUI/TSCutter.GUI.csproj -nologo -target:ResolveFrameworkReferences -property:Configuration=Release -property:RuntimeIdentifier=linux-x64 -property:SelfContained=true -property:PublishAot=false -property:PublishTrimmed=false -getItem:ResolvedRuntimePack > "$RUNNER_TEMP/runtime-packs.json"
-          python3 tools/generate_third_party_notices.py --runtime-packs "$RUNNER_TEMP/runtime-packs.json" --output "$RUNNER_TEMP/third-party-notices/THIRD_PARTY_NOTICES.txt"
+          for project in GUI CLI; do
+            csproj="src/TSCutter.$project/TSCutter.$project.csproj"
+            dotnet restore "$csproj" -r linux-x64 -property:Configuration=Release -property:SelfContained=true -property:PublishAot=false -property:PublishTrimmed=false
+            dotnet msbuild "$csproj" -nologo -target:ResolveFrameworkReferences -property:Configuration=Release -property:RuntimeIdentifier=linux-x64 -property:SelfContained=true -property:PublishAot=false -property:PublishTrimmed=false -getItem:ResolvedRuntimePack > "$RUNNER_TEMP/runtime-packs-$project.json"
+          done
+          python3 -m unittest discover -s tools -p 'test_generate_third_party_notices.py'
+          python3 tools/generate_third_party_notices.py --runtime-packs "$RUNNER_TEMP/runtime-packs-GUI.json" --output "$RUNNER_TEMP/third-party-notices/THIRD_PARTY_NOTICES.txt"
+          python3 tools/generate_third_party_notices.py --product cli --runtime-packs "$RUNNER_TEMP/runtime-packs-CLI.json" --output "$RUNNER_TEMP/third-party-notices-cli/cli/THIRD_PARTY_NOTICES.txt"
+          python3 tools/generate_third_party_notices.py --product cli-linux --runtime-packs "$RUNNER_TEMP/runtime-packs-CLI.json" --output "$RUNNER_TEMP/third-party-notices-cli/cli-linux/THIRD_PARTY_NOTICES.txt"
 
-      - name: Upload shared third-party notices
+      - name: Upload desktop third-party notices
         uses: actions/upload-artifact@v4
         with:
           name: third-party-notices
@@ -81,34 +97,408 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  build-win-x64:
-    runs-on: windows-2022
+      - name: Upload CLI third-party notices
+        uses: actions/upload-artifact@v4
+        with:
+          name: third-party-notices-cli
+          path: ${{ runner.temp }}/third-party-notices-cli/
+          if-no-files-found: error
+          retention-days: 1
+
+  build-gui:
+    # 按平台命名任务，如 build-win-x64、build-linux-musl-x64、build-mac-arm64。
+    name: build-${{ matrix.platform }}
+    if: ${{ inputs.build_target != 'cli' }}
     needs: release-info
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            platform: win-x64
+            runner: windows-2022
+            ffmpeg_url_env: FFMPEG_RUNTIME_WIN_X64_URL
+            graphics_url_env: GRAPHICS_SDK_WIN_X64_URL
+            msystem: MINGW64
+            msys_root: mingw64
+            msys_packages: mingw-w64-x86_64-binutils mingw-w64-x86_64-gcc mingw-w64-x86_64-libiconv
+          - rid: win-arm64
+            platform: win-arm64
+            runner: windows-11-arm
+            ffmpeg_url_env: FFMPEG_RUNTIME_WIN_ARM64_URL
+            graphics_url_env: GRAPHICS_SDK_WIN_ARM64_URL
+            msystem: CLANGARM64
+            msys_root: clangarm64
+            msys_packages: mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-libc++ mingw-w64-clang-aarch64-libiconv
+          # glibc 版在 Ubuntu 24.04 上构建，FFmpeg 静态 SDK 同样在 24.04 或更早的系统上构建。
+          - rid: linux-x64
+            platform: linux-x64
+            runner: ubuntu-24.04
+            ffmpeg_url_env: FFMPEG_RUNTIME_LINUX_X64_URL
+            graphics_url_env: GRAPHICS_SDK_LINUX_X64_URL
+          - rid: linux-arm64
+            platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            ffmpeg_url_env: FFMPEG_RUNTIME_LINUX_ARM64_URL
+            graphics_url_env: GRAPHICS_SDK_LINUX_ARM64_URL
+          - rid: linux-musl-x64
+            platform: linux-musl-x64
+            runner: ubuntu-24.04
+            ffmpeg_url_env: FFMPEG_RUNTIME_LINUX_MUSL_X64_URL
+            graphics_url_env: GRAPHICS_SDK_LINUX_MUSL_X64_URL
+            musl: true
+          - rid: linux-musl-arm64
+            platform: linux-musl-arm64
+            runner: ubuntu-24.04-arm
+            ffmpeg_url_env: FFMPEG_RUNTIME_LINUX_MUSL_ARM64_URL
+            graphics_url_env: GRAPHICS_SDK_LINUX_MUSL_ARM64_URL
+            musl: true
+          - rid: osx-arm64
+            platform: mac-arm64
+            runner: macos-15
+            ffmpeg_url_env: FFMPEG_RUNTIME_OSX_ARM64_URL
+            graphics_url_env: GRAPHICS_SDK_OSX_ARM64_URL
+          - rid: osx-x64
+            platform: mac-x64
+            runner: macos-15-intel
+            ffmpeg_url_env: FFMPEG_RUNTIME_OSX_X64_URL
+            graphics_url_env: GRAPHICS_SDK_OSX_X64_URL
+    runs-on: ${{ matrix.runner }}
+    env:
+      PACKAGE_ZIP: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_${{ matrix.rid }}_${{ needs.release-info.outputs.version }}.zip
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up dotnet
+      # 任务级 env 不能读取 env 上下文，在步骤中按平台取出 SDK 地址供后续步骤使用。
+      - name: Select SDK URLs [${{ matrix.rid }}]
+        shell: bash
+        env:
+          FFMPEG_SDK_URL: ${{ env[matrix.ffmpeg_url_env] }}
+          GRAPHICS_SDK_URL: ${{ env[matrix.graphics_url_env] }}
+        run: |
+          test -n "$FFMPEG_SDK_URL" && test -n "$GRAPHICS_SDK_URL"
+          echo "FFMPEG_URL=$FFMPEG_SDK_URL" >> "$GITHUB_ENV"
+          echo "GRAPHICS_URL=$GRAPHICS_SDK_URL" >> "$GITHUB_ENV"
+
+      - name: Install build tools [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Linux' && !matrix.musl }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang binutils pkg-config curl wget unzip libicu-dev libcurl4-openssl-dev zlib1g-dev libkrb5-dev zip
+
+      - name: Install host verification tools [${{ matrix.rid }}]
+        if: ${{ matrix.musl }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y strace zip fontconfig fonts-dejavu-core
+
+      - name: Set up dotnet [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
 
       - uses: actions/setup-python@v5
+        if: ${{ runner.os == 'Windows' }}
         with:
           python-version: '3.12'
 
-      - name: Download FFmpeg static SDK [win-x64]
+      - name: Download FFmpeg static SDK [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
         shell: pwsh
         run: |
-          $zipPath = Join-Path $env:RUNNER_TEMP 'ffmpeg-static-win-x64.zip'
-          Invoke-WebRequest -Uri "$env:FFMPEG_RUNTIME_WIN_X64_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
+          $zipPath = Join-Path $env:RUNNER_TEMP 'ffmpeg-static.zip'
+          Invoke-WebRequest -Uri "$env:FFMPEG_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
           $sdkRoot = Join-Path $env:RUNNER_TEMP 'ffmpeg-static'
           Expand-Archive -LiteralPath $zipPath -DestinationPath $sdkRoot
           "FFMPEG_STATIC_ROOT=$sdkRoot" >> $env:GITHUB_ENV
           "FFMPEG_STATIC_SUPPORT_ROOT=$(Join-Path $env:RUNNER_TEMP 'ffmpeg-static-support')" >> $env:GITHUB_ENV
 
-      - name: Set up MinGW static link support
+      - name: Set up ${{ matrix.msystem }} static link support [${{ matrix.rid }}]
         id: msys2
+        if: ${{ runner.os == 'Windows' }}
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          release: ${{ matrix.msystem == 'MINGW64' }}
+          update: true
+          install: ${{ matrix.msys_packages }}
+
+      - name: Prepare FFmpeg static libraries [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $toolRoot = Join-Path $env:MSYS2_LOCATION '${{ matrix.msys_root }}'
+          python -m unittest discover -s tools/ffmpeg-static -p "test_*.py"
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg COFF normalization tests failed." }
+          python tools/ffmpeg-static/prepare.py --sdk "$env:FFMPEG_STATIC_ROOT" --mingw "$toolRoot" --rid ${{ matrix.rid }} --output "$env:FFMPEG_STATIC_SUPPORT_ROOT"
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg static library preparation failed." }
+          "TOOL_ROOT=$toolRoot" >> $env:GITHUB_ENV
+
+      - name: Install zip [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
+        run: choco install zip --no-progress --yes
+
+      - name: Prepare native graphics SDK [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $zipPath = Join-Path $env:RUNNER_TEMP 'graphics-static.zip'
+          $sdkRoot = Join-Path $env:RUNNER_TEMP 'graphics-static'
+          $supportRoot = Join-Path $env:RUNNER_TEMP 'graphics-static-support'
+          Invoke-WebRequest -Uri "$env:GRAPHICS_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
+          Expand-Archive -LiteralPath $zipPath -DestinationPath $sdkRoot
+          python -m unittest discover -s tools/graphics-static -p "test_*.py"
+          if ($LASTEXITCODE -ne 0) { throw "Graphics SDK tests failed." }
+          python tools/graphics-static/prepare.py --rid ${{ matrix.rid }} --sdk "$sdkRoot" --output "$supportRoot"
+          if ($LASTEXITCODE -ne 0) { throw "Graphics SDK preparation failed." }
+
+      - name: Prepare FFmpeg static SDK [${{ matrix.rid }}]
+        if: ${{ runner.os != 'Windows' && !matrix.musl }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install pkgconf; fi
+          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$FFMPEG_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
+          unzip -q "$RUNNER_TEMP/ffmpeg-static.zip" -d "$RUNNER_TEMP/ffmpeg-static"
+          python3 -m unittest discover -s tools/ffmpeg-static -p 'test_*.py'
+          python3 tools/ffmpeg-static/prepare.py --sdk "$RUNNER_TEMP/ffmpeg-static" --output "$RUNNER_TEMP/ffmpeg-static-support"
+
+      - name: Prepare native graphics SDK [${{ matrix.rid }}]
+        if: ${{ runner.os != 'Windows' && !matrix.musl }}
+        run: |
+          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$GRAPHICS_URL" -o "$RUNNER_TEMP/graphics-static.zip"
+          unzip -q "$RUNNER_TEMP/graphics-static.zip" -d "$RUNNER_TEMP/graphics-static"
+          python3 -m unittest discover -s tools/graphics-static -p 'test_*.py'
+          python3 tools/graphics-static/prepare.py --rid ${{ matrix.rid }} --sdk "$RUNNER_TEMP/graphics-static" --output "$RUNNER_TEMP/graphics-static-support" --ffmpeg-sdk "$RUNNER_TEMP/ffmpeg-static"
+
+      - name: Publish [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
+        shell: bash
+        run: |
+          dotnet publish src/TSCutter.GUI -r ${{ matrix.rid }} -c Release -o artifact -p:PublishProfile=Static
+          # 静态发布把音频桥链入可执行文件，不应再有单独的动态库。
+          case "${{ matrix.rid }}" in
+            linux-*) test ! -e artifact/libtscutter_audio.so ;;
+            osx-*) test ! -e artifact/libtscutter_audio.dylib ;;
+          esac
+
+      - name: Verify FFmpeg static runtime [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
+        shell: pwsh
+        run: |
+          $executable = $IsWindows ? 'artifact/TSCutterGUI.exe' : 'artifact/TSCutterGUI'
+          $verify = @('tools/ffmpeg-static/verify.py', '--executable', $executable)
+          if ('${{ matrix.rid }}' -eq 'win-x64') { $verify += @('--objdump', (Join-Path $env:TOOL_ROOT 'bin/objdump.exe')) }
+          elseif ('${{ matrix.rid }}' -eq 'win-arm64') { $verify += @('--readobj', (Join-Path $env:TOOL_ROOT 'bin/llvm-readobj.exe')) }
+          else { $verify += @('--sdk', (Join-Path $env:RUNNER_TEMP 'ffmpeg-static')) }
+          $python = $IsWindows ? 'python' : 'python3'
+          & $python @verify
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg static runtime verification failed." }
+
+      - name: Build Alpine NativeAOT image [${{ matrix.rid }}]
+        if: ${{ matrix.musl }}
+        run: |
+          docker build --build-arg ALPINE_IMAGE="$MUSL_ALPINE_IMAGE" --build-arg DOTNET_SDK_VERSION="$DOTNET_SDK_VERSION" -f tools/musl-static/Dockerfile -t tscutter-musl-build .
+
+      - name: Build and verify [${{ matrix.rid }}]
+        if: ${{ matrix.musl }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/musl-sdk/home" "$RUNNER_TEMP/musl-sdk/dotnet-home"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -v "$RUNNER_TEMP:/tmp/tscutter" \
+            -w /workspace \
+            -e HOME=/tmp/tscutter/musl-sdk/home \
+            -e DOTNET_CLI_HOME=/tmp/tscutter/musl-sdk/dotnet-home \
+            -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+            -e FFMPEG_RUNTIME_URL="$FFMPEG_URL" \
+            -e GRAPHICS_SDK_URL="$GRAPHICS_URL" \
+            tscutter-musl-build sh tools/musl-static/build.sh ${{ matrix.rid }} /tmp/tscutter/musl-sdk/${{ matrix.rid }}
+          python3 tools/musl-static/verify.py --executable artifact/TSCutterGUI --rid ${{ matrix.rid }} --sdk "$RUNNER_TEMP/musl-sdk/${{ matrix.rid }}/ffmpeg-static"
+
+      - name: Assemble .app [${{ matrix.rid }}]
+        if: ${{ runner.os == 'macOS' }}
+        run: |
+          APP_NAME="TSCutter.GUI.app"
+          APP_ROOT="$RUNNER_TEMP/$APP_NAME"
+          CONTENTS_DIR="$APP_ROOT/Contents"
+          MACOS_DIR="$CONTENTS_DIR/MacOS"
+          RESOURCES_DIR="$CONTENTS_DIR/Resources"
+          ICON_SOURCE="$GITHUB_WORKSPACE/src/TSCutter.GUI/Assets/logo.icns"
+          APP_VERSION="${{ needs.release-info.outputs.version }}"
+
+          rm -rf "$APP_ROOT"
+          mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+          cp -R artifact/. "$MACOS_DIR/"
+          find "$MACOS_DIR" -maxdepth 1 -name '*.dSYM' -prune -exec rm -rf {} +
+
+          cp "$ICON_SOURCE" "$RESOURCES_DIR/logo.icns"
+
+          cat > "$CONTENTS_DIR/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleDisplayName</key>
+            <string>TSCutter.GUI</string>
+            <key>CFBundleExecutable</key>
+            <string>TSCutterGUI</string>
+            <key>CFBundleIconFile</key>
+            <string>logo.icns</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.nilaoda.tscuttergui</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>TSCutter.GUI</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>$APP_VERSION</string>
+            <key>CFBundleVersion</key>
+            <string>${{ needs.release-info.outputs.version }}</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>$MACOSX_DEPLOYMENT_TARGET</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Verify static graphics [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
+        shell: pwsh
+        run: |
+          $verify = @('tools/graphics-static/verify.py', '--executable')
+          if ($IsWindows) { $verify += @('artifact/TSCutterGUI.exe', '--objdump', (Join-Path $env:TOOL_ROOT 'bin/objdump.exe')) }
+          elseif ($IsMacOS) { $verify += (Join-Path $env:RUNNER_TEMP 'TSCutter.GUI.app/Contents/MacOS/TSCutterGUI') }
+          else { $verify += 'artifact/TSCutterGUI' }
+          $python = $IsWindows ? 'python' : 'python3'
+          & $python @verify
+          if ($LASTEXITCODE -ne 0) { throw "Static graphics verification failed." }
+
+      - name: Download third-party notices [${{ matrix.rid }}]
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-notices
+          path: ${{ runner.os == 'macOS' && format('{0}/TSCutter.GUI.app/Contents/MacOS', runner.temp) || 'artifact' }}
+
+      - name: Package [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          cd artifact
+          zip "../$env:PACKAGE_ZIP" TSCutterGUI.exe THIRD_PARTY_NOTICES.txt
+          if ($LASTEXITCODE -ne 0) { throw "Packaging failed." }
+
+      - name: Package [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          cd artifact
+          if [ "${{ matrix.musl }}" = true ]; then
+            cat ../tools/musl-static/THIRD_PARTY_LICENSES.txt >> THIRD_PARTY_NOTICES.txt
+            zip -r "../$PACKAGE_ZIP" . -x "*.dbg" "MUSL_BUILD_MANIFEST.txt"
+          else
+            zip -r "../$PACKAGE_ZIP" . -x "*.dbg"
+          fi
+
+      - name: Package [${{ matrix.rid }}]
+        if: ${{ runner.os == 'macOS' }}
+        run: |
+          cd "$RUNNER_TEMP"
+          ditto -c -k --sequesterRsrc --keepParent "TSCutter.GUI.app" "$GITHUB_WORKSPACE/$PACKAGE_ZIP"
+
+      - name: Upload Artifact [${{ matrix.rid }}]
+        uses: actions/upload-artifact@v4
+        with:
+          name: TSCutter.GUI_${{ matrix.rid }}
+          path: ${{ env.PACKAGE_ZIP }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # 命令行工具：只生成 artifact，不进入 GitHub Release；与桌面包同样命名为 TSCutter.CLI_<阶段>_<平台>_<版本>.zip。各 RID 都静态链接与 GUI 相同来源的 FFmpeg 静态 SDK。
+  # Linux 只发布一种构建：在 GUI 使用的 Alpine 构建镜像中链接 musl 版 SDK，生成不依赖任何系统库的全静态可执行文件，
+  # 可在任意发行版运行，构件按平台命名为 linux-x64 / linux-arm64。
+  build-cli:
+    # 与桌面任务同样按平台命名，如 build-cli-win-x64、build-cli-linux-x64、build-cli-mac-arm64。
+    name: build-cli-${{ matrix.platform }}
+    if: ${{ inputs.build_target == 'cli' || inputs.build_target == 'both' }}
+    needs: release-info
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            platform: win-x64
+            runner: windows-2022
+            sdk_url_env: FFMPEG_RUNTIME_WIN_X64_URL
+          - rid: win-arm64
+            platform: win-arm64
+            runner: windows-11-arm
+            sdk_url_env: FFMPEG_RUNTIME_WIN_ARM64_URL
+          - rid: osx-arm64
+            platform: mac-arm64
+            runner: macos-15
+            sdk_url_env: FFMPEG_RUNTIME_OSX_ARM64_URL
+          - rid: osx-x64
+            platform: mac-x64
+            runner: macos-15-intel
+            sdk_url_env: FFMPEG_RUNTIME_OSX_X64_URL
+          - rid: linux-musl-x64
+            platform: linux-x64
+            package: linux-x64
+            runner: ubuntu-24.04
+            sdk_url_env: FFMPEG_RUNTIME_LINUX_MUSL_X64_URL
+            musl: true
+          - rid: linux-musl-arm64
+            platform: linux-arm64
+            package: linux-arm64
+            runner: ubuntu-24.04-arm
+            sdk_url_env: FFMPEG_RUNTIME_LINUX_MUSL_ARM64_URL
+            musl: true
+    runs-on: ${{ matrix.runner }}
+    env:
+      CLI_EXE: ${{ startsWith(matrix.rid, 'win-') && 'tscutter.exe' || 'tscutter' }}
+      # 构件名中的平台：Linux 为 linux-x64 / linux-arm64，其余与 RID 相同。
+      PACKAGE: ${{ matrix.package || matrix.rid }}
+      PACKAGE_ZIP: TSCutter.CLI_${{ needs.release-info.outputs.stage }}_${{ matrix.package || matrix.rid }}_${{ needs.release-info.outputs.version }}.zip
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up dotnet [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
+
+      - uses: actions/setup-python@v5
+        if: ${{ runner.os == 'Windows' }}
+        with:
+          python-version: '3.12'
+
+      - name: Download FFmpeg static SDK [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        env:
+          SDK_URL: ${{ env[matrix.sdk_url_env] }}
+        run: |
+          $zipPath = Join-Path $env:RUNNER_TEMP 'ffmpeg-static.zip'
+          Invoke-WebRequest -Uri "$env:SDK_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
+          Expand-Archive -LiteralPath $zipPath -DestinationPath (Join-Path $env:RUNNER_TEMP 'ffmpeg-static')
+
+      - name: Set up MinGW static link support [win-x64]
+        id: mingw64
+        if: ${{ matrix.rid == 'win-x64' }}
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -118,99 +508,9 @@ jobs:
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-libiconv
 
-      - name: Prepare FFmpeg static libraries
-        shell: pwsh
-        env:
-          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
-        run: |
-          $mingwRoot = Join-Path $env:MSYS2_LOCATION 'mingw64'
-          python -m unittest discover -s tools/ffmpeg-static -p "test_*.py"
-          if ($LASTEXITCODE -ne 0) { throw "FFmpeg COFF normalization tests failed." }
-          python tools/ffmpeg-static/prepare.py --sdk "$env:FFMPEG_STATIC_ROOT" --mingw "$mingwRoot" --output "$env:FFMPEG_STATIC_SUPPORT_ROOT"
-          if ($LASTEXITCODE -ne 0) { throw "FFmpeg static library preparation failed." }
-          "MINGW_ROOT=$mingwRoot" >> $env:GITHUB_ENV
-
-      - name: Install zip
-        run: |
-          choco install zip --no-progress --yes
-
-      - name: Prepare native graphics SDK [win-x64]
-        shell: pwsh
-        run: |
-          $zipPath = Join-Path $env:RUNNER_TEMP 'graphics-static.zip'
-          $sdkRoot = Join-Path $env:RUNNER_TEMP 'graphics-static'
-          $supportRoot = Join-Path $env:RUNNER_TEMP 'graphics-static-support'
-          Invoke-WebRequest -Uri "$env:GRAPHICS_SDK_WIN_X64_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
-          Expand-Archive -LiteralPath $zipPath -DestinationPath $sdkRoot
-          python -m unittest discover -s tools/graphics-static -p "test_*.py"
-          if ($LASTEXITCODE -ne 0) { throw "Graphics SDK tests failed." }
-          python tools/graphics-static/prepare.py --rid win-x64 --sdk "$sdkRoot" --output "$supportRoot"
-          if ($LASTEXITCODE -ne 0) { throw "Graphics SDK preparation failed." }
-
-      - name: Publish [win-x64]
-        run: |
-          cd src/TSCutter.GUI
-          dotnet publish -r win-x64 -c Release -o artifact -p:PublishProfile=Static
-          if ($LASTEXITCODE -ne 0) { throw "Windows static publish failed." }
-
-      - name: Verify single EXE [win-x64]
-        shell: pwsh
-        run: |
-          python tools/ffmpeg-static/verify.py --executable src/TSCutter.GUI/artifact/TSCutterGUI.exe --objdump "$env:MINGW_ROOT/bin/objdump.exe"
-          if ($LASTEXITCODE -ne 0) { throw "Windows static runtime verification failed." }
-
-      - name: Verify static graphics [win-x64]
-        shell: pwsh
-        run: |
-          python tools/graphics-static/verify.py --executable src/TSCutter.GUI/artifact/TSCutterGUI.exe --objdump "$env:MINGW_ROOT/bin/objdump.exe"
-          if ($LASTEXITCODE -ne 0) { throw "Windows graphics verification failed." }
-
-      - name: Download third-party notices [win-x64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: src/TSCutter.GUI/artifact
-
-      - name: Package [win-x64]
-        run: |
-          cd src/TSCutter.GUI/artifact
-          zip ../../../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_win-x64_${{ needs.release-info.outputs.version }}.zip TSCutterGUI.exe THIRD_PARTY_NOTICES.txt
-
-      - name: Upload Artifact [win-x64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_win-x64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_win-x64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-win-arm64:
-    runs-on: windows-11-arm
-    needs: release-info
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up dotnet
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Download FFmpeg static SDK [win-arm64]
-        shell: pwsh
-        run: |
-          $zipPath = Join-Path $env:RUNNER_TEMP 'ffmpeg-static-win-arm64.zip'
-          Invoke-WebRequest -Uri "$env:FFMPEG_RUNTIME_WIN_ARM64_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
-          $sdkRoot = Join-Path $env:RUNNER_TEMP 'ffmpeg-static'
-          Expand-Archive -LiteralPath $zipPath -DestinationPath $sdkRoot
-          "FFMPEG_STATIC_ROOT=$sdkRoot" >> $env:GITHUB_ENV
-          "FFMPEG_STATIC_SUPPORT_ROOT=$(Join-Path $env:RUNNER_TEMP 'ffmpeg-static-support')" >> $env:GITHUB_ENV
-
-      - name: Set up CLANGARM64 static link support
-        id: msys2
+      - name: Set up CLANGARM64 static link support [win-arm64]
+        id: clangarm64
+        if: ${{ matrix.rid == 'win-arm64' }}
         uses: msys2/setup-msys2@v2
         with:
           msystem: CLANGARM64
@@ -221,518 +521,170 @@ jobs:
             mingw-w64-clang-aarch64-libc++
             mingw-w64-clang-aarch64-libiconv
 
-      - name: Prepare FFmpeg static libraries
+      - name: Prepare FFmpeg static libraries [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
         shell: pwsh
         env:
-          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+          MSYS2_LOCATION: ${{ steps.mingw64.outputs.msys2-location || steps.clangarm64.outputs.msys2-location }}
         run: |
-          $clangarm64Root = Join-Path $env:MSYS2_LOCATION 'clangarm64'
+          $toolRoot = Join-Path $env:MSYS2_LOCATION ($env:RUNNER_ARCH -eq 'ARM64' ? 'clangarm64' : 'mingw64')
           python -m unittest discover -s tools/ffmpeg-static -p "test_*.py"
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg COFF normalization tests failed." }
-          python tools/ffmpeg-static/prepare.py --sdk "$env:FFMPEG_STATIC_ROOT" --mingw "$clangarm64Root" --rid win-arm64 --output "$env:FFMPEG_STATIC_SUPPORT_ROOT"
+          python tools/ffmpeg-static/prepare.py --sdk (Join-Path $env:RUNNER_TEMP 'ffmpeg-static') --mingw $toolRoot --rid ${{ matrix.rid }} --output (Join-Path $env:RUNNER_TEMP 'ffmpeg-static-support')
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg static library preparation failed." }
+          "TOOL_ROOT=$toolRoot" >> $env:GITHUB_ENV
 
-      - name: Install zip
+      - name: Install archive tools [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Linux' && matrix.musl }}
         run: |
-          choco install zip --no-progress --yes
+          if ! command -v zip > /dev/null || ! command -v unzip > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y zip unzip
+          fi
 
-      - name: Prepare native graphics SDK [win-arm64]
-        shell: pwsh
-        run: |
-          $zipPath = Join-Path $env:RUNNER_TEMP 'graphics-static.zip'
-          $sdkRoot = Join-Path $env:RUNNER_TEMP 'graphics-static'
-          $supportRoot = Join-Path $env:RUNNER_TEMP 'graphics-static-support'
-          Invoke-WebRequest -Uri "$env:GRAPHICS_SDK_WIN_ARM64_URL" -OutFile $zipPath -MaximumRetryCount 5 -RetryIntervalSec 3
-          Expand-Archive -LiteralPath $zipPath -DestinationPath $sdkRoot
-          python -m unittest discover -s tools/graphics-static -p "test_*.py"
-          if ($LASTEXITCODE -ne 0) { throw "Graphics SDK tests failed." }
-          python tools/graphics-static/prepare.py --rid win-arm64 --sdk "$sdkRoot" --output "$supportRoot"
-          if ($LASTEXITCODE -ne 0) { throw "Graphics SDK preparation failed." }
-
-      - name: Publish [win-arm64]
-        run: |
-          cd src/TSCutter.GUI
-          dotnet publish -r win-arm64 -c Release -o artifact -p:PublishProfile=Static
-          if ($LASTEXITCODE -ne 0) { throw "Windows ARM64 static publish failed." }
-
-      - name: Verify single EXE [win-arm64]
-        shell: pwsh
+      - name: Prepare FFmpeg static SDK [${{ matrix.rid }}]
+        if: ${{ runner.os != 'Windows' && !matrix.musl }}
         env:
-          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+          SDK_URL: ${{ env[matrix.sdk_url_env] }}
         run: |
-          $readobj = Join-Path $env:MSYS2_LOCATION 'clangarm64/bin/llvm-readobj.exe'
-          python tools/ffmpeg-static/verify.py --executable src/TSCutter.GUI/artifact/TSCutterGUI.exe --readobj "$readobj"
-          if ($LASTEXITCODE -ne 0) { throw "Windows ARM64 static runtime verification failed." }
-
-      - name: Verify static graphics [win-arm64]
-        shell: pwsh
-        env:
-          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
-        run: |
-          $objdump = Join-Path $env:MSYS2_LOCATION 'clangarm64/bin/objdump.exe'
-          python tools/graphics-static/verify.py --executable src/TSCutter.GUI/artifact/TSCutterGUI.exe --objdump "$objdump"
-          if ($LASTEXITCODE -ne 0) { throw "Windows ARM64 graphics verification failed." }
-
-      - name: Download third-party notices [win-arm64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: src/TSCutter.GUI/artifact
-
-      - name: Package [win-arm64]
-        run: |
-          cd src/TSCutter.GUI/artifact
-          zip ../../../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_win-arm64_${{ needs.release-info.outputs.version }}.zip TSCutterGUI.exe THIRD_PARTY_NOTICES.txt
-
-      - name: Upload Artifact [win-arm64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_win-arm64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_win-arm64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-linux-x64:
-    # Build the FFmpeg static SDK on Ubuntu 24.04 or older as well.
-    runs-on: ubuntu-24.04
-    needs: release-info
-
-    steps:
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y build-essential clang binutils pkg-config curl wget unzip libicu-dev libcurl4-openssl-dev zlib1g-dev libkrb5-dev zip
-      - uses: actions/checkout@v4
-
-      - name: Set up dotnet
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
-
-      - name: Prepare FFmpeg static SDK [linux-x64]
-        run: |
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$FFMPEG_RUNTIME_LINUX_X64_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
+          if [ "$RUNNER_OS" = macOS ]; then brew install pkgconf; fi
+          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$SDK_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
           unzip -q "$RUNNER_TEMP/ffmpeg-static.zip" -d "$RUNNER_TEMP/ffmpeg-static"
           python3 -m unittest discover -s tools/ffmpeg-static -p 'test_*.py'
           python3 tools/ffmpeg-static/prepare.py --sdk "$RUNNER_TEMP/ffmpeg-static" --output "$RUNNER_TEMP/ffmpeg-static-support"
 
-      - name: Prepare native graphics SDK [linux-x64]
+      - name: Publish single file [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
+        shell: bash
         run: |
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$GRAPHICS_SDK_LINUX_X64_URL" -o "$RUNNER_TEMP/graphics-static.zip"
-          unzip -q "$RUNNER_TEMP/graphics-static.zip" -d "$RUNNER_TEMP/graphics-static"
-          python3 -m unittest discover -s tools/graphics-static -p 'test_*.py'
-          python3 tools/graphics-static/prepare.py --rid linux-x64 --sdk "$RUNNER_TEMP/graphics-static" --output "$RUNNER_TEMP/graphics-static-support" --ffmpeg-sdk "$RUNNER_TEMP/ffmpeg-static"
+          dotnet publish src/TSCutter.CLI/TSCutter.CLI.csproj -c Release -r ${{ matrix.rid }} -p:PublishProfile=SingleFile -p:FFmpegLinkMode=Static -o cli-publish
+          mkdir -p cli-artifact
+          cp "cli-publish/$CLI_EXE" cli-artifact/
+          ./cli-artifact/$CLI_EXE --help > /dev/null
 
-      - name: Publish [linux-x64]
+      - name: Verify static FFmpeg [${{ matrix.rid }}]
+        if: ${{ !matrix.musl }}
+        shell: pwsh
         run: |
-          dotnet publish src/TSCutter.GUI -r linux-x64 -c Release -o artifact -p:PublishProfile=Static
-          test ! -e artifact/libtscutter_audio.so
+          $verify = @('tools/ffmpeg-static/verify.py', '--executable', "cli-artifact/$env:CLI_EXE", '--cli')
+          if ('${{ matrix.rid }}' -eq 'win-x64') { $verify += @('--objdump', (Join-Path $env:TOOL_ROOT 'bin/objdump.exe')) }
+          elseif ('${{ matrix.rid }}' -eq 'win-arm64') { $verify += @('--readobj', (Join-Path $env:TOOL_ROOT 'bin/llvm-readobj.exe')) }
+          else { $verify += @('--sdk', (Join-Path $env:RUNNER_TEMP 'ffmpeg-static')) }
+          $python = $IsWindows ? 'python' : 'python3'
+          & $python @verify
+          if ($LASTEXITCODE -ne 0) { throw "CLI static FFmpeg verification failed." }
 
-      - name: Verify FFmpeg static runtime [linux-x64]
-        run: python3 tools/ffmpeg-static/verify.py --executable artifact/TSCutterGUI --sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Verify static graphics [linux-x64]
-        run: python3 tools/graphics-static/verify.py --executable artifact/TSCutterGUI
-
-      - name: Download third-party notices [linux-x64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: artifact
-
-      - name: Package [linux-x64]
-        run: |
-          cd artifact
-          zip -r ../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-x64_${{ needs.release-info.outputs.version }}.zip . -x "*.dbg"
-
-      - name: Upload Artifact [linux-x64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_linux-x64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-x64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-linux-arm64:
-    # Build the FFmpeg static SDK on Ubuntu 24.04 or older as well.
-    runs-on: ubuntu-24.04-arm
-    needs: release-info
-
-    steps:
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y build-essential clang binutils pkg-config curl wget unzip libicu-dev libcurl4-openssl-dev zlib1g-dev libkrb5-dev zip
-      - uses: actions/checkout@v4
-
-      - name: Set up dotnet
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
-
-      - name: Prepare FFmpeg static SDK [linux-arm64]
-        run: |
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$FFMPEG_RUNTIME_LINUX_ARM64_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
-          unzip -q "$RUNNER_TEMP/ffmpeg-static.zip" -d "$RUNNER_TEMP/ffmpeg-static"
-          python3 -m unittest discover -s tools/ffmpeg-static -p 'test_*.py'
-          python3 tools/ffmpeg-static/prepare.py --sdk "$RUNNER_TEMP/ffmpeg-static" --output "$RUNNER_TEMP/ffmpeg-static-support"
-
-      - name: Prepare native graphics SDK [linux-arm64]
-        run: |
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$GRAPHICS_SDK_LINUX_ARM64_URL" -o "$RUNNER_TEMP/graphics-static.zip"
-          unzip -q "$RUNNER_TEMP/graphics-static.zip" -d "$RUNNER_TEMP/graphics-static"
-          python3 -m unittest discover -s tools/graphics-static -p 'test_*.py'
-          python3 tools/graphics-static/prepare.py --rid linux-arm64 --sdk "$RUNNER_TEMP/graphics-static" --output "$RUNNER_TEMP/graphics-static-support" --ffmpeg-sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Publish [linux-arm64]
-        run: |
-          dotnet publish src/TSCutter.GUI -r linux-arm64 -c Release -o artifact -p:PublishProfile=Static
-          test ! -e artifact/libtscutter_audio.so
-
-      - name: Verify FFmpeg static runtime [linux-arm64]
-        run: python3 tools/ffmpeg-static/verify.py --executable artifact/TSCutterGUI --sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Verify static graphics [linux-arm64]
-        run: python3 tools/graphics-static/verify.py --executable artifact/TSCutterGUI
-
-      - name: Download third-party notices [linux-arm64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: artifact
-
-      - name: Package [linux-arm64]
-        run: |
-          cd artifact
-          zip -r ../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-arm64_${{ needs.release-info.outputs.version }}.zip . -x "*.dbg"
-
-      - name: Upload Artifact [linux-arm64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_linux-arm64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-arm64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-linux-musl-x64:
-    runs-on: ubuntu-24.04
-    needs: release-info
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install host verification tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y strace zip fontconfig fonts-dejavu-core
-
-      - name: Build Alpine NativeAOT image
+      - name: Build Alpine NativeAOT image [${{ matrix.rid }}]
+        if: ${{ matrix.musl }}
         run: |
           docker build --build-arg ALPINE_IMAGE="$MUSL_ALPINE_IMAGE" --build-arg DOTNET_SDK_VERSION="$DOTNET_SDK_VERSION" -f tools/musl-static/Dockerfile -t tscutter-musl-build .
 
-      - name: Build and verify [linux-musl-x64]
+      - name: Publish fully static executable in Alpine [${{ matrix.rid }}]
+        if: ${{ matrix.musl }}
+        env:
+          SDK_URL: ${{ env[matrix.sdk_url_env] }}
+          RID: ${{ matrix.rid }}
         run: |
-          mkdir -p "$RUNNER_TEMP/musl-sdk/home" "$RUNNER_TEMP/musl-sdk/dotnet-home"
+          # 与 GUI 的 musl 构建相同：镜像固定 Alpine 与 .NET SDK，容器以 runner 用户运行，静态 SDK 与发布输出放在 RUNNER_TEMP。
+          mkdir -p cli-artifact "$RUNNER_TEMP/musl-cli/home" "$RUNNER_TEMP/musl-cli/dotnet-home"
+          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$SDK_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
+          unzip -q "$RUNNER_TEMP/ffmpeg-static.zip" -d "$RUNNER_TEMP/ffmpeg-static"
           docker run --rm \
             --user "$(id -u):$(id -g)" \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -v "$RUNNER_TEMP:/tmp/tscutter" \
             -w /workspace \
-            -e HOME=/tmp/tscutter/musl-sdk/home \
-            -e DOTNET_CLI_HOME=/tmp/tscutter/musl-sdk/dotnet-home \
+            -e HOME=/tmp/tscutter/musl-cli/home \
+            -e DOTNET_CLI_HOME=/tmp/tscutter/musl-cli/dotnet-home \
             -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-            -e FFMPEG_RUNTIME_URL="$FFMPEG_RUNTIME_LINUX_MUSL_X64_URL" \
-            -e GRAPHICS_SDK_URL="$GRAPHICS_SDK_LINUX_MUSL_X64_URL" \
-            tscutter-musl-build sh tools/musl-static/build.sh linux-musl-x64 /tmp/tscutter/musl-sdk/linux-musl-x64
-          python3 tools/musl-static/verify.py --executable artifact/TSCutterGUI --rid linux-musl-x64 --sdk "$RUNNER_TEMP/musl-sdk/linux-musl-x64/ffmpeg-static"
+            -e RID \
+            tscutter-musl-build sh -euxc '
+              cat /etc/tscutter-musl-toolchain.txt
+              grep -F "Target architecture: $RID" /tmp/tscutter/ffmpeg-static/manifest.txt
+              grep -F musl-1.2.5 /tmp/tscutter/ffmpeg-static/manifest.txt
+              python3 -m unittest discover -s tools/ffmpeg-static -p "test_*.py"
+              python3 tools/ffmpeg-static/prepare.py --sdk /tmp/tscutter/ffmpeg-static --output /tmp/tscutter/ffmpeg-static-support
+              dotnet publish src/TSCutter.CLI/TSCutter.CLI.csproj -c Release -r "$RID" -p:PublishProfile=SingleFile \
+                -p:FFmpegLinkMode=Static -p:FFmpegStaticRoot=/tmp/tscutter/ffmpeg-static \
+                -p:FFmpegStaticSupportRoot=/tmp/tscutter/ffmpeg-static-support -o /tmp/tscutter/cli-publish
+              install -m 0755 /tmp/tscutter/cli-publish/tscutter cli-artifact/tscutter
+              ./cli-artifact/tscutter --help > /dev/null
+            '
+          ls -l cli-artifact
+          if [ ! -r cli-artifact/tscutter ] || [ ! -x cli-artifact/tscutter ]; then
+            echo "::error::cli-artifact/tscutter written by the container is not readable and executable on the host"; exit 1
+          fi
+          if [ ! -w cli-artifact ]; then echo "::error::cli-artifact is not writable on the host"; exit 1; fi
+          # 全静态可执行文件没有动态段，在 glibc 宿主上同样能运行。
+          file cli-artifact/tscutter
+          if readelf -d cli-artifact/tscutter | grep -q NEEDED; then echo "Dynamic dependencies found"; exit 1; fi
+          ./cli-artifact/tscutter --help > /dev/null
+          # 在宿主上检查依赖并用 remux 把生成的 WAV 重封装为 MKV，运行环境不提供任何 FFmpeg 库。
+          python3 tools/ffmpeg-static/verify.py --executable cli-artifact/tscutter --cli --sdk "$RUNNER_TEMP/ffmpeg-static"
 
-      - name: Download third-party notices [linux-musl-x64]
+      - name: Download third-party notices [${{ matrix.rid }}]
         uses: actions/download-artifact@v4
         with:
-          name: third-party-notices
-          path: artifact
+          name: third-party-notices-cli
+          path: ${{ runner.temp }}/third-party-notices-cli
 
-      - name: Package [linux-musl-x64]
+      # 声明在验证之后放入：静态依赖检查要求目录中只有可执行文件。Linux 全静态包使用另含 OpenSSL 等许可的版本。
+      - name: Add third-party notices [${{ matrix.rid }}]
+        shell: pwsh
         run: |
-          cd artifact
-          cat ../tools/musl-static/THIRD_PARTY_LICENSES.txt >> THIRD_PARTY_NOTICES.txt
-          zip -r ../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-x64_${{ needs.release-info.outputs.version }}.zip . -x "*.dbg" "MUSL_BUILD_MANIFEST.txt"
+          $notices = Join-Path $env:RUNNER_TEMP 'third-party-notices-cli/${{ matrix.musl && 'cli-linux' || 'cli' }}/THIRD_PARTY_NOTICES.txt'
+          Copy-Item -LiteralPath $notices -Destination cli-artifact/THIRD_PARTY_NOTICES.txt
 
-      - name: Upload Artifact [linux-musl-x64]
+      - name: Package ZIP [${{ matrix.rid }}]
+        if: ${{ runner.os != 'Windows' }}
+        shell: bash
+        env:
+          ZIP_NAME: ${{ env.PACKAGE_ZIP }}
+        run: |
+          set -euo pipefail
+          if [ ! -x cli-artifact/tscutter ]; then echo "::error::cli-artifact/tscutter is not executable before packaging"; exit 1; fi
+          rm -f "$ZIP_NAME"
+          # 系统 zip 在 Unix 上把文件模式写入外部属性；-X 不写 uid/gid 等附加字段。归档根目录即 cli-artifact 的内容。
+          (cd cli-artifact && zip -X -r "$GITHUB_WORKSPACE/$ZIP_NAME" .)
+          unzip -Z "$ZIP_NAME"
+          # 解压到新的空目录验证，不补 chmod：执行位只能来自 ZIP 本身。
+          check="$(mktemp -d)"
+          unzip -q "$ZIP_NAME" -d "$check"
+          contents="$(cd "$check" && find . -type f | sort | tr '\n' ' ')"
+          if [ "$contents" != "./THIRD_PARTY_NOTICES.txt ./tscutter " ]; then echo "::error::unexpected archive contents: $contents"; exit 1; fi
+          if ! test -x "$check/tscutter"; then echo "::error::tscutter extracted from $ZIP_NAME is not executable"; exit 1; fi
+          (cd "$check" && ./tscutter --help > /dev/null)
+
+      - name: Package ZIP [${{ matrix.rid }}]
+        if: ${{ runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $zip = '${{ env.PACKAGE_ZIP }}'
+          Remove-Item $zip -ErrorAction SilentlyContinue
+          Compress-Archive -Path cli-artifact/* -DestinationPath $zip
+          $check = Join-Path $env:RUNNER_TEMP ('cli-zip-' + [guid]::NewGuid().ToString('N'))
+          Expand-Archive -LiteralPath $zip -DestinationPath $check
+          $contents = (Get-ChildItem -Recurse -File $check | ForEach-Object { $_.FullName.Substring($check.Length + 1) } | Sort-Object) -join ' '
+          if ($contents -ne 'THIRD_PARTY_NOTICES.txt tscutter.exe') { throw "Unexpected archive contents: $contents" }
+          & (Join-Path $check 'tscutter.exe') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "tscutter.exe --help failed after extracting $zip." }
+
+      - name: Upload CLI test artifact [${{ matrix.rid }}]
         uses: actions/upload-artifact@v4
         with:
-          name: TSCutter.GUI_linux-musl-x64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-x64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-linux-musl-arm64:
-    runs-on: ubuntu-24.04-arm
-    needs: release-info
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install host verification tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y strace zip fontconfig fonts-dejavu-core
-
-      - name: Build Alpine NativeAOT image
-        run: |
-          docker build --build-arg ALPINE_IMAGE="$MUSL_ALPINE_IMAGE" --build-arg DOTNET_SDK_VERSION="$DOTNET_SDK_VERSION" -f tools/musl-static/Dockerfile -t tscutter-musl-build .
-
-      - name: Build and verify [linux-musl-arm64]
-        run: |
-          mkdir -p "$RUNNER_TEMP/musl-sdk/home" "$RUNNER_TEMP/musl-sdk/dotnet-home"
-          docker run --rm \
-            --user "$(id -u):$(id -g)" \
-            -v "$GITHUB_WORKSPACE:/workspace" \
-            -v "$RUNNER_TEMP:/tmp/tscutter" \
-            -w /workspace \
-            -e HOME=/tmp/tscutter/musl-sdk/home \
-            -e DOTNET_CLI_HOME=/tmp/tscutter/musl-sdk/dotnet-home \
-            -e DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-            -e FFMPEG_RUNTIME_URL="$FFMPEG_RUNTIME_LINUX_MUSL_ARM64_URL" \
-            -e GRAPHICS_SDK_URL="$GRAPHICS_SDK_LINUX_MUSL_ARM64_URL" \
-            tscutter-musl-build sh tools/musl-static/build.sh linux-musl-arm64 /tmp/tscutter/musl-sdk/linux-musl-arm64
-          python3 tools/musl-static/verify.py --executable artifact/TSCutterGUI --rid linux-musl-arm64 --sdk "$RUNNER_TEMP/musl-sdk/linux-musl-arm64/ffmpeg-static"
-
-      - name: Download third-party notices [linux-musl-arm64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: artifact
-
-      - name: Package [linux-musl-arm64]
-        run: |
-          cd artifact
-          cat ../tools/musl-static/THIRD_PARTY_LICENSES.txt >> THIRD_PARTY_NOTICES.txt
-          zip -r ../TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-arm64_${{ needs.release-info.outputs.version }}.zip . -x "*.dbg" "MUSL_BUILD_MANIFEST.txt"
-
-      - name: Upload Artifact [linux-musl-arm64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_linux-musl-arm64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_linux-musl-arm64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-mac-arm64:
-    runs-on: macos-15
-    needs: release-info
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up dotnet
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
-
-      - name: Prepare FFmpeg static SDK [osx-arm64]
-        run: |
-          brew install pkgconf
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$FFMPEG_RUNTIME_OSX_ARM64_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
-          unzip -q "$RUNNER_TEMP/ffmpeg-static.zip" -d "$RUNNER_TEMP/ffmpeg-static"
-          python3 -m unittest discover -s tools/ffmpeg-static -p 'test_*.py'
-          python3 tools/ffmpeg-static/prepare.py --sdk "$RUNNER_TEMP/ffmpeg-static" --output "$RUNNER_TEMP/ffmpeg-static-support"
-
-      - name: Prepare native graphics SDK [osx-arm64]
-        run: |
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$GRAPHICS_SDK_OSX_ARM64_URL" -o "$RUNNER_TEMP/graphics-static.zip"
-          unzip -q "$RUNNER_TEMP/graphics-static.zip" -d "$RUNNER_TEMP/graphics-static"
-          python3 -m unittest discover -s tools/graphics-static -p 'test_*.py'
-          python3 tools/graphics-static/prepare.py --rid osx-arm64 --sdk "$RUNNER_TEMP/graphics-static" --output "$RUNNER_TEMP/graphics-static-support" --ffmpeg-sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Publish [osx-arm64]
-        run: |
-          dotnet publish src/TSCutter.GUI -r osx-arm64 -c Release -o artifact -p:PublishProfile=Static
-          test ! -e artifact/libtscutter_audio.dylib
-
-      - name: Verify FFmpeg static runtime [osx-arm64]
-        run: python3 tools/ffmpeg-static/verify.py --executable artifact/TSCutterGUI --sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Assemble .app [osx-arm64]
-        run: |
-          APP_NAME="TSCutter.GUI.app"
-          APP_ROOT="$RUNNER_TEMP/$APP_NAME"
-          CONTENTS_DIR="$APP_ROOT/Contents"
-          MACOS_DIR="$CONTENTS_DIR/MacOS"
-          RESOURCES_DIR="$CONTENTS_DIR/Resources"
-          ICON_SOURCE="$GITHUB_WORKSPACE/src/TSCutter.GUI/Assets/logo.icns"
-          APP_VERSION="${{ needs.release-info.outputs.version }}"
-
-          rm -rf "$APP_ROOT"
-          mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-
-          cp -R artifact/. "$MACOS_DIR/"
-          find "$MACOS_DIR" -maxdepth 1 -name '*.dSYM' -prune -exec rm -rf {} +
-
-          cp "$ICON_SOURCE" "$RESOURCES_DIR/logo.icns"
-
-          cat > "$CONTENTS_DIR/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleDevelopmentRegion</key>
-            <string>en</string>
-            <key>CFBundleDisplayName</key>
-            <string>TSCutter.GUI</string>
-            <key>CFBundleExecutable</key>
-            <string>TSCutterGUI</string>
-            <key>CFBundleIconFile</key>
-            <string>logo.icns</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.nilaoda.tscuttergui</string>
-            <key>CFBundleInfoDictionaryVersion</key>
-            <string>6.0</string>
-            <key>CFBundleName</key>
-            <string>TSCutter.GUI</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleShortVersionString</key>
-            <string>$APP_VERSION</string>
-            <key>CFBundleVersion</key>
-            <string>${{ needs.release-info.outputs.version }}</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>$MACOSX_DEPLOYMENT_TARGET</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
-
-      - name: Verify static graphics [osx-arm64]
-        run: python3 tools/graphics-static/verify.py --executable artifact/TSCutterGUI
-
-      - name: Download third-party notices [osx-arm64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: ${{ runner.temp }}/TSCutter.GUI.app/Contents/MacOS
-
-      - name: Package [osx-arm64]
-        run: |
-          cd "$RUNNER_TEMP"
-          ditto -c -k --sequesterRsrc --keepParent "TSCutter.GUI.app" "$GITHUB_WORKSPACE/TSCutter.GUI_${{ needs.release-info.outputs.stage }}_osx-arm64_${{ needs.release-info.outputs.version }}.zip"
-
-      - name: Upload Artifact [osx-arm64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_osx-arm64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_osx-arm64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
-
-  build-mac-x64:
-    runs-on: macos-15-intel
-    needs: release-info
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up dotnet
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
-
-      - name: Prepare FFmpeg static SDK [osx-x64]
-        run: |
-          brew install pkgconf
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$FFMPEG_RUNTIME_OSX_X64_URL" -o "$RUNNER_TEMP/ffmpeg-static.zip"
-          unzip -q "$RUNNER_TEMP/ffmpeg-static.zip" -d "$RUNNER_TEMP/ffmpeg-static"
-          python3 -m unittest discover -s tools/ffmpeg-static -p 'test_*.py'
-          python3 tools/ffmpeg-static/prepare.py --sdk "$RUNNER_TEMP/ffmpeg-static" --output "$RUNNER_TEMP/ffmpeg-static-support"
-
-      - name: Prepare native graphics SDK [osx-x64]
-        run: |
-          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 30 "$GRAPHICS_SDK_OSX_X64_URL" -o "$RUNNER_TEMP/graphics-static.zip"
-          unzip -q "$RUNNER_TEMP/graphics-static.zip" -d "$RUNNER_TEMP/graphics-static"
-          python3 -m unittest discover -s tools/graphics-static -p 'test_*.py'
-          python3 tools/graphics-static/prepare.py --rid osx-x64 --sdk "$RUNNER_TEMP/graphics-static" --output "$RUNNER_TEMP/graphics-static-support" --ffmpeg-sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Publish [osx-x64]
-        run: |
-          dotnet publish src/TSCutter.GUI -r osx-x64 -c Release -o artifact -p:PublishProfile=Static
-          test ! -e artifact/libtscutter_audio.dylib
-
-      - name: Verify FFmpeg static runtime [osx-x64]
-        run: python3 tools/ffmpeg-static/verify.py --executable artifact/TSCutterGUI --sdk "$RUNNER_TEMP/ffmpeg-static"
-
-      - name: Assemble .app [osx-x64]
-        run: |
-          APP_NAME="TSCutter.GUI.app"
-          APP_ROOT="$RUNNER_TEMP/$APP_NAME"
-          CONTENTS_DIR="$APP_ROOT/Contents"
-          MACOS_DIR="$CONTENTS_DIR/MacOS"
-          RESOURCES_DIR="$CONTENTS_DIR/Resources"
-          ICON_SOURCE="$GITHUB_WORKSPACE/src/TSCutter.GUI/Assets/logo.icns"
-          APP_VERSION="${{ needs.release-info.outputs.version }}"
-
-          rm -rf "$APP_ROOT"
-          mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
-
-          cp -R artifact/. "$MACOS_DIR/"
-          find "$MACOS_DIR" -maxdepth 1 -name '*.dSYM' -prune -exec rm -rf {} +
-
-          cp "$ICON_SOURCE" "$RESOURCES_DIR/logo.icns"
-
-          cat > "$CONTENTS_DIR/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleDevelopmentRegion</key>
-            <string>en</string>
-            <key>CFBundleDisplayName</key>
-            <string>TSCutter.GUI</string>
-            <key>CFBundleExecutable</key>
-            <string>TSCutterGUI</string>
-            <key>CFBundleIconFile</key>
-            <string>logo.icns</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.nilaoda.tscuttergui</string>
-            <key>CFBundleInfoDictionaryVersion</key>
-            <string>6.0</string>
-            <key>CFBundleName</key>
-            <string>TSCutter.GUI</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleShortVersionString</key>
-            <string>$APP_VERSION</string>
-            <key>CFBundleVersion</key>
-            <string>${{ needs.release-info.outputs.version }}</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>$MACOSX_DEPLOYMENT_TARGET</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-          </dict>
-          </plist>
-          EOF
-
-      - name: Verify static graphics [osx-x64]
-        run: python3 tools/graphics-static/verify.py --executable "$RUNNER_TEMP/TSCutter.GUI.app/Contents/MacOS/TSCutterGUI"
-
-      - name: Download third-party notices [osx-x64]
-        uses: actions/download-artifact@v4
-        with:
-          name: third-party-notices
-          path: ${{ runner.temp }}/TSCutter.GUI.app/Contents/MacOS
-
-      - name: Package [osx-x64]
-        run: |
-          cd "$RUNNER_TEMP"
-          ditto -c -k --sequesterRsrc --keepParent "TSCutter.GUI.app" "$GITHUB_WORKSPACE/TSCutter.GUI_${{ needs.release-info.outputs.stage }}_osx-x64_${{ needs.release-info.outputs.version }}.zip"
-
-      - name: Upload Artifact [osx-x64]
-        uses: actions/upload-artifact@v4
-        with:
-          name: TSCutter.GUI_osx-x64
-          path: TSCutter.GUI_${{ needs.release-info.outputs.stage }}_osx-x64_${{ needs.release-info.outputs.version }}.zip
-          retention-days: 1
+          name: TSCutter.CLI_${{ env.PACKAGE }}
+          path: ${{ env.PACKAGE_ZIP }}
+          if-no-files-found: error
+          retention-days: 7
 
   release:
-    if: ${{ github.event.inputs.publish_release != 'false' }}
+    # Release 必须包含桌面包，build_target=cli 时从不创建 Release 或标签；build_target=both 时同时收录命令行包。
+    # 命令行任务未运行时为 skipped，不阻止发布；任一构建失败或取消时不发布。
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && github.event.inputs.publish_release != 'false' && inputs.build_target != 'cli' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    needs: [build-win-x64, build-win-arm64, build-linux-x64, build-linux-arm64, build-linux-musl-x64, build-linux-musl-arm64, build-mac-arm64, build-mac-x64, release-info]
+    needs: [build-gui, build-cli, release-info]
 
     steps:
       - name: Fetch artifacts
@@ -740,8 +692,18 @@ jobs:
         with:
           pattern: TSCutter.GUI_*
 
+      - name: Fetch CLI artifacts
+        if: ${{ inputs.build_target == 'both' }}
+        uses: actions/download-artifact@v4
+        with:
+          pattern: TSCutter.CLI_*
+
+      # 更新清单只列桌面包：命令行不做原地更新。SHA256SUMS 同时列出命令行包。
       - name: Generate update manifest
+        id: manifest
         shell: bash
+        env:
+          INCLUDE_CLI: ${{ inputs.build_target == 'both' }}
         run: |
           python3 - <<'PYTHON'
           import hashlib
@@ -752,10 +714,12 @@ jobs:
           version = "${{ needs.release-info.outputs.version }}"
           tag = "${{ needs.release-info.outputs.tag }}"
           rids = ["win-x64", "win-arm64", "linux-x64", "linux-arm64", "linux-musl-x64", "linux-musl-arm64", "osx-arm64", "osx-x64"]
+          cli_platforms = ["win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64", "osx-x64"]
           assets = {}
           sums = []
-          for rid in rids:
-              folder = os.path.join(root, "TSCutter.GUI_" + rid)
+          release_files = []
+
+          def package(folder):
               packages = [name for name in os.listdir(folder) if name.endswith(".zip")]
               if len(packages) != 1:
                   raise RuntimeError("Expected exactly one package in " + folder)
@@ -763,8 +727,18 @@ jobs:
               path = os.path.join(folder, name)
               with open(path, "rb") as source:
                   digest = hashlib.sha256(source.read()).hexdigest()
-              assets[rid] = {"file": name, "size": os.path.getsize(path), "sha256": digest}
               sums.append(digest + "  " + name)
+              release_files.append(os.path.relpath(path, root))
+              return name, os.path.getsize(path), digest
+
+          for rid in rids:
+              name, size, digest = package(os.path.join(root, "TSCutter.GUI_" + rid))
+              assets[rid] = {"file": name, "size": size, "sha256": digest}
+          if os.environ["INCLUDE_CLI"] == "true":
+              for platform in cli_platforms:
+                  name, _, _ = package(os.path.join(root, "TSCutter.CLI_" + platform))
+                  if not name.startswith("TSCutter.CLI_"):
+                      raise RuntimeError("Unexpected CLI package name: " + name)
           manifest = {
               "version": version,
               "tag": tag,
@@ -776,6 +750,8 @@ jobs:
               target.write("\n")
           with open(os.path.join(root, "SHA256SUMS.txt"), "w", encoding="utf-8") as target:
               target.write("\n".join(sums) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write("files=" + ",".join(release_files + ["update-manifest.json", "SHA256SUMS.txt"]) + "\n")
           PYTHON
 
       - name: Create GitHub Release
@@ -784,7 +760,8 @@ jobs:
           tag: ${{ needs.release-info.outputs.tag }}
           commit: ${{ github.sha }}
           name: ${{ needs.release-info.outputs.stage }} ${{ needs.release-info.outputs.version }}
-          artifacts: "TSCutter.GUI_linux-x64/*,TSCutter.GUI_linux-arm64/*,TSCutter.GUI_linux-musl-x64/*,TSCutter.GUI_linux-musl-arm64/*,TSCutter.GUI_osx-arm64/*,TSCutter.GUI_osx-x64/*,TSCutter.GUI_win-x64/*,TSCutter.GUI_win-arm64/*,update-manifest.json,SHA256SUMS.txt"
+          artifacts: ${{ steps.manifest.outputs.files }}
+          artifactErrorsFailBuild: true
           draft: false
           prerelease: false
           makeLatest: true

@@ -10,7 +10,6 @@ using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Media;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.Views.Editing;

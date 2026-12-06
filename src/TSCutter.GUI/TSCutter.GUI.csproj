@@ -1,11 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="..\Version.props" />
     <PropertyGroup>
         <AssemblyName>TSCutterGUI</AssemblyName>
-        <Version>0.11.1</Version>
-        <!-- Refresh BuildDate when updating Version. -->
-        <BuildDate>2026-11-30</BuildDate>
-        <ReleaseStage>Beta</ReleaseStage>
-        <ReleaseTag>v$(Version)</ReleaseTag>
         <OutputType>WinExe</OutputType>
         <ApplicationIcon>Assets/logo.ico</ApplicationIcon>
         <TargetFramework>net11.0</TargetFramework>
@@ -68,6 +64,31 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- 传输流基础算法放在共用库中；包布局、PSI、分析和剪辑合并类型使用频繁，统一导入这些命名空间。 -->
+        <ProjectReference Include="..\TSCutter.Core\TSCutter.Core.csproj" />
+        <Using Include="TSCutter.Core.TransportStream.Packets" />
+        <Using Include="TSCutter.Core.TransportStream.Psi" />
+        <Using Include="TSCutter.Core.TransportStream.Analysis" />
+        <Using Include="TSCutter.Core.Editing" />
+        <Using Include="TSCutter.Core.TransportStream.Processing" />
+        <Using Include="TSCutter.Core.TransportStream.Repair" />
+        <Using Include="TSCutter.Core.IO" />
+        <Using Include="TSCutter.Core.Media" />
+        <Using Include="TSCutter.Core.Discs" />
+        <!-- FFmpeg 绑定、运行库加载、媒体辅助与混流引擎在共用库中，命令行同样使用。 -->
+        <ProjectReference Include="..\TSCutter.FFmpeg\TSCutter.FFmpeg.csproj" />
+        <Using Include="TSCutter.FFmpeg" />
+        <Using Include="TSCutter.FFmpeg.Media" />
+        <Using Include="TSCutter.FFmpeg.Muxing" />
+        <Using Include="TSCutter.FFmpeg.Editing" />
+        <Using Include="TSCutter.FFmpeg.Editing.AudioRebuild" />
+        <Using Include="TSCutter.FFmpeg.Editing.ChannelMerge" />
+        <Using Include="TSCutter.FFmpeg.Editing.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Media.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Discs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <!-- 将语言文件作为附加文件暴露给生成器 -->
         <AdditionalFiles Include="Lang\en-US.axaml" />
     </ItemGroup>
@@ -84,5 +105,4 @@
             <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'aspnetcorev2_inprocess.dll'" />
         </ItemGroup>
     </Target>
-
 </Project>

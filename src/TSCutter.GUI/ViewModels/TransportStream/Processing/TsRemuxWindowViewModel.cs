@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using TSCutter.Core.TransportStream.Processing;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.FileSystem;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
@@ -204,6 +205,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                 foreach (var definition in program.StreamDefinitions)
                 {
                     result.Pids.TryGetValue(definition.Key, out var summary);
+                    var language = TsStreamAnalyzer.ReadStreamLanguage(definition.Value);
                     var track = new TsRemuxTrackItem
                     {
                         SourcePid = definition.Key,
@@ -214,8 +216,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                         RoleText = FormatTrackRole(result, definition.Key, definition.Value,
                             definition.Key == program.PcrPid),
                         BitrateText = CommonUtil.FormatOptionalBitrate(summary?.Bitrate ?? 0),
-                        OriginalLanguageCode = summary?.Language ?? string.Empty,
-                        SelectedLanguage = FindOrAddLanguageOption(summary?.Language),
+                        OriginalLanguageCode = language ?? string.Empty,
+                        SelectedLanguage = FindOrAddLanguageOption(language),
                         SelectedTransferCharacteristic = definition.Value.StreamType == TsStreamTypes.Hevc
                             ? TransferOptions[0]
                             : null,
@@ -230,7 +232,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                 }
                 // PCR PID 可能不在 PMT 的 ES 列表中，也可能正好位于用户准备删除的轨道上。
                 // 单独保留这条映射，输出计划才能在必要时生成不含媒体负载的纯 PCR 包。
-                if (program.PcrPid >= 0 && tracks.All(item => item.SourcePid != program.PcrPid))
+                if (program.PcrPid is >= 0 and < 0x1FFF && tracks.All(item => item.SourcePid != program.PcrPid))
                 {
                     var track = new TsRemuxTrackItem
                     {
@@ -589,7 +591,9 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                     SourcePid = track.SourcePid,
                     OutputPid = outputPid,
                     Keep = !track.IsPcrOnly && track.IsSelected,
-                    OutputLanguageCode = track.IsPcrOnly ? null : track.SelectedLanguage?.Code,
+                    OutputLanguageCode = track.IsPcrOnly ||
+                        string.Equals(track.SelectedLanguage?.Code, track.OriginalLanguageCode, StringComparison.OrdinalIgnoreCase)
+                        ? null : track.SelectedLanguage?.Code,
                     OutputTransferCharacteristic = track.SelectedTransferCharacteristic?.Value,
                     Order = item.Tracks.IndexOf(track)
                 });
@@ -617,7 +621,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         };
         try
         {
-            new TsRemuxService().BuildPlan(_catalog!, configuration);
+            new TsRemuxEngine().BuildPlan(_catalog!, configuration);
             return true;
         }
         catch (TsRemuxException exception)
@@ -630,6 +634,13 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
     private static string FormatError(TsRemuxException exception)
     {
         var strings = LocalizationManager.Instance;
+        if (exception is { Code: TsRemuxErrorCode.ProgramTableChanged, TableChange: { } change })
+        {
+            return string.Format(change.IsFirstTable
+                    ? strings.String_TsRemux_Error_TableDiffers
+                    : strings.String_TsRemux_Error_TableChanged,
+                change.ProgramNumber, change.Offset, FormatTableChange(change));
+        }
         var format = exception.Code switch
         {
             TsRemuxErrorCode.SameFile => strings.String_TsRemux_Error_SameFile,
@@ -638,6 +649,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             TsRemuxErrorCode.NoTrackSelected => strings.String_TsRemux_Error_NoTrack,
             TsRemuxErrorCode.InvalidServiceId => strings.String_TsRemux_Error_InvalidServiceId,
             TsRemuxErrorCode.InvalidPid => strings.String_TsRemux_Error_InvalidPid,
+            TsRemuxErrorCode.SharedPmtPid => strings.String_TsRemux_Error_DuplicatePid,
             TsRemuxErrorCode.DuplicateServiceId => strings.String_TsRemux_Error_DuplicateServiceId,
             TsRemuxErrorCode.DuplicatePid => strings.String_TsRemux_Error_DuplicatePid,
             TsRemuxErrorCode.InvalidLanguage => strings.String_TsRemux_Error_InvalidLanguage,
@@ -655,6 +667,33 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             _ => strings.String_TsRemux_Status_Failed
         };
         return string.Format(format, exception.Arguments);
+    }
+
+    private static string FormatTableChange(TsRemuxTableChange change)
+    {
+        var strings = LocalizationManager.Instance;
+        (string Format, object[] Arguments) message = change.Kind switch
+        {
+            TsRemuxTableChangeKind.ProgramRemoved => (strings.String_TsRemux_TableChange_ProgramRemoved, []),
+            TsRemuxTableChangeKind.PmtPidChanged => (strings.String_TsRemux_TableChange_PmtPidChanged,
+                [Pid(change.Pid), Pid(change.NewPid)]),
+            TsRemuxTableChangeKind.ProgramAdded => (strings.String_TsRemux_TableChange_ProgramAdded, [Pid(change.Pid)]),
+            TsRemuxTableChangeKind.PcrPidChanged => (strings.String_TsRemux_TableChange_PcrPidChanged,
+                [Pid(change.Pid), Pid(change.NewPid)]),
+            TsRemuxTableChangeKind.StreamRemoved => (strings.String_TsRemux_TableChange_StreamRemoved, [Pid(change.Pid)]),
+            TsRemuxTableChangeKind.StreamPidChanged => (strings.String_TsRemux_TableChange_StreamPidChanged,
+                [Pid(change.Pid), Pid(change.NewPid)]),
+            TsRemuxTableChangeKind.StreamAdded => (strings.String_TsRemux_TableChange_StreamAdded,
+                [Pid(change.Pid), $"0x{change.NewStreamType:X2}"]),
+            TsRemuxTableChangeKind.StreamTypeChanged => (strings.String_TsRemux_TableChange_StreamTypeChanged,
+                [Pid(change.Pid), $"0x{change.StreamType:X2}", $"0x{change.NewStreamType:X2}"]),
+            TsRemuxTableChangeKind.ProgramDescriptorsChanged =>
+                (strings.String_TsRemux_TableChange_ProgramDescriptorsChanged, []),
+            _ => (strings.String_TsRemux_TableChange_StreamDescriptorsChanged, [Pid(change.Pid)])
+        };
+        return string.Format(message.Format, message.Arguments);
+
+        static string Pid(int pid) => $"0x{pid:X4}";
     }
 
     [RelayCommand(CanExecute = nameof(CanCancel))]

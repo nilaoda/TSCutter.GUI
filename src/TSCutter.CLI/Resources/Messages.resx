@@ -1,0 +1,724 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="String.App.Description" xml:space="preserve"><value>Inspect media, print detailed reports, copy, merge, concatenate, cut, export, filter, extract, remux and repair transport streams.</value></data>
+  <data name="String.App.ExitCodes" xml:space="preserve"><value>Exit codes: 0 success, 1 arguments, 2 file error, 3 invalid input or range, or nothing a repair can improve, 4 check found errors, 5 FFmpeg runtime unavailable, 130 cancelled.</value></data>
+  <data name="String.Common.Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
+  <data name="String.Common.FileError" xml:space="preserve"><value>File error: {0}</value></data>
+  <data name="String.Common.SourceShortened" xml:space="preserve"><value>The source file became shorter while it was being read.</value></data>
+  <data name="String.Common.SameFile" xml:space="preserve"><value>The output must be a different file from the input.</value></data>
+  <data name="String.Common.OutputExists" xml:space="preserve"><value>The output already exists (add --overwrite to replace it): {0}</value></data>
+  <data name="String.Common.OutputDirectoryMissing" xml:space="preserve"><value>The output folder does not exist: {0}</value></data>
+  <data name="String.Extract.OverwriteNeedsPid" xml:space="preserve"><value>--overwrite only applies to the outputs given with --pid.</value></data>
+  <data name="String.Common.OverwriteNeedsOutput" xml:space="preserve"><value>--overwrite only applies to -o/--output.</value></data>
+  <data name="String.Common.OverwriteOption" xml:space="preserve"><value>Replace an existing output instead of failing; the old file may already be gone if the command fails; an output that is the same as an input is always rejected.</value></data>
+  <data name="String.Common.OutputIsFolder" xml:space="preserve"><value>The output path is a folder: {0}</value></data>
+  <data name="String.Common.PartialNotRemoved" xml:space="preserve"><value>Could not remove the partial output: {0}</value></data>
+  <data name="String.Common.Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="String.Common.No" xml:space="preserve"><value>No</value></data>
+  <data name="String.Help.Description" xml:space="preserve"><value>Show command help.</value></data>
+  <data name="String.Help.Version" xml:space="preserve"><value>Show the version.</value></data>
+  <data name="String.Help.About" xml:space="preserve"><value>Description:</value></data>
+  <data name="String.Help.Usage" xml:space="preserve"><value>Usage:</value></data>
+  <data name="String.Help.UsageCommand" xml:space="preserve"><value>[command]</value></data>
+  <data name="String.Help.UsageOptions" xml:space="preserve"><value>[options]</value></data>
+  <data name="String.Help.Arguments" xml:space="preserve"><value>Arguments:</value></data>
+  <data name="String.Help.Options" xml:space="preserve"><value>Options:</value></data>
+  <data name="String.Help.OptionsInput" xml:space="preserve"><value>Input:</value></data>
+  <data name="String.Help.OptionsOutput" xml:space="preserve"><value>Output:</value></data>
+  <data name="String.Help.OptionsRange" xml:space="preserve"><value>Ranges:</value></data>
+  <data name="String.Help.OptionsTracks" xml:space="preserve"><value>Programs and tracks:</value></data>
+  <data name="String.Help.OptionsMetadata" xml:space="preserve"><value>Metadata:</value></data>
+  <data name="String.Help.OptionsAudioDelay" xml:space="preserve"><value>Audio delay:</value></data>
+  <data name="String.Help.OptionsDolbyE" xml:space="preserve"><value>Dolby E:</value></data>
+  <data name="String.Help.OptionsStereoMerge" xml:space="preserve"><value>Stereo merge:</value></data>
+  <data name="String.Help.OptionsAnalysis" xml:space="preserve"><value>Analysis:</value></data>
+  <data name="String.Help.OptionsProcessing" xml:space="preserve"><value>TS output processing:</value></data>
+  <data name="String.Help.OptionsGeneral" xml:space="preserve"><value>General:</value></data>
+  <data name="String.Help.Commands" xml:space="preserve"><value>Commands:</value></data>
+  <data name="String.Help.Required" xml:space="preserve"><value> (required)</value></data>
+  <data name="String.Parameters.Input" xml:space="preserve"><value>Source TS or M2TS file.</value></data>
+  <data name="String.Cut.Input" xml:space="preserve"><value>Source TS, M2TS, or other media that can be remuxed, such as MP4 or MKV.</value></data>
+  <data name="String.Edit.Input" xml:space="preserve"><value>Source TS file with 188-byte packets.</value></data>
+  <data name="String.Filter.Input" xml:space="preserve"><value>Source TS or M2TS file; PID filtering requires 188-byte TS.</value></data>
+  <data name="String.Parameters.Output" xml:space="preserve"><value>New output file.</value></data>
+  <data name="String.Parameters.Lang" xml:space="preserve"><value>Display language (defaults to the system language).</value></data>
+  <data name="String.Parameters.Format" xml:space="preserve"><value>Result format: localized text (default) or JSON.</value></data>
+  <data name="String.Parameters.Color" xml:space="preserve"><value>Colored output: auto (default; only on a terminal, off when NO_COLOR is set), always or never.</value></data>
+  <data name="String.Progress.Remaining" xml:space="preserve"><value>{0} left</value></data>
+  <data name="String.Arguments.UnknownToken" xml:space="preserve"><value>Unrecognized command or argument: {0}</value></data>
+  <data name="String.Arguments.UnknownTokenSuggestion" xml:space="preserve"><value>Unrecognized command or argument: {0}. Did you mean {1}?</value></data>
+  <data name="String.Arguments.MissingArgument" xml:space="preserve"><value>Missing argument {0}.</value></data>
+  <data name="String.Arguments.MissingOption" xml:space="preserve"><value>Missing required option {0}.</value></data>
+  <data name="String.Arguments.MissingValue" xml:space="preserve"><value>Option {0} requires a value.</value></data>
+  <data name="String.Arguments.SingleValue" xml:space="preserve"><value>Option {0} accepts only one value.</value></data>
+  <data name="String.Arguments.InvalidValue" xml:space="preserve"><value>Invalid value '{0}' for {1}. Allowed values: {2}.</value></data>
+  <data name="String.Arguments.NonNegative" xml:space="preserve"><value>{0} must be a non-negative integer.</value></data>
+  <data name="String.Transport.PacketSize" xml:space="preserve"><value>Packet size</value></data>
+  <data name="String.Transport.SyncOffset" xml:space="preserve"><value>Sync offset</value></data>
+  <data name="String.Transport.PacketOffset" xml:space="preserve"><value>Packet offset</value></data>
+  <data name="String.Transport.Layout.NoSync" xml:space="preserve"><value>No valid TS packet layout was found.</value></data>
+  <data name="String.Transport.Layout.Unsupported" xml:space="preserve"><value>Unsupported {0}-byte TS packets. Only 188-byte TS and 192-byte M2TS are supported.</value></data>
+  <data name="String.Transport.Layout.StandardOnly" xml:space="preserve"><value>This tool currently supports only 188-byte TS packets; {0}-byte packets are not supported.</value></data>
+  <data name="String.Probe.Description" xml:space="preserve"><value>Show concise tracks with original FFmpeg stream indices, codec, language, title and default flags. TS/M2TS also report packet layout and scrambling; --programs expands TS programs. Track details require FFmpeg.
+Examples:
+  tscutter probe recording.mkv
+  tscutter probe recording.ts --programs</value></data>
+  <data name="String.Probe.Support" xml:space="preserve"><value>Support</value></data>
+  <data name="String.Probe.Support.Supported" xml:space="preserve"><value>Supported</value></data>
+  <data name="String.Probe.Support.Unsupported" xml:space="preserve"><value>Unsupported</value></data>
+  <data name="String.Probe.Support.NoSync" xml:space="preserve"><value>No sync</value></data>
+  <data name="String.Probe.ScrambledPackets" xml:space="preserve"><value>Scrambled packets</value></data>
+  <data name="String.Probe.ScrambledProgramStreams" xml:space="preserve"><value>Scrambled program streams</value></data>
+  <data name="String.Probe.ProgramsOption" xml:space="preserve"><value>List the programs with their names and video and audio PIDs.</value></data>
+  <data name="String.Probe.Programs" xml:space="preserve"><value>Programs</value></data>
+  <data name="String.Probe.ProgramHeading" xml:space="preserve"><value>Program {0}</value></data>
+  <data name="String.Probe.ProgramName" xml:space="preserve"><value>Name</value></data>
+  <data name="String.Probe.PmtPid" xml:space="preserve"><value>PMT PID</value></data>
+  <data name="String.Probe.PcrPid" xml:space="preserve"><value>PCR PID</value></data>
+  <data name="String.Probe.VideoPids" xml:space="preserve"><value>Video PIDs</value></data>
+  <data name="String.Probe.AudioPids" xml:space="preserve"><value>Audio PIDs</value></data>
+  <data name="String.Check.Description" xml:space="preserve"><value>Check stream integrity and report issues.</value></data>
+  <data name="String.Check.Progress" xml:space="preserve"><value>Checking</value></data>
+  <data name="String.Check.Verdict" xml:space="preserve"><value>Verdict</value></data>
+  <data name="String.Check.Verdict.Pass" xml:space="preserve"><value>Pass</value></data>
+  <data name="String.Check.Verdict.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="String.Check.Verdict.Error" xml:space="preserve"><value>Error</value></data>
+  <data name="String.Check.Verdict.Incomplete" xml:space="preserve"><value>Incomplete</value></data>
+  <data name="String.Check.Packets" xml:space="preserve"><value>Packets</value></data>
+  <data name="String.Check.Errors" xml:space="preserve"><value>Errors</value></data>
+  <data name="String.Check.Warnings" xml:space="preserve"><value>Warnings</value></data>
+  <data name="String.Check.Severity.Warning" xml:space="preserve"><value>Warning</value></data>
+  <data name="String.Check.Severity.Error" xml:space="preserve"><value>Error</value></data>
+  <data name="String.Check.EventLine" xml:space="preserve"><value>  {0} {1} time={6} PID={2} packet={3} offset={4}{5}</value></data>
+  <data name="String.Check.Event.SyncLoss" xml:space="preserve"><value>TS sync loss</value></data>
+  <data name="String.Check.Event.TrailingBytes" xml:space="preserve"><value>Incomplete trailing packet</value></data>
+  <data name="String.Check.Event.TransportError" xml:space="preserve"><value>Transport error indicator</value></data>
+  <data name="String.Check.Event.ContinuityGap" xml:space="preserve"><value>Continuity counter gap</value></data>
+  <data name="String.Check.Event.PesSizeMismatch" xml:space="preserve"><value>PES size mismatch</value></data>
+  <data name="String.Check.Event.DuplicatePacket" xml:space="preserve"><value>Duplicate TS packet</value></data>
+  <data name="String.Check.Event.ConflictingDuplicate" xml:space="preserve"><value>Conflicting duplicate packet</value></data>
+  <data name="String.Check.Event.PsiCrcError" xml:space="preserve"><value>PAT/PMT CRC error</value></data>
+  <data name="String.Check.Event.PsiMalformed" xml:space="preserve"><value>Malformed PAT/PMT</value></data>
+  <data name="String.Check.Event.PcrBackward" xml:space="preserve"><value>PCR moved backwards</value></data>
+  <data name="String.Check.Event.PcrJump" xml:space="preserve"><value>PCR jump</value></data>
+  <data name="String.Check.Event.PcrGap" xml:space="preserve"><value>PCR gap</value></data>
+  <data name="String.Check.Event.PtsBackward" xml:space="preserve"><value>PTS moved backwards</value></data>
+  <data name="String.Check.Event.PtsJump" xml:space="preserve"><value>PTS jump</value></data>
+  <data name="String.Check.Event.DtsBackward" xml:space="preserve"><value>DTS moved backwards</value></data>
+  <data name="String.Check.Event.DtsAfterPts" xml:space="preserve"><value>DTS is later than PTS</value></data>
+  <data name="String.Check.Event.AvSyncDrift" xml:space="preserve"><value>Audio/video sync drift</value></data>
+  <data name="String.Check.Event.StreamGap" xml:space="preserve"><value>Elementary stream gap</value></data>
+  <data name="String.Check.Event.MissingProgramTable" xml:space="preserve"><value>Missing program table</value></data>
+  <data name="String.Check.Event.MissingPcr" xml:space="preserve"><value>Missing PCR</value></data>
+  <data name="String.Check.Event.MissingTimestamp" xml:space="preserve"><value>Missing PTS</value></data>
+  <data name="String.Check.Event.InvalidPacketHeader" xml:space="preserve"><value>Invalid TS packet header</value></data>
+  <data name="String.Check.Event.SegmentContinuityReset" xml:space="preserve"><value>Suspected segment CC reset</value></data>
+  <data name="String.Check.Event.Unknown" xml:space="preserve"><value>Unknown event</value></data>
+  <data name="String.CopyRange.Description" xml:space="preserve"><value>Copy [start, end) to a new file. M2TS ranges must align to 192-byte packets.
+Without -o, shows the file size and the byte range that can be copied (any file), with the TS packet layout when there is one.</value></data>
+  <data name="String.CopyRange.StartByte" xml:space="preserve"><value>First byte to copy (inclusive).</value></data>
+  <data name="String.CopyRange.EndByte" xml:space="preserve"><value>End byte offset (exclusive).</value></data>
+  <data name="String.CopyRange.EndBeforeStart" xml:space="preserve"><value>--end-byte must be greater than --start-byte.</value></data>
+  <data name="String.CopyRange.Alignment" xml:space="preserve"><value>M2TS ranges must be within the input and aligned to 192-byte packets.</value></data>
+  <data name="String.CopyRange.BeyondInput" xml:space="preserve"><value>The range ends beyond the input ({0} bytes).</value></data>
+  <data name="String.CopyRange.Progress" xml:space="preserve"><value>Copying</value></data>
+  <data name="String.CopyRange.Completed" xml:space="preserve"><value>Copied {0} bytes [{1}, {2}) to {3}</value></data>
+  <data name="String.Merge.Description" xml:space="preserve"><value>Join several ranges of one TS or M2TS file into a continuous output. Timestamps, continuity counters, audio frames and M2TS arrival times are made continuous at each join.
+Examples: list the programs, then export two ranges of one program with its audio delayed:
+  tscutter probe recording.ts --programs
+  tscutter merge recording.ts -o news.ts --program 1024 --segment 0:3760000:0:10 --segment 7520000:11280000:20:30 --audio-delay-ms 120
+Use cut --range start:end for playback-time cuts, cut --points for desktop clip points, or concat for whole files.
+Without -o, shows the TS packet layout and the programs of the input.</value></data>
+  <data name="String.Merge.Range" xml:space="preserve"><value>One segment: start-byte:end-byte:start-seconds:end-seconds; byte offsets [start, end) and times in seconds on the source timeline; repeat per segment; M2TS offsets align to 192-byte packets; cut --range takes only start:end in seconds.</value></data>
+  <data name="String.Merge.VideoPidOption" xml:space="preserve"><value>Video PID used to join timestamps; defaults to the first video stream in the PMT.</value></data>
+  <data name="String.Merge.InvalidRangeArgument" xml:space="preserve"><value>Invalid --segment '{0}'. Use &lt;start-byte&gt;:&lt;end-byte&gt;:&lt;start-seconds&gt;:&lt;end-seconds&gt; with each end greater than its start.</value></data>
+  <data name="String.Merge.InvalidPid" xml:space="preserve"><value>Invalid --video-pid '{0}'. Use a PID from 0 to 8190, in decimal or with a 0x prefix.</value></data>
+  <data name="String.Merge.PointsTimeBased" xml:space="preserve"><value>These clip points were made for a time-based source and have no usable byte offsets.</value></data>
+  <data name="String.Merge.PointsOtherSource" xml:space="preserve"><value>These clip points were exported from a different file (its size or content differs). Open this file in the desktop app to relocate them.</value></data>
+  <data name="String.Merge.InvalidRange" xml:space="preserve"><value>The ranges are not usable: each must lie inside the input, end after it starts and span whole packets; M2TS offsets must align to 192-byte packets.</value></data>
+  <data name="String.Merge.SourceChanged" xml:space="preserve"><value>The source changed or lost packet sync while it was being merged.</value></data>
+  <data name="String.Merge.Progress" xml:space="preserve"><value>Merging</value></data>
+  <data name="String.Merge.Segments" xml:space="preserve"><value>Segments</value></data>
+  <data name="String.Merge.OutputBytes" xml:space="preserve"><value>Output bytes</value></data>
+  <data name="String.Merge.RewrittenPcr" xml:space="preserve"><value>Rewritten PCRs</value></data>
+  <data name="String.Merge.RewrittenTimestamps" xml:space="preserve"><value>Rewritten timestamps</value></data>
+  <data name="String.Merge.RewrittenContinuity" xml:space="preserve"><value>Rewritten continuity counters</value></data>
+  <data name="String.Merge.VideoPid" xml:space="preserve"><value>Video PID</value></data>
+  <data name="String.Merge.Output" xml:space="preserve"><value>Output</value></data>
+  <data name="String.Merge.ProgramOption" xml:space="preserve"><value>Export only this program (see probe --programs); its PAT, PMT and SDT are rewritten for the program, and its first video stream is used by default.</value></data>
+  <data name="String.Merge.AudioDelayOption" xml:space="preserve"><value>Delay the selected program's audio by this many milliseconds (-5000 to 5000; positive plays the sound later); only audio PTS/DTS change.</value></data>
+  <data name="String.Merge.InvalidProgram" xml:space="preserve"><value>Invalid --program '{0}'. Use a program number from 1 to 65535.</value></data>
+  <data name="String.Merge.InvalidAudioDelay" xml:space="preserve"><value>Invalid --audio-delay-ms '{0}'. Use whole milliseconds from {1} to {2}.</value></data>
+  <data name="String.Merge.ProgramNotFound" xml:space="preserve"><value>Program {0} was not found in the input or lists no streams. Use probe --programs to see the programs.</value></data>
+  <data name="String.Merge.VideoPidNotInProgram" xml:space="preserve"><value>--video-pid {0} is not a video stream of program {1}.</value></data>
+  <data name="String.Merge.AudioDelayNeedsProgram" xml:space="preserve"><value>The input has {0} programs. Choose the program whose audio to delay with --program.</value></data>
+  <data name="String.Merge.ProgramTablesTooLarge" xml:space="preserve"><value>The program tables for this program do not fit in one section.</value></data>
+  <data name="String.Merge.ProgramLabel" xml:space="preserve"><value>Program</value></data>
+  <data name="String.Merge.AudioDelayLabel" xml:space="preserve"><value>Audio delay (ms)</value></data>
+  <data name="String.Merge.AudioDelayProgramLabel" xml:space="preserve"><value>Delayed program</value></data>
+  <data name="String.Merge.AllPrograms" xml:space="preserve"><value>All audio</value></data>
+  <data name="String.Merge.AudioDelayPidsLabel" xml:space="preserve"><value>Delayed audio PIDs</value></data>
+  <data name="String.Merge.AudioDelayTracksUnavailable" xml:space="preserve"><value>Cannot tell which audio tracks belong to program {0}: neither the program tables near the cut point nor those at the start of the file list its audio. No output was written.</value></data>
+  <data name="String.Merge.AudioDelayTracksUnknown" xml:space="preserve"><value>Cannot tell which audio tracks to delay: audio near the cut point belongs to several programs, or no audio was found. Choose a program with --program. No output was written.</value></data>
+  <data name="String.Remux.Description" xml:space="preserve"><value>Mux tracks from one or more sources into a new file with the desktop app's muxer, without re-encoding. Give every source with -i (numbered from 0); --track source:stream picks tracks in output order, using the FFmpeg stream index that probe shows. With one source, --track 2 means 0:2 and leaving out --track keeps the default tracks; with several sources, writing needs --track. The --track-* settings take track=value.
+Without -o, lists each source with its tracks and, with --track or track settings, the resulting mapping. The output extension selects mkv, mp4, ts or m2ts; --convert-subtitles converts text subtitles that the container requires.
+Needs FFmpeg 9, which released builds include.
+Examples:
+  tscutter remux -i recording.ts -o recording.mkv
+  tscutter remux -i main.mkv -i commentary.m4a -i captions.srt
+  tscutter remux -i main.mkv -i commentary.m4a -i captions.srt --track 0:0 --track 1:0 --track 2:0 --track-language 1:0=eng --convert-subtitles -o final.mp4</value></data>
+  <data name="String.Remux.ConvertSubtitlesOption" xml:space="preserve"><value>Allow supported text subtitles to be converted when required by the target container; compatible tracks are copied.</value></data>
+  <data name="String.Remux.Output" xml:space="preserve"><value>New output file; its extension selects the container (mkv, mp4, ts, m2ts); without -o, remux shows the sources and the mapping and writes nothing.</value></data>
+  <data name="String.Remux.FFmpegRootOption" xml:space="preserve"><value>FFmpeg 9 runtime directory (or its parent with a lib folder) for builds without built-in FFmpeg; released builds include FFmpeg and do not need it; when given, only this directory is used; otherwise the program directory, TSCUTTER_FFMPEG_ROOT, FFMPEG_ROOT and system library directories (macOS, Linux) are searched.</value></data>
+  <data name="String.Remux.Progress" xml:space="preserve"><value>Remuxing</value></data>
+  <data name="String.Remux.InputFormat" xml:space="preserve"><value>Input format</value></data>
+  <data name="String.Remux.Container" xml:space="preserve"><value>Container</value></data>
+  <data name="String.Remux.Tracks" xml:space="preserve"><value>Tracks</value></data>
+  <data name="String.Remux.Av3aRecovered" xml:space="preserve"><value>AV3A configuration recovered</value></data>
+  <data name="String.Remux.UnsupportedContainer" xml:space="preserve"><value>The output extension "{0}" does not select a supported container. Use one of: {1}.</value></data>
+  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>The {0} container cannot hold these tracks without re-encoding: {1}. Choose another container, such as mkv.</value></data>
+  <data name="String.Remux.NoTracks" xml:space="preserve"><value>The input has no video, audio or subtitle tracks to remux.</value></data>
+  <data name="String.Remux.InvalidMedia" xml:space="preserve"><value>The input cannot be read as media: {0}</value></data>
+  <data name="String.Remux.ProbeTimeout" xml:space="preserve"><value>reading the stream information timed out</value></data>
+  <data name="String.Remux.SourceChanged" xml:space="preserve"><value>The input changed while it was being remuxed.</value></data>
+  <data name="String.Remux.MissingTimestamp" xml:space="preserve"><value>Packets without timestamps cannot be remuxed without re-encoding: {0}</value></data>
+  <data name="String.Remux.NonMonotonicTimestamp" xml:space="preserve"><value>Timestamps go backwards; this cannot be remuxed without re-encoding: {0}</value></data>
+  <data name="String.Remux.FFmpegFailure" xml:space="preserve"><value>FFmpeg failed while {0} (track: {1}): {2}</value></data>
+  <data name="String.Remux.Operation.OpenInput" xml:space="preserve"><value>opening the input</value></data>
+  <data name="String.Remux.Operation.PrepareTracks" xml:space="preserve"><value>preparing the tracks</value></data>
+  <data name="String.Remux.Operation.CreateOutput" xml:space="preserve"><value>creating the output</value></data>
+  <data name="String.Remux.Operation.WriteHeader" xml:space="preserve"><value>writing the container header</value></data>
+  <data name="String.Remux.Operation.WritePackets" xml:space="preserve"><value>writing packets</value></data>
+  <data name="String.Remux.Operation.ConvertSubtitle" xml:space="preserve"><value>converting subtitles</value></data>
+  <data name="String.Remux.Operation.FinalizeOutput" xml:space="preserve"><value>finishing the output</value></data>
+  <data name="String.FFmpeg.NotFound" xml:space="preserve"><value>FFmpeg 9 was not found. Pass --ffmpeg-root with the directory that contains {0}, or set TSCUTTER_FFMPEG_ROOT.</value></data>
+  <data name="String.FFmpeg.NotFoundIn" xml:space="preserve"><value>No FFmpeg 9 runtime in {0}. The directory (or its lib folder) must contain {1}.</value></data>
+  <data name="String.FFmpeg.MissingLibraries" xml:space="preserve"><value>The FFmpeg runtime in {0} is incomplete; missing: {1}. Use the complete runtime package.</value></data>
+  <data name="String.FFmpeg.IncompatibleArchitecture" xml:space="preserve"><value>The FFmpeg runtime in {0} cannot be loaded: a file is damaged or built for another operating system or CPU architecture (this program is {1}).</value></data>
+  <data name="String.FFmpeg.IncompatibleVersion" xml:space="preserve"><value>The FFmpeg runtime in {0} is a different version. FFmpeg 9 is required (avutil 61, avcodec 63, avformat 63).</value></data>
+  <data name="String.FFmpeg.LoadFailed" xml:space="preserve"><value>The FFmpeg runtime in {0} cannot be loaded: {1}</value></data>
+  <data name="String.FFmpeg.NotIncluded" xml:space="preserve"><value>This tscutter build does not include FFmpeg, so this command cannot run. Use a build that includes FFmpeg.</value></data>
+  <data name="String.Repair.Description" xml:space="preserve"><value>Repair a damaged 188-byte TS recording (not M2TS) with other recordings of the same broadcast. The positional file is the reference to repair: its tracks, service information and timeline are kept, and damaged or missing packets are filled from the --donor recordings, preferring the donor with fewer errors, then the one listed first. The repair can be partial; if verification shows no improvement, no file is written. Does not need FFmpeg.
+With neither --analyze-only nor -o, lists the recordings. --analyze-only and -o are mutually exclusive, and each needs at least one --donor.
+Examples:
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts --analyze-only
+  tscutter repair damaged.ts --donor backup.ts -o fixed.ts
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps</value></data>
+  <data name="String.Repair.Reference" xml:space="preserve"><value>The reference recording; its tracks, service information and timeline are kept.</value></data>
+  <data name="String.Repair.Donor" xml:space="preserve"><value>Another recording of the same broadcast, used to fill the reference; repeat for several donors, in order of preference.</value></data>
+  <data name="String.Repair.AnalyzeOnlyOption" xml:space="preserve"><value>Only analyze and report what can be repaired; no file is created.</value></data>
+  <data name="String.Repair.OutputOption" xml:space="preserve"><value>New file for the repaired recording; it must differ from every input.</value></data>
+  <data name="String.Repair.MatchLargeGapsOption" xml:space="preserve"><value>Also look for long gaps (1 second to 10 minutes missing) in the donors and fill those that can be restored safely for all or some tracks; reads the donors again.</value></data>
+  <data name="String.Repair.Mode" xml:space="preserve"><value>Use either --analyze-only or -o/--output, not both.</value></data>
+  <data name="String.Repair.DuplicateSource" xml:space="preserve"><value>The same file is given more than once: {0}</value></data>
+  <data name="String.Repair.Progress.Analyze" xml:space="preserve"><value>Analyzing source {0}/{1}</value></data>
+  <data name="String.Repair.Progress.LargeGaps" xml:space="preserve"><value>Matching long gaps in donor {0}/{1}</value></data>
+  <data name="String.Repair.Progress.Write" xml:space="preserve"><value>Writing</value></data>
+  <data name="String.Repair.Reference.Label" xml:space="preserve"><value>Reference</value></data>
+  <data name="String.Repair.Source" xml:space="preserve"><value>Source {0}</value></data>
+  <data name="String.Repair.Path" xml:space="preserve"><value>Path</value></data>
+  <data name="String.Repair.Role" xml:space="preserve"><value>Role</value></data>
+  <data name="String.Repair.Role.Reference" xml:space="preserve"><value>reference</value></data>
+  <data name="String.Repair.Role.Donor" xml:space="preserve"><value>donor</value></data>
+  <data name="String.Repair.ProgramsFound" xml:space="preserve"><value>Programs found</value></data>
+  <data name="String.Repair.ContinuityErrors" xml:space="preserve"><value>Continuity errors</value></data>
+  <data name="String.Repair.TransportErrors" xml:space="preserve"><value>Transport errors</value></data>
+  <data name="String.Repair.PesSizeErrors" xml:space="preserve"><value>PES size errors</value></data>
+  <data name="String.Repair.Tracks" xml:space="preserve"><value>Tracks</value></data>
+  <data name="String.Repair.Issues" xml:space="preserve"><value>Problem areas</value></data>
+  <data name="String.Repair.RepairableIssues" xml:space="preserve"><value>Repairable problem areas</value></data>
+  <data name="String.Repair.TrackLine" xml:space="preserve"><value>  PID {0}: {1} problem areas, {2} repairable</value></data>
+  <data name="String.Repair.LargeGaps" xml:space="preserve"><value>Long gaps</value></data>
+  <data name="String.Repair.LargeGapsMatched" xml:space="preserve"><value>Long gaps matched</value></data>
+  <data name="String.Repair.LargeGapLine" xml:space="preserve"><value>  {0}-{1} ({2}), {3} tracks: {4}</value></data>
+  <data name="String.Repair.LargeGap.Full" xml:space="preserve"><value>can be fully restored</value></data>
+  <data name="String.Repair.LargeGap.Partial" xml:space="preserve"><value>only some tracks can be restored</value></data>
+  <data name="String.Repair.LargeGap.None" xml:space="preserve"><value>cannot be restored safely</value></data>
+  <data name="String.Repair.LargeGap.Pending" xml:space="preserve"><value>not matched</value></data>
+  <data name="String.Repair.LargeGapHint" xml:space="preserve"><value>Long gaps are only matched and filled with --match-large-gaps.</value></data>
+  <data name="String.Repair.TimelineIssues" xml:space="preserve"><value>Timeline problems</value></data>
+  <data name="String.Repair.PlannedGaps" xml:space="preserve"><value>Gaps to fill</value></data>
+  <data name="String.Repair.PlannedRegions" xml:space="preserve"><value>Regions to replace</value></data>
+  <data name="String.Repair.PlannedLargeGaps" xml:space="preserve"><value>Long gaps to fill</value></data>
+  <data name="String.Repair.NothingToRepair" xml:space="preserve"><value>No donor covers any problem in the reference, so no file was written.</value></data>
+  <data name="String.Repair.NoImprovement" xml:space="preserve"><value>Verification found no improvement ({0} -&gt; {1} errors), so no file was written.</value></data>
+  <data name="String.Repair.ErrorsBefore" xml:space="preserve"><value>Errors before repair</value></data>
+  <data name="String.Repair.ErrorsAfter" xml:space="preserve"><value>Errors after repair</value></data>
+  <data name="String.Repair.RepairedGaps" xml:space="preserve"><value>Gaps filled</value></data>
+  <data name="String.Repair.RepairedRegions" xml:space="preserve"><value>Regions replaced</value></data>
+  <data name="String.Repair.RepairedPackets" xml:space="preserve"><value>Packets from donors</value></data>
+  <data name="String.Repair.RepairedLargeGaps" xml:space="preserve"><value>Long gaps filled</value></data>
+  <data name="String.Repair.RepairedLargeGapDuration" xml:space="preserve"><value>Long gap time filled</value></data>
+  <data name="String.Repair.TimelineRepaired" xml:space="preserve"><value>Timeline problems fixed</value></data>
+  <data name="String.Repair.RemainingTimelineErrors" xml:space="preserve"><value>Remaining timeline errors</value></data>
+  <data name="String.Repair.InvalidData" xml:space="preserve"><value>The repair data is invalid. Run the repair again.</value></data>
+  <data name="String.Repair.SourceChanged" xml:space="preserve"><value>A donor changed after it was analyzed.</value></data>
+  <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>The reference changed or no longer matches the analysis.</value></data>
+  <data name="String.Cut.Description" xml:space="preserve"><value>Keep or remove ranges of a video and write them to a new file (.ts or .m2ts for a TS source, or .mkv or .mp4).
+Each --range is start:end in seconds from the start of the selected video and covers [start, end); start: (for example 35:) runs to the end. Ranges are kept and joined in source order; --remove removes them and keeps the rest; --points uses a clip point file saved by the desktop app instead.
+Cuts snap to keyframes by default, as in the desktop app, and nothing is re-encoded; --frame-accurate cuts at the exact display times and re-encodes only the frames near the cuts.
+Without -o, shows the material: the programs of a TS source, or the tracks of other sources. To export a saved desktop project (.tscut), use tscutter export.
+Examples:
+  tscutter cut recording.ts -o highlights.ts --range 10:20 --range 35:40
+  tscutter cut recording.ts -o no-ads.ts --range 10:20 --range 35: --remove
+  tscutter cut recording.ts -o highlights.mkv --range 10:20 --range 35:40 --frame-accurate
+  tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints
+  tscutter cut recording.ts -o clip.ts --range 10:20 --dolby-e 0x0100</value></data>
+  <data name="String.Cut.RangeOption" xml:space="preserve"><value>A range start:end in seconds, [start, end); start: runs to the end; repeat for several ranges; ranges are joined in source order and overlapping or touching ranges count once.</value></data>
+  <data name="String.Cut.InvalidRange" xml:space="preserve"><value>Invalid range "{0}". Use start:end in seconds with end greater than start, or start: for the rest of the file.</value></data>
+  <data name="String.Cut.RemoveOption" xml:space="preserve"><value>Remove the given ranges and keep the rest (only with --range).</value></data>
+  <data name="String.Cut.PointsOption" xml:space="preserve"><value>A clip point file (.tscutpoints) saved by the desktop app for this video.</value></data>
+  <data name="String.Cut.FrameAccurateOption" xml:space="preserve"><value>Cut at exact display times; frames near the cuts are re-encoded.</value></data>
+  <data name="String.Cut.RangeSource" xml:space="preserve"><value>Use either --range or --points.</value></data>
+  <data name="String.Cut.RemoveNeedsRange" xml:space="preserve"><value>--remove only applies to --range; a clip point file already records whether its ranges are kept or removed.</value></data>
+  <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>The output extension "{0}" is not supported. Use .ts, .m2ts, .mkv or .mp4.</value></data>
+  <data name="String.Cut.OutputProcessingNeedsTs" xml:space="preserve"><value>{0} only applies to TS and M2TS output.</value></data>
+  <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets only applies to 188-byte TS output, not M2TS.</value></data>
+  <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>The clip point file is not a valid TSCutter clip point file.</value></data>
+  <data name="String.Cut.PointsNeedFrameAccurate" xml:space="preserve"><value>The clip point file uses frame-accurate cuts. Add --frame-accurate to allow re-encoding at the cuts, for example:
+  {0}</value></data>
+  <data name="String.Cut.PointsKeyFrame" xml:space="preserve"><value>The clip point file uses keyframe cuts; --frame-accurate is ignored.</value></data>
+  <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>Keyframe cuts keep the source format: write .{0}. Use --frame-accurate for .mkv or .mp4, or remux the result with tscutter remux.</value></data>
+  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>This source can only be cut to .mkv or .mp4.</value></data>
+  <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).</value></data>
+  <data name="String.Cut.Indexing" xml:space="preserve"><value>Reading video frames</value></data>
+  <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>The video track cannot be used: {0}</value></data>
+  <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>The range starting at {0} begins after the end of the video ({1}).</value></data>
+  <data name="String.Cut.EmptyRange" xml:space="preserve"><value>The range {0}–{1} contains no frames.</value></data>
+  <data name="String.Cut.NothingLeft" xml:space="preserve"><value>Nothing is left after removing these ranges; no file was written.</value></data>
+  <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>A removal end does not record the packet where playback resumes (saved by an older version). Mark the end again in the desktop app and save, or use --frame-accurate.</value></data>
+  <data name="String.Cut.PointsTrackMissing" xml:space="preserve"><value>The saved video track {0} is not in the input (or not in the selected program).</value></data>
+  <data name="String.Cut.AudioRebuildWithDtsCorrection" xml:space="preserve"><value>This source requires video DTS correction. Frame-accurate export cannot rebuild audio tracks while correcting DTS.</value></data>
+  <data name="String.Cut.AudioRebuildRequiresNativeTs" xml:space="preserve"><value>Frame-accurate audio rebuilding is unavailable with the selected TS writer.</value></data>
+  <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>Frame-accurate cutting is not available for this video: {0}</value></data>
+  <data name="String.Cut.FrameNotFound" xml:space="preserve"><value>A cut frame cannot be located in the video: {0}</value></data>
+  <data name="String.Cut.Support.Codec" xml:space="preserve"><value>the video codec is not supported</value></data>
+  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>interlaced video is not supported</value></data>
+  <data name="String.Cut.Support.PixelFormat" xml:space="preserve"><value>the pixel format is not supported</value></data>
+  <data name="String.Cut.Support.Encoder" xml:space="preserve"><value>no matching encoder is available</value></data>
+  <data name="String.Cut.Support.Container" xml:space="preserve"><value>the output container cannot hold these tracks</value></data>
+  <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>the video uses gradual refresh without full keyframes</value></data>
+  <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>The source timestamps jump. This export requires timestamp normalization.</value></data>
+  <data name="String.Cut.TablesMissing" xml:space="preserve"><value>No program tables (PAT/PMT) were found near the start of the first range; the output keeps the source packets unchanged.</value></data>
+  <data name="String.Cut.FileEnd" xml:space="preserve"><value>end of file</value></data>
+  <data name="String.Cut.Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="String.Cut.ModeKeep" xml:space="preserve"><value>keep ranges</value></data>
+  <data name="String.Cut.ModeRemove" xml:space="preserve"><value>remove ranges</value></data>
+  <data name="String.Cut.Precision" xml:space="preserve"><value>Precision</value></data>
+  <data name="String.Cut.PrecisionKeyFrame" xml:space="preserve"><value>keyframe</value></data>
+  <data name="String.Cut.PrecisionFrame" xml:space="preserve"><value>frame-accurate</value></data>
+  <data name="String.Cut.RequestedKeep" xml:space="preserve"><value>Requested ranges to keep</value></data>
+  <data name="String.Cut.RequestedRemove" xml:space="preserve"><value>Requested ranges to remove</value></data>
+  <data name="String.Cut.Removed" xml:space="preserve"><value>Removed ranges (applied)</value></data>
+  <data name="String.Cut.Kept" xml:space="preserve"><value>Kept segments (applied)</value></data>
+  <data name="String.Cut.SpanLine" xml:space="preserve"><value>  {0} – {1}</value></data>
+  <data name="String.Cut.ExcludePidOption" xml:space="preserve"><value>Leave out the TS track with this PID, in decimal or with a 0x prefix (TS sources only); repeat for several tracks; the video being cut is always kept.</value></data>
+  <data name="String.Cut.InvalidExcludePid" xml:space="preserve"><value>Invalid --exclude-pid '{0}'. Use a PID from 0 to 8190, in decimal or with a 0x prefix.</value></data>
+  <data name="String.Cut.AudioDelayOption" xml:space="preserve"><value>Delay the audio by this many milliseconds (-5000 to 5000; positive plays the sound later); for a TS source, the audio of the cut video's program, or of --program, moves.</value></data>
+  <data name="String.Cut.ExcludeNeedsTs" xml:space="preserve"><value>--exclude-pid only applies to TS and M2TS sources. For MP4 or MKV, choose tracks with tscutter remux --track.</value></data>
+  <data name="String.Cut.ExcludeVideoPid" xml:space="preserve"><value>--exclude-pid {0} is the video being cut; it is always kept.</value></data>
+  <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>--exclude-pid {0} is not a track in the input's program tables. tscutter probe lists the TS PID of every track.</value></data>
+  <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} is not a track of program {1}.</value></data>
+  <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>Tracks left out</value></data>
+  <data name="String.Export.Description" xml:space="preserve"><value>Export a desktop project (.tscut) without changing it. -o writes the selected timeline clips to one file, as the desktop app does for the same project. --queue runs the saved export queue in order; each item uses its saved source, cut points, settings and target (--output-dir writes into that folder instead). A project with frame-accurate cuts needs --frame-accurate, checked for the whole queue before anything is written. Sources moved together with the project are found in its folder and must match the saved fingerprint. If a queue item fails, the items already written are kept.
+With only the project, shows its source, mode, clip count and queue; the source media does not need to be present.
+Examples:
+  tscutter export highlights.tscut -o highlights.ts
+  tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate
+  tscutter export editing.tscut --queue
+  tscutter export editing.tscut --queue --output-dir exports --frame-accurate</value></data>
+  <data name="String.Export.ProjectArgument" xml:space="preserve"><value>Project file (.tscut) saved by the desktop app.</value></data>
+  <data name="String.Export.OutputOption" xml:space="preserve"><value>Write the selected timeline clips to this new file.</value></data>
+  <data name="String.Export.QueueOption" xml:space="preserve"><value>Run the saved export queue.</value></data>
+  <data name="String.Export.OutputDirOption" xml:space="preserve"><value>With --queue: write every item into this folder, keeping its file name.</value></data>
+  <data name="String.Export.FrameAccurateOption" xml:space="preserve"><value>Allow frame-accurate cuts saved in the project (frames near the cuts are re-encoded).</value></data>
+  <data name="String.Export.Mode" xml:space="preserve"><value>Use either -o/--output or --queue, not both.</value></data>
+  <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir only applies to --queue.</value></data>
+  <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>No item in the queue writes output that {0} applies to.</value></data>
+  <data name="String.Export.DuplicateOutput" xml:space="preserve"><value>Two items would write the same file: {0}</value></data>
+  <data name="String.Export.Progress" xml:space="preserve"><value>[{0}/{1}] {2}</value></data>
+  <data name="String.Export.StateDone" xml:space="preserve"><value>done</value></data>
+  <data name="String.Export.StateFailed" xml:space="preserve"><value>failed</value></data>
+  <data name="String.Export.StateSkipped" xml:space="preserve"><value>not run</value></data>
+  <data name="String.Export.ItemLine" xml:space="preserve"><value>  {0}. {1}: {2}</value></data>
+  <data name="String.Export.AudioRebuildFailed" xml:space="preserve"><value>The audio rebuild saved in the export settings failed: {0}</value></data>
+  <data name="String.Export.SourceChanged" xml:space="preserve"><value>The source changed while it was being exported.</value></data>
+  <data name="String.Export.ExportFailed" xml:space="preserve"><value>The export failed: {0}</value></data>
+  <data name="String.Export.SourceMismatch" xml:space="preserve"><value>The source does not match the one saved in the project or clip point file: {0}</value></data>
+  <data name="String.Export.SourceRelocated" xml:space="preserve"><value>Source {0} was found in the project folder: {1}</value></data>
+  <data name="String.Export.SourceMissing" xml:space="preserve"><value>A project source file is missing: {0}. Put it next to the project file or at its saved location.</value></data>
+  <data name="String.Export.ProjectInvalid" xml:space="preserve"><value>The project file is invalid: {0}</value></data>
+  <data name="String.Export.NoTimeline" xml:space="preserve"><value>The project has no timeline (only a queue); use --queue.</value></data>
+  <data name="String.Export.NoSelection" xml:space="preserve"><value>No clip is selected on the project timeline.</value></data>
+  <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} selected clips have boundaries that were placed by time and not yet checked in the desktop app; they are exported as saved.</value></data>
+  <data name="String.Export.NeedsFrameAccurate" xml:space="preserve"><value>The project uses frame-accurate cuts. Add --frame-accurate to allow re-encoding at the cuts, for example:
+  {0}</value></data>
+  <data name="String.Export.KeyFrameProject" xml:space="preserve"><value>The project uses keyframe cuts; --frame-accurate is ignored.</value></data>
+  <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>The output extension "{0}" does not match this project; use {1}.</value></data>
+  <data name="String.Export.Project" xml:space="preserve"><value>Project</value></data>
+  <data name="String.Export.Items" xml:space="preserve"><value>Items</value></data>
+  <data name="String.Export.QueueEmpty" xml:space="preserve"><value>The project queue is empty.</value></data>
+  <data name="String.Export.QueueNeedsFrameAccurate" xml:space="preserve"><value>Queue items {0} use frame-accurate cuts. Add --frame-accurate to allow re-encoding at the cuts (keyframe items are unaffected), for example:
+  {1}</value></data>
+  <data name="String.Timeline.Description" xml:space="preserve"><value>Analyze and repair the clock of one 188-byte TS recording (not M2TS) without other recordings. The analysis lists each clock problem (temporary PCR offset, gradual PCR drift, persistent clock discontinuity) with its PCR PID, time range and whether it can be repaired. With -o the PCR is repaired and, as in the desktop app, affected PTS/DTS are corrected; --pcr-only repairs only the PCR. When nothing can be repaired, no file is written (exit code 3).
+With only the input, shows the TS packet layout and programs. --analyze-only shows the clock analysis and cannot be combined with -o.
+Examples:
+  tscutter timeline recording.ts --analyze-only
+  tscutter timeline recording.ts -o fixed.ts
+  tscutter timeline recording.ts -o fixed.ts --pcr-only
+  tscutter check fixed.ts</value></data>
+  <data name="String.Timeline.Input" xml:space="preserve"><value>Source TS (188-byte packets).</value></data>
+  <data name="String.Timeline.AnalyzeOnlyOption" xml:space="preserve"><value>Only analyze and report the clock problems; no file is created.</value></data>
+  <data name="String.Timeline.OutputOption" xml:space="preserve"><value>New file for the repaired recording; it must differ from the input.</value></data>
+  <data name="String.Timeline.PcrOnlyOption" xml:space="preserve"><value>Repair only the PCR and leave PTS/DTS unchanged (only with --output).</value></data>
+  <data name="String.Timeline.Mode" xml:space="preserve"><value>Use either --analyze-only or -o/--output, not both.</value></data>
+  <data name="String.Timeline.PcrOnlyNeedsOutput" xml:space="preserve"><value>--pcr-only only applies to --output.</value></data>
+  <data name="String.Timeline.Progress.Analyze" xml:space="preserve"><value>Analyzing</value></data>
+  <data name="String.Timeline.Issues" xml:space="preserve"><value>Clock problems</value></data>
+  <data name="String.Timeline.RepairableIssues" xml:space="preserve"><value>Repairable</value></data>
+  <data name="String.Timeline.TimestampCorrections" xml:space="preserve"><value>Corrects PTS/DTS</value></data>
+  <data name="String.Timeline.IssueLine" xml:space="preserve"><value>  {0}: PCR PID {1}, {2} – {3}, correction {4} s, repairable: {5}, affects PTS/DTS: {6}</value></data>
+  <data name="String.Timeline.Kind.TemporaryOffset" xml:space="preserve"><value>Temporary PCR offset</value></data>
+  <data name="String.Timeline.Kind.GradualDrift" xml:space="preserve"><value>Gradual PCR drift</value></data>
+  <data name="String.Timeline.Kind.PersistentDiscontinuity" xml:space="preserve"><value>Persistent clock discontinuity</value></data>
+  <data name="String.Timeline.Repair" xml:space="preserve"><value>Repair</value></data>
+  <data name="String.Timeline.Repair.PcrOnly" xml:space="preserve"><value>PCR only</value></data>
+  <data name="String.Timeline.Repair.PcrAndTimestamps" xml:space="preserve"><value>PCR and PTS/DTS</value></data>
+  <data name="String.Timeline.RepairedIssues" xml:space="preserve"><value>Repaired problems</value></data>
+  <data name="String.Timeline.RewrittenTimestamps" xml:space="preserve"><value>Rewritten PTS/DTS</value></data>
+  <data name="String.Timeline.RemainingPcrErrors" xml:space="preserve"><value>Remaining PCR errors</value></data>
+  <data name="String.Timeline.RemainingPcrWarnings" xml:space="preserve"><value>Remaining PCR warnings</value></data>
+  <data name="String.Timeline.NothingToRepair" xml:space="preserve"><value>No repairable clock problem was found, so no file was written.</value></data>
+  <data name="String.Timeline.SourceChanged" xml:space="preserve"><value>The input changed after it was analyzed.</value></data>
+  <data name="String.Timeline.SyncLost" xml:space="preserve"><value>The input lost sync at packet {0}; it may have changed after it was analyzed.</value></data>
+  <data name="String.Filter.Description" xml:space="preserve"><value>Write one program, or the chosen PIDs, of a whole recording to a new file; no cut ranges are needed. --program works like the desktop program filter: the PAT, PMT, SDT and EIT are rewritten for that program and nothing of the other programs is written; TS and M2TS keep their packet format. --keep-pid works like the desktop PID filter: the chosen PIDs are kept with a rewritten PAT and PMTs, a PCR on a PID that was not chosen is kept without its payload, and the service information PIDs are kept unless --no-service-info is given (188-byte TS only). Both follow PAT and PMT changes during the recording.
+Without -o, shows the TS packet layout and the programs, with every stream PID.
+Examples:
+  tscutter probe recording.ts --programs
+  tscutter filter recording.ts -o news.ts --program 1024
+  tscutter filter recording.ts -o selected.ts --keep-pid 0x0100 --keep-pid 0x0101</value></data>
+  <data name="String.Filter.ProgramOption" xml:space="preserve"><value>Write this program (see probe --programs), with its PAT, PMT, SDT and EIT rewritten for it.</value></data>
+  <data name="String.Filter.PidOption" xml:space="preserve"><value>Keep this PID, in decimal or with a 0x prefix; repeat for several PIDs.</value></data>
+  <data name="String.Filter.NoServiceInfoOption" xml:space="preserve"><value>With --keep-pid: do not add the service information PIDs (NIT, SDT, EIT, TDT/TOT and others).</value></data>
+  <data name="String.Filter.Mode" xml:space="preserve"><value>Use exactly one of --program and --keep-pid.</value></data>
+  <data name="String.Filter.NoServiceInfoNeedsPid" xml:space="preserve"><value>--no-service-info only applies to --keep-pid.</value></data>
+  <data name="String.Filter.InvalidPid" xml:space="preserve"><value>Invalid --keep-pid '{0}'. Use a PID from 0 to 8190, in decimal or with a 0x prefix.</value></data>
+  <data name="String.Filter.PidNotFound" xml:space="preserve"><value>These PIDs do not occur in the input: {0}. Use probe --programs to see the programs and their PIDs.</value></data>
+  <data name="String.Filter.Selection" xml:space="preserve"><value>Selection</value></data>
+  <data name="String.Filter.Selection.Program" xml:space="preserve"><value>Program</value></data>
+  <data name="String.Filter.Selection.Pids" xml:space="preserve"><value>PIDs</value></data>
+  <data name="String.Filter.Program" xml:space="preserve"><value>Program</value></data>
+  <data name="String.Filter.StreamPids" xml:space="preserve"><value>Stream PIDs</value></data>
+  <data name="String.Filter.PacketsWritten" xml:space="preserve"><value>Packets written</value></data>
+  <data name="String.Filter.RequestedPids" xml:space="preserve"><value>Requested PIDs</value></data>
+  <data name="String.Filter.OutputPids" xml:space="preserve"><value>Output PIDs</value></data>
+  <data name="String.Filter.PcrOnlyPids" xml:space="preserve"><value>PCR-only PIDs</value></data>
+  <data name="String.Filter.ServiceInfo" xml:space="preserve"><value>Service information</value></data>
+  <data name="String.Filter.ServiceInfoPids" xml:space="preserve"><value>Service information PIDs</value></data>
+  <data name="String.Filter.Programs" xml:space="preserve"><value>Programs</value></data>
+  <data name="String.Filter.Progress.Search" xml:space="preserve"><value>Searching for the selected program or PIDs</value></data>
+  <data name="String.Extract.Description" xml:space="preserve"><value>Extract raw ES payloads from TS/M2TS in one pass, removing TS/PES encapsulation. No FFmpeg or conversion; output extensions do not change the payload.
+Without --pid, shows the TS packet layout and the programs, with every stream PID.
+Examples:
+  tscutter probe recording.ts --programs
+  tscutter extract recording.m2ts --pid 0x0100=video.h264 --pid 257=audio.aac</value></data>
+  <data name="String.Extract.TrackOption" xml:space="preserve"><value>PID=output path; give at least once, repeat for multiple tracks; TS PID in decimal or 0x hexadecimal, unlike remux --track, which uses source:stream; split at the first = only.</value></data>
+  <data name="String.Extract.InvalidTrack" xml:space="preserve"><value>Invalid --pid: {0}. Use --pid PID=path (PID 0–8190, decimal or 0x hexadecimal, non-empty path).</value></data>
+  <data name="String.Extract.DuplicatePid" xml:space="preserve"><value>PID specified more than once: {0}</value></data>
+  <data name="String.Extract.InvalidOutputPath" xml:space="preserve"><value>Invalid output path: {0}</value></data>
+  <data name="String.Extract.EmptyTracks" xml:space="preserve"><value>No ES payload was written for these PIDs: {0}. No tracks were published.</value></data>
+  <data name="String.Extract.Progress" xml:space="preserve"><value>Extracting ES</value></data>
+  <data name="String.Extract.TrackHeading" xml:space="preserve"><value>Track: {0}</value></data>
+  <data name="String.Extract.BytesWritten" xml:space="preserve"><value>Bytes written</value></data>
+  <data name="String.Extract.TransportErrors" xml:space="preserve"><value>Transport errors</value></data>
+  <data name="String.Extract.ContinuityErrors" xml:space="preserve"><value>Continuity errors</value></data>
+  <data name="String.Extract.DuplicatePackets" xml:space="preserve"><value>Duplicate packets</value></data>
+  <data name="String.Extract.InvalidPackets" xml:space="preserve"><value>Invalid packets</value></data>
+  <data name="String.Extract.MalformedPesHeaders" xml:space="preserve"><value>Malformed PES headers</value></data>
+  <data name="String.Extract.ScrambledPackets" xml:space="preserve"><value>Scrambled packets</value></data>
+  <data name="String.Extract.SyncLossBytes" xml:space="preserve"><value>Sync loss bytes</value></data>
+  <data name="String.Extract.Anomalies" xml:space="preserve"><value>Anomalies</value></data>
+  <data name="String.Common.OutputRetained" xml:space="preserve"><value>Output retained because its identity changed or safe removal is unavailable: {0}</value></data>
+  <data name="String.Concat.Description" xml:space="preserve"><value>Concatenate full 188-byte TS files in argument order; merge handles ranges of one source. No overlap analysis by default. No FFmpeg.
+Without -o, lists the inputs in order with their size and packet size.
+Examples:
+  tscutter concat part1.ts part2.ts part3.ts -o full.ts
+  tscutter concat live-cut.ts replay-cut.ts -o full.ts --join-cc
+  tscutter concat part1.ts part2.ts -o full.ts --overlap exact
+  tscutter concat part1.ts part2.ts -o full.ts --overlap content
+  tscutter concat part1.ts part2.ts part3.ts -o full.ts --overlap exact --append-unmatched</value></data>
+  <data name="String.Concat.Inputs" xml:space="preserve"><value>At least two full TS files; preserve argument order and repeated inputs.</value></data>
+  <data name="String.Concat.OverlapOption" xml:space="preserve"><value>Analyze every seam: exact byte matching, or content matching with CC normalization; default search window: 1024 MiB.</value></data>
+  <data name="String.Concat.AppendUnmatchedOption" xml:space="preserve"><value>With --overlap, append unmatched inputs from byte zero instead of failing; preserve their CC unless --join-cc is given; matched seams still skip overlaps.</value></data>
+  <data name="String.Concat.TooFewSources" xml:space="preserve"><value>concat requires at least two input TS files.</value></data>
+  <data name="String.Concat.AppendNeedsOverlap" xml:space="preserve"><value>--append-unmatched requires --overlap exact or --overlap content.</value></data>
+  <data name="String.Concat.UnmatchedJoin" xml:space="preserve"><value>No reliable overlap between {0} and {1}. Use --append-unmatched to append this seam.</value></data>
+  <data name="String.Concat.Unmatched" xml:space="preserve"><value>An unmatched seam requires --append-unmatched.</value></data>
+  <data name="String.Concat.SourceMissing" xml:space="preserve"><value>Input file not found: {0}</value></data>
+  <data name="String.Concat.SourceChanged" xml:space="preserve"><value>Input changed during concatenation: {0}</value></data>
+  <data name="String.Concat.InvalidStructure" xml:space="preserve"><value>Input must contain aligned 188-byte TS packets (at least five packets): {0}</value></data>
+  <data name="String.Concat.AnalysisMismatch" xml:space="preserve"><value>The inputs changed or differ from those used for overlap analysis.</value></data>
+  <data name="String.Concat.AnalysisRequired" xml:space="preserve"><value>Overlap analysis is required before writing.</value></data>
+  <data name="String.Concat.Progress" xml:space="preserve"><value>Concatenating TS</value></data>
+  <data name="String.Concat.Mode" xml:space="preserve"><value>Mode</value></data>
+  <data name="String.Concat.ModeDirect" xml:space="preserve"><value>Direct concatenation</value></data>
+  <data name="String.Concat.ModeExact" xml:space="preserve"><value>Exact overlap</value></data>
+  <data name="String.Concat.ModeContent" xml:space="preserve"><value>Content overlap</value></data>
+  <data name="String.Concat.Sources" xml:space="preserve"><value>Input files</value></data>
+  <data name="String.Concat.JoinHeading" xml:space="preserve"><value>Seam {0}</value></data>
+  <data name="String.Concat.Reference" xml:space="preserve"><value>Reference file</value></data>
+  <data name="String.Concat.Current" xml:space="preserve"><value>Current file</value></data>
+  <data name="String.Concat.SkippedBytes" xml:space="preserve"><value>Bytes skipped</value></data>
+  <data name="String.Concat.RemovedOverlapBytes" xml:space="preserve"><value>Total bytes skipped</value></data>
+  <data name="String.Concat.UnmatchedJoins" xml:space="preserve"><value>Unmatched seams</value></data>
+  <data name="String.Concat.JoinCcOption" xml:space="preserve"><value>Continue CC per PID at output seams; with --append-unmatched this also covers unmatched appends; does not itself search overlaps or authorize unmatched appends; changes only CC bits, preserving internal gaps; does not repair missing packets or timestamps or guarantee seamless playback.</value></data>
+  <data name="String.Concat.InvalidAnalysis" xml:space="preserve"><value>The overlap analysis is invalid; no output was published.</value></data>
+  <data name="String.Probe.Input" xml:space="preserve"><value>Source TS or other local media file.</value></data>
+  <data name="String.Probe.TracksUnavailable" xml:space="preserve"><value>Track details unavailable; FFmpeg is missing or could not probe this TS. Transport stream results remain valid.</value></data>
+  <data name="String.Probe.ScrambledTracksUnavailable" xml:space="preserve"><value>Scrambled TS: only tracks with confirmed clear PES payload in the probe window are listed. Encrypted or unconfirmed PIDs are omitted; fully scrambled or table-only inputs may list no stream indices.</value></data>
+  <data name="String.Probe.StreamHeading" xml:space="preserve"><value>FFmpeg stream #{0}</value></data>
+  <data name="String.Probe.TypeVideo" xml:space="preserve"><value>Video</value></data>
+  <data name="String.Probe.TypeAudio" xml:space="preserve"><value>Audio</value></data>
+  <data name="String.Probe.TypeSubtitle" xml:space="preserve"><value>Subtitle</value></data>
+  <data name="String.Probe.TypeAttachment" xml:space="preserve"><value>Attachment</value></data>
+  <data name="String.Probe.TypeData" xml:space="preserve"><value>Data / other</value></data>
+  <data name="String.Probe.StreamType" xml:space="preserve"><value>Type</value></data>
+  <data name="String.Probe.Codec" xml:space="preserve"><value>Codec</value></data>
+  <data name="String.Probe.Pid" xml:space="preserve"><value>TS PID</value></data>
+  <data name="String.Probe.Language" xml:space="preserve"><value>Language</value></data>
+  <data name="String.Probe.Title" xml:space="preserve"><value>Title</value></data>
+  <data name="String.Probe.Default" xml:space="preserve"><value>Default</value></data>
+  <data name="String.Probe.Selectable" xml:space="preserve"><value>Selectable by remux</value></data>
+  <data name="String.Audio.Description" xml:space="preserve"><value>Inspect the audio tracks without writing anything: sample the whole file to find silent tracks, detect Dolby E in SMPTE 302M tracks with its channel groups and the default outputs cut would use, and check whether three stereo tracks of a program carry one 5.1 mix (L/R, C/LFE, Ls/Rs). Like the desktop silence detection and channel analysis, it reads short segments spread over the file; a track that is only audible elsewhere may still be reported silent. --merge checks three given tracks. Otherwise a program with exactly three candidate tracks is checked as is; with more, every group of three is tried and a mapping is suggested only when exactly one group fits. Use the results with cut --dolby-e and --merge-stereo. Requires FFmpeg.
+Examples:
+  tscutter audio recording.ts
+  tscutter audio recording.ts --merge 0x0101,0x0102,0x0103
+  tscutter audio recording.ts --format json</value></data>
+  <data name="String.Audio.Summary" xml:space="preserve"><value>Detect silent tracks, Dolby E and split 5.1 audio.</value></data>
+  <data name="String.Audio.MergeOption" xml:space="preserve"><value>Check these three tracks as front (L/R), center and LFE (C/LFE) and surround (Ls/Rs), for example 0x0101,0x0102,0x0103; s after a PID swaps its left and right channels.</value></data>
+  <data name="String.Audio.InvalidMerge" xml:space="preserve"><value>Invalid --merge '{0}'. Give three different PIDs separated by commas, each optionally followed by s, for example 0x0101,0x0102s,0x0103.</value></data>
+  <data name="String.Audio.MergeNotCandidates" xml:space="preserve"><value>{0} are not three stereo tracks of one program that can be merged (MPEG audio, AAC, AC-3 or E-AC-3 with the same sample rate). tscutter audio lists the candidates.</value></data>
+  <data name="String.Audio.Progress" xml:space="preserve"><value>Analyzing audio</value></data>
+  <data name="String.Audio.Programs" xml:space="preserve"><value>Programs</value></data>
+  <data name="String.Audio.Channels" xml:space="preserve"><value>Channels</value></data>
+  <data name="String.Audio.Level" xml:space="preserve"><value>Level</value></data>
+  <data name="String.Audio.LevelSound" xml:space="preserve"><value>sound</value></data>
+  <data name="String.Audio.LevelSilent" xml:space="preserve"><value>silent</value></data>
+  <data name="String.Audio.LevelUnknown" xml:space="preserve"><value>cannot be decoded</value></data>
+  <data name="String.Audio.PeakDb" xml:space="preserve"><value>Peak (dBFS)</value></data>
+  <data name="String.Audio.DolbyE" xml:space="preserve"><value>Dolby E</value></data>
+  <data name="String.Audio.DolbyEConfig" xml:space="preserve"><value>Dolby E configuration</value></data>
+  <data name="String.Audio.DolbyEGroup" xml:space="preserve"><value>  Channel group {0} ({1}): peak {2} dBFS, default output {3}</value></data>
+  <data name="String.Audio.MergeCandidate" xml:space="preserve"><value>Merge candidate</value></data>
+  <data name="String.Audio.LowOnly" xml:space="preserve"><value>Low-frequency-only channel</value></data>
+  <data name="String.Audio.LowOnlyLeft" xml:space="preserve"><value>left</value></data>
+  <data name="String.Audio.LowOnlyRight" xml:space="preserve"><value>right</value></data>
+  <data name="String.Audio.LowOnlyBoth" xml:space="preserve"><value>both</value></data>
+  <data name="String.Audio.LowOnlyNone" xml:space="preserve"><value>none</value></data>
+  <data name="String.Audio.Mono" xml:space="preserve"><value>Mono</value></data>
+  <data name="String.Audio.Tone" xml:space="preserve"><value>Test tone</value></data>
+  <data name="String.Audio.DuplicateOf" xml:space="preserve"><value>Same content as</value></data>
+  <data name="String.Audio.MergePrograms" xml:space="preserve"><value>Programs with merge candidates</value></data>
+  <data name="String.Audio.MergeProgramHeading" xml:space="preserve"><value>Program {0}</value></data>
+  <data name="String.Audio.Candidates" xml:space="preserve"><value>Candidate tracks</value></data>
+  <data name="String.Audio.Checked" xml:space="preserve"><value>Checked tracks</value></data>
+  <data name="String.Audio.Verdict" xml:space="preserve"><value>Merge analysis</value></data>
+  <data name="String.Audio.Suggestion" xml:space="preserve"><value>Suggested --merge-stereo</value></data>
+  <data name="String.Audio.Verdict.Suggested" xml:space="preserve"><value>a mapping can be derived</value></data>
+  <data name="String.Audio.Verdict.Ambiguous" xml:space="preserve"><value>several groups of three fit; check one with tscutter audio --merge</value></data>
+  <data name="String.Audio.Verdict.None" xml:space="preserve"><value>no group of three looks like a split 5.1</value></data>
+  <data name="String.Audio.Verdict.NotSurround" xml:space="preserve"><value>silent, mono or duplicate tracks: not a split 5.1</value></data>
+  <data name="String.Audio.Verdict.ToneOnly" xml:space="preserve"><value>only test tones: cannot tell</value></data>
+  <data name="String.Audio.Verdict.Undetermined" xml:space="preserve"><value>no low-frequency-only channel (the LFE may be silent in the samples): cannot tell</value></data>
+  <data name="String.Audio.Verdict.TooMany" xml:space="preserve"><value>more than {0} candidates; check three with tscutter audio --merge</value></data>
+  <data name="String.Cut.DolbyEOption" xml:space="preserve"><value>Transcode this Dolby E track (TS sources only; repeat for several); it must be detected as Dolby E; by default each channel group becomes an AC-3 track with its own layout, replacing the original; change this with --dolby-e-output and --dolby-e-keep; see tscutter audio.</value></data>
+  <data name="String.Cut.InvalidDolbyE" xml:space="preserve"><value>Invalid --dolby-e '{0}'. Use a PID from 0 to 8190, in decimal or with a 0x prefix.</value></data>
+  <data name="String.Cut.MergeStereoOption" xml:space="preserve"><value>Merge three stereo tracks into one 5.1 track, by default an AC-3 that replaces them (TS sources only; change this with --merge-output and --merge-keep): auto uses the mapping the analysis derives, or give front,center,surround PIDs (s after a PID swaps left and right); a given mapping must match the analysis unless --merge-unverified is added.</value></data>
+  <data name="String.Cut.InvalidMergeStereo" xml:space="preserve"><value>Invalid --merge-stereo '{0}'. Use auto, or three different PIDs separated by commas, each optionally followed by s, for example 0x0101,0x0102s,0x0103.</value></data>
+  <data name="String.Cut.MergeUnverifiedOption" xml:space="preserve"><value>Merge with the given --merge-stereo mapping even when the analysis cannot confirm it (for example when the LFE is silent in the samples).</value></data>
+  <data name="String.Cut.DolbyEOutputOption" xml:space="preserve"><value>Set the outputs of a transcoded Dolby E track instead of one AC-3 per channel group (repeat for several; implies --dolby-e for that PID); write PID[:group]=codec[,layout][,kbps][,lang]: codec is ac3, eac3, aac, flac or pcm; layout is original, stereo or mono; without a group every channel group gets this output; omitted values keep the original layout, the default bitrate and the track language.</value></data>
+  <data name="String.Cut.DolbyEKeepOption" xml:space="preserve"><value>Keep the original Dolby E track next to its transcoded outputs (repeat for several PIDs).</value></data>
+  <data name="String.Cut.MergeOutputOption" xml:space="preserve"><value>Set the outputs of the merged 5.1 track instead of one 5.1 AC-3 (repeat for several); write codec[,layout][,kbps][,lang] as for --dolby-e-output.</value></data>
+  <data name="String.Cut.MergeKeepOption" xml:space="preserve"><value>Keep the three stereo source tracks next to the merged track.</value></data>
+  <data name="String.Cut.ZeroStartTimeOption" xml:space="preserve"><value>Shift all PCR, PTS and DTS values so the output starts at time zero (TS and M2TS output only); nothing is re-encoded; programs with separate clocks each start at zero.</value></data>
+  <data name="String.Cut.RemoveNullPacketsOption" xml:space="preserve"><value>Drop null packets (PID 0x1FFF) from the output (TS and M2TS output only); the file can get smaller and the bitrate may change.</value></data>
+  <data name="String.Cut.RemoveStuffingPacketsOption" xml:space="preserve"><value>Drop packets that hold nothing but padding; payload, PCR and other adaptation-field data are kept (188-byte TS output only).</value></data>
+  <data name="String.Cut.InvalidAudioOutput" xml:space="preserve"><value>Invalid {0} '{1}'. Write codec[,layout][,kbps][,lang] (--dolby-e-output adds PID[:group]= in front): codec is ac3, eac3, aac, flac or pcm, layout is original, stereo or mono, and the language has three letters.</value></data>
+  <data name="String.Cut.MergeOptionNeedsMerge" xml:space="preserve"><value>{0} needs --merge-stereo.</value></data>
+  <data name="String.Cut.DolbyEKeepNeedsTranscode" xml:space="preserve"><value>--dolby-e-keep {0} needs that track to be transcoded with --dolby-e or --dolby-e-output.</value></data>
+  <data name="String.Cut.DolbyEGroupMissing" xml:space="preserve"><value>--dolby-e-output {0}: Dolby E track {1} has channel groups {2}.</value></data>
+  <data name="String.Cut.AudioLayoutUnavailable" xml:space="preserve"><value>{0} {1}: {2} is not available for {3} from a {4}-channel source. Available layouts: {5}.</value></data>
+  <data name="String.Cut.AudioBitrateLossless" xml:space="preserve"><value>{0} {1}: {2} is lossless and takes no bitrate.</value></data>
+  <data name="String.Cut.AudioBitrateUnavailable" xml:space="preserve"><value>{0} {1}: {2} with {3} output channels supports {4} kbps.</value></data>
+  <data name="String.Cut.DolbyEOutput" xml:space="preserve"><value>Dolby E output</value></data>
+  <data name="String.Cut.DolbyEKeep" xml:space="preserve"><value>Dolby E original kept</value></data>
+  <data name="String.Cut.MergeOutput" xml:space="preserve"><value>Merged output</value></data>
+  <data name="String.Cut.OutputFlac" xml:space="preserve"><value>FLAC output</value></data>
+  <data name="String.Cut.OutputProcessing" xml:space="preserve"><value>Output processing</value></data>
+  <data name="String.Cut.ProcessingZeroStartTime" xml:space="preserve"><value>start at time zero</value></data>
+  <data name="String.Cut.ProcessingNullPackets" xml:space="preserve"><value>null packets removed</value></data>
+  <data name="String.Cut.ProcessingStuffingPackets" xml:space="preserve"><value>pure stuffing packets removed</value></data>
+  <data name="String.Cut.PcmContainer" xml:space="preserve"><value>{0} writes PCM as S302M, which {1} cannot hold without re-encoding. Choose {2} output or a codec supported by {1}, such as ac3 or aac.</value></data>
+  <data name="String.Cut.MergeKeep" xml:space="preserve"><value>Stereo sources kept</value></data>
+  <data name="String.Cut.MergeUnverifiedNeedsMapping" xml:space="preserve"><value>--merge-unverified needs --merge-stereo with three PIDs; auto always follows the analysis.</value></data>
+  <data name="String.Cut.AudioRebuildNeedsTs" xml:space="preserve"><value>--dolby-e and --merge-stereo only apply to TS and M2TS sources.</value></data>
+  <data name="String.Cut.NotDolbyE" xml:space="preserve"><value>--dolby-e {0} is not a Dolby E track: no Dolby E frames were found in it. Dolby E tracks in the input: {1}.</value></data>
+  <data name="String.Cut.AudioPidNotInProgram" xml:space="preserve"><value>{0} {1} is not a track of program {2}.</value></data>
+  <data name="String.Cut.RebuildExcluded" xml:space="preserve"><value>{0} {1} is also given to --exclude-pid; remove it from one of them.</value></data>
+  <data name="String.Cut.MergeNoCandidates" xml:space="preserve"><value>The program of the video being cut has no three stereo tracks that can be merged. tscutter audio lists the candidates; choose another program with --program.</value></data>
+  <data name="String.Cut.MergeNotVerified" xml:space="preserve"><value>The analysis does not confirm --merge-stereo {0}: {1}. Suggested mapping: {2}. Add --merge-unverified to merge anyway. No output was written.</value></data>
+  <data name="String.Cut.MergeUnverifiedWarning" xml:space="preserve"><value>Merging {0} although the analysis does not confirm it: {1}. Suggested mapping: {2}.</value></data>
+  <data name="String.Cut.MergeAutoFailed" xml:space="preserve"><value>--merge-stereo auto found no single mapping for program {0}: {1}. Suggested mappings: {2}. Give the three tracks explicitly. No output was written.</value></data>
+  <data name="String.Cut.DolbyENotApplied" xml:space="preserve"><value>No Dolby E track was transcoded: the exported range or program carries none of the given tracks.</value></data>
+  <data name="String.Cut.MergeNotApplied" xml:space="preserve"><value>The tracks were not merged: the exported range or program does not carry all three of them.</value></data>
+  <data name="String.Cut.DolbyEPids" xml:space="preserve"><value>Dolby E transcoded</value></data>
+  <data name="String.Cut.MergeStereo" xml:space="preserve"><value>Merged into 5.1</value></data>
+  <data name="String.Cut.MergeVerified" xml:space="preserve"><value>Mapping confirmed by analysis</value></data>
+  <data name="String.Arguments.OutputRequiredFor" xml:space="preserve"><value>{0} needs -o/--output. Without -o the command only shows information about its input.</value></data>
+  <data name="String.Repair.ModeRequiredFor" xml:space="preserve"><value>{0} needs --analyze-only or -o/--output. With only the recordings, the command lists them.</value></data>
+  <data name="String.Export.ModeRequiredFor" xml:space="preserve"><value>{0} needs -o/--output or --queue. With only the project, the command shows its summary.</value></data>
+  <data name="String.Remux.InputOption" xml:space="preserve"><value>A source media file (TS, M2TS, MP4, MKV and other formats FFmpeg can read); repeat for several sources; they are numbered from 0 in the order given.</value></data>
+  <data name="String.Remux.InvalidTrack" xml:space="preserve"><value>Invalid --track '{0}'. Use source:stream, for example 1:0, or only the stream index when there is one source.</value></data>
+  <data name="String.Remux.TrackLanguageOption" xml:space="preserve"><value>Set a track's language: track=code, with a three-letter code such as eng, or nothing to clear it.</value></data>
+  <data name="String.Remux.TrackTitleOption" xml:space="preserve"><value>Set a track's title: track=title (split at the first = only; nothing clears the title).</value></data>
+  <data name="String.Remux.TrackDelayOption" xml:space="preserve"><value>Shift a track in time: track=milliseconds (up to three decimals; positive plays it later).</value></data>
+  <data name="String.Remux.TrackDefaultOption" xml:space="preserve"><value>Mark a track as default or not: track=yes|no; making a track default clears the default mark of the other tracks of its type.</value></data>
+  <data name="String.Remux.TrackForcedOption" xml:space="preserve"><value>Mark a track as forced or not: track=yes|no.</value></data>
+  <data name="String.Remux.InvalidSetting" xml:space="preserve"><value>Invalid {0} '{1}'. Use track=value, where the value is {2}.</value></data>
+  <data name="String.Remux.SettingFormatLanguage" xml:space="preserve"><value>a three-letter language code such as eng, or nothing to clear it</value></data>
+  <data name="String.Remux.SettingFormatTitle" xml:space="preserve"><value>any text</value></data>
+  <data name="String.Remux.SettingFormatDelay" xml:space="preserve"><value>milliseconds from -{0} to {0}, with up to three decimals</value></data>
+  <data name="String.Remux.SettingFormatFlag" xml:space="preserve"><value>yes or no</value></data>
+  <data name="String.Remux.BareInput" xml:space="preserve"><value>'{0}' is not an option. Give each remux input with -i, for example -i {0}.</value></data>
+  <data name="String.Remux.TrackNeedsSource" xml:space="preserve"><value>'{0}' has no source number, but several sources were given. Write it as source:stream, for example {1}.</value></data>
+  <data name="String.Remux.InvalidSource" xml:space="preserve"><value>'{0}' refers to a source that was not given. Sources are numbered from 0 in the order of -i; {1} given.</value></data>
+  <data name="String.Remux.SettingUnselected" xml:space="preserve"><value>{0} sets track {1}, which is not in the mapping. Select it with --track first.</value></data>
+  <data name="String.Remux.DuplicateSetting" xml:space="preserve"><value>{0} is given more than once for track {1}.</value></data>
+  <data name="String.Remux.DuplicateInput" xml:space="preserve"><value>{0} is given to -i more than once.</value></data>
+  <data name="String.Remux.InvalidSourceMedia" xml:space="preserve"><value>Source {0} ({1}) cannot be read: {2}</value></data>
+  <data name="String.Remux.MappingRequired" xml:space="preserve"><value>Several sources were given: choose the tracks to write with --track, for example --track 0:0 --track 1:0. Run remux with only -i to list them.</value></data>
+  <data name="String.Remux.DelayNotTimed" xml:space="preserve"><value>{0}: track {1} is an attachment or cover image and cannot be shifted in time.</value></data>
+  <data name="String.Remux.DefaultConflict" xml:space="preserve"><value>Tracks {0} and {1} are both set as default; only one track of each type can be default.</value></data>
+  <data name="String.Remux.Sources" xml:space="preserve"><value>Sources</value></data>
+  <data name="String.Remux.Path" xml:space="preserve"><value>Path</value></data>
+  <data name="String.Remux.SourceHeading" xml:space="preserve"><value>Source {0}</value></data>
+  <data name="String.Remux.TrackHeading" xml:space="preserve"><value>Track {0}</value></data>
+  <data name="String.Remux.StreamIndex" xml:space="preserve"><value>FFmpeg stream index</value></data>
+  <data name="String.Remux.Forced" xml:space="preserve"><value>Forced</value></data>
+  <data name="String.Remux.Mapping" xml:space="preserve"><value>Mapping (output tracks)</value></data>
+  <data name="String.Remux.OutputTrackHeading" xml:space="preserve"><value>Output track {0}</value></data>
+  <data name="String.Remux.TrackId" xml:space="preserve"><value>Input track</value></data>
+  <data name="String.Remux.DelayMs" xml:space="preserve"><value>Delay (ms)</value></data>
+  <data name="String.Inspect.File" xml:space="preserve"><value>File</value></data>
+  <data name="String.Inspect.Size" xml:space="preserve"><value>Size (bytes)</value></data>
+  <data name="String.Inspect.FirstByte" xml:space="preserve"><value>First byte</value></data>
+  <data name="String.Inspect.EndByte" xml:space="preserve"><value>End byte (exclusive)</value></data>
+  <data name="String.Inspect.Inputs" xml:space="preserve"><value>Inputs</value></data>
+  <data name="String.Inspect.InputHeading" xml:space="preserve"><value>Input {0}</value></data>
+  <data name="String.Inspect.Role" xml:space="preserve"><value>Role</value></data>
+  <data name="String.Inspect.RoleReference" xml:space="preserve"><value>reference (to repair)</value></data>
+  <data name="String.Inspect.RoleDonor" xml:space="preserve"><value>donor</value></data>
+  <data name="String.Inspect.RolePart" xml:space="preserve"><value>part</value></data>
+  <data name="String.Inspect.Source" xml:space="preserve"><value>Source</value></data>
+  <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>Source available</value></data>
+  <data name="String.Inspect.Clips" xml:space="preserve"><value>Clips</value></data>
+  <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>Selected clips</value></data>
+  <data name="String.Inspect.Queue" xml:space="preserve"><value>Queue items</value></data>
+  <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>Queue item {0}</value></data>
+  <data name="String.Inspect.FrameAccurate" xml:space="preserve"><value>Frame-accurate</value></data>
+  <data name="String.Inspect.StreamPids" xml:space="preserve"><value>Stream PIDs</value></data>
+  <data name="String.MediaInfo.Description" xml:space="preserve"><value>Print the desktop full sectioned media report for a local file. Use --format json for structured output. Requires FFmpeg.
+Examples:
+  tscutter mediainfo recording.mkv
+  tscutter mediainfo recording.ts &gt; report.txt</value></data>
+  <data name="String.Remux.TrackOption" xml:space="preserve"><value>A track to write, as source:stream (for example 1:0): the source number of -i and the FFmpeg stream index the listing shows; with one source the stream index alone is enough; repeat to set the output order; with one source and no --track, the default tracks are written; several sources need --track to write.</value></data>
+  <data name="String.Remux.DuplicateTrack" xml:space="preserve"><value>Track {0} was selected more than once.</value></data>
+  <data name="String.Remux.UnavailableTrack" xml:space="preserve"><value>Track {0} does not exist or cannot be selected. Run remux with only -i to list the tracks.</value></data>
+  <data name="String.Help.GroupInspect" xml:space="preserve"><value>View and inspect:</value></data>
+  <data name="String.Help.GroupEdit" xml:space="preserve"><value>Cut and export:</value></data>
+  <data name="String.Help.GroupTransport" xml:space="preserve"><value>TS filtering, extraction and ranges:</value></data>
+  <data name="String.Help.GroupRepair" xml:space="preserve"><value>Repair:</value></data>
+  <data name="String.Help.CommandHelp" xml:space="preserve"><value>Use tscutter help &lt;command&gt; or tscutter &lt;command&gt; --help for syntax, options and examples.</value></data>
+  <data name="String.Help.UsageHint" xml:space="preserve"><value>Run {0} for the syntax and examples.</value></data>
+  <data name="String.Probe.Summary" xml:space="preserve"><value>List stream indices and media summaries.</value></data>
+  <data name="String.MediaInfo.Summary" xml:space="preserve"><value>Print the full sectioned media report.</value></data>
+  <data name="String.Check.Summary" xml:space="preserve"><value>Check TS integrity and report transport errors.</value></data>
+  <data name="String.Cut.Summary" xml:space="preserve"><value>Cut one media file by playback time.</value></data>
+  <data name="String.Export.Summary" xml:space="preserve"><value>Export a saved desktop project or its queue.</value></data>
+  <data name="String.Concat.Summary" xml:space="preserve"><value>Join complete TS files in argument order.</value></data>
+  <data name="String.Remux.Summary" xml:space="preserve"><value>Select tracks or change container, with optional text subtitle conversion.</value></data>
+  <data name="String.Filter.Summary" xml:space="preserve"><value>Keep programs or PIDs in a TS/M2TS container.</value></data>
+  <data name="String.Extract.Summary" xml:space="preserve"><value>Extract TS PIDs as raw ES without TS/PES headers.</value></data>
+  <data name="String.CopyRange.Summary" xml:space="preserve"><value>Copy a single byte range from a TS/M2TS file.</value></data>
+  <data name="String.Merge.Summary" xml:space="preserve"><value>Join known-boundary ranges within one TS/M2TS file.</value></data>
+  <data name="String.Repair.Summary" xml:space="preserve"><value>Restore missing content using other recordings.</value></data>
+  <data name="String.Timeline.Summary" xml:space="preserve"><value>Repair the clock of one TS recording.</value></data>
+  <data name="String.Merge.SegmentPlaceholder" xml:space="preserve"><value>start-byte:end-byte:start-seconds:end-seconds</value></data>
+  <data name="String.Edit.Description" xml:space="preserve"><value>Inspect or edit programs and tracks in a 188-byte TS. A bare input lists the original numbers and PIDs. All selectors refer to those input identifiers. Editing requires -o and defaults to compact output with EPG retained.
+Examples:
+  tscutter edit recording.ts
+  tscutter edit recording.ts --map-pid 0x0101=0x0201 --language 0x0101=eng -o edited.ts
+  tscutter check edited.ts</value></data>
+  <data name="String.Edit.Summary" xml:space="preserve"><value>Edit TS programs, PIDs and metadata.</value></data>
+  <data name="String.Edit.MapPid" xml:space="preserve"><value>Map an original elementary-stream PID to a new PID; PCR references follow it; repeat for different PIDs.</value></data>
+  <data name="String.Edit.PmtPid" xml:space="preserve"><value>Set the PMT PID for an original program number; repeat for different programs.</value></data>
+  <data name="String.Edit.MapProgram" xml:space="preserve"><value>Map an original program number to a new number; repeat for different programs.</value></data>
+  <data name="String.Edit.ServiceName" xml:space="preserve"><value>Set the service name for an original program number; an empty value clears it.</value></data>
+  <data name="String.Edit.ProviderName" xml:space="preserve"><value>Set the provider name for an original program number; an empty value clears it.</value></data>
+  <data name="String.Edit.Language" xml:space="preserve"><value>Set a three-letter language code for an original elementary-stream PID; an empty value clears the language.</value></data>
+  <data name="String.Edit.Transfer" xml:space="preserve"><value>Rewrite the transfer characteristics tag in the existing colour description of an original HEVC video PID: bt709, bt601, srgb, pq or hlg; choose the transfer function the footage actually uses.</value></data>
+  <data name="String.Edit.TransferChange" xml:space="preserve"><value>Transfer characteristics</value></data>
+  <data name="String.Edit.NotHevc" xml:space="preserve"><value>--transfer only applies to HEVC video. Input PID {0} is not HEVC.</value></data>
+  <data name="String.Edit.TransferRewriteFailed" xml:space="preserve"><value>Could not safely rewrite the transfer characteristics of input PID {0}. This requires complete HEVC parameter sets with an existing colour description and the same parameter set length after editing.</value></data>
+  <data name="String.Edit.DropProgram" xml:space="preserve"><value>Drop a program by its original number; repeat for different programs.</value></data>
+  <data name="String.Edit.DropPid" xml:space="preserve"><value>Drop an elementary stream by its original PID; preserve its PCR when required.</value></data>
+  <data name="String.Edit.Preserve" xml:space="preserve"><value>Keep the TS packet count by replacing unused packet slots with null packets.</value></data>
+  <data name="String.Edit.DropEpg" xml:space="preserve"><value>Drop EIT program guide data from the output.</value></data>
+  <data name="String.Edit.NoOperations" xml:space="preserve"><value>Specify at least one edit or output policy with -o/--output.</value></data>
+  <data name="String.Edit.InvalidValue" xml:space="preserve"><value>Invalid value for {0}: {1}.</value></data>
+  <data name="String.Edit.ReservedPid" xml:space="preserve"><value>{0} cannot use reserved PID {1}.</value></data>
+  <data name="String.Edit.Duplicate" xml:space="preserve"><value>{0} specifies input identifier {1} more than once.</value></data>
+  <data name="String.Edit.Unknown" xml:space="preserve"><value>{0} cannot find input program or elementary-stream PID {1}.</value></data>
+  <data name="String.Edit.Deleted" xml:space="preserve"><value>{0} selects input identifier {1}, which is being dropped.</value></data>
+  <data name="String.Edit.Progress" xml:space="preserve"><value>Editing TS</value></data>
+  <data name="String.Edit.OutputMode" xml:space="preserve"><value>Output mode</value></data>
+  <data name="String.Edit.ModePreserve" xml:space="preserve"><value>Preserve packet count</value></data>
+  <data name="String.Edit.ModeCompact" xml:space="preserve"><value>Compact</value></data>
+  <data name="String.Edit.PacketsWritten" xml:space="preserve"><value>Packets written</value></data>
+  <data name="String.Edit.ProgramMap" xml:space="preserve"><value>Program number change</value></data>
+  <data name="String.Edit.PidMap" xml:space="preserve"><value>PID change</value></data>
+  <data name="String.Edit.Provider" xml:space="preserve"><value>Provider</value></data>
+  <data name="String.Edit.NoProgram" xml:space="preserve"><value>Keep at least one program.</value></data>
+  <data name="String.Edit.NoTrack" xml:space="preserve"><value>Keep at least one elementary stream in input program {0}, or drop the program with --drop-program.</value></data>
+  <data name="String.Edit.InvalidProgram" xml:space="preserve"><value>Invalid output program number {0} in the edit plan.</value></data>
+  <data name="String.Edit.InvalidPid" xml:space="preserve"><value>PID {0} cannot be used in the edit plan. Check the PMT, elementary stream and PCR PIDs.</value></data>
+  <data name="String.Edit.ProgramConflict" xml:space="preserve"><value>Output program number {0} is used more than once. Check --map-program and the retained programs.</value></data>
+  <data name="String.Edit.PidConflict" xml:space="preserve"><value>Conflicting output PID {0}. Check --map-pid, --pmt-pid and the retained streams and clocks.</value></data>
+  <data name="String.Edit.SharedPmt" xml:space="preserve"><value>Retained programs share input PMT PID {0}. Keep at most one of those programs with --drop-program.</value></data>
+  <data name="String.Edit.Scrambled" xml:space="preserve"><value>Input program {0} contains scrambled packets on a retained stream.</value></data>
+  <data name="String.Edit.PatTooLarge" xml:space="preserve"><value>The edited PAT does not fit in one section.</value></data>
+  <data name="String.Edit.PmtTooLarge" xml:space="preserve"><value>The edited PMT for program {0} does not fit in one section.</value></data>
+  <data name="String.Edit.SdtTooLarge" xml:space="preserve"><value>The edited service information exceeds the SDT or descriptor size limit.</value></data>
+  <data name="String.Edit.NoSdtSlots" xml:space="preserve"><value>The input has no SDT packet slots for this service information. Use compact output by omitting --preserve-packet-count.</value></data>
+  <data name="String.Edit.EpgConflict" xml:space="preserve"><value>--preserve-packet-count cannot keep EPG when programs are renumbered or dropped. Add --drop-epg or use compact output.</value></data>
+  <data name="String.Edit.NoPsiSlots" xml:space="preserve"><value>Too few packet slots for the edited table on input PID {0}. Use compact output.</value></data>
+  <data name="String.Edit.SyncLost" xml:space="preserve"><value>Lost TS packet sync at byte {0}.</value></data>
+  <data name="String.Edit.TableChanged" xml:space="preserve"><value>Input program {0} changed its program tables at byte {1}: {2}. The edit plan no longer matches the input, so no output was written.</value></data>
+  <data name="String.Edit.TableDiffers" xml:space="preserve"><value>Input program {0} already differs from the edit plan where its program tables first take effect, at byte {1}: compared with the plan, {2}. The tables probably changed within the probed part of the file, so the plan does not apply to the whole file and no output was written.</value></data>
+  <data name="String.Edit.TableChange.ProgramRemoved" xml:space="preserve"><value>the PAT no longer lists it</value></data>
+  <data name="String.Edit.TableChange.PmtPidChanged" xml:space="preserve"><value>its PMT PID changed from {0} to {1}</value></data>
+  <data name="String.Edit.TableChange.ProgramAdded" xml:space="preserve"><value>the PAT added it with PMT PID {0}, but it is not part of the edit</value></data>
+  <data name="String.Edit.TableChange.PcrPidChanged" xml:space="preserve"><value>its PCR PID changed from {0} to {1}</value></data>
+  <data name="String.Edit.TableChange.StreamRemoved" xml:space="preserve"><value>retained stream {0} was removed from the PMT</value></data>
+  <data name="String.Edit.TableChange.StreamPidChanged" xml:space="preserve"><value>retained stream {0} moved to PID {1}</value></data>
+  <data name="String.Edit.TableChange.StreamAdded" xml:space="preserve"><value>the PMT added stream {0} (stream type {1})</value></data>
+  <data name="String.Edit.TableChange.StreamTypeChanged" xml:space="preserve"><value>the stream type of retained stream {0} changed from {1} to {2}</value></data>
+  <data name="String.Edit.TableChange.ProgramDescriptorsChanged" xml:space="preserve"><value>its program descriptors changed</value></data>
+  <data name="String.Edit.TableChange.StreamDescriptorsChanged" xml:space="preserve"><value>the descriptors of retained stream {0} changed</value></data>
+  <data name="String.Edit.PlanFailed" xml:space="preserve"><value>The TS edit plan could not be applied.</value></data>
+  <data name="String.Edit.StreamType" xml:space="preserve"><value>PMT stream type</value></data>
+</root>

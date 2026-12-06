@@ -158,6 +158,40 @@ public sealed class WebUiCommandLineTests
     }
 
     [Fact]
+    public async Task AccountWatcherKeepsLoginsThroughNullConfigAndAppliesTheNextEdit()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--password-stdin");
+        await using var host = await WebUiHeadlessHost.StartAsync(files.LaunchOptions);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        using var alice = CreateBrowser(new Uri($"http://127.0.0.1:{host.Port}"));
+        Assert.Equal(HttpStatusCode.OK, await Login(alice, "alice", "test-password", token));
+
+        var config = files.Store.Read();
+        var previousError = Console.Error;
+        using var errors = new ReloadErrorWriter(previousError);
+        try
+        {
+            Console.SetError(errors);
+            File.WriteAllText(files.Store.PathName, "null");
+            await errors.EmptyConfiguration.WaitAsync(token);
+        }
+        finally
+        {
+            Console.SetError(previousError);
+        }
+        Assert.True(Assert.Single(host.Accounts).Enabled);
+        Assert.Equal("remembered", await alice.GetStringAsync("/auth", token));
+
+        config.Accounts[0] = config.Accounts[0] with { Enabled = false };
+        File.WriteAllText(files.Store.PathName, JsonSerializer.Serialize(config, AppJsonContext.Default.RemoteEditingConfig));
+        await WaitForAccountsAsync(host, files.Store, token);
+        Assert.Equal("login", await alice.GetStringAsync("/auth", token));
+        Assert.Equal(HttpStatusCode.Unauthorized, await Login(alice, "alice", "test-password", token));
+    }
+
+    [Fact]
     public async Task AccountWatcherHandlesInPlaceEditsDeletionAndRecreation()
     {
         using var files = new AccountFiles();
@@ -200,6 +234,21 @@ public sealed class WebUiCommandLineTests
             ["username"] = name, ["password"] = password
         }), token);
         return response.StatusCode;
+    }
+
+    private sealed class ReloadErrorWriter(TextWriter previous) : TextWriter
+    {
+        private readonly TaskCompletionSource emptyConfiguration = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task EmptyConfiguration => emptyConfiguration.Task;
+        public override System.Text.Encoding Encoding => previous.Encoding;
+
+        public override void WriteLine(string? value)
+        {
+            previous.WriteLine(value);
+            if (value == "Could not reload Web UI accounts: The remote editing configuration is empty.")
+                emptyConfiguration.TrySetResult();
+        }
     }
 
     private sealed class AccountFiles : IDisposable

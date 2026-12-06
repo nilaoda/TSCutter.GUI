@@ -1,15 +1,19 @@
 using System.Security.Cryptography;
+using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
+using Splat;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Media;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Tests.FFmpeg;
+using TSCutter.GUI.Tests.UI;
+using TSCutter.GUI.ViewModels.Editing;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Editing;
 
+[Collection("Avalonia UI")]
 public sealed class Av3aExportTests
 {
     [NativeMediaTheory("remux")]
@@ -42,7 +46,8 @@ public sealed class Av3aExportTests
                     var mux = new MediaMuxService();
                     var input = await mux.ProbeAsync(source);
                     var tracks = input.Streams.Select(stream => new MediaMuxTrack(input, stream, "", "", 0, true, false)).ToArray();
-                    return await mux.ExportAsync(new(output, "mp4", tracks));
+                    return (await mux.ExportAsync(new(output, "mp4", tracks))).Av3aConfigurationRecovered
+                        ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None;
                 };
             }
             else
@@ -92,6 +97,42 @@ public sealed class Av3aExportTests
             Assert.Equal(ExportModifiers.None, await export());
         }
         finally { Directory.Delete(directory, true); }
+    }
+
+    [NativeMediaFact("remux")]
+    public async Task DesktopRemuxRecordsAv3aConfigurationRecovery()
+    {
+        var directory = Directory.CreateTempSubdirectory("tscutter-av3a-record-");
+        try
+        {
+            using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+            var (vm, registry) = await session.Dispatch(async () =>
+            {
+                var (_, source) = await CreateSample(directory.FullName, corruptHeaders: false);
+                var output = Path.Combine(directory.FullName, "output.mp4");
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                var locale = new LocalizationService();
+                locale.SwitchLanguage("zh-CN");
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+                var registry = new ExportRecordRegistry();
+                Locator.CurrentMutable.RegisterConstant(registry);
+                var vm = new OutputWindowViewModel
+                {
+                    SourceFilePath = source, OutputPath = output, StartSeconds = 0, EndSeconds = 2,
+                    RemuxSettings = new RemuxExportSettings { Container = "mp4", ReferenceVideoIndex = 0, StreamIndices = [0, 1] }
+                };
+                await vm.OutputCommand.ExecuteAsync(null);
+                return (vm, registry);
+            }, CancellationToken.None);
+            Assert.Null(vm.Exception);
+            Assert.True(vm.DialogResult);
+            ExportRecordRegistryTests.AssertRegistered(registry, Assert.Single(vm.Outcomes), ExportModifiers.Av3aConfigurationRecovered);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
     }
 
     private static async Task<(string Valid, string Source)> CreateSample(string directory, bool corruptHeaders)

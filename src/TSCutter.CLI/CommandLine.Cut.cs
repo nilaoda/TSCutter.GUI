@@ -1,0 +1,223 @@
+using System;
+using System.CommandLine;
+using System.Linq;
+using TSCutter.Core.Media;
+using TSCutter.FFmpeg.Editing;
+
+namespace TSCutter.CLI;
+
+internal sealed partial class CLICommands
+{
+    private (Command Cut, Command Export) AddCutCommands(CLIText text)
+    {
+        var cut = AddCommand("cut", text.String_Cut_Description);
+        var cutInput = AddArgument(cut, "input", text.String_Cut_Input);
+        var cutOutput = AddOutput(cut, text.String_Parameters_Output);
+        var cutOverwrite = AddOverwrite(cut);
+        var cutRanges = new Option<string[]>("--range")
+        {
+            Description = text.String_Cut_RangeOption,
+            HelpName = "start:end",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutRanges);
+        _checks.Add(cutRanges, (value => TryParseCutRange(value, out _) ? null : text.String_Cut_InvalidRange(value), false, true));
+        var cutRemove = new Option<bool>("--remove") { Description = text.String_Cut_RemoveOption, Arity = ArgumentArity.Zero };
+        cut.Options.Add(cutRemove);
+        var cutPoints = AddValueOption(cut, "--points", text.String_Cut_PointsOption, "file", _ => null);
+        var cutFrameAccurate = new Option<bool>("--frame-accurate")
+        {
+            Description = text.String_Cut_FrameAccurateOption,
+            Arity = ArgumentArity.Zero
+        };
+        cut.Options.Add(cutFrameAccurate);
+        var cutProgram = AddValueOption(cut, "--program", text.String_Merge_ProgramOption, "N",
+            value => TryParseProgram(value, out _) ? null : text.String_Merge_InvalidProgram(value));
+        var cutVideoPid = AddValueOption(cut, "--video-pid", text.String_Merge_VideoPidOption, "PID",
+            value => TryParsePid(value, out _) ? null : text.String_Merge_InvalidPid(value));
+        var cutExcludedPids = new Option<string[]>("--exclude-pid")
+        {
+            Description = text.String_Cut_ExcludePidOption,
+            HelpName = "PID",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutExcludedPids);
+        _checks.Add(cutExcludedPids, (value => TryParsePid(value, out _) ? null : text.String_Cut_InvalidExcludePid(value), false, true));
+        var cutAudioDelay = AddValueOption(cut, "--audio-delay-ms", text.String_Cut_AudioDelayOption, "ms",
+            value => TryParseAudioDelay(value, out _) ? null
+                : text.String_Merge_InvalidAudioDelay(value, -MaximumAudioDelayMs, MaximumAudioDelayMs));
+        var cutDolbyE = new Option<string[]>("--dolby-e")
+        {
+            Description = text.String_Cut_DolbyEOption,
+            HelpName = "PID",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutDolbyE);
+        _checks.Add(cutDolbyE, (value => TryParsePid(value, out _) ? null : text.String_Cut_InvalidDolbyE(value), false, true));
+        var cutDolbyEOutput = new Option<string[]>("--dolby-e-output")
+        {
+            Description = text.String_Cut_DolbyEOutputOption,
+            HelpName = "PID[:group]=codec[,layout][,kbps][,lang]",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutDolbyEOutput);
+        _checks.Add(cutDolbyEOutput, (value => DolbyEOutputRequest.TryParse(value, out _) ? null
+            : text.String_Cut_InvalidAudioOutput("--dolby-e-output", value), false, true));
+        var cutDolbyEKeep = new Option<string[]>("--dolby-e-keep")
+        {
+            Description = text.String_Cut_DolbyEKeepOption,
+            HelpName = "PID",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutDolbyEKeep);
+        _checks.Add(cutDolbyEKeep, (value => TryParsePid(value, out _) ? null : text.String_Cut_InvalidDolbyE(value), false, true));
+        var cutMerge = AddValueOption(cut, "--merge-stereo", text.String_Cut_MergeStereoOption, "auto|front,center,surround",
+            value => value == "auto" || TryParseMergeMapping(value, out _) ? null : text.String_Cut_InvalidMergeStereo(value));
+        var cutMergeUnverified = new Option<bool>("--merge-unverified")
+        {
+            Description = text.String_Cut_MergeUnverifiedOption,
+            Arity = ArgumentArity.Zero
+        };
+        cut.Options.Add(cutMergeUnverified);
+        var cutMergeOutput = new Option<string[]>("--merge-output")
+        {
+            Description = text.String_Cut_MergeOutputOption,
+            HelpName = "codec[,layout][,kbps][,lang]",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutMergeOutput);
+        _checks.Add(cutMergeOutput, (value => AudioOutputSpec.TryParse(value, out _) ? null
+            : text.String_Cut_InvalidAudioOutput("--merge-output", value), false, true));
+        var cutMergeKeep = new Option<bool>("--merge-keep")
+        {
+            Description = text.String_Cut_MergeKeepOption,
+            Arity = ArgumentArity.Zero
+        };
+        cut.Options.Add(cutMergeKeep);
+        var cutProcessing = AddProcessingOptions(cut, text);
+        _sectionedHelp.Add(cut);
+        GroupOptions(OptionGroup.Output, cutOutput, cutOverwrite);
+        GroupOptions(OptionGroup.Range, cutRanges, cutRemove, cutPoints, cutFrameAccurate);
+        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids);
+        GroupOptions(OptionGroup.AudioDelay, cutAudioDelay);
+        GroupOptions(OptionGroup.DolbyE, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep);
+        GroupOptions(OptionGroup.StereoMerge, cutMerge, cutMergeUnverified, cutMergeOutput, cutMergeKeep);
+        GroupOptions(OptionGroup.Processing, cutProcessing);
+        var cutFFmpegRoot = AddValueOption(cut, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
+        GroupOptions(OptionGroup.General, cutFFmpegRoot);
+        _commandChecks.Add(cut, result =>
+        {
+            if (OutputRequiredFor(result, cutOutput, [cutRanges, cutPoints, cutRemove, cutFrameAccurate, cutProgram, cutVideoPid,
+                    cutExcludedPids, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
+                    cutMergeOutput, cutMergeKeep, ..cutProcessing, cutOverwrite]) is { } missing)
+                return missing;
+            if (!Given(result, cutOutput))
+                return null;
+            // 强制合并只用于明确给出的映射：auto 本身就以分析结论为准。
+            if (result.GetValue(cutMergeUnverified) && result.GetValue(cutMerge) is null or "auto")
+                return text.String_Cut_MergeUnverifiedNeedsMapping;
+            // 合并输出与保留原轨只用于合并；保留杜比 E 原轨只用于要转码的轨道。
+            if (result.GetValue(cutMerge) is null && (Given(result, cutMergeOutput) || result.GetValue(cutMergeKeep)))
+                return text.String_Cut_MergeOptionNeedsMerge(Given(result, cutMergeOutput) ? "--merge-output" : "--merge-keep");
+            var dolbyE = ReadDolbyE(result);
+            foreach (var pid in dolbyE.Keep)
+                if (!dolbyE.TranscodedPids.Contains(pid))
+                    return text.String_Cut_DolbyEKeepNeedsTranscode(FormattableString.Invariant($"0x{pid:X4}"));
+            var hasRanges = Given(result, cutRanges);
+            if (hasRanges == Given(result, cutPoints))
+                return text.String_Cut_RangeSource;
+            // 剪辑点文件已保存保留或删除模式，--remove 只用于手输的 --range。
+            return result.GetValue(cutRemove) && !hasRanges ? text.String_Cut_RemoveNeedsRange : null;
+        });
+        cut.SetAction((result, token) => Given(result, cutOutput)
+            ? Commands.CutAsync(text, result.GetValue(cutInput)!, result.GetValue(cutOutput)!,
+                (result.GetValue(cutRanges) ?? []).Select(value => TryParseCutRange(value, out var range) ? range : default).ToArray(),
+                result.GetValue(cutRemove), result.GetValue(cutPoints), result.GetValue(cutFrameAccurate),
+                result.GetValue(cutProgram) is { } number && TryParseProgram(number, out var programNumber) ? programNumber : null,
+                result.GetValue(cutVideoPid) is { } pidText && TryParsePid(pidText, out var pid) ? pid : null,
+                (result.GetValue(cutExcludedPids) ?? []).Select(value => TryParsePid(value, out var excluded) ? excluded : -1).ToArray(),
+                result.GetValue(cutAudioDelay) is { } delay && TryParseAudioDelay(delay, out var delayMs) ? delayMs : 0,
+                ReadDolbyE(result),
+                result.GetValue(cutMerge) switch
+                {
+                    null => null,
+                    var given => new MergeRequest(
+                        given != "auto" && TryParseMergeMapping(given, out var mapping) ? mapping : null,
+                        given != "auto" && result.GetValue(cutMergeUnverified),
+                        (result.GetValue(cutMergeOutput) ?? [])
+                            .Select(value => AudioOutputSpec.TryParse(value, out var spec) ? spec! : null!).ToArray(),
+                        result.GetValue(cutMergeKeep))
+                },
+                ReadProcessing(result, cutProcessing), result.GetValue(cutFFmpegRoot), JsonResult, token,
+                result.GetValue(cutOverwrite))
+            : Commands.DescribeInputAsync(text, result.GetValue(cutInput)!, InputView.Material, result.GetValue(cutFFmpegRoot),
+                JsonResult, token));
+
+        DolbyERequest ReadDolbyE(ParseResult result) => new(
+            (result.GetValue(cutDolbyE) ?? []).Select(value => TryParsePid(value, out var pid) ? pid : -1).ToArray(),
+            (result.GetValue(cutDolbyEOutput) ?? [])
+                .Select(value => DolbyEOutputRequest.TryParse(value, out var request) ? request! : null!).ToArray(),
+            (result.GetValue(cutDolbyEKeep) ?? []).Select(value => TryParsePid(value, out var pid) ? pid : -1).Distinct().ToArray());
+
+        var export = AddCommand("export", text.String_Export_Description);
+        var exportProject = AddArgument(export, "project", text.String_Export_ProjectArgument);
+        var exportOutput = AddOutput(export, text.String_Export_OutputOption);
+        var exportQueue = new Option<bool>("--queue") { Description = text.String_Export_QueueOption, Arity = ArgumentArity.Zero };
+        export.Options.Add(exportQueue);
+        var exportDirectory = AddValueOption(export, "--output-dir", text.String_Export_OutputDirOption, "dir", _ => null);
+        var exportOverwrite = AddOverwrite(export);
+        var exportFrameAccurate = new Option<bool>("--frame-accurate")
+        {
+            Description = text.String_Export_FrameAccurateOption,
+            Arity = ArgumentArity.Zero
+        };
+        export.Options.Add(exportFrameAccurate);
+        var exportProcessing = AddProcessingOptions(export, text);
+        _sectionedHelp.Add(export);
+        GroupOptions(OptionGroup.Output, exportOutput, exportQueue, exportDirectory, exportOverwrite);
+        GroupOptions(OptionGroup.Range, exportFrameAccurate);
+        GroupOptions(OptionGroup.Processing, exportProcessing);
+        var exportFFmpegRoot = AddValueOption(export, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
+        GroupOptions(OptionGroup.General, exportFFmpegRoot);
+        _commandChecks.Add(export, result =>
+        {
+            var queue = result.GetValue(exportQueue);
+            if (queue && Given(result, exportOutput))
+                return text.String_Export_Mode;
+            // 只给工程时显示工程摘要；导出用的参数须配合 -o 或 --queue。
+            if (!queue && !Given(result, exportOutput) && new Option[] { exportFrameAccurate, exportDirectory }
+                    .Concat(exportProcessing).Append(exportOverwrite).FirstOrDefault(option => Given(result, option)) is { } exportOption)
+                return text.String_Export_ModeRequiredFor(exportOption.Name);
+            return !queue && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
+        });
+        export.SetAction((result, token) => result.GetValue(exportQueue) || Given(result, exportOutput)
+            ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
+                result.GetValue(exportQueue), result.GetValue(exportDirectory), result.GetValue(exportFrameAccurate),
+                ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
+                result.GetValue(exportOverwrite))
+            : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));
+        return (cut, export);
+    }
+
+    /// <summary>添加 TS 输出处理的开关，顺序与 <see cref="Commands.ProcessingOptions"/> 相同。</summary>
+    private static Option<bool>[] AddProcessingOptions(Command command, CLIText text) =>
+        Commands.ProcessingOptions.Select(entry =>
+        {
+            var option = new Option<bool>(entry.Option)
+            {
+                Description = entry.Flag switch
+                {
+                    TsOutputProcessing.ZeroStartTime => text.String_Cut_ZeroStartTimeOption,
+                    TsOutputProcessing.RemoveNullPackets => text.String_Cut_RemoveNullPacketsOption,
+                    _ => text.String_Cut_RemoveStuffingPacketsOption
+                },
+                Arity = ArgumentArity.Zero
+            };
+            command.Options.Add(option);
+            return option;
+        }).ToArray();
+
+    private static TsOutputProcessing ReadProcessing(ParseResult result, Option<bool>[] options) =>
+        options.Zip(Commands.ProcessingOptions).Where(pair => result.GetValue(pair.First))
+            .Aggregate(TsOutputProcessing.None, (processing, pair) => processing | pair.Second.Flag);
+}

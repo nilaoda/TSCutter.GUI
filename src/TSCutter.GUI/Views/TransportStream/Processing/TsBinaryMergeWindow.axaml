@@ -9,12 +9,12 @@
         x:Class="TSCutter.GUI.Views.TransportStream.Processing.TsBinaryMergeWindow"
         x:DataType="viewModels:TsBinaryMergeWindowViewModel"
         Title="{Binding WindowTitle}"
-        Width="900" Height="570" MinWidth="720" MinHeight="460"
+        Width="900" Height="650" MinWidth="720" MinHeight="540"
         WindowStartupLocation="CenterScreen"
         DragDrop.AllowDrop="True">
     <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
         <ClassicBorderDecorator Grid.Row="0" BorderThickness="1" BorderStyle="Etched" Padding="8">
-            <Grid RowDefinitions="Auto,Auto" RowSpacing="7">
+            <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="7">
                 <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="18">
                     <RadioButton Content="{DynamicResource String.TsBinaryMerge.Mode.Direct}"
                                  ToolTip.Tip="{DynamicResource String.TsBinaryMerge.Mode.DirectHint}"
@@ -46,6 +46,12 @@
                     <Button Grid.Column="4" Content="{DynamicResource String.TsBinaryMerge.Analyze}"
                             Command="{Binding AnalyzeCommand}" MinWidth="110" />
                 </Grid>
+                <StackPanel Grid.Row="2" Spacing="3">
+                    <CheckBox x:Name="JoinCcCheckBox" Content="{Binding JoinContinuityLabel}"
+                              IsChecked="{Binding JoinContinuityCounters, Mode=TwoWay}"
+                              ToolTip.Tip="{Binding JoinContinuityHint}" IsEnabled="{Binding CanModifyFiles}" />
+                    <TextBlock Text="{Binding JoinContinuityHint}" TextWrapping="Wrap" Opacity="0.8" />
+                </StackPanel>
             </Grid>
         </ClassicBorderDecorator>
 

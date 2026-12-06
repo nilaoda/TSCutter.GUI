@@ -3,7 +3,6 @@ using System.Text.Json;
 using Avalonia.Headless;
 using Splat;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Tests.Editing;

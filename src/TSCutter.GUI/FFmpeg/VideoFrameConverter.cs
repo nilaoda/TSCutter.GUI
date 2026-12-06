@@ -4,8 +4,7 @@ using System;
 using System.Runtime.InteropServices;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Rendering.Colors;
-using TSCutter.GUI.Extensions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.FFmpeg;
 

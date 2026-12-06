@@ -3,9 +3,7 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Splat;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels.Media;
 using TSCutter.GUI.Views.Media;
@@ -88,6 +86,33 @@ public sealed class ChannelMergeWindowTests
                     window.Close();
                 }
             }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task CancellingAnalysisRestoresTheIdleStatus()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            var languages = new LocalizationService();
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(languages);
+            var viewModel = new ChannelMergeWindowViewModel();
+            viewModel.Initialize(Program, ChannelMergeDefaults.Create(Program), async (_, _, _, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                throw new InvalidOperationException();
+            });
+            var idle = viewModel.AnalysisStatus;
+
+            var running = viewModel.AnalyzeCommand.ExecuteAsync(null);
+            Assert.True(viewModel.IsAnalyzing);
+            viewModel.CancelAnalysis();
+            await running.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.False(viewModel.IsAnalyzing);
+            Assert.Equal(idle, viewModel.AnalysisStatus);
             return true;
         }, CancellationToken.None);
     }

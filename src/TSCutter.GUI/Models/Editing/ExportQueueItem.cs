@@ -14,7 +14,7 @@ public partial class ExportQueueItem : ObservableObject
     public string Color { get; init; } = "";
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
     public bool HasColor => !string.IsNullOrEmpty(Color);
-    public Avalonia.Media.IBrush LabelBrush => ClipLabels.Brush(Color);
+    public Avalonia.Media.IBrush LabelBrush => ClipLabelBrushes.Brush(Color);
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? SourceDisplayName : $"{Name} · {SourceDisplayName}";
 
     public long QueueItemId { get; init; }
@@ -37,7 +37,7 @@ public partial class ExportQueueItem : ObservableObject
     /// <summary>音频延迟作用的节目号（所编辑的节目）；null 表示全部音轨。</summary>
     public int? AudioDelayProgramId { get; init; }
     /// <summary>音轨重建计划（杜比 E 转码、多轨合并；加入队列时的快照）；都不处理时为 null。</summary>
-    public Media.AudioRebuildPlan? AudioRebuild { get; init; }
+    public AudioRebuildPlan? AudioRebuild { get; init; }
     /// <summary>TS 导出时不输出的轨道（PID，加入队列时的快照）；全部保留时为 null。</summary>
     public System.Collections.Generic.IReadOnlyList<int>? ExcludedPids { get; init; }
 

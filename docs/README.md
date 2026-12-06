@@ -5,6 +5,7 @@ English | [简体中文](README_CN.md) · [Back to README](../README.md)
 ## User guides
 
 - [User guide](USAGE.md) — editing, delete mode, playback, muxing and format limitations.
+- [Command-line tool](CLI.md) — `tscutter` for scripts and batch jobs: TS tools, cutting, project export and remux.
 - [Theme gallery](THEMES.md) — screenshots of each desktop theme.
 
 ## Building and development

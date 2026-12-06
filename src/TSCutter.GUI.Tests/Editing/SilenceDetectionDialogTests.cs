@@ -2,7 +2,6 @@ using Avalonia.Headless;
 using Splat;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Editing;

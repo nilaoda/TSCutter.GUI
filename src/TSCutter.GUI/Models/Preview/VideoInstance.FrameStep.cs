@@ -4,13 +4,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Media;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Models.Preview;
 
@@ -112,32 +111,8 @@ public partial class VideoInstance
     /// 去掉 <paramref name="excludedPids"/> 中未选的轨道（预览视频除外）。
     /// </summary>
     internal FrameAccurateExportSettings CreateFrameAccurateSettings(RemuxExportSettings? remux,
-        IReadOnlyCollection<int>? excludedPids = null)
-    {
-        var container = remux?.Container ?? PacketLayout.Extension;
-        var owner = inFc.Programs.Where(program => program.ContainsStream(videoStreamIndex)).Take(1).ToArray();
-        IEnumerable<MediaStream> candidates = remux is not null
-            ? remux.StreamIndices.Where(index => index < inFc.Streams.Count).Select(index => inFc.Streams[index])
-            : owner.Length > 0 ? inFc.Streams.Where(stream => owner[0].ContainsStream(stream.Index)) : inFc.Streams;
-        var ts = container is "ts" or "m2ts";
-        // 数据轨道（如 SCTE-35）和容器无法表达的字幕不输出。
-        var indices = candidates.Where(stream => stream.Codecpar?.CodecType switch
-        {
-            AVMediaType.AVMEDIA_TYPE_VIDEO => stream.Index == videoStreamIndex || stream.IsAttachedPicture && !ts,
-            AVMediaType.AVMEDIA_TYPE_AUDIO => true,
-            AVMediaType.AVMEDIA_TYPE_SUBTITLE => FrameAccurateExportService.IsTextSubtitle(stream.Codecpar.CodecId) && !ts ||
-                ts && stream.Codecpar.CodecId is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-                FrameAccurateExportService.IsDiscSubtitle(Disc, container, stream.Codecpar.CodecId),
-            AVMediaType.AVMEDIA_TYPE_ATTACHMENT => container == "mkv",
-            _ => false
-        } && (remux is not null || excludedPids?.Contains(stream.Id) != true)).Select(stream => stream.Index).ToList();
-        if (!indices.Contains(videoStreamIndex))
-            indices.Insert(0, videoStreamIndex);
-        return new FrameAccurateExportSettings
-        {
-            Container = container, VideoIndex = videoStreamIndex, StreamIndices = indices, Disc = Disc
-        };
-    }
+        IReadOnlyCollection<int>? excludedPids = null) =>
+        ClipExportSettings.CreateFrameAccurate(inFc, videoStreamIndex, remux, PacketLayout.Extension, Disc, excludedPids);
 
     /// <summary>
     /// 解码与锚点相邻的上一帧或下一帧；片头没有上一帧时返回 null。

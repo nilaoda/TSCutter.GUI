@@ -3,7 +3,6 @@ using Avalonia.Headless;
 using TSCutter.GUI.FFmpeg;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Utils.Media;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Models.Preview;
@@ -11,6 +10,7 @@ using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Discs;
+using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.Tests.UI;
 using Xunit;
 
@@ -173,11 +173,11 @@ public sealed class DiscIntegrationTests
             var error = Assert.Throws<RemuxExportException>(() => RemuxExportService.Validate(new(
                 Path.Combine(root, "VIDEO_TS", "VTS_01_1.VOB"), [new(root, 0, 2, settings)])));
             Assert.Equal(RemuxExportError.SameFile, error.Code);
-            Assert.True(TSCutter.GUI.Utils.Files.MediaFileUtil.ConflictsWithSource(
+            Assert.True(TSCutter.Core.IO.MediaFileUtil.ConflictsWithSource(
                 Path.Combine(root, "VIDEO_TS", "VTS_01_1.VOB"), root));
-            Assert.False(TSCutter.GUI.Utils.Files.MediaFileUtil.ConflictsWithSource(root + "-output.vob", root));
+            Assert.False(TSCutter.Core.IO.MediaFileUtil.ConflictsWithSource(root + "-output.vob", root));
             if (OperatingSystem.IsMacOS())
-                Assert.True(TSCutter.GUI.Utils.Files.MediaFileUtil.ConflictsWithSource(
+                Assert.True(TSCutter.Core.IO.MediaFileUtil.ConflictsWithSource(
                     Path.Combine(root, "VIDEO_TS", "VTS_01_1.VOB"), root.Normalize(System.Text.NormalizationForm.FormD)));
             foreach (var (folder, marker) in new[] { ("VIDEO_TS", "VIDEO_TS.IFO"), ("BDMV", "index.bdmv") })
             {
@@ -525,7 +525,7 @@ public sealed class DiscIntegrationTests
                     }
                     if (name == "bluray")
                     {
-                        Assert.Equal(192, TSCutter.GUI.Utils.TransportStream.Packets.TsPacketLayout.Detect(output).PacketSize);
+                        Assert.Equal(192, TsPacketLayout.Detect(output).PacketSize);
                         // 复用器为解码缓冲留出提前量：PCR 领先 DTS 0.7 秒，扣除音频交织的偏差至少 0.4 秒。
                         var lead = TSCutter.GUI.Tests.Editing.FrameAccurateTsOutputTests.MinimumPesLead(output);
                         Assert.True(lead >= 36_000, $"minimum lead {lead / 90.0:F1} ms");

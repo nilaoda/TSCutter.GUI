@@ -10,32 +10,8 @@ namespace TSCutter.GUI.Utils.Media;
 
 internal static class PreviewStreamUtil
 {
-    public static MediaStream ResolveVideo(FormatContext context, PreviewStreamSelection? selection)
-    {
-        if (selection is null)
-        {
-            foreach (var stream in context.Streams)
-                if (stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && !stream.IsAttachedPicture)
-                    return stream;
-            return context.GetVideoStream();
-        }
-
-        var candidates = context.Streams.Where(stream =>
-            stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO);
-        if (selection.ProgramId is { } programId)
-        {
-            var programs = context.Programs.Where(program => program.Id == programId).ToArray();
-            if (programs.Length != 1)
-                throw new InvalidDataException("The selected program is no longer available.");
-            candidates = candidates.Where(stream => programs[0].ContainsStream(stream.Index));
-        }
-
-        var matches = candidates.Where(stream => stream.Id == selection.StreamId &&
-            (context.InputFormat?.Name == "mpegts" || stream.Index == selection.StreamIndex)).ToArray();
-        if (matches.Length != 1)
-            throw new InvalidDataException("The selected video track is no longer available.");
-        return matches[0];
-    }
+    public static MediaStream ResolveVideo(FormatContext context, PreviewStreamSelection? selection) =>
+        MediaClipIndex.ResolveVideo(context, selection);
 
     /// <summary>按所选音轨找回音频流；找不到或不唯一时返回 null。TS 的流序号可能变化，按 PID 匹配。</summary>
     public static MediaStream? ResolveAudio(FormatContext context, PreviewStreamSelection selection)
@@ -78,7 +54,7 @@ internal static class PreviewStreamUtil
 
     /// <param name="dolbyE">按 PID 识别出的杜比 E 轨；这些轨按声道组展开为多条，每条播放一个声道组。</param>
     public static IReadOnlyList<PreviewAudioTrackOption> CreateAudioOptions(FormatContext context,
-        PreviewStreamSelection? video, IReadOnlyDictionary<int, DolbyE.DolbyETrackInfo>? dolbyE = null)
+        PreviewStreamSelection? video, IReadOnlyDictionary<int, DolbyETrackInfo>? dolbyE = null)
     {
         var program = video?.ProgramId is { } id ? context.Programs.Where(p => p.Id == id).ToArray() : [];
         return context.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO &&

@@ -1,0 +1,478 @@
+using System.CommandLine.Parsing;
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Avalonia.Headless;
+using TSCutter.GUI.Models.Preview;
+using TSCutter.GUI.Services.Editing;
+using TSCutter.GUI.Tests.FFmpeg;
+using TSCutter.GUI.Tests.UI;
+using Xunit;
+
+namespace TSCutter.GUI.Tests.Editing;
+
+/// <summary>
+/// 命令行 cut 与 export 的成品检查：素材每帧顶部带帧序号（h264.ts：29.97 帧/秒，每 30 帧一个关键帧，3 个 B 帧，PTS 起点很大）。
+/// 剪辑点文件与工程由桌面端的保存服务生成，命令行以独立进程运行（与用户实际使用相同），按解码出的帧序号核对内容。
+/// </summary>
+public sealed class CutCommandTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"tscutter-cut-{Guid.NewGuid():N}");
+
+    public CutCommandTests() => Directory.CreateDirectory(_directory);
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // 临时目录清理失败不覆盖测试结论。
+        }
+    }
+
+    private static string Fixture(string name) => Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), name);
+
+    private static IEnumerable<int> Frames(params (int First, int Last)[] runs) =>
+        runs.SelectMany(run => Enumerable.Range(run.First, run.Last - run.First + 1));
+
+    // 2.5–4.5 秒与 7.2–9.3 秒：都不在关键帧上。帧 i 的显示时间为 i × 1001/30000 秒。
+    public static TheoryData<bool, bool, string, int[]> Combinations => new()
+    {
+        // 关键帧保留：起点退到第 60、210 帧，终点关键帧（第 120、270 帧）本身保留。
+        { false, false, ".ts", Frames((60, 120), (210, 270)).ToArray() },
+        // 关键帧删除：删去 [60, 120) 与 [210, 270)，从终点关键帧恢复。
+        { true, false, ".ts", Frames((0, 59), (120, 209), (270, 359)).ToArray() },
+        // 帧精确保留：显示时间位于 [2.5, 4.5) 与 [7.2, 9.3) 的帧。
+        { false, true, ".ts", Frames((75, 134), (216, 278)).ToArray() },
+        // 帧精确删除：恰在起点的帧删除、恰在终点的帧保留。
+        { true, true, ".ts", Frames((0, 74), (135, 215), (279, 359)).ToArray() },
+        { true, true, ".mkv", Frames((0, 74), (135, 215), (279, 359)).ToArray() },
+        { false, false, ".mkv", Frames((60, 120), (210, 270)).ToArray() }
+    };
+
+    [NativeMediaTheory("frameaccurate")]
+    [MemberData(nameof(Combinations))]
+    public async Task KeepOrRemoveWithEitherPrecisionSelectsTheExpectedFrames(bool remove, bool frameAccurate,
+        string extension, int[] expected)
+    {
+        var source = Fixture("h264.ts");
+        var output = Path.Combine(_directory, "out" + extension);
+        string[] args = ["cut", source, "-o", output, "--range", "2.5:4.5", "--range", "7.2:9.3"];
+        if (remove)
+            args = [.. args, "--remove"];
+        if (frameAccurate)
+            args = [.. args, "--frame-accurate"];
+        var result = await RunAsync(args);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(output));
+        Assert.Equal(frameAccurate ? "frame-accurate" : "keyframe", JsonSerializer.Deserialize<JsonElement>(result.Output).GetProperty("precision").GetString());
+        Assert.Equal(remove ? "remove" : "keep", JsonSerializer.Deserialize<JsonElement>(result.Output).GetProperty("mode").GetString());
+        if (!frameAccurate && extension == ".ts")
+            AssertCopiedVideo(source, output);
+        AssertNoTemporaryFiles();
+    }
+
+    // 单个成品内的保留片段按在素材中的位置排序，重叠或相接的实际区间合并；真正分开的区间仍是两段。
+    // 三条路径：TS 关键帧（ts）、帧精确（ts-exact）、MKV 来源的普通重封装（mkv）。帧 i 的显示时间为 i × 1001/30000 秒，
+    // 关键帧为第 0、30、60……帧；关键帧剪辑的终点关键帧本身保留，帧精确按显示时间 [起点, 终点) 取舍。
+    public static TheoryData<string, string[], int[], int> KeptOrders => new()
+    {
+        // 乱序：B、A 与 A、B 相同，先播放 A。
+        { "ts", ["7.2:9.3", "2.5:4.5"], Frames((60, 120), (210, 270)).ToArray(), 2 },
+        { "ts-exact", ["7.2:9.3", "2.5:4.5"], Frames((75, 134), (216, 278)).ToArray(), 2 },
+        { "mkv", ["7.2:9.3", "2.5:4.5"], Frames((60, 120), (210, 270)).ToArray(), 2 },
+        // 重复：A、A 只输出一次 A。
+        { "ts", ["2.5:4.5", "2.5:4.5"], Frames((60, 120)).ToArray(), 1 },
+        { "ts-exact", ["2.5:4.5", "2.5:4.5"], Frames((75, 134)).ToArray(), 1 },
+        { "mkv", ["2.5:4.5", "2.5:4.5"], Frames((60, 120)).ToArray(), 1 },
+        // 部分重叠：只输出并集。关键帧为 [60, 120] 与 [90, 150]。
+        { "ts", ["4:6", "2.5:5"], Frames((60, 150)).ToArray(), 1 },
+        { "ts-exact", ["4:6", "2.5:5"], Frames((75, 179)).ToArray(), 1 },
+        { "mkv", ["4:6", "2.5:5"], Frames((60, 150)).ToArray(), 1 },
+        // 相接：帧精确 [2.5, 4) 与 [4, 6) 首尾相接；关键帧对齐后为 [60, 90] 与 [90, 150]，共用第 90 帧。
+        { "ts", ["2.5:4", "4:6"], Frames((60, 150)).ToArray(), 1 },
+        { "ts-exact", ["2.5:4", "4:6"], Frames((75, 179)).ToArray(), 1 },
+        { "mkv", ["2.5:4", "4:6"], Frames((60, 150)).ToArray(), 1 },
+        // 开放到结尾的范围吸收其后的范围，合并结果仍到结尾。
+        { "ts", ["10:12", "9:"], Frames((240, 359)).ToArray(), 1 },
+        { "ts-exact", ["10:12", "9:"], Frames((270, 359)).ToArray(), 1 },
+        { "mkv", ["10:12", "9:"], Frames((240, 359)).ToArray(), 1 },
+        // 开放到结尾的范围排在后面，前面的范围仍单独成段。
+        { "ts", ["11:", "2.5:4.5"], Frames((60, 120), (300, 359)).ToArray(), 2 },
+        { "ts-exact", ["11:", "2.5:4.5"], Frames((75, 134), (330, 359)).ToArray(), 2 },
+        // 仍有真实间隔：帧精确第 105–155 帧之间不输出；关键帧对齐后为 [60, 90] 与 [150, 180]。
+        { "ts", ["5.2:6", "2.5:3.5"], Frames((60, 90), (150, 180)).ToArray(), 2 },
+        { "ts-exact", ["5.2:6", "2.5:3.5"], Frames((75, 104), (156, 179)).ToArray(), 2 },
+        { "mkv", ["5.2:6", "2.5:3.5"], Frames((60, 90), (150, 180)).ToArray(), 2 }
+    };
+
+    [NativeMediaTheory("frameaccurate")]
+    [MemberData(nameof(KeptOrders))]
+    public async Task KeptRangesAreOrderedBySourcePositionAndMergedOnce(string path, string[] ranges, int[] expected, int segments)
+    {
+        var output = Path.Combine(_directory, path == "mkv" ? "out.mkv" : "out.ts");
+        string[] args = ["cut", Fixture(path == "mkv" ? "h264.mkv" : "h264.ts"), "-o", output,
+            .. ranges.SelectMany(range => new[] { "--range", range })];
+        if (path == "ts-exact")
+            args = [.. args, "--frame-accurate"];
+        var result = await RunAsync(args);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(output));
+
+        // requested 保留请求的顺序与数量；kept 与 segments 是实际写出的片段，按成品顺序排列。
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Output);
+        var requested = report.GetProperty("requested");
+        Assert.Equal(ranges.Length, requested.GetArrayLength());
+        Assert.Equal(ranges.Select(range => double.Parse(range.Split(':')[0], System.Globalization.CultureInfo.InvariantCulture)),
+            requested.EnumerateArray().Select(span => span.GetProperty("start").GetDouble()));
+        Assert.Equal(segments, report.GetProperty("segments").GetInt32());
+        var kept = report.GetProperty("kept").EnumerateArray().Select(span => span.GetProperty("start").GetDouble()).ToArray();
+        Assert.Equal(segments, kept.Length);
+        Assert.Equal(kept.Order(), kept);
+        AssertNoTemporaryFiles();
+    }
+
+    // 删除范围乱序、重叠、相接、从开头开始和开放到结尾时都按并集删除一次。
+    public static TheoryData<string[], bool, int[]> RemovalVariants => new()
+    {
+        { ["7.2:9.3", "4.5:5", "2.5:4.5", "3:4"], true, Frames((0, 74), (150, 215), (279, 359)).ToArray() },
+        { ["0:1"], true, Frames((30, 359)).ToArray() },
+        { ["9:"], true, Frames((0, 269)).ToArray() },
+        // 关键帧：起止落在同一关键帧时终点延到下一个关键帧；开放终点删到结尾。
+        { ["0:1"], false, Frames((30, 359)).ToArray() },
+        { ["9:"], false, Frames((0, 239)).ToArray() }
+    };
+
+    [NativeMediaTheory("frameaccurate")]
+    [MemberData(nameof(RemovalVariants))]
+    public async Task RemovedRangesAreMergedAndRemovedOnce(string[] ranges, bool frameAccurate, int[] expected)
+    {
+        var output = Path.Combine(_directory, "out.ts");
+        string[] args = ["cut", Fixture("h264.ts"), "-o", output, "--remove", .. ranges.SelectMany(range => new[] { "--range", range })];
+        if (frameAccurate)
+            args = [.. args, "--frame-accurate"];
+        Assert.Equal(0, (await RunAsync(args)).ExitCode);
+        Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(output));
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task RemovingEverythingWritesNothing()
+    {
+        var output = Path.Combine(_directory, "out.ts");
+        var result = await RunAsync(["cut", Fixture("h264.ts"), "-o", output, "--range", "0:", "--remove"]);
+        Assert.Equal(3, result.ExitCode);
+        Assert.Contains("Nothing is left", result.Error);
+        AssertOnlyFiles();
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task ClipPointFilesSavedByTheDesktopAppCutWithTheirSavedModes()
+    {
+        var source = Fixture("h264.ts");
+        var keepKeyFrame = await SavePointsAsync(source, ClipCutMode.KeyFrame, ClipListMode.Keep, "keep");
+        var removeKeyFrame = await SavePointsAsync(source, ClipCutMode.KeyFrame, ClipListMode.Remove, "remove");
+        var keepExact = await SavePointsAsync(source, ClipCutMode.FrameAccurate, ClipListMode.Keep, "keep exact");
+        var removeExact = await SavePointsAsync(source, ClipCutMode.FrameAccurate, ClipListMode.Remove, "remove-exact");
+
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("a.ts"), "--points", keepKeyFrame])).ExitCode);
+        Assert.Equal(Frames((60, 120), (210, 270)), FrameAccurateExportTests.DecodeNumbers(Out("a.ts")));
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("b.ts"), "--points", removeKeyFrame])).ExitCode);
+        Assert.Equal(Frames((0, 59), (120, 209), (270, 359)), FrameAccurateExportTests.DecodeNumbers(Out("b.ts")));
+        // 桌面端帧精确剪辑点的起止是不晚于标记时刻的画面：保留时含终点画面，删除时终点画面是恢复播放的画面。
+        var exactOutput = Out("keep exact.ts");
+        var missing = await RunAsync(["cut", source, "-o", exactOutput, "--points", keepExact]);
+        Assert.Equal(1, missing.ExitCode);
+        Assert.False(File.Exists(exactOutput));
+        const string commandPrefix = "tscutter ";
+        var retry = Assert.Single(missing.Error.Split('\n', StringSplitOptions.TrimEntries),
+            line => line.StartsWith(commandPrefix, StringComparison.Ordinal));
+        var retryArgs = CommandLineParser.SplitCommandLine(retry[commandPrefix.Length..]).ToArray();
+        Assert.Equal(new[] { "cut", source, "-o", exactOutput, "--points", keepExact, "--frame-accurate" }, retryArgs);
+        Assert.Equal(0, (await RunAsync(retryArgs)).ExitCode);
+        Assert.Equal(Frames((74, 134), (215, 278)), FrameAccurateExportTests.DecodeNumbers(exactOutput));
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("d.mkv"), "--points", removeExact, "--frame-accurate"])).ExitCode);
+        Assert.Equal(Frames((0, 73), (134, 214), (278, 359)), FrameAccurateExportTests.DecodeNumbers(Out("d.mkv")));
+
+        // --remove 与剪辑点同用、其他素材、旧版本缺少恢复位置：都在写出前报告。
+        Assert.Equal(1, (await RunAsync(["cut", source, "-o", Out("e.ts"), "--points", keepKeyFrame, "--remove"])).ExitCode);
+        Assert.Equal(3, (await RunAsync(["cut", Fixture("h264.m2ts"), "-o", Out("e.m2ts"), "--points", keepKeyFrame])).ExitCode);
+        var old = Path.Combine(_directory, "old." + ClipPointService.Extension);
+        await File.WriteAllTextAsync(old, WithoutEndFramePositions(await File.ReadAllTextAsync(removeKeyFrame)));
+        var oldResult = await RunAsync(["cut", source, "-o", Out("e.ts"), "--points", old]);
+        Assert.Equal(3, oldResult.ExitCode);
+        Assert.Contains("Mark the end again", oldResult.Error);
+        Assert.False(File.Exists(Out("e.ts")));
+        Assert.False(File.Exists(Out("e.m2ts")));
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task ProjectTimelinesExportLikeTheDesktopAppWithoutChangingTheProject()
+    {
+        var source = Fixture("h264.ts");
+        var keep = await SaveProjectAsync(source, ClipCutMode.KeyFrame, ClipListMode.Keep, "keep");
+        var remove = await SaveProjectAsync(source, ClipCutMode.KeyFrame, ClipListMode.Remove, "remove");
+        var removeExact = await SaveProjectAsync(source, ClipCutMode.FrameAccurate, ClipListMode.Remove, "remove-exact");
+        var before = await File.ReadAllBytesAsync(remove);
+
+        Assert.Equal(0, (await RunAsync(["export", keep, "-o", Out("keep.ts")])).ExitCode);
+        Assert.Equal(Frames((60, 120), (210, 270)), FrameAccurateExportTests.DecodeNumbers(Out("keep.ts")));
+        Assert.Equal(0, (await RunAsync(["export", remove, "-o", Out("remove.ts")])).ExitCode);
+        Assert.Equal(Frames((0, 59), (120, 209), (270, 359)), FrameAccurateExportTests.DecodeNumbers(Out("remove.ts")));
+        Assert.Equal(before, await File.ReadAllBytesAsync(remove));
+        Assert.Equal(1, (await RunAsync(["export", removeExact, "-o", Out("exact.mkv")])).ExitCode);
+        Assert.Equal(0, (await RunAsync(["export", removeExact, "-o", Out("exact.mkv"), "--frame-accurate"])).ExitCode);
+        Assert.Equal(Frames((0, 73), (134, 214), (278, 359)), FrameAccurateExportTests.DecodeNumbers(Out("exact.mkv")));
+
+        // 排除音轨的工程：输出中没有该 PID 的包。
+        var audioPid = AudioPid(source);
+        var excluded = await SaveProjectAsync(source, ClipCutMode.KeyFrame, ClipListMode.Remove, "excluded",
+            project => project.ExcludedTsPids = [audioPid]);
+        Assert.Equal(0, (await RunAsync(["export", excluded, "-o", Out("no-audio.ts")])).ExitCode);
+        Assert.DoesNotContain(audioPid, Pids(Out("no-audio.ts")));
+        Assert.Contains(audioPid, Pids(Out("remove.ts")));
+
+        // 旧工程（版本 5）没有记录删除终点画面所在包的位置：TS 关键帧删除需在桌面端重新标记终点。
+        var old = Path.Combine(_directory, "old.tscut");
+        await File.WriteAllTextAsync(old, WithoutEndFramePositions(await File.ReadAllTextAsync(remove), version: 5));
+        var oldResult = await RunAsync(["export", old, "-o", Out("old.ts")]);
+        Assert.Equal(3, oldResult.ExitCode);
+        Assert.False(File.Exists(Out("old.ts")));
+
+        // 输出扩展名与工程需要的容器不符时报错。
+        Assert.Equal(1, (await RunAsync(["export", keep, "-o", Out("keep.m2ts")])).ExitCode);
+    }
+
+    // 工程时间线中片段的保存顺序为 B、A、A：requested 原样列出 3 段，成品与 kept 只有按位置排列的 A、B 两段。
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(ClipCutMode.KeyFrame, "out.ts")]
+    [InlineData(ClipCutMode.FrameAccurate, "out.mkv")]
+    public async Task ProjectClipsInAnyOrderExportOnceInSourceOrder(ClipCutMode mode, string name)
+    {
+        var project = await SaveProjectAsync(Fixture("h264.ts"), mode, ClipListMode.Keep, "unordered",
+            project => project.Clips = [project.Clips[1], project.Clips[0], ClipPointService.Copy(project.Clips[0])]);
+        string[] args = ["export", project, "-o", Out(name)];
+        var result = await RunAsync(mode == ClipCutMode.FrameAccurate ? [.. args, "--frame-accurate"] : args);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(mode == ClipCutMode.FrameAccurate ? Frames((74, 134), (215, 278)) : Frames((60, 120), (210, 270)),
+            FrameAccurateExportTests.DecodeNumbers(Out(name)));
+        var report = JsonSerializer.Deserialize<JsonElement>(result.Output);
+        Assert.Equal(3, report.GetProperty("requested").GetArrayLength());
+        Assert.Equal(2, report.GetProperty("kept").GetArrayLength());
+        Assert.Equal(2, report.GetProperty("segments").GetInt32());
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task QueuesChecksAuthorizationAndTargetsBeforeWritingAnything()
+    {
+        var ts = Fixture("h264.ts");
+        var m2ts = Fixture("h264.m2ts");
+        var keyFrameItem = await QueueItemAsync(ts, ClipCutMode.KeyFrame, Out("first.ts"));
+        var exactItem = await QueueItemAsync(m2ts, ClipCutMode.FrameAccurate, Out("second.m2ts"));
+        // 只有队列、没有时间线来源的工程；删除模式不影响队列中已展开的片段。
+        var project = new CutterProject { Version = 6, ClipMode = ClipListMode.Remove, Queue = [keyFrameItem, exactItem] };
+        CutterProjectService.PopulateSources(project);
+        var path = Path.Combine(_directory, "queue.tscut");
+        await CutterProjectService.SaveAsync(path, project);
+        var before = await File.ReadAllBytesAsync(path);
+
+        var unauthorized = await RunAsync(["export", path, "--queue"]);
+        Assert.Equal(1, unauthorized.ExitCode);
+        Assert.Contains("2", unauthorized.Error);
+        Assert.False(File.Exists(Out("first.ts")));
+
+        await File.WriteAllTextAsync(Out("second.m2ts"), "kept");
+        Assert.Equal(2, (await RunAsync(["export", path, "--queue", "--frame-accurate"])).ExitCode);
+        Assert.False(File.Exists(Out("first.ts")));
+        Assert.Equal("kept", await File.ReadAllTextAsync(Out("second.m2ts")));
+        File.Delete(Out("second.m2ts"));
+
+        var result = await RunAsync(["export", path, "--queue", "--frame-accurate"]);
+        Assert.Equal(0, result.ExitCode);
+        // 第 1 项仍按关键帧剪辑：从第 60 帧的关键帧开始，含终点关键帧（第 120 帧）。
+        Assert.Equal(Frames((60, 120)), FrameAccurateExportTests.DecodeNumbers(Out("first.ts")));
+        Assert.Equal(Frames((74, 134)), FrameAccurateExportTests.DecodeNumbers(Out("second.m2ts")));
+        Assert.Equal(before, await File.ReadAllBytesAsync(path));
+
+        // --output-dir 保留各项文件名；两个项目的文件名相同时整次拒绝。
+        var exports = Directory.CreateDirectory(Path.Combine(_directory, "exports")).FullName;
+        Assert.Equal(0, (await RunAsync(["export", path, "--queue", "--frame-accurate", "--output-dir", exports])).ExitCode);
+        Assert.True(File.Exists(Path.Combine(exports, "first.ts")));
+        var duplicate = await QueueItemAsync(ts, ClipCutMode.KeyFrame, Path.Combine(_directory, "sub", "first.ts"));
+        Directory.CreateDirectory(Path.Combine(_directory, "sub"));
+        var clash = new CutterProject { Version = 6, Queue = [keyFrameItem, duplicate] };
+        CutterProjectService.PopulateSources(clash);
+        var clashPath = Path.Combine(_directory, "clash.tscut");
+        await CutterProjectService.SaveAsync(clashPath, clash);
+        var other = Directory.CreateDirectory(Path.Combine(_directory, "other")).FullName;
+        Assert.Equal(1, (await RunAsync(["export", clashPath, "--queue", "--output-dir", other])).ExitCode);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(other));
+    }
+
+    private string Out(string name) => Path.Combine(_directory, name);
+
+    private void AssertOnlyFiles(params string[] names) =>
+        Assert.Equal(names.Order(StringComparer.Ordinal),
+            Directory.EnumerateFiles(_directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+
+    private void AssertNoTemporaryFiles() =>
+        Assert.Empty(Directory.EnumerateFiles(_directory, ".tscutter-*"));
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunAsync(params string[] args)
+    {
+        var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "tscutter.exe" : "tscutter");
+        var info = new ProcessStartInfo(executable)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+        };
+        foreach (var arg in args.Concat(["--format", "json", "--lang", "en-US"]))
+            info.ArgumentList.Add(arg);
+        if (NativeTestEnvironment.RuntimeDirectory is { } runtime)
+            info.Environment["TSCUTTER_FFMPEG_ROOT"] = runtime;
+        using var process = Process.Start(info)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, await output, await error);
+    }
+
+    /// <summary>与桌面端导入剪辑点时相同：按时间区间（2.5–4.5 秒、7.2–9.3 秒）在素材中定位片段边界。</summary>
+    private static async Task<List<ProjectClip>> LocateClipsAsync(string source, ClipCutMode mode, params (double Start, double End)[] ranges)
+    {
+        using var video = new VideoInstance(source, false, null);
+        await video.InitVideoAsync();
+        var clips = await ClipPointService.RelocateAsync(source, video.StreamSelection,
+            ranges.Select(range => new ClipPointRange(new ProjectClip(), range.Start, range.End, true)).ToArray(), mode, null,
+            CancellationToken.None);
+        return clips.ToList();
+    }
+
+    /// <summary>在无头界面会话中运行：桌面端定位边界时会把解出的画面生成缩略图。</summary>
+    private static async Task<T> OnUiAsync<T>(Func<Task<T>> action)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        return await session.Dispatch(action, CancellationToken.None);
+    }
+
+    private Task<string> SavePointsAsync(string source, ClipCutMode mode, ClipListMode clipMode, string name) =>
+        OnUiAsync(() => SavePointsCoreAsync(source, mode, clipMode, name));
+
+    private async Task<string> SavePointsCoreAsync(string source, ClipCutMode mode, ClipListMode clipMode, string name)
+    {
+        using var video = new VideoInstance(source, false, null);
+        await video.InitVideoAsync();
+        var file = new ClipPointFile
+        {
+            Source = new ProjectSource { Path = source }, PreviewSelection = video.StreamSelection,
+            Duration = video.GetVideoDurationInSeconds(), FirstFramePts = video.FirstFramePts,
+            TimeBaseNumerator = video.TimeBaseNumerator, TimeBaseDenominator = video.TimeBaseDenominator,
+            TimeBasedSource = video.CanRemuxClip || mode == ClipCutMode.FrameAccurate,
+            CutMode = mode, ClipMode = clipMode,
+            Clips = (await LocateClipsAsync(source, mode, (2.5, 4.5), (7.2, 9.3))).Select(ClipPointService.Copy).ToList()
+        };
+        var holder = new CutterProject { Source = file.Source, Clips = file.Clips };
+        CutterProjectService.PopulateSources(holder);
+        file.Source = holder.Source!;
+        var path = Path.Combine(_directory, name + "." + ClipPointService.Extension);
+        await ClipPointService.SaveAsync(path, file);
+        return path;
+    }
+
+    private Task<string> SaveProjectAsync(string source, ClipCutMode mode, ClipListMode clipMode, string name,
+        Action<CutterProject>? configure = null) =>
+        OnUiAsync(() => SaveProjectCoreAsync(source, mode, clipMode, name, configure));
+
+    private async Task<string> SaveProjectCoreAsync(string source, ClipCutMode mode, ClipListMode clipMode, string name,
+        Action<CutterProject>? configure)
+    {
+        using var video = new VideoInstance(source, false, null);
+        await video.InitVideoAsync();
+        var clips = await LocateClipsAsync(source, mode, (2.5, 4.5), (7.2, 9.3));
+        foreach (var clip in clips)
+            clip.IsSelected = true;
+        var project = new CutterProject
+        {
+            Version = 6, Source = new ProjectSource { Path = source }, PreviewSelection = video.StreamSelection,
+            CutMode = mode, ClipMode = clipMode, Clips = clips
+        };
+        configure?.Invoke(project);
+        CutterProjectService.PopulateSources(project);
+        var path = Path.Combine(_directory, name + ".tscut");
+        await CutterProjectService.SaveAsync(path, project);
+        return path;
+    }
+
+    /// <summary>与桌面端加入队列时相同的队列项：关键帧项保存字节范围，帧精确项保存设置快照与起止 PTS。</summary>
+    private static Task<ProjectQueueItem> QueueItemAsync(string source, ClipCutMode mode, string output) =>
+        OnUiAsync(() => QueueItemCoreAsync(source, mode, output));
+
+    private static async Task<ProjectQueueItem> QueueItemCoreAsync(string source, ClipCutMode mode, string output)
+    {
+        using var video = new VideoInstance(source, false, null);
+        await video.InitVideoAsync();
+        var clip = (await LocateClipsAsync(source, mode, (2.5, 4.5)))[0];
+        var frameAccurate = mode == ClipCutMode.FrameAccurate;
+        return new ProjectQueueItem
+        {
+            ClipIndex = 1, GeneratedFileName = Path.GetFileName(output), Source = new ProjectSource { Path = source },
+            FrameAccurate = frameAccurate ? video.CreateFrameAccurateSettings(null) : null,
+            StartPts = frameAccurate ? Math.Max(clip.StartPts, video.FirstFramePts) : 0,
+            EndPts = frameAccurate ? clip.EndPts : null,
+            OutputFilePath = output, StartTime = clip.StartTime, EndTime = clip.EndTime,
+            StartPosition = clip.StartPosition, EndPosition = clip.EndPosition,
+            StartSignature = clip.StartSignature, EndSignature = clip.EndSignature
+        };
+    }
+
+    /// <summary>模拟旧版本保存的文件：片段没有 EndFramePosition 字段。</summary>
+    private static string WithoutEndFramePositions(string json, int? version = null)
+    {
+        var root = JsonNode.Parse(json)!.AsObject();
+        foreach (var clip in root["Clips"]!.AsArray())
+            clip!.AsObject().Remove("EndFramePosition");
+        if (version is { } value)
+            root["Version"] = value;
+        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static int AudioPid(string path) => Pids(path).Where(pid => pid is >= 0x20 and < 0x1FFF)
+        .GroupBy(pid => pid).OrderBy(group => group.Count()).First().Key;
+
+    private static List<int> Pids(string path)
+    {
+        var data = File.ReadAllBytes(path);
+        var size = TsPacketLayout.Detect(new MemoryStream(data)).PacketSize;
+        var offset = size - TsPacket.Size;
+        var result = new List<int>();
+        for (var position = offset; position + TsPacket.Size <= data.Length; position += size)
+            result.Add((data[position + 1] & 0x1F) << 8 | data[position + 2]);
+        return result;
+    }
+
+    /// <summary>关键帧剪辑不重新编码：输出视频包中不含 PES 起始的包，负载与来源中的包逐字节相同。</summary>
+    private static void AssertCopiedVideo(string source, string output)
+    {
+        var videoPid = Pids(source).Where(pid => pid is >= 0x20 and < 0x1FFF).GroupBy(pid => pid)
+            .OrderByDescending(group => group.Count()).First().Key;
+        var sourcePayloads = VideoPayloads(source, videoPid).ToHashSet();
+        var outputPayloads = VideoPayloads(output, videoPid).ToList();
+        Assert.NotEmpty(outputPayloads);
+        Assert.All(outputPayloads, payload => Assert.Contains(payload, sourcePayloads));
+    }
+
+    private static IEnumerable<string> VideoPayloads(string path, int pid)
+    {
+        var data = File.ReadAllBytes(path);
+        for (var position = 0; position + TsPacket.Size <= data.Length; position += TsPacket.Size)
+        {
+            var packet = data.AsSpan(position, TsPacket.Size);
+            if (packet[0] != 0x47 || ((packet[1] & 0x1F) << 8 | packet[2]) != pid || (packet[1] & 0x40) != 0)
+                continue;
+            var start = (packet[3] & 0x20) != 0 ? 5 + packet[4] : 4;
+            if (start < TsPacket.Size)
+                yield return Convert.ToHexString(packet[start..]);
+        }
+    }
+}

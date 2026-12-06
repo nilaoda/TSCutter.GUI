@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 与桌面端共用发布版本，命令行的版本选项输出这个版本号。 -->
+    <Import Project="..\Version.props" />
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <AssemblyName>tscutter</AssemblyName>
+        <RootNamespace>TSCutter.CLI</RootNamespace>
+        <!-- 文案在编译时按语言生成，不需要 ICU 和卫星程序集；依赖包的卫星资源也不随产物发布。 -->
+        <InvariantGlobalization>true</InvariantGlobalization>
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <IsAotCompatible>true</IsAotCompatible>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="System.CommandLine" Version="3.0.0" />
+        <ProjectReference Include="..\TSCutter.Core\TSCutter.Core.csproj" />
+        <!-- remux 使用与桌面端相同的混流引擎；FFmpeg 只在执行 remux 时加载。 -->
+        <ProjectReference Include="..\TSCutter.FFmpeg\TSCutter.FFmpeg.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="TSCutter.CLI.Tests" />
+        <InternalsVisibleTo Include="TSCutter.GUI.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- 文案由生成器在编译时写成 CLIText 的成员；资源文件只作为生成器输入，不嵌入程序集。 -->
+        <EmbeddedResource Remove="Resources\**" />
+        <AdditionalFiles Include="Resources\Messages.resx;Resources\Messages.zh-Hans.resx;Resources\Messages.zh-Hant.resx" />
+        <ProjectReference Include="..\TSCutter.GUI.Generators\TSCutter.GUI.Generators.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false" />
+    </ItemGroup>
+</Project>

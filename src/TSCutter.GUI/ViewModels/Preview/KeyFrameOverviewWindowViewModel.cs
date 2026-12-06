@@ -62,7 +62,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
     }
 
     public PreviewStreamSelection? StreamSelection { get; set; }
-    public TSCutter.GUI.Models.Discs.DiscInput? Disc { get; set; }
+    public DiscInput? Disc { get; set; }
 
     public event EventHandler? RequestClose;
 

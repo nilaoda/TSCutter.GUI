@@ -34,14 +34,6 @@ public partial class OutputWindowViewModel
     private int? RecoveredProgramFor(string path) => programTableChoice == TsProgramTableExportChoice.CurrentProgram
         ? RecoveryForOutput(path)?.CurrentProgramId : null;
 
-    private TsClipMergeRequest ApplyProgramTableChoice(TsClipMergeRequest request) => RecoveredProgramFor(request.OutputPath) is { } id
-        ? new TsClipMergeRequest
-        {
-            SourcePath = request.SourcePath, OutputPath = request.OutputPath, Ranges = request.Ranges,
-            ProgramId = id, VideoPid = request.VideoPid, AudioPids = request.AudioPids,
-            AudioOffset90k = request.AudioOffset90k, AudioDelayProgramId = request.AudioDelayProgramId
-        } : request;
-
     private void ValidateRecoveredProgram(string source, string output)
     {
         if (RecoveredProgramFor(output) is not null)
@@ -109,8 +101,8 @@ public partial class OutputWindowViewModel
                 {
                     using var input = MediaFileUtil.OpenRead(merge.SourcePath);
                     var start = merge.Ranges.Count == 0 ? 0 : Math.Max(0, merge.Ranges.Min(range => range.StartPosition));
-                    var layout = Utils.TransportStream.Packets.TsPacketLayout.Detect(input, token, start);
-                    var ranges = TsClipMergeService.NormalizeRanges(merge.Ranges, input.Length, layout);
+                    var layout = TSCutter.Core.TransportStream.Packets.TsPacketLayout.Detect(input, token, start);
+                    var ranges = TSCutter.Core.Editing.TsClipMerger.NormalizeRanges(merge.Ranges, input.Length, layout);
                     if (ranges.Count == 0)
                         throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
                     warnings.Add(new(merge.OutputPath, await RecoverAsync(merge.SourcePath,

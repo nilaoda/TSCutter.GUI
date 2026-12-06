@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Threading;
@@ -53,6 +54,73 @@ public sealed class ClipPointTransferTests
     }
 
     [Fact]
+    public async Task SavedClipPointsPreserveTheDesktopJsonBytes()
+    {
+        using var files = new Files();
+        var file = files.Points();
+        file.Source.Path = "C:/media/recording.ts";
+        file.Source.PrefixFingerprint = new string('A', 64);
+        file.PreviewSelection = new PreviewStreamSelection(0, 256, null);
+        file.CutMode = ClipCutMode.FrameAccurate;
+        file.ClipMode = ClipListMode.Remove;
+        file.Clips[0].FrameAccurate = true;
+        file.Clips[0].Name = "片段 <1>";
+        file.Clips[0].StartThumbnailJpeg = [0x01, 0x02, 0x03];
+
+        await ClipPointService.SaveAsync(files.Output, file);
+
+        const string expected = """
+            {
+              "Format": "TSCutter.ClipPoints",
+              "Version": 1,
+              "Source": {
+                "Path": "C:/media/recording.ts",
+                "Length": 2048,
+                "AnchorOffsets": [],
+                "PrefixFingerprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+              },
+              "PreviewSelection": {
+                "StreamIndex": 0,
+                "StreamId": 256,
+                "ProgramId": null
+              },
+              "Duration": 20,
+              "FirstFramePts": 90000,
+              "TimeBaseNumerator": 1,
+              "TimeBaseDenominator": 90000,
+              "TimeBasedSource": false,
+              "CutMode": "FrameAccurate",
+              "ClipMode": "Remove",
+              "Clips": [
+                {
+                  "Name": "\u7247\u6BB5 \u003C1\u003E",
+                  "Notes": "",
+                  "Color": "",
+                  "StartTime": 2,
+                  "EndTime": 4,
+                  "StartPts": 270000,
+                  "EndPts": 450000,
+                  "StartPosition": 0,
+                  "EndPosition": 376,
+                  "EndFramePosition": -1,
+                  "StartSignature": null,
+                  "EndSignature": null,
+                  "IsSelected": false,
+                  "FrameAccurate": true,
+                  "NeedsBoundaryReview": false,
+                  "StartThumbnailJpeg": "AQID",
+                  "EndThumbnailJpeg": null,
+                  "OutputFilePath": null,
+                  "MergedOutput": null,
+                  "WasExported": false
+                }
+              ]
+            }
+            """;
+        Assert.Equal(Encoding.UTF8.GetBytes(expected.ReplaceLineEndings(Environment.NewLine)), await File.ReadAllBytesAsync(files.Output));
+    }
+
+    [Fact]
     public async Task ValidationAndCancelledWritesKeepTheExistingFile()
     {
         using var files = new Files();
@@ -90,6 +158,8 @@ public sealed class ClipPointTransferTests
             var path = Path.Combine(output.FullName, "points.tscutpoints");
             await ClipPointService.SaveAsync(path, file);
             Assert.NotNull(await ClipPointService.LoadAsync(path));
+            File.Copy(path, files.Output);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ClipPointService.LoadAsync(files.Output));
             file.Clips[0].Name = "Updated clip";
             await Assert.ThrowsAsync<IOException>(() => ClipPointService.SaveAsync(path, file));
             MediaFileAccess.Current.GrantOverwrite(path);

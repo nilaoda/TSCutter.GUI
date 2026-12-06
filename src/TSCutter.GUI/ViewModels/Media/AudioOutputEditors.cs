@@ -4,7 +4,6 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.ViewModels.Media;
@@ -94,16 +93,17 @@ public sealed partial class AudioOutputRow : ObservableObject
     {
         var source = Source;
         var strings = LocalizationManager.Instance;
-        var choices = new List<AudioChoice<AudioOutputLayout>>();
         var original = AudioOutputCodecInfo.OutputChannels(SelectedCodec.Value, AudioOutputLayout.Original, source.ChannelCount) <
                        source.ChannelCount
             ? string.Format(strings.String_AudioOutput_Layout_Downmix, source.LayoutName, "5.1")
             : string.Format(strings.String_AudioOutput_Layout_Original, source.LayoutName);
-        choices.Add(new(AudioOutputLayout.Original, original));
-        if (source.ChannelCount > 2)
-            choices.Add(new(AudioOutputLayout.Stereo, strings.String_AudioOutput_Layout_Stereo));
-        if (source.ChannelCount > 1 && SelectedCodec.Value != AudioOutputCodec.Pcm)
-            choices.Add(new(AudioOutputLayout.Mono, strings.String_AudioOutput_Layout_Mono));
+        var choices = AudioOutputCodecInfo.Layouts(SelectedCodec.Value, source.ChannelCount)
+            .Select(layout => new AudioChoice<AudioOutputLayout>(layout, layout switch
+            {
+                AudioOutputLayout.Stereo => strings.String_AudioOutput_Layout_Stereo,
+                AudioOutputLayout.Mono => strings.String_AudioOutput_Layout_Mono,
+                _ => original
+            })).ToList();
         var keep = updating;
         updating = true;
         Layouts = choices;
@@ -181,13 +181,8 @@ public sealed partial class AudioOutputList : ObservableObject
     /// <summary>某个来源的默认输出：原始声道的 AC3。</summary>
     internal AudioOutput DefaultOutput(AudioOutputSource source) => Default(AudioOutputCodec.Ac3, source);
 
-    private AudioOutput Default(AudioOutputCodec codec, AudioOutputSource source) => new()
-    {
-        Codec = codec, Layout = AudioOutputLayout.Original,
-        BitrateKbps = AudioOutputCodecInfo.DefaultBitrate(codec,
-            AudioOutputCodecInfo.OutputChannels(codec, AudioOutputLayout.Original, source.ChannelCount)),
-        Language = defaultLanguage
-    };
+    private AudioOutput Default(AudioOutputCodec codec, AudioOutputSource source) =>
+        AudioRebuildDefaults.Output(source.ChannelCount, defaultLanguage, codec);
 
     /// <summary>每个来源各一行默认输出。</summary>
     internal IEnumerable<(AudioOutput Output, int SourceKey)> Defaults() =>

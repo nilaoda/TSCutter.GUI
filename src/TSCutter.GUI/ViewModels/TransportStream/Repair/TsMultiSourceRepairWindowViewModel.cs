@@ -20,6 +20,7 @@ using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.TransportStream.Repair;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.TransportStream.Analysis;
+using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.Utils.Application;
 
@@ -346,7 +347,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
             systemProgress.Fail(exception);
             ResetIntensiveStatusDelay();
             if (!_isClosing)
-                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, exception.Message);
+                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {
@@ -435,7 +436,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
             systemProgress.Fail(exception);
             if (!_isClosing)
                 StatusText = string.Format(
-                    _text.Strings.String_TsRepair_Status_Failed, exception.Message);
+                    _text.Strings.String_TsRepair_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {
@@ -597,7 +598,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         {
             systemProgress.Fail(exception);
             if (!_isClosing)
-                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, exception.Message);
+                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {

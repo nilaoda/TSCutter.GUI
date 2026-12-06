@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Classic.CommonControls.Dialogs;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Utils;
@@ -67,45 +68,17 @@ public partial class MainWindowViewModel
         MergeSelectedClipsCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>保留段的一端：时间轴秒数、画面 PTS、TS 字节位置与关键帧压缩包签名（DVD 按画面定位）。</summary>
-    private readonly record struct KeptBoundary(double Time, long Pts, long Position, string? Signature = null);
-
-    /// <summary>删除范围取反后的保留段；End 为 null 表示到文件结尾，否则止于该画面之前（不含）。</summary>
-    private readonly record struct KeptRange(KeptBoundary Start, KeptBoundary? End);
-
-    // 保留段起止的时间比较容差，与导出定位关键帧的容差一致。
-    private const double BoundaryTolerance = 0.002;
-
     /// <summary>
-    /// 把删除范围取反为按时间排列的保留段：重叠或相接的删除范围合并；删除范围从文件开头开始或到文件结尾时，
-    /// 对应一侧没有保留段。终点（恢复播放的画面）作为下一段的起点。开头的保留段从首个关键帧开始
+    /// 把删除范围取反为按时间排列的保留段（见 <see cref="ClipRangePlanner.Complement"/>）。开头的保留段从首个关键帧开始
     /// （光盘标题的首帧可能略晚于时间轴原点）。
     /// </summary>
     private List<KeptRange> CreateKeptRanges(IEnumerable<PickedClip> removed)
     {
         var video = _videoInstance!;
-        var result = new List<KeptRange>();
-        KeptBoundary? cursor = new KeptBoundary(video.FirstKeyFrameSeconds, video.FirstFramePts, 0);
-        foreach (var clip in removed.OrderBy(clip => clip.StartTime))
-        {
-            if (cursor is not { } start)
-                break;
-            // 删除起点晚于当前保留起点时，中间是一段保留内容。
-            if (clip.StartTime - start.Time > BoundaryTolerance)
-                result.Add(new KeptRange(start,
-                    new KeptBoundary(clip.StartTime, clip.StartPts, clip.StartPosition, clip.StartSignature)));
-            if (clip.EndPosition < 0)
-            {
-                cursor = null;
-                continue;
-            }
-            // 重叠的删除范围取较晚的终点。
-            if (clip.EndTime - start.Time > BoundaryTolerance)
-                cursor = new KeptBoundary(clip.EndTime, clip.EndPts, clip.EndFramePosition, clip.EndSignature);
-        }
-        if (cursor is { } last && last.Time < DurationMax)
-            result.Add(new KeptRange(last, null));
-        return result;
+        return ClipRangePlanner.Complement(removed.Select(clip => new RemovedRange(clip.StartTime, clip.StartPts,
+                clip.StartPosition, clip.StartSignature, clip.EndTime, clip.EndPts, clip.EndFramePosition, clip.EndSignature,
+                clip.EndPosition < 0)),
+            new KeptBoundary(video.FirstKeyFrameSeconds, video.FirstFramePts, 0), DurationMax);
     }
 
     /// <summary>删除模式的选中汇总：删除的范围数与导出后保留的总时长。</summary>
@@ -236,22 +209,19 @@ public partial class MainWindowViewModel
             AudioPids = streamPids.AudioPids,
             AudioOffset90k = AudioDelay.To90k(EffectiveAudioDelayMs), AudioDelayProgramId = AudioDelayProgramId,
             // 保留段止于删除起点所在包之前：该关键帧及之后的数据属于删除范围。
-            Ranges = kept.Select(range => new TsClipMergeRange(range.Start.Position, range.End?.Position ?? -1,
-                range.Start.Time, range.End?.Time ?? DurationMax)).ToArray()
+            Ranges = kept.Select(range => ClipExportSegments.Transport(range, DurationMax)).ToArray()
         };
         IReadOnlyList<FrameAccurateExportSegment>? frameAccurateSegments = null;
         IReadOnlyList<RemuxExportSegment>? remuxSegments = null;
         if (frameAccurate)
         {
             var settings = CreateFrameAccurateExportSettings(video);
-            frameAccurateSegments = kept.Select(range => new FrameAccurateExportSegment(sourcePath, range.Start.Pts,
-                range.End?.Pts, settings.Snapshot(), EndExclusive: range.End is not null,
-                StartSignature: range.Start.Signature, EndSignature: range.End?.Signature)).ToArray();
+            frameAccurateSegments = kept.Select(range =>
+                ClipExportSegments.FrameAccurate(sourcePath, range, settings, endExclusive: true)).ToArray();
         }
         else if (IsRemuxExport)
-            remuxSegments = kept.Select(range => new RemuxExportSegment(sourcePath, range.Start.Time, range.End?.Time,
-                CurrentRemuxSettings!.Snapshot(), EndExclusive: range.End is not null,
-                StartSignature: range.Start.Signature, EndSignature: range.End?.Signature)).ToArray();
+            remuxSegments = kept.Select(range =>
+                ClipExportSegments.Remux(sourcePath, range, CurrentRemuxSettings!, endExclusive: true)).ToArray();
         return new MergeExportSnapshot(removed, video, _exportSettingsRevision, ClipExtension, ExportFileFilterName,
             request, remuxSegments, frameAccurateSegments);
     }

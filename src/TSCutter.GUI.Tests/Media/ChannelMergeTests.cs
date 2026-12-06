@@ -1,13 +1,10 @@
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Player.Audio;
-using TSCutter.GUI.Services.Editing.AudioRebuild;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Media;
 
@@ -136,7 +133,7 @@ public sealed class ChannelMergeTests
             Assert.Null(setup.Error);
             Assert.True(setup.ChannelsMerged);
             Assert.False(setup.DolbyETranscoded);
-            var sideFiles = setup.Commit();
+            var sideFiles = setup.SideFiles.Publish();
             Assert.Equal(Path.Combine(directory, "out.51.flac"), Assert.Single(sideFiles));
 
             using var reopened = InterruptibleInputFormatContext.Open(output, static () => false);

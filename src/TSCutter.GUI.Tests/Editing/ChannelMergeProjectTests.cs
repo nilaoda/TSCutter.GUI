@@ -3,7 +3,6 @@ using Avalonia.Headless;
 using HanumanInstitute.MvvmDialogs;
 using Splat;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;

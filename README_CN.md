@@ -95,6 +95,7 @@ macOS 若因隔离属性被拦截，可执行 `xattr -dr com.apple.quarantine TS
 提供 Windows Classic、XP、7、8、10、11 主题，可分别设置深浅配色；macOS 还提供带原生标题栏的主题。界面支持英文、简体中文和繁体中文。
 
 - [使用指南](docs/USAGE_CN.md)：剪辑、播放、混流及格式限制。
+- [命令行工具](docs/CLI_CN.md)：在脚本中用 `tscutter` 用 `probe` 查看轨道、`mediainfo` 输出完整报告，以及拼接 TS、提取 ES、剪辑、导出工程、修复和多来源逐轨设置的 `remux`（`-o` 指定输出）。
 - [主题图集](docs/THEMES_CN.md)。
 - [文档目录](docs/README_CN.md)：设计文档、构建、测试与工具说明。
 

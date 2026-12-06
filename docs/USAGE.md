@@ -1,6 +1,6 @@
 # User guide
 
-**English** | [简体中文](USAGE_CN.md) · [Back to README](../README.md)
+**English** | [简体中文](USAGE_CN.md) · [Back to README](../README.md) · [Command-line tool](CLI.md)
 
 ## Main editor
 

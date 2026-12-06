@@ -2,13 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.Utils.Media;
@@ -19,48 +16,14 @@ internal static class ClipPointService
 {
     internal const string Extension = "tscutpoints";
 
-    internal static void Validate(ClipPointFile file)
-    {
-        if (file.Format != "TSCutter.ClipPoints" || file.Version != 1 || file.Source is null ||
-            file.Clips is not { Count: > 0 and <= CutterProjectService.MaximumItems } ||
-            !double.IsFinite(file.Duration) || file.Duration <= 0 || file.Duration > TimeSpan.MaxValue.TotalSeconds / 4 ||
-            file.TimeBaseNumerator <= 0 || file.TimeBaseDenominator <= 0 ||
-            !Enum.IsDefined(file.CutMode) || !Enum.IsDefined(file.ClipMode) ||
-            file.PreviewSelection is not { StreamIndex: >= 0 } || file.FirstFramePts == long.MinValue)
-            throw new InvalidDataException("Invalid clip point file.");
-        CutterProjectService.ValidateSourceShape(file.Source, checkSourceFiles: false);
-        foreach (var clip in file.Clips)
-        {
-            CutterProjectService.ValidateClip(clip, file.Source.Length, file.TimeBasedSource, checkSourceFiles: false);
-            if (clip.EndFramePosition < -1 || clip.EndFramePosition > file.Source.Length ||
-                clip.StartTime > TimeSpan.MaxValue.TotalSeconds / 4 || clip.EndTime > TimeSpan.MaxValue.TotalSeconds / 4 ||
-                clip.StartPts == long.MinValue || clip.EndPts == long.MinValue ||
-                clip.FrameAccurate && file.CutMode != ClipCutMode.FrameAccurate)
-                throw new InvalidDataException("Invalid clip boundaries.");
-        }
-    }
+    internal static void Validate(ClipPointFile file) => CutterProjectFile.ValidateClipPoints(file);
 
-    internal static async Task<ClipPointFile> LoadAsync(string path, CancellationToken token = default)
-    {
-        MediaFileAccess.Current.DemandReadable(path);
-        if (new FileInfo(path).Length > CutterProjectService.MaximumProjectBytes)
-            throw new InvalidDataException("The clip point file is too large.");
-        var json = await File.ReadAllTextAsync(path, token).ConfigureAwait(false);
-        var file = JsonSerializer.Deserialize(json, AppJsonContext.Default.ClipPointFile)
-            ?? throw new InvalidDataException("The clip point file is empty.");
-        Validate(file);
-        return file;
-    }
+    internal static Task<ClipPointFile> LoadAsync(string path, CancellationToken token = default) =>
+        CutterProjectFile.LoadClipPointsAsync(path, token);
 
     internal static async Task SaveAsync(string path, ClipPointFile file, CancellationToken token = default)
     {
-        var json = await Task.Run(() =>
-        {
-            Validate(file);
-            return JsonSerializer.Serialize(file, AppJsonContext.Default.ClipPointFile);
-        }, token).ConfigureAwait(false);
-        if (Encoding.UTF8.GetByteCount(json) > CutterProjectService.MaximumProjectBytes)
-            throw new InvalidDataException("The clip point file is too large.");
+        var json = await Task.Run(() => CutterProjectFile.SerializeClipPoints(file), token).ConfigureAwait(false);
         var fullPath = Path.GetFullPath(path);
         var access = MediaFileAccess.Current;
         access.DemandOutput(fullPath);

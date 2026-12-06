@@ -492,7 +492,7 @@ public sealed class MainWindowPlaybackTests
                 Assert.NotEmpty(vm.Clips);
                 var clip = vm.Clips[0];
 
-                using var reference = TSCutter.GUI.FFmpeg.FormatContext.OpenInputUrl(path);
+                using var reference = TSCutter.FFmpeg.FormatContext.OpenInputUrl(path);
                 reference.LoadStreamInfo();
                 var videoIndex = reference.GetVideoStream().Index;
                 var keyframes = reference.ReadPackets().Where(packet => packet.StreamIndex == videoIndex && (packet.Flags & 1) != 0)

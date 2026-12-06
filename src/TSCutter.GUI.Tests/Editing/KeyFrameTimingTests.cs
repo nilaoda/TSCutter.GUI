@@ -1,6 +1,6 @@
 using TSCutter.GUI.FFmpeg;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using Xunit;
 using TSCutter.GUI.Models.Preview;
 

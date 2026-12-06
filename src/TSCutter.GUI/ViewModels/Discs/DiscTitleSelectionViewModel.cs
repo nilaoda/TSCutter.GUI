@@ -6,7 +6,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
