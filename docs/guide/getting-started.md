@@ -2,7 +2,7 @@
 
 TSCutter.GUI 是一款跨平台视频剪辑工具，支持快速的关键帧剪切和精确到帧的智能剪辑，同时集成媒体混流、MPEG-TS 分析与修复功能。适用于 **Windows、macOS 和 Linux**。
 
-## 下载
+## 下载桌面版 {#下载}
 
 从 [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest) 下载对应平台的最新 Beta 版。发布包覆盖 Windows、macOS 和 Linux 的 x64 与 Arm64：Linux 普通包要求 glibc 2.39 或更高版本（例如 Ubuntu 24.04），macOS 版要求 macOS 14 或更高版本。
 
@@ -21,6 +21,10 @@ x64 电脑的 CPU 需支持 SSE4.2 和 POPCNT（x86-64-v2）。不支持的有 I
 xattr -dr com.apple.quarantine TSCutter.GUI.app
 ```
 :::
+
+## 命令行与批处理
+
+需要在脚本中检查、剪辑、混流或修复媒体时，可使用独立的 `tscutter` 命令行工具，也可以导出桌面端保存的工程。CLI 使用单独的 `TSCutter.CLI_*` 包，下载方式与示例见 [命令行工具](./cli)。
 
 ## 四步上手
 

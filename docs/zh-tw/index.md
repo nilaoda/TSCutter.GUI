@@ -55,6 +55,11 @@ features:
     details: 支援桌面和無頭部署，用瀏覽器遠端剪輯；多使用者擁有獨立工作區，並按帳號分配資料夾。
     link: /zh-tw/guide/remote
     linkText: 遠端剪輯
+  - icon: ⌨️
+    title: 命令列工具
+    details: 用獨立的 tscutter 在指令碼中檢查、剪輯、混流和修復媒體，也可匯出桌面端專案，輸出 JSON 供程式讀取。
+    link: /zh-tw/guide/cli
+    linkText: 命令列快速上手
 ---
 
 <div class="home-showcase">

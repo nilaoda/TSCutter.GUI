@@ -41,6 +41,7 @@ const strings: Record<'root' | 'zh-tw' | 'en', Strings> = {
       ['discs', 'DVD 与蓝光'],
       ['ts-tools', 'TS 工具'],
       ['remote', '远程剪辑'],
+      ['cli', '命令行（CLI）'],
       ['appearance', '外观与语言']
     ],
     footer: '基于 GPL-3.0 许可证发布',
@@ -72,6 +73,7 @@ const strings: Record<'root' | 'zh-tw' | 'en', Strings> = {
       ['discs', 'DVD 與藍光'],
       ['ts-tools', 'TS 工具'],
       ['remote', '遠端剪輯'],
+      ['cli', '命令列（CLI）'],
       ['appearance', '外觀與語言']
     ],
     footer: '依 GPL-3.0 授權條款發布',
@@ -103,6 +105,7 @@ const strings: Record<'root' | 'zh-tw' | 'en', Strings> = {
       ['discs', 'DVD and Blu-ray'],
       ['ts-tools', 'TS tools'],
       ['remote', 'Remote editing'],
+      ['cli', 'Command-line tool'],
       ['appearance', 'Appearance and languages']
     ],
     footer: 'Released under the GPL-3.0 license',

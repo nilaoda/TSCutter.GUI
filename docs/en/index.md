@@ -55,6 +55,11 @@ features:
     details: Host on a desktop or headless server and edit in a browser, with separate user workspaces and assigned folders.
     link: /en/guide/remote
     linkText: Remote editing
+  - icon: ⌨️
+    title: Command-line tool
+    details: Use the standalone tscutter in scripts to inspect, cut, mux and repair media, export desktop projects, and read structured JSON results.
+    link: /en/guide/cli
+    linkText: Get started with the CLI
 ---
 
 <div class="home-showcase">

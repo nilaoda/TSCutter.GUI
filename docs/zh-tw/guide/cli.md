@@ -1,0 +1,137 @@
+# 命令列工具
+
+`tscutter` 是獨立的命令列程式，與桌面端共用媒體處理引擎。適合在終端、指令碼和批次處理中查看媒體資訊、檢查或修復 TS、剪輯影片和混流，也能讀取桌面端儲存的 `.tscut` 專案和 `.tscutpoints` 剪輯點檔案。
+
+## 下載與執行
+
+CLI 與桌面端分別打包。在 [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest) 中選擇以 `TSCutter.CLI_` 開頭的 ZIP，依系統和處理器架構下載：
+
+| 系統 | 平台識別碼 | 說明 |
+| --- | --- | --- |
+| Windows | `win-x64`、`win-arm64` | 執行 `tscutter.exe` |
+| macOS | `osx-arm64`、`osx-x64` | Apple 晶片選 Arm64，Intel 選 x64；需要 macOS 14 或更新版本 |
+| Linux | `linux-x64`、`linux-arm64` | 全靜態程式，相容 glibc 和 musl 系統，無需另選 musl 包 |
+
+官方 CLI 包已內建 FFmpeg，無需另裝 FFmpeg 或 .NET。x64 的處理器需求見 [快速開始](./getting-started)。升級時取代可執行檔即可。
+
+::: info 發布頁還沒有 CLI 包？
+CLI 由新增的建置流程提供，較早的 Release 可能只有桌面包。可以查看 [Build and Release](https://github.com/nilaoda/TSCutter.GUI/actions/workflows/build-desktop.yml) 中以 `build_target=cli` 或 `both` 執行的建置；建置完成後，從 Artifacts 下載 `TSCutter.CLI_<平台>` 構件。構件保留 7 天，下載需要登入 GitHub。
+
+Actions 下載的 ZIP 內還有一個發布包 ZIP，需再解壓縮一層。最終目錄包含 `tscutter`（Windows 為 `tscutter.exe`）和 `THIRD_PARTY_NOTICES.txt`。
+:::
+
+在解壓縮後的目錄中執行：
+
+::: code-group
+
+```powershell [Windows PowerShell]
+.\tscutter.exe --help
+.\tscutter.exe --version
+```
+
+```sh [macOS / Linux]
+./tscutter --help
+./tscutter --version
+```
+
+:::
+
+macOS 和 Linux 建議用 `unzip` 解壓縮以保留執行權限。下文範例假定已將程式所在目錄加入 `PATH`；未加入時，將 `tscutter` 換成上面對應系統的寫法。帶空格的檔案路徑需要加引號。
+
+## 先查看，再處理
+
+```sh
+tscutter probe recording.ts --programs
+tscutter mediainfo recording.mkv
+tscutter audio recording.ts
+tscutter check recording.ts
+```
+
+- `probe` 查看軌道摘要；`--programs` 列出 TS 的節目號和 PID。
+- `mediainfo` 輸出與桌面端媒體資訊視窗共用的詳細報告。
+- `audio` 分析靜音軌、Dolby E 和可合併的立體聲音軌。
+- `check` 檢查傳輸流；發現錯誤時結束代碼為 `4`，可供指令碼判斷。
+
+## 剪輯與匯出
+
+### 按時間剪輯
+
+```sh
+tscutter cut recording.ts -o highlights.ts --range 10:20 --range 35:40
+tscutter cut recording.ts -o no-ads.ts --range 10:20 --range 35:40 --remove
+tscutter cut recording.ts -o clip.mkv --range 10.5:20.5 --frame-accurate
+```
+
+`--range 起點:終點` 使用相對所選影片開頭的秒數，支援小數；`35:` 表示到結尾。可重複提供多個範圍，輸出依來源檔案中的順序排列。加 `--remove` 時去掉這些範圍，保留其餘內容。
+
+預設按關鍵影格對齊切點，不重新編碼音訊或視訊；關鍵影格模式保留終點畫面，因此實際範圍可能超出填寫的時間。加 `--frame-accurate` 後按 `[起點, 終點)` 選擇畫面，只重新編碼切口附近的視訊。兩種方式分別對應桌面端的 [關鍵影格剪輯](./editing) 和 [智慧剪輯](./smart-cut)。
+
+TS 來源可按節目篩選、排除音軌或調整音訊延遲，例如：
+
+```sh
+tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 120
+```
+
+節目號以 `probe --programs` 的結果為準。正的音訊延遲表示聲音延後；`--exclude-pid`、Dolby E 轉碼及三條立體聲音軌合併等選項見完整參考。
+
+### 使用桌面端專案和剪輯點
+
+```sh
+tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
+tscutter export editing.tscut -o clips.ts
+tscutter export editing.tscut --queue --output-dir exports
+```
+
+`cut --points` 使用剪輯點檔案，`export -o` 合併匯出專案中選取的片段，`export --queue` 依序執行已儲存的匯出佇列。剪輯點和專案直接採用檔案儲存的剪輯模式，佇列中每項使用各自儲存的模式。`--frame-accurate` 只用於手動指定的 `cut --range`，不能用於 `export`，也不能與 `--points` 同用。匯出不會修改專案或剪輯點檔案。
+
+## 常用 TS 處理與混流
+
+```sh
+tscutter filter recording.ts -o program.ts --program 1
+tscutter concat part1.ts part2.ts -o full.ts
+tscutter remux -i recording.ts -o recording.mkv
+tscutter timeline recording.ts --analyze-only
+tscutter repair damaged.ts --donor backup.ts --analyze-only
+```
+
+| 命令 | 用途 |
+| --- | --- |
+| `filter` | 從整份錄製中寫出指定節目或 PID |
+| `concat` | 依參數順序拼接完整的 188 位元組 TS 檔案，可選重疊比對與接續 CC |
+| `remux` | 選擇一個或多個來源的軌道，混流為新容器 |
+| `timeline` | 分析或修復單份 188 位元組 TS 的時間軸 |
+| `repair` | 用同一節目的其他錄製修復受損的 188 位元組 TS |
+| `extract`、`edit` | 提取原始 ES，或編輯 TS 的節目、PID、語言等資訊 |
+| `copy-range`、`merge` | 按位元組複製區間，或合併同一 TS 檔案內的多個區間 |
+
+`remux` 的每個來源都用 `-i` 指定。多來源寫出時，使用 `--track 來源:串流` 選擇軌道；串流索引來自 `probe`。**串流索引與 TS PID 不同**，`extract --pid`、`filter --keep-pid` 等選項使用 PID。各命令支援的封包格式和參數見命令說明。
+
+`--analyze-only` 只分析，不產生媒體檔案。確認方案後，`timeline` 或 `repair` 可改用 `-o fixed.ts` 寫出結果。
+
+## 指令碼輸出與結束代碼
+
+```sh
+tscutter probe recording.ts --format json > probe.json
+tscutter check recording.ts --format json > check.json
+tscutter --lang zh-TW cut --help
+```
+
+預設輸出本地化文字；`--format json` 輸出結構化結果，鍵名不隨語言變化。支援 `en-US`、`zh-CN`、`zh-TW`；診斷和進度寫到標準錯誤，便於單獨儲存標準輸出。`--color never` 關閉彩色輸出，標準錯誤重新導向時不顯示進度列。
+
+| 結束代碼 | 含義 |
+| --- | --- |
+| `0` | 成功 |
+| `1` | 參數錯誤 |
+| `2` | 檔案錯誤 |
+| `3` | 輸入或範圍無效，或修復無法改善 |
+| `4` | TS 檢查發現錯誤 |
+| `5` | FFmpeg 執行庫無法使用 |
+| `130` | 已取消 |
+
+來源媒體保持原樣，結果寫入新檔案。預設拒絕覆寫已有目標；需要取代時明確加上 `--overwrite`，失敗時舊檔案可能已被刪除。失敗或取消時，如果無法安全確認並刪除本次輸出，會保留檔案並提示具體路徑。
+
+## 完整參考
+
+- `tscutter --help`：依用途分組的命令清單。
+- `tscutter help <命令>` 或 `tscutter <命令> --help`：該命令的參數和範例。
+- [完整 CLI 中文參考（簡體）](https://github.com/nilaoda/TSCutter.GUI/blob/main/docs/CLI_CN.md)：全部參數、JSON 欄位、音訊重建和各格式的限制。

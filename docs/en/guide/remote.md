@@ -65,6 +65,10 @@ Video is sent over WebSocket using software-encoded H.264 by default, at up to 6
 
 The service uses HTTP. Allow inbound TCP traffic on the web port for other devices to connect. IPv4 is used by default. To add IPv6, allow LAN access and select **Enable IPv6 listening** (off by default); both address families then share the same port, and the address list includes available IPv6 addresses. IPv6 URLs need square brackets, for example `http://[2001:db8::1]:5360/`.
 
+::: tip Process media in scripts
+`TSCutterGUI --web-ui` starts the browser-based editor described here. To inspect, cut or repair files directly in scripts, use the standalone [`tscutter` command-line tool](./cli).
+:::
+
 ## Command line and headless deployment
 
 Windows, macOS and Linux can all start the remote service with `--web-ui`, without opening a desktop window. Use the fully static musl packages on musl-based systems such as Alpine and OpenWrt; these packages support headless WebUI only. See [Getting started](./getting-started) for package selection.

@@ -1,0 +1,137 @@
+# Command-line tool
+
+`tscutter` is a standalone command-line program that shares the desktop app's media processing engines. Use it in a terminal, scripts or batch jobs to inspect media, check and repair TS files, cut video and mux tracks. It also reads `.tscut` projects and `.tscutpoints` clip point files saved by the desktop app.
+
+## Download and run
+
+The CLI and desktop app have separate packages. On [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest), choose a ZIP starting with `TSCutter.CLI_` for your operating system and CPU:
+
+| System | Platform identifiers | Notes |
+| --- | --- | --- |
+| Windows | `win-x64`, `win-arm64` | Run `tscutter.exe` |
+| macOS | `osx-arm64`, `osx-x64` | Arm64 for Apple silicon, x64 for Intel; requires macOS 14 or later |
+| Linux | `linux-x64`, `linux-arm64` | Fully static; works on glibc and musl systems without a separate musl package |
+
+Official CLI packages include FFmpeg and need no separate FFmpeg or .NET installation. See [Getting started](./getting-started) for the x64 CPU requirement. To upgrade, replace the executable.
+
+::: info No CLI package in the release yet?
+The CLI is provided by the new build workflow, so older releases may contain only desktop packages. Check [Build and Release](https://github.com/nilaoda/TSCutter.GUI/actions/workflows/build-desktop.yml) runs started with `build_target=cli` or `both`. After a build completes, download the `TSCutter.CLI_<platform>` artifact from its Artifacts section. Artifacts are kept for 7 days and require a GitHub login to download.
+
+The ZIP downloaded from Actions contains another ZIP with the package itself. Extract both layers. The final directory contains `tscutter` (`tscutter.exe` on Windows) and `THIRD_PARTY_NOTICES.txt`.
+:::
+
+Run the tool from the extracted directory:
+
+::: code-group
+
+```powershell [Windows PowerShell]
+.\tscutter.exe --help
+.\tscutter.exe --version
+```
+
+```sh [macOS / Linux]
+./tscutter --help
+./tscutter --version
+```
+
+:::
+
+On macOS and Linux, use `unzip` to preserve executable permissions. The examples below assume the program's directory is on your `PATH`; otherwise, replace `tscutter` with the invocation for your system above. Quote file paths that contain spaces.
+
+## Inspect before processing
+
+```sh
+tscutter probe recording.ts --programs
+tscutter mediainfo recording.mkv
+tscutter audio recording.ts
+tscutter check recording.ts
+```
+
+- `probe` lists track summaries; `--programs` lists TS program numbers and PIDs.
+- `mediainfo` generates the detailed report shared with the desktop Media Info window.
+- `audio` analyzes silent tracks, Dolby E and stereo tracks that may carry a split surround mix.
+- `check` checks the transport stream. It returns exit code `4` when errors are found, so scripts can act on the result.
+
+## Cut and export
+
+### Cut by time
+
+```sh
+tscutter cut recording.ts -o highlights.ts --range 10:20 --range 35:40
+tscutter cut recording.ts -o no-ads.ts --range 10:20 --range 35:40 --remove
+tscutter cut recording.ts -o clip.mkv --range 10.5:20.5 --frame-accurate
+```
+
+`--range start:end` uses seconds from the start of the selected video and accepts decimals; `35:` runs to the end. Repeat it for several ranges, which are exported in source order. Add `--remove` to discard those ranges and keep the rest.
+
+By default, cuts align to keyframes without re-encoding audio or video. Keyframe mode keeps the end frame, so the actual range can extend beyond the requested times. With `--frame-accurate`, frames are selected in `[start, end)` and only video near the cuts is re-encoded. These correspond to desktop [keyframe cutting](./editing) and [Smart cut](./smart-cut).
+
+For TS sources, you can select a program, exclude tracks or adjust audio delay:
+
+```sh
+tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 120
+```
+
+Use the program number reported by `probe --programs`. A positive audio delay plays the sound later. See the full reference for `--exclude-pid`, Dolby E transcoding and merging three stereo tracks into 5.1.
+
+### Use desktop projects and clip points
+
+```sh
+tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
+tscutter export editing.tscut -o clips.ts
+tscutter export editing.tscut --queue --output-dir exports
+```
+
+`cut --points` uses a clip point file, `export -o` joins the selected clips in a project, and `export --queue` runs its saved export queue in order. Clip points and projects use the cut mode saved in the file; each queue item uses its own saved mode. `--frame-accurate` applies only to manual `cut --range` input, is not an export option, and cannot be combined with `--points`. Export leaves the project and clip point files unchanged.
+
+## Common TS processing and muxing
+
+```sh
+tscutter filter recording.ts -o program.ts --program 1
+tscutter concat part1.ts part2.ts -o full.ts
+tscutter remux -i recording.ts -o recording.mkv
+tscutter timeline recording.ts --analyze-only
+tscutter repair damaged.ts --donor backup.ts --analyze-only
+```
+
+| Command | Purpose |
+| --- | --- |
+| `filter` | Export a program or selected PIDs from a whole recording |
+| `concat` | Join complete 188-byte TS files in argument order, with optional overlap matching and CC continuation |
+| `remux` | Select tracks from one or more sources and mux them into a new container |
+| `timeline` | Analyze or repair the clock of one 188-byte TS recording |
+| `repair` | Repair a damaged 188-byte TS using other recordings of the same program |
+| `extract`, `edit` | Extract raw elementary streams, or edit TS programs, PIDs, languages and other fields |
+| `copy-range`, `merge` | Copy a byte range, or join several ranges from the same TS file |
+
+Give every `remux` source with `-i`. When writing from multiple sources, select tracks with `--track source:stream`, using the stream indices from `probe`. **Stream indices and TS PIDs are different**: `extract --pid`, `filter --keep-pid` and similar options use PIDs. Check each command's help for supported packet formats and options.
+
+`--analyze-only` generates no media file. After reviewing the analysis, use `-o fixed.ts` instead with `timeline` or `repair` to write the result.
+
+## Script output and exit codes
+
+```sh
+tscutter probe recording.ts --format json > probe.json
+tscutter check recording.ts --format json > check.json
+tscutter --lang en-US cut --help
+```
+
+Output defaults to localized text. `--format json` returns structured results whose keys do not change with the language. The supported languages are `en-US`, `zh-CN` and `zh-TW`. Diagnostics and progress go to standard error, so standard output can be saved separately. `--color never` disables color; progress bars are hidden when standard error is redirected.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Success |
+| `1` | Invalid arguments |
+| `2` | File error |
+| `3` | Invalid input or range, or repair cannot improve the recording |
+| `4` | TS check found errors |
+| `5` | FFmpeg runtime unavailable |
+| `130` | Cancelled |
+
+Source media stays unchanged and results are written to new files. Existing targets are rejected by default. Add `--overwrite` to replace one; the old file may already be gone if the operation fails. On failure or cancellation, output that cannot be safely identified and removed is retained, with its path reported.
+
+## Full reference
+
+- `tscutter --help`: commands grouped by task.
+- `tscutter help <command>` or `tscutter <command> --help`: options and examples for one command.
+- [Complete CLI reference](https://github.com/nilaoda/TSCutter.GUI/blob/main/docs/CLI.md): all options, JSON fields, audio rebuilding and format limits.

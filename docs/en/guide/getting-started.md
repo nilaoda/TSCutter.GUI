@@ -2,7 +2,7 @@
 
 TSCutter.GUI is a cross-platform video editor with fast keyframe cutting, frame-accurate smart cutting, media muxing, and MPEG-TS analysis and repair tools. Available for **Windows, macOS and Linux**.
 
-## Download
+## Download the desktop app {#download}
 
 Download the latest Beta for your platform from [GitHub Releases](https://github.com/nilaoda/TSCutter.GUI/releases/latest). Packages are built for x64 and Arm64 on Windows, macOS and Linux. Standard Linux packages require glibc 2.39 or later (for example, Ubuntu 24.04), and macOS packages require macOS 14 or later.
 
@@ -21,6 +21,10 @@ If quarantine blocks the app, run this in Terminal:
 xattr -dr com.apple.quarantine TSCutter.GUI.app
 ```
 :::
+
+## Command line and batch processing
+
+Use the standalone `tscutter` tool to inspect, cut, mux or repair media in scripts, or export projects saved by the desktop app. The CLI is distributed in separate `TSCutter.CLI_*` packages; see [Command-line tool](./cli) for downloads and examples.
 
 ## Four steps
 

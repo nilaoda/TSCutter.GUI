@@ -65,6 +65,10 @@ TSCutter.GUI 可以從桌面設定啟動遠端服務，也可以透過命令列�
 
 服務使用 HTTP，其他裝置存取時需要允許主機網頁連接埠的 TCP 輸入流量。預設監聽 IPv4；需要 IPv6 時，允許區域網路存取並勾選 **啟用 IPv6 監聽**（預設關閉），此時在同一連接埠同時監聽 IPv4 和 IPv6，位址清單會包含可用的 IPv6 位址。IPv6 網址需要方括號，例如 `http://[2001:db8::1]:5360/`。
 
+::: tip 指令碼處理媒體
+這裡的 `TSCutterGUI --web-ui` 用於啟動瀏覽器編輯介面。在指令碼中直接檢查、剪輯或修復檔案，請使用獨立的 [`tscutter` 命令列工具](./cli)。
+:::
+
 ## 命令列與無頭部署
 
 Windows、macOS 和 Linux 都可以透過 `--web-ui` 啟動遠端服務，無需開啟桌面視窗。Alpine、OpenWrt 等 musl 系統使用全靜態 musl 包；musl 包僅支援無頭 WebUI。下載選擇見 [快速開始](./getting-started)。

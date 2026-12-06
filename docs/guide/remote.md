@@ -65,6 +65,10 @@ TSCutter.GUI 可以从桌面设置启动远程服务，也可以通过命令行�
 
 服务使用 HTTP，其他设备访问时需要允许宿主网页端口的 TCP 入站流量。默认监听 IPv4；需要 IPv6 时，允许局域网访问并勾选 **启用 IPv6 监听**（默认关闭），此时在同一端口同时监听 IPv4 和 IPv6，地址列表会包含可用的 IPv6 地址。IPv6 网址需要方括号，例如 `http://[2001:db8::1]:5360/`。
 
+::: tip 脚本处理媒体
+这里的 `TSCutterGUI --web-ui` 用于启动浏览器编辑界面。在脚本中直接检查、剪辑或修复文件，请使用独立的 [`tscutter` 命令行工具](./cli)。
+:::
+
 ## 命令行与无头部署
 
 Windows、macOS 和 Linux 都可以通过 `--web-ui` 启动远程服务，无需打开桌面窗口。Alpine、OpenWrt 等 musl 系统使用全静态 musl 包；musl 包仅支持无头 WebUI。下载选择见 [快速开始](./getting-started)。
