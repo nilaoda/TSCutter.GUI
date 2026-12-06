@@ -11,6 +11,7 @@ using Xunit;
 namespace TSCutter.GUI.Tests.Editing;
 
 /// <summary>按节目合并与音频延迟：桌面端服务与命令行 merge --program / --audio-delay-ms 使用同一份共用实现。</summary>
+[Collection("Media file access")]
 public sealed class TsClipMergeProgramParityTests : IDisposable
 {
     // 双节目样例：节目 1 为视频 0x100、音频 0x101；节目 2 为视频 0x102、音频 0x103。

@@ -272,16 +272,14 @@
   <data name="String.Cut.InvalidRange" xml:space="preserve"><value>區間「{0}」無效。請寫成 起點:終點（秒，終點大於起點），或用 起點: 表示到結尾。</value></data>
   <data name="String.Cut.RemoveOption" xml:space="preserve"><value>刪除給定的區間，保留其餘內容（只用於 --range）。</value></data>
   <data name="String.Cut.PointsOption" xml:space="preserve"><value>桌面端為該視訊儲存的剪輯點檔案（.tscutpoints）。</value></data>
-  <data name="String.Cut.FrameAccurateOption" xml:space="preserve"><value>按顯示時間精確剪輯；切口附近的畫面會重新編碼。</value></data>
+  <data name="String.Cut.FrameAccurateOption" xml:space="preserve"><value>配合 --range 按顯示時間精確剪輯，重新編碼切口附近的畫面；--points 使用檔案儲存的剪輯模式。</value></data>
+  <data name="String.Cut.FrameAccurateNeedsRange" xml:space="preserve"><value>--frame-accurate 只用於 --range；--points 使用檔案儲存的剪輯模式。</value></data>
   <data name="String.Cut.RangeSource" xml:space="preserve"><value>--range 和 --points 必須且只能指定一個。</value></data>
   <data name="String.Cut.RemoveNeedsRange" xml:space="preserve"><value>--remove 只用於 --range；剪輯點檔案已記錄其中的區間是保留還是刪除。</value></data>
   <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>不支援輸出副檔名「{0}」。請使用 .ts、.m2ts、.mkv 或 .mp4。</value></data>
   <data name="String.Cut.OutputProcessingNeedsTs" xml:space="preserve"><value>{0} 只用於 TS 和 M2TS 輸出。</value></data>
   <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets 只用於 188 位元組封包的 TS 輸出，不用於 M2TS。</value></data>
   <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>剪輯點檔案無效，不是 TSCutter 匯出的剪輯點檔案。</value></data>
-  <data name="String.Cut.PointsNeedFrameAccurate" xml:space="preserve"><value>該剪輯點檔案使用影格精確剪輯。加上 --frame-accurate 允許在切口處重新編碼，例如：
-  {0}</value></data>
-  <data name="String.Cut.PointsKeyFrame" xml:space="preserve"><value>該剪輯點檔案使用關鍵影格剪輯，忽略 --frame-accurate。</value></data>
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>關鍵影格剪輯保持來源格式：請輸出 .{0}。需要 .mkv 或 .mp4 時加 --frame-accurate，或對結果使用 tscutter remux。</value></data>
   <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>該來源只能剪輯輸出為 .mkv 或 .mp4。</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>輸出 TS 需要封包格式相同的 TS 來源（188 位元組封包輸出 .ts，192 位元組封包輸出 .m2ts）。</value></data>
@@ -290,7 +288,7 @@
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起點為 {0} 的區間晚於視訊結尾（{1}）。</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>區間 {0}–{1} 內沒有畫面。</value></data>
   <data name="String.Cut.NothingLeft" xml:space="preserve"><value>刪除這些區間後沒有剩餘內容，未寫出檔案。</value></data>
-  <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>刪除範圍的終點沒有記錄恢復播放的封包位置（舊版本儲存）。請在桌面端重新標記終點並儲存，或使用 --frame-accurate。</value></data>
+  <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>刪除範圍的終點沒有記錄恢復播放的封包位置（舊版本儲存）。請在桌面端重新標記終點並儲存，或啟用智慧剪輯後重新儲存剪輯點。</value></data>
   <data name="String.Cut.PointsTrackMissing" xml:space="preserve"><value>輸入中沒有儲存的視訊軌道 {0}（或它不在所選節目中）。</value></data>
   <data name="String.Cut.AudioRebuildWithDtsCorrection" xml:space="preserve"><value>此素材需要修正視訊 DTS，影格精確匯出無法同時重建音軌。</value></data>
   <data name="String.Cut.AudioRebuildRequiresNativeTs" xml:space="preserve"><value>目前選用的 TS 寫出器無法在影格精確匯出時重建音軌。</value></data>
@@ -324,18 +322,17 @@
   <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>輸入的節目表中沒有 PID 為 {0} 的軌道（--exclude-pid）。tscutter probe 列出每條軌道的 TS PID。</value></data>
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是節目 {1} 的軌道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未輸出的軌道</value></data>
-  <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上選取的片段寫成一個檔案，與桌面端匯出同一專案相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。含影格精確剪輯的專案需要 --frame-accurate，佇列會在寫出任何檔案前檢查全部項目。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。佇列中某項失敗時，已寫出的項目保留。
+  <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上選取的片段寫成一個檔案，與桌面端匯出同一專案相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。時間軸按專案儲存的剪輯模式匯出，佇列按每項儲存的模式執行；寫出任何檔案前檢查整個佇列的影格精確支援與目標。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。佇列中某項失敗時，已寫出的項目保留。
 只提供專案時，顯示來源、模式、片段數和匯出佇列，來源媒體不在也可以。
 範例：
   tscutter export highlights.tscut -o highlights.ts
-  tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate
+  tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
   tscutter export editing.tscut --queue
-  tscutter export editing.tscut --queue --output-dir exports --frame-accurate</value></data>
+  tscutter export editing.tscut --queue --output-dir exports</value></data>
   <data name="String.Export.ProjectArgument" xml:space="preserve"><value>桌面端儲存的專案檔案（.tscut）。</value></data>
   <data name="String.Export.OutputOption" xml:space="preserve"><value>把時間軸上選取的片段寫到這個新檔案。</value></data>
   <data name="String.Export.QueueOption" xml:space="preserve"><value>執行儲存的匯出佇列。</value></data>
   <data name="String.Export.OutputDirOption" xml:space="preserve"><value>與 --queue 一起使用：各項保留檔名，寫到這個資料夾。</value></data>
-  <data name="String.Export.FrameAccurateOption" xml:space="preserve"><value>允許專案中儲存的影格精確剪輯（切口附近的畫面會重新編碼）。</value></data>
   <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output 和 --queue 不能同時指定。</value></data>
   <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用於 --queue。</value></data>
   <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>佇列中沒有 {0} 適用的輸出項目。</value></data>
@@ -355,15 +352,10 @@
   <data name="String.Export.NoTimeline" xml:space="preserve"><value>該專案沒有時間軸（只有佇列），請使用 --queue。</value></data>
   <data name="String.Export.NoSelection" xml:space="preserve"><value>專案時間軸上沒有選取的片段。</value></data>
   <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 個選取的片段的起訖是按時間自動產生、尚未在桌面端核對的，按儲存的位置匯出。</value></data>
-  <data name="String.Export.NeedsFrameAccurate" xml:space="preserve"><value>該專案使用影格精確剪輯。加上 --frame-accurate 允許在切口處重新編碼，例如：
-  {0}</value></data>
-  <data name="String.Export.KeyFrameProject" xml:space="preserve"><value>該專案使用關鍵影格剪輯，忽略 --frame-accurate。</value></data>
   <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>輸出副檔名「{0}」與該專案不符，請使用 {1}。</value></data>
   <data name="String.Export.Project" xml:space="preserve"><value>專案</value></data>
   <data name="String.Export.Items" xml:space="preserve"><value>項目數</value></data>
   <data name="String.Export.QueueEmpty" xml:space="preserve"><value>專案的匯出佇列為空。</value></data>
-  <data name="String.Export.QueueNeedsFrameAccurate" xml:space="preserve"><value>佇列第 {0} 項使用影格精確剪輯。加上 --frame-accurate 允許在切口處重新編碼（關鍵影格項目不受影響），例如：
-  {1}</value></data>
   <data name="String.Timeline.Description" xml:space="preserve"><value>分析並修復單份 188 位元組 TS 錄製的時間軸（不支援 M2TS），不需要其他錄製。分析結果列出每個時鐘問題（暫時 PCR 偏移、PCR 漸進漂移、持續時鐘跳變）及其 PCR PID、時間區間和能否修復。加 -o 時修復 PCR，並與桌面端一樣同步修正受影響的 PTS/DTS；--pcr-only 只修復 PCR。沒有可修復的問題時不寫出檔案（結束代碼 3）。
 只提供輸入時顯示 TS 封包結構和節目。--analyze-only 顯示時鐘分析報告，不能與 -o 同時使用。
 範例：

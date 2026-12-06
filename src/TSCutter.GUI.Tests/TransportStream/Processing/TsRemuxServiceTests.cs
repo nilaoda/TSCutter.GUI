@@ -7,6 +7,7 @@ using TSCutter.GUI.Utils.TransportStream.Packets;
 
 namespace TSCutter.GUI.Tests.TransportStream.Processing;
 
+[Collection("Media file access")]
 public sealed class TsRemuxServiceTests
 {
     private const int SourcePmtPid = 0x0100;

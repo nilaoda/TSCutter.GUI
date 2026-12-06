@@ -133,7 +133,7 @@ tscutter probe recording.ts --programs
 tscutter merge recording.ts -o news.ts --program 1024 --segment 0:3760000:0:10 --segment 7520000:11280000:20:30 --audio-delay-ms 120
 ```
 
-`probe --programs` 列出各节目号、SDT 中的名称、PMT 与 PCR PID 以及视频和音频 PID（PID 以 `0x` 十六进制表示；DVB 用描述符标记的私有流如 AC-3 也计为音频）。`merge --segment` 每个区间写成 `<起始字节>:<结束字节>:<起始秒>:<结束秒>`。桌面端剪辑点可用 `cut --points` 导出。`--program` 只写出该节目，PAT、PMT 和 SDT 按该节目重写，默认使用该节目的第一个视频流，也可用 `--video-pid` 指定该节目的其他视频流。`--audio-delay-ms`（-5000 到 5000，正数表示声音推后）只改写所选节目的音频 PES 时间戳；多节目输入须用 `--program` 指定延迟节目。切点附近的节目表没有列出该节目时，按文件开头的节目表确定它的音轨；仍无法确定时命令报错，不写出文件。结果中的 `audio_delay_pids` 列出实际延迟的音轨。只有指定 `--overwrite` 时才替换已有文件；失败或取消时只删除本次产生的半成品。`merge` 按字节区间合并片段。需要按帧精确剪辑时，请使用 `tscutter cut --frame-accurate`（`cut` 默认按关键帧剪辑）；导出已保存的帧精确工程时，请使用 `tscutter export --frame-accurate`，其中的关键帧任务仍按关键帧剪辑。
+`probe --programs` 列出各节目号、SDT 中的名称、PMT 与 PCR PID 以及视频和音频 PID（PID 以 `0x` 十六进制表示；DVB 用描述符标记的私有流如 AC-3 也计为音频）。`merge --segment` 每个区间写成 `<起始字节>:<结束字节>:<起始秒>:<结束秒>`。桌面端剪辑点可用 `cut --points` 导出。`--program` 只写出该节目，PAT、PMT 和 SDT 按该节目重写，默认使用该节目的第一个视频流，也可用 `--video-pid` 指定该节目的其他视频流。`--audio-delay-ms`（-5000 到 5000，正数表示声音推后）只改写所选节目的音频 PES 时间戳；多节目输入须用 `--program` 指定延迟节目。切点附近的节目表没有列出该节目时，按文件开头的节目表确定它的音轨；仍无法确定时命令报错，不写出文件。结果中的 `audio_delay_pids` 列出实际延迟的音轨。只有指定 `--overwrite` 时才替换已有文件；失败或取消时只删除本次产生的半成品。`merge` 按字节区间合并片段。手动按时间剪辑时，`cut --range` 默认按关键帧剪辑，加 `--frame-accurate` 改为帧精确剪辑。`cut --points` 与 `export` 按文件保存的剪辑模式执行；队列中每项使用各自保存的模式。
 
 ## 拼接完整 TS 文件
 
@@ -361,7 +361,7 @@ FLAC 按最终目标的基本文件名另存到同一目录，例如 `clip.mkv` 
    ```
    tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints
    ```
-   采用文件中保存的模式、切点和轨道，包括每段删除之后从哪里恢复输出。`--remove` 不能与 `--points` 同用。帧精确剪辑保存的文件需要加 `--frame-accurate`；不加时在写出前停止，并给出重试命令。关键帧文件即使加了该开关也仍按关键帧剪辑。旧版本保存的删除终点没有恢复位置，需要在桌面端重新标记。`--program` 和 `--video-pid` 可选择其他节目或视频轨。
+   采用文件中保存的模式、切点和轨道，包括每段删除之后从哪里恢复输出。`--remove` 和 `--frame-accurate` 只用于手动指定的 `--range`，不能与 `--points` 同用。关键帧或帧精确剪辑直接采用文件保存的设置，无需额外开关。旧版本保存的删除终点没有恢复位置，需要在桌面端重新标记。`--program` 和 `--video-pid` 可选择其他节目或视频轨。
 3. 用以删除模式保存的工程：
    ```
    tscutter export remove-ads.tscut -o no-ads.ts
@@ -369,9 +369,9 @@ FLAC 按最终目标的基本文件名另存到同一目录，例如 `clip.mkv` 
 
 ```
 tscutter export highlights.tscut -o highlights.ts
-tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate
+tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
 tscutter export editing.tscut --queue
-tscutter export editing.tscut --queue --output-dir exports --frame-accurate
+tscutter export editing.tscut --queue --output-dir exports
 ```
 
 `-o` 把时间线上选中的片段写成一个文件，与桌面端合并导出相同：按素材中的位置排列，重叠或相接的片段只写一次。它采用工程的保留或删除模式、剪辑方式，以及保存的设置：节目、预览轨、只输出该节目、重封装设置、音频延迟（仅在启用时）和排除的 PID。工程中保存的杜比 E 解码和声道合并使用同一套共用代码。工程无法生成的输出扩展名是参数错误。
@@ -380,7 +380,7 @@ tscutter export editing.tscut --queue --output-dir exports --frame-accurate
 
 写出任何文件之前，队列会检查：
 - 每个来源及其指纹；
-- 有帧精确项时是否给了 `--frame-accurate`（关键帧项仍按关键帧剪辑）；
+- 各项保存的剪辑模式及帧精确剪辑支持；
 - 目标是否重复、是否与来源或工程是同一文件，以及（未指定 `--overwrite` 时）是否已存在；
 - 指定的每项 TS 输出处理是否至少适用于一个项目。
 

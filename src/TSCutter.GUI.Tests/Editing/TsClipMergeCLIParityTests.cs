@@ -13,6 +13,7 @@ using Xunit;
 namespace TSCutter.GUI.Tests.Editing;
 
 /// <summary>桌面端合并服务与命令行 merge 调用同一份共用实现：相同输入、区间和选项下输出逐字节一致。</summary>
+[Collection("Media file access")]
 public sealed class TsClipMergeCLIParityTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"merge-parity-{Guid.NewGuid():N}");
@@ -88,11 +89,8 @@ public sealed class TsClipMergeCLIParityTests : IDisposable
         Assert.Equal(0, await RunCLIAsync(["cut", source, "-o", cli, "--points", points]));
         Assert.Equal(await File.ReadAllBytesAsync(desktop), await File.ReadAllBytesAsync(cli));
 
-        // 帧精确剪辑点和其他素材的剪辑点都不能直接复用，也不留下输出。
-        var frameAccurate = Path.Combine(_directory, "accurate." + ClipPointService.Extension);
-        await ClipPointService.SaveAsync(frameAccurate, CreatePoints(source, sample, ranges, ClipCutMode.FrameAccurate));
+        // 其他素材的剪辑点不能直接复用，也不留下输出。
         var rejected = Path.Combine(_directory, "rejected.ts");
-        Assert.Equal(1, await RunCLIAsync(["cut", source, "-o", rejected, "--points", frameAccurate]));
         var other = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "mpeg2.ts");
         Assert.Equal(3, await RunCLIAsync(["cut", other, "-o", rejected, "--points", points]));
         Assert.False(File.Exists(rejected));

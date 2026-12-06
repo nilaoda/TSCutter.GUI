@@ -114,14 +114,7 @@ internal static partial class Commands
                         points.Source.PrefixFingerprint, StringComparison.OrdinalIgnoreCase))
                     throw new ClipPlanException(text.String_Merge_PointsOtherSource, ExitCodes.InvalidInput);
                 remove = points.ClipMode == ClipListMode.Remove;
-                var savedFrameAccurate = points.CutMode == ClipCutMode.FrameAccurate;
-                if (savedFrameAccurate && !frameAccurate)
-                    throw new ClipPlanException(text.String_Cut_PointsNeedFrameAccurate(
-                        $"tscutter cut \"{inputPath}\" -o \"{outputPath}\" --points \"{Path.GetFullPath(pointsPath)}\" --frame-accurate"),
-                        ExitCodes.InvalidArguments);
-                if (!savedFrameAccurate && frameAccurate)
-                    CLIConsole.Error(text.String_Cut_PointsKeyFrame);
-                frameAccurate = savedFrameAccurate;
+                frameAccurate = points.CutMode == ClipCutMode.FrameAccurate;
             }
 
             // TS 输出须与 TS 来源的包长一致。

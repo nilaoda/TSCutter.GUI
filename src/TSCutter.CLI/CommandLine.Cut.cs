@@ -126,8 +126,10 @@ internal sealed partial class CLICommands
             var hasRanges = Given(result, cutRanges);
             if (hasRanges == Given(result, cutPoints))
                 return text.String_Cut_RangeSource;
-            // 剪辑点文件已保存保留或删除模式，--remove 只用于手输的 --range。
-            return result.GetValue(cutRemove) && !hasRanges ? text.String_Cut_RemoveNeedsRange : null;
+            // 剪辑点文件已保存保留或删除模式与剪辑精度，这两个开关只用于手输的 --range。
+            if (result.GetValue(cutRemove) && !hasRanges)
+                return text.String_Cut_RemoveNeedsRange;
+            return result.GetValue(cutFrameAccurate) && !hasRanges ? text.String_Cut_FrameAccurateNeedsRange : null;
         });
         cut.SetAction((result, token) => Given(result, cutOutput)
             ? Commands.CutAsync(text, result.GetValue(cutInput)!, result.GetValue(cutOutput)!,
@@ -166,16 +168,9 @@ internal sealed partial class CLICommands
         export.Options.Add(exportQueue);
         var exportDirectory = AddValueOption(export, "--output-dir", text.String_Export_OutputDirOption, "dir", _ => null);
         var exportOverwrite = AddOverwrite(export);
-        var exportFrameAccurate = new Option<bool>("--frame-accurate")
-        {
-            Description = text.String_Export_FrameAccurateOption,
-            Arity = ArgumentArity.Zero
-        };
-        export.Options.Add(exportFrameAccurate);
         var exportProcessing = AddProcessingOptions(export, text);
         _sectionedHelp.Add(export);
         GroupOptions(OptionGroup.Output, exportOutput, exportQueue, exportDirectory, exportOverwrite);
-        GroupOptions(OptionGroup.Range, exportFrameAccurate);
         GroupOptions(OptionGroup.Processing, exportProcessing);
         var exportFFmpegRoot = AddValueOption(export, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
         GroupOptions(OptionGroup.General, exportFFmpegRoot);
@@ -185,14 +180,14 @@ internal sealed partial class CLICommands
             if (queue && Given(result, exportOutput))
                 return text.String_Export_Mode;
             // 只给工程时显示工程摘要；导出用的参数须配合 -o 或 --queue。
-            if (!queue && !Given(result, exportOutput) && new Option[] { exportFrameAccurate, exportDirectory }
+            if (!queue && !Given(result, exportOutput) && new Option[] { exportDirectory }
                     .Concat(exportProcessing).Append(exportOverwrite).FirstOrDefault(option => Given(result, option)) is { } exportOption)
                 return text.String_Export_ModeRequiredFor(exportOption.Name);
             return !queue && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
         });
         export.SetAction((result, token) => result.GetValue(exportQueue) || Given(result, exportOutput)
             ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
-                result.GetValue(exportQueue), result.GetValue(exportDirectory), result.GetValue(exportFrameAccurate),
+                result.GetValue(exportQueue), result.GetValue(exportDirectory),
                 ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
                 result.GetValue(exportOverwrite))
             : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));

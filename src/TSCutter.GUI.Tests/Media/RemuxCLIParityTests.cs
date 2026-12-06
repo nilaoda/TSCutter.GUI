@@ -6,6 +6,7 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 namespace TSCutter.GUI.Tests.Media;
 
 /// <summary>命令行 remux 与桌面端混流窗口使用同一混流引擎：相同来源和等价的默认轨道设置下输出逐字节一致，读回的轨道与来源对应。</summary>
+[Collection("Media file access")]
 public sealed class RemuxCLIParityTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"remux-cli-{Guid.NewGuid():N}");

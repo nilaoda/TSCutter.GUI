@@ -272,16 +272,14 @@ Examples:
   <data name="String.Cut.InvalidRange" xml:space="preserve"><value>Invalid range "{0}". Use start:end in seconds with end greater than start, or start: for the rest of the file.</value></data>
   <data name="String.Cut.RemoveOption" xml:space="preserve"><value>Remove the given ranges and keep the rest (only with --range).</value></data>
   <data name="String.Cut.PointsOption" xml:space="preserve"><value>A clip point file (.tscutpoints) saved by the desktop app for this video.</value></data>
-  <data name="String.Cut.FrameAccurateOption" xml:space="preserve"><value>Cut at exact display times; frames near the cuts are re-encoded.</value></data>
+  <data name="String.Cut.FrameAccurateOption" xml:space="preserve"><value>With --range, cut at exact display times and re-encode frames near the cuts; --points uses its saved cut mode.</value></data>
+  <data name="String.Cut.FrameAccurateNeedsRange" xml:space="preserve"><value>--frame-accurate only applies to --range; --points uses its saved cut mode.</value></data>
   <data name="String.Cut.RangeSource" xml:space="preserve"><value>Use either --range or --points.</value></data>
   <data name="String.Cut.RemoveNeedsRange" xml:space="preserve"><value>--remove only applies to --range; a clip point file already records whether its ranges are kept or removed.</value></data>
   <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>The output extension "{0}" is not supported. Use .ts, .m2ts, .mkv or .mp4.</value></data>
   <data name="String.Cut.OutputProcessingNeedsTs" xml:space="preserve"><value>{0} only applies to TS and M2TS output.</value></data>
   <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets only applies to 188-byte TS output, not M2TS.</value></data>
   <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>The clip point file is not a valid TSCutter clip point file.</value></data>
-  <data name="String.Cut.PointsNeedFrameAccurate" xml:space="preserve"><value>The clip point file uses frame-accurate cuts. Add --frame-accurate to allow re-encoding at the cuts, for example:
-  {0}</value></data>
-  <data name="String.Cut.PointsKeyFrame" xml:space="preserve"><value>The clip point file uses keyframe cuts; --frame-accurate is ignored.</value></data>
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>Keyframe cuts keep the source format: write .{0}. Use --frame-accurate for .mkv or .mp4, or remux the result with tscutter remux.</value></data>
   <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>This source can only be cut to .mkv or .mp4.</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).</value></data>
@@ -290,7 +288,7 @@ Examples:
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>The range starting at {0} begins after the end of the video ({1}).</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>The range {0}–{1} contains no frames.</value></data>
   <data name="String.Cut.NothingLeft" xml:space="preserve"><value>Nothing is left after removing these ranges; no file was written.</value></data>
-  <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>A removal end does not record the packet where playback resumes (saved by an older version). Mark the end again in the desktop app and save, or use --frame-accurate.</value></data>
+  <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>A removal end does not record the packet where playback resumes (saved by an older version). Mark the end again in the desktop app and save, or save new clip points with Smart cut enabled.</value></data>
   <data name="String.Cut.PointsTrackMissing" xml:space="preserve"><value>The saved video track {0} is not in the input (or not in the selected program).</value></data>
   <data name="String.Cut.AudioRebuildWithDtsCorrection" xml:space="preserve"><value>This source requires video DTS correction. Frame-accurate export cannot rebuild audio tracks while correcting DTS.</value></data>
   <data name="String.Cut.AudioRebuildRequiresNativeTs" xml:space="preserve"><value>Frame-accurate audio rebuilding is unavailable with the selected TS writer.</value></data>
@@ -324,18 +322,17 @@ Examples:
   <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>--exclude-pid {0} is not a track in the input's program tables. tscutter probe lists the TS PID of every track.</value></data>
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} is not a track of program {1}.</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>Tracks left out</value></data>
-  <data name="String.Export.Description" xml:space="preserve"><value>Export a desktop project (.tscut) without changing it. -o writes the selected timeline clips to one file, as the desktop app does for the same project. --queue runs the saved export queue in order; each item uses its saved source, cut points, settings and target (--output-dir writes into that folder instead). A project with frame-accurate cuts needs --frame-accurate, checked for the whole queue before anything is written. Sources moved together with the project are found in its folder and must match the saved fingerprint. If a queue item fails, the items already written are kept.
+  <data name="String.Export.Description" xml:space="preserve"><value>Export a desktop project (.tscut) without changing it. -o writes the selected timeline clips to one file, as the desktop app does for the same project. --queue runs the saved export queue in order; each item uses its saved source, cut points, settings and target (--output-dir writes into that folder instead). The timeline uses the project's saved cut mode; each queue item uses its own saved mode. Frame-accurate support and targets are checked for the whole queue before anything is written. Sources moved together with the project are found in its folder and must match the saved fingerprint. If a queue item fails, the items already written are kept.
 With only the project, shows its source, mode, clip count and queue; the source media does not need to be present.
 Examples:
   tscutter export highlights.tscut -o highlights.ts
-  tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate
+  tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
   tscutter export editing.tscut --queue
-  tscutter export editing.tscut --queue --output-dir exports --frame-accurate</value></data>
+  tscutter export editing.tscut --queue --output-dir exports</value></data>
   <data name="String.Export.ProjectArgument" xml:space="preserve"><value>Project file (.tscut) saved by the desktop app.</value></data>
   <data name="String.Export.OutputOption" xml:space="preserve"><value>Write the selected timeline clips to this new file.</value></data>
   <data name="String.Export.QueueOption" xml:space="preserve"><value>Run the saved export queue.</value></data>
   <data name="String.Export.OutputDirOption" xml:space="preserve"><value>With --queue: write every item into this folder, keeping its file name.</value></data>
-  <data name="String.Export.FrameAccurateOption" xml:space="preserve"><value>Allow frame-accurate cuts saved in the project (frames near the cuts are re-encoded).</value></data>
   <data name="String.Export.Mode" xml:space="preserve"><value>Use either -o/--output or --queue, not both.</value></data>
   <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir only applies to --queue.</value></data>
   <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>No item in the queue writes output that {0} applies to.</value></data>
@@ -355,15 +352,10 @@ Examples:
   <data name="String.Export.NoTimeline" xml:space="preserve"><value>The project has no timeline (only a queue); use --queue.</value></data>
   <data name="String.Export.NoSelection" xml:space="preserve"><value>No clip is selected on the project timeline.</value></data>
   <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} selected clips have boundaries that were placed by time and not yet checked in the desktop app; they are exported as saved.</value></data>
-  <data name="String.Export.NeedsFrameAccurate" xml:space="preserve"><value>The project uses frame-accurate cuts. Add --frame-accurate to allow re-encoding at the cuts, for example:
-  {0}</value></data>
-  <data name="String.Export.KeyFrameProject" xml:space="preserve"><value>The project uses keyframe cuts; --frame-accurate is ignored.</value></data>
   <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>The output extension "{0}" does not match this project; use {1}.</value></data>
   <data name="String.Export.Project" xml:space="preserve"><value>Project</value></data>
   <data name="String.Export.Items" xml:space="preserve"><value>Items</value></data>
   <data name="String.Export.QueueEmpty" xml:space="preserve"><value>The project queue is empty.</value></data>
-  <data name="String.Export.QueueNeedsFrameAccurate" xml:space="preserve"><value>Queue items {0} use frame-accurate cuts. Add --frame-accurate to allow re-encoding at the cuts (keyframe items are unaffected), for example:
-  {1}</value></data>
   <data name="String.Timeline.Description" xml:space="preserve"><value>Analyze and repair the clock of one 188-byte TS recording (not M2TS) without other recordings. The analysis lists each clock problem (temporary PCR offset, gradual PCR drift, persistent clock discontinuity) with its PCR PID, time range and whether it can be repaired. With -o the PCR is repaired and, as in the desktop app, affected PTS/DTS are corrected; --pcr-only repairs only the PCR. When nothing can be repaired, no file is written (exit code 3).
 With only the input, shows the TS packet layout and programs. --analyze-only shows the clock analysis and cannot be combined with -o.
 Examples:

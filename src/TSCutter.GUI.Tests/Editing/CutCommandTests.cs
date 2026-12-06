@@ -1,4 +1,3 @@
-using System.CommandLine.Parsing;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -183,17 +182,9 @@ public sealed class CutCommandTests : IDisposable
         Assert.Equal(Frames((0, 59), (120, 209), (270, 359)), FrameAccurateExportTests.DecodeNumbers(Out("b.ts")));
         // 桌面端帧精确剪辑点的起止是不晚于标记时刻的画面：保留时含终点画面，删除时终点画面是恢复播放的画面。
         var exactOutput = Out("keep exact.ts");
-        var missing = await RunAsync(["cut", source, "-o", exactOutput, "--points", keepExact]);
-        Assert.Equal(1, missing.ExitCode);
-        Assert.False(File.Exists(exactOutput));
-        const string commandPrefix = "tscutter ";
-        var retry = Assert.Single(missing.Error.Split('\n', StringSplitOptions.TrimEntries),
-            line => line.StartsWith(commandPrefix, StringComparison.Ordinal));
-        var retryArgs = CommandLineParser.SplitCommandLine(retry[commandPrefix.Length..]).ToArray();
-        Assert.Equal(new[] { "cut", source, "-o", exactOutput, "--points", keepExact, "--frame-accurate" }, retryArgs);
-        Assert.Equal(0, (await RunAsync(retryArgs)).ExitCode);
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", exactOutput, "--points", keepExact])).ExitCode);
         Assert.Equal(Frames((74, 134), (215, 278)), FrameAccurateExportTests.DecodeNumbers(exactOutput));
-        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("d.mkv"), "--points", removeExact, "--frame-accurate"])).ExitCode);
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("d.mkv"), "--points", removeExact])).ExitCode);
         Assert.Equal(Frames((0, 73), (134, 214), (278, 359)), FrameAccurateExportTests.DecodeNumbers(Out("d.mkv")));
 
         // --remove 与剪辑点同用、其他素材、旧版本缺少恢复位置：都在写出前报告。
@@ -222,8 +213,7 @@ public sealed class CutCommandTests : IDisposable
         Assert.Equal(0, (await RunAsync(["export", remove, "-o", Out("remove.ts")])).ExitCode);
         Assert.Equal(Frames((0, 59), (120, 209), (270, 359)), FrameAccurateExportTests.DecodeNumbers(Out("remove.ts")));
         Assert.Equal(before, await File.ReadAllBytesAsync(remove));
-        Assert.Equal(1, (await RunAsync(["export", removeExact, "-o", Out("exact.mkv")])).ExitCode);
-        Assert.Equal(0, (await RunAsync(["export", removeExact, "-o", Out("exact.mkv"), "--frame-accurate"])).ExitCode);
+        Assert.Equal(0, (await RunAsync(["export", removeExact, "-o", Out("exact.mkv")])).ExitCode);
         Assert.Equal(Frames((0, 73), (134, 214), (278, 359)), FrameAccurateExportTests.DecodeNumbers(Out("exact.mkv")));
 
         // 排除音轨的工程：输出中没有该 PID 的包。
@@ -254,7 +244,7 @@ public sealed class CutCommandTests : IDisposable
         var project = await SaveProjectAsync(Fixture("h264.ts"), mode, ClipListMode.Keep, "unordered",
             project => project.Clips = [project.Clips[1], project.Clips[0], ClipPointService.Copy(project.Clips[0])]);
         string[] args = ["export", project, "-o", Out(name)];
-        var result = await RunAsync(mode == ClipCutMode.FrameAccurate ? [.. args, "--frame-accurate"] : args);
+        var result = await RunAsync(args);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(mode == ClipCutMode.FrameAccurate ? Frames((74, 134), (215, 278)) : Frames((60, 120), (210, 270)),
             FrameAccurateExportTests.DecodeNumbers(Out(name)));
@@ -265,7 +255,7 @@ public sealed class CutCommandTests : IDisposable
     }
 
     [NativeMediaFact("frameaccurate")]
-    public async Task QueuesChecksAuthorizationAndTargetsBeforeWritingAnything()
+    public async Task QueuesUseSavedModesAndCheckTargetsBeforeWritingAnything()
     {
         var ts = Fixture("h264.ts");
         var m2ts = Fixture("h264.m2ts");
@@ -278,18 +268,13 @@ public sealed class CutCommandTests : IDisposable
         await CutterProjectService.SaveAsync(path, project);
         var before = await File.ReadAllBytesAsync(path);
 
-        var unauthorized = await RunAsync(["export", path, "--queue"]);
-        Assert.Equal(1, unauthorized.ExitCode);
-        Assert.Contains("2", unauthorized.Error);
-        Assert.False(File.Exists(Out("first.ts")));
-
         await File.WriteAllTextAsync(Out("second.m2ts"), "kept");
-        Assert.Equal(2, (await RunAsync(["export", path, "--queue", "--frame-accurate"])).ExitCode);
+        Assert.Equal(2, (await RunAsync(["export", path, "--queue"])).ExitCode);
         Assert.False(File.Exists(Out("first.ts")));
         Assert.Equal("kept", await File.ReadAllTextAsync(Out("second.m2ts")));
         File.Delete(Out("second.m2ts"));
 
-        var result = await RunAsync(["export", path, "--queue", "--frame-accurate"]);
+        var result = await RunAsync(["export", path, "--queue"]);
         Assert.Equal(0, result.ExitCode);
         // 第 1 项仍按关键帧剪辑：从第 60 帧的关键帧开始，含终点关键帧（第 120 帧）。
         Assert.Equal(Frames((60, 120)), FrameAccurateExportTests.DecodeNumbers(Out("first.ts")));
@@ -298,7 +283,7 @@ public sealed class CutCommandTests : IDisposable
 
         // --output-dir 保留各项文件名；两个项目的文件名相同时整次拒绝。
         var exports = Directory.CreateDirectory(Path.Combine(_directory, "exports")).FullName;
-        Assert.Equal(0, (await RunAsync(["export", path, "--queue", "--frame-accurate", "--output-dir", exports])).ExitCode);
+        Assert.Equal(0, (await RunAsync(["export", path, "--queue", "--output-dir", exports])).ExitCode);
         Assert.True(File.Exists(Path.Combine(exports, "first.ts")));
         var duplicate = await QueueItemAsync(ts, ClipCutMode.KeyFrame, Path.Combine(_directory, "sub", "first.ts"));
         Directory.CreateDirectory(Path.Combine(_directory, "sub"));

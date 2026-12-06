@@ -54,7 +54,6 @@ public sealed class CutExportCommandTests : IDisposable
     [InlineData("Use either --range or --points.", "cut", "{source}", "-o", "{out}", "--remove")]
     [InlineData("--remove only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}", "--remove")]
     [InlineData("--range needs -o/--output.", "cut", "{source}", "--range", "1:2")]
-    [InlineData("--frame-accurate needs -o/--output or --queue.", "export", "{project}", "--frame-accurate")]
     [InlineData("Use either -o/--output or --queue, not both.", "export", "{project}", "-o", "{out}", "--queue")]
     [InlineData("--output-dir only applies to --queue.", "export", "{project}", "-o", "{out}", "--output-dir", "{dir}")]
     [InlineData("--remove", "export", "{project}", "-o", "{out}", "--remove")]
@@ -64,6 +63,9 @@ public sealed class CutExportCommandTests : IDisposable
         "--zero-start-time", "--remove-null-packets")]
     [InlineData("--remove-stuffing-packets only applies to 188-byte TS output", "cut", "{source}", "-o", "{out}.m2ts",
         "--range", "1:2", "--remove-stuffing-packets")]
+    [InlineData("--frame-accurate only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}",
+        "--frame-accurate")]
+    [InlineData("Unrecognized command or argument: --frame-accurate", "export", "{project}", "-o", "{out}", "--frame-accurate")]
     public async Task ConflictingModesAreRejectedWithoutWritingAnything(string message, params string[] args)
     {
         RepairCommandTests.WriteStream(Source, 10, _ => true);

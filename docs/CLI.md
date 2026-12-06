@@ -124,7 +124,7 @@ tscutter probe recording.ts --programs
 tscutter merge recording.ts -o news.ts --program 1024 --segment 0:3760000:0:10 --segment 7520000:11280000:20:30 --audio-delay-ms 120
 ```
 
-`probe --programs` lists each program number with its SDT name, PMT and PCR PIDs, and video and audio PIDs (PIDs as `0x` hexadecimal; DVB private streams such as AC-3 signalled by a descriptor count as audio). `merge --segment` takes `<start-byte>:<end-byte>:<start-seconds>:<end-seconds>` per range. Use `cut --points` for a clip point file exported by the desktop app. `--program` writes only that program, with its PAT, PMT and SDT rewritten, and selects its first video stream unless `--video-pid` names another video stream of the program. `--audio-delay-ms` (-5000 to 5000, positive plays the sound later) shifts only the audio PES timestamps of the selected program; for a multi-program input, give the program with `--program`. When the program tables near the cut point do not list that program, its audio tracks are taken from the program tables at the start of the file; if they still cannot be determined, the command fails without writing output. The report's `audio_delay_pids` lists the tracks that were shifted. Existing files are replaced only with `--overwrite`, and a failed or cancelled run removes only its own partial output. `merge` joins byte ranges. For frame-accurate cutting, use `tscutter cut --frame-accurate` (`cut` cuts at keyframes by default). To export a saved frame-accurate project, use `tscutter export --frame-accurate`; keyframe items in it still cut at keyframes.
+`probe --programs` lists each program number with its SDT name, PMT and PCR PIDs, and video and audio PIDs (PIDs as `0x` hexadecimal; DVB private streams such as AC-3 signalled by a descriptor count as audio). `merge --segment` takes `<start-byte>:<end-byte>:<start-seconds>:<end-seconds>` per range. Use `cut --points` for a clip point file exported by the desktop app. `--program` writes only that program, with its PAT, PMT and SDT rewritten, and selects its first video stream unless `--video-pid` names another video stream of the program. `--audio-delay-ms` (-5000 to 5000, positive plays the sound later) shifts only the audio PES timestamps of the selected program; for a multi-program input, give the program with `--program`. When the program tables near the cut point do not list that program, its audio tracks are taken from the program tables at the start of the file; if they still cannot be determined, the command fails without writing output. The report's `audio_delay_pids` lists the tracks that were shifted. Existing files are replaced only with `--overwrite`, and a failed or cancelled run removes only its own partial output. `merge` joins byte ranges. For manual time ranges, `cut --range` cuts at keyframes by default; add `--frame-accurate` for frame-accurate cutting. `cut --points` and `export` use the cut mode saved in the file; each queue item uses its own saved mode.
 
 ## Concatenating complete TS files
 
@@ -352,7 +352,7 @@ There are three ways to remove ads:
    ```
    tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints
    ```
-   The file's saved mode, cut points and track apply, including where output resumes after each removal. `--remove` cannot be combined with `--points`. A file saved with frame-accurate cutting needs `--frame-accurate`; without it, the command stops before writing and prints the command to retry. A keyframe file keeps keyframe cuts even with the flag. Removal ends saved by older versions lack the resume position and must be marked again in the desktop app. `--program` and `--video-pid` select another program or video track.
+   The file's saved mode, cut points and track apply, including where output resumes after each removal. `--remove` and `--frame-accurate` apply only to manual `--range` input and cannot be combined with `--points`. Keyframe or frame-accurate cutting follows the saved settings without an extra flag. Removal ends saved by older versions lack the resume position and must be marked again in the desktop app. `--program` and `--video-pid` select another program or video track.
 3. A project saved in Remove mode:
    ```
    tscutter export remove-ads.tscut -o no-ads.ts
@@ -360,9 +360,9 @@ There are three ways to remove ads:
 
 ```
 tscutter export highlights.tscut -o highlights.ts
-tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate
+tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
 tscutter export editing.tscut --queue
-tscutter export editing.tscut --queue --output-dir exports --frame-accurate
+tscutter export editing.tscut --queue --output-dir exports
 ```
 
 `-o` writes the selected timeline clips to one file, as the desktop app's merged export does: in source order, with overlapping or touching clips written once. It uses the project's keep or remove mode and cut mode, and its saved settings: program, preview track, program-only output, remux settings, audio delay (only when enabled) and excluded PIDs. Dolby E decoding and channel merging saved in the project use the same shared code. An output extension that the project cannot produce is an argument error.
@@ -371,7 +371,7 @@ tscutter export editing.tscut --queue --output-dir exports --frame-accurate
 
 Before anything is written, the queue checks:
 - every source and its fingerprint;
-- that `--frame-accurate` is given when any item is frame-accurate (keyframe items still cut at keyframes);
+- each item's saved cut mode and frame-accurate support;
 - that no target is used twice or is the same file as a source or the project, and, without `--overwrite`, that none already exists;
 - that each requested TS output processing option applies to at least one item.
 

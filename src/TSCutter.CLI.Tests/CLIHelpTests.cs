@@ -51,6 +51,8 @@ public sealed class CLIHelpTests
                 Assert.Contains(name == "edit" ? "--map-pid <PID=PID>" : "--range <start:end>", help);
             }
         }
+        var export = await RunAsync(0, "export", "--help", "--lang", language);
+        Assert.DoesNotContain("--frame-accurate", export);
         var missing = await RunAsync(1, "merge", "missing.ts", "--segment", "0:188:0:1", "--lang", language);
         Assert.Contains("-o/--output", missing.Split('\n')[0]);
         var invalid = await RunAsync(1, "merge", "missing.ts", "-o", "out.ts", "--range", "10:20", "--lang", language);

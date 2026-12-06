@@ -221,8 +221,6 @@ class CLITests(unittest.TestCase):
             ("wrong-fingerprint", dict(valid, Source=dict(valid["Source"], PrefixFingerprint="0" * 64)), 3, other_source),
             ("oversized", valid, 3, invalid_points),
             ("missing", None, 2, ("File error:", "文件错误：", "檔案錯誤：")),
-            ("frame-accurate", dict(valid, CutMode="FrameAccurate"), 1,
-             ("Add --frame-accurate", "加上 --frame-accurate 允许", "加上 --frame-accurate 允許")),
             ("null-clip", dict(valid, Clips=[None]), 3, invalid_points),
             ("invalid-boundary", dict(valid, Clips=[dict(StartTime=0, EndTime=1, StartPosition=-1, EndPosition=752)]),
              3, invalid_points),
@@ -778,8 +776,8 @@ class CLITests(unittest.TestCase):
                 self.assertIn("tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints", cut)
                 self.assertIn("tscutter cut recording.ts -o highlights.mkv --range 10:20 --range 35:40 --frame-accurate", cut)
                 export = self.cli(0, "help", "export", "--lang", lang).stdout
-                self.assertIn("tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate", export)
-                self.assertIn("tscutter export editing.tscut --queue --output-dir exports --frame-accurate", export)
+                self.assertIn("tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv", export)
+                self.assertIn("tscutter export editing.tscut --queue --output-dir exports", export)
 
     def test_export_reports_invalid_project_json_in_all_modes(self):
         project = self.directory / "invalid.tscut"
@@ -810,7 +808,6 @@ class CLITests(unittest.TestCase):
             (["cut", "source.ts", "-o", "out.ts", "--range", "1:2", "--exclude-pid", "audio"], "Invalid --exclude-pid 'audio'"),
             (["cut", "source.ts", "-o", "out.ts", "--range", "1:2", "--audio-delay-ms", "5001"], "Invalid --audio-delay-ms '5001'"),
             (["export", "edit.tscut", "-o", "out.ts", "--queue"], "Use either -o/--output or --queue, not both."),
-            (["export", "edit.tscut", "--frame-accurate"], "--frame-accurate needs -o/--output or --queue."),
             (["cut", "source.ts", "--range", "1:2"], "--range needs -o/--output."),
             (["export", "edit.tscut", "-o", "out.ts", "--output-dir", "."], "--output-dir only applies to --queue."),
             (["export", "edit.tscut", "-o", "out.ts", "--remove"], "--remove"),
@@ -1275,7 +1272,7 @@ class CLITests(unittest.TestCase):
                               "Outputs": [{"Codec": 3}]}],
         }), encoding="utf-8")
         before = list(self.directory.iterdir())
-        result = self.run_cli(3, "export", project, "-o", "project.mp4", "--frame-accurate",
+        result = self.run_cli(3, "export", project, "-o", "project.mp4",
                               "--ffmpeg-root", FFMPEG_RUNTIME, "--lang", "en-US")
         self.assertIn("This source requires video DTS correction.", result.stderr)
         self.assertCountEqual(before, self.directory.iterdir())
@@ -1352,7 +1349,7 @@ class CLITests(unittest.TestCase):
                 # 帧精确剪辑同样直接封装：按传输包写出的单节目与多节目输出，以及工程时间线导出。
                 ("exact", ("cut", CHANNEL_MERGE, "--range", "1:3", "--exclude-pid", "0x102", "--frame-accurate"), "mp4", 3),
                 ("exact-two", ("cut", TWO_PROGRAMS, "--range", "1:3", "--frame-accurate"), "mkv", 2),
-                ("exact-project", ("export", exact_project, "--frame-accurate"), "mkv", 3),
+                ("exact-project", ("export", exact_project), "mkv", 3),
                 # 合并立体声：剪辑字节流经重组后直接封装，合并结果取代或保留三条来源。
                 ("merged", ("cut", CHANNEL_MERGE, "--range", "1:3", "--merge-stereo", "auto"), "mkv", 2),
                 ("merged-kept", ("cut", CHANNEL_MERGE, "--range", "0.5:1.5", "--range", "2:3", "--merge-stereo", "auto",
@@ -1588,7 +1585,7 @@ class CLITests(unittest.TestCase):
                 "Clips": [dict(saved["Clips"][0], IsSelected=True, StartPts=frames[30], EndPts=frames[90])],
             }), encoding="utf-8")
             for container in ("m2ts", "mp4", "mkv"):
-                self.run_cli(0, "export", project, "--frame-accurate", "-o", f"{name}.{container}",
+                self.run_cli(0, "export", project, "-o", f"{name}.{container}",
                              "--ffmpeg-root", FFMPEG_RUNTIME, "--lang", "en-US")
         for container in ("m2ts", "mp4", "mkv"):
             with self.subTest(container=container):

@@ -26,7 +26,7 @@ internal static partial class Commands
     /// <paramref name="processing"/> 是写出 TS 或 M2TS 时的附加处理；队列中只用于它适用的输出。
     /// </summary>
     internal static async Task<int> ExportAsync(CLIText text, string projectPath, string? outputPath, bool queue,
-        string? outputDirectory, bool frameAccurate, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
+        string? outputDirectory, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
         CancellationToken token, bool overwrite = false)
     {
         projectPath = Path.GetFullPath(projectPath);
@@ -57,9 +57,9 @@ internal static partial class Commands
         try
         {
             return queue
-                ? await ExportQueueAsync(text, projectPath, project, outputDirectory, frameAccurate, processing, ffmpegRoot, json,
+                ? await ExportQueueAsync(text, projectPath, project, outputDirectory, processing, ffmpegRoot, json,
                     token, overwrite)
-                : await ExportTimelineAsync(text, projectPath, project, Path.GetFullPath(outputPath!), frameAccurate, processing,
+                : await ExportTimelineAsync(text, projectPath, project, Path.GetFullPath(outputPath!), processing,
                     ffmpegRoot, json, token, overwrite);
         }
         catch (Exception exception) when (DescribeClipFailure(text, exception,
@@ -72,7 +72,7 @@ internal static partial class Commands
     }
 
     private static async Task<int> ExportTimelineAsync(CLIText text, string projectPath, CutterProject project,
-        string outputPath, bool frameAccurate, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
+        string outputPath, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
         CancellationToken token, bool overwrite)
     {
         if (project.Source is not { } source)
@@ -86,13 +86,7 @@ internal static partial class Commands
 
         var inputPath = source.Path;
         var remove = project.ClipMode == ClipListMode.Remove;
-        var savedFrameAccurate = project.CutMode == ClipCutMode.FrameAccurate;
-        if (savedFrameAccurate && !frameAccurate)
-            throw new ClipPlanException(text.String_Export_NeedsFrameAccurate(
-                $"tscutter export \"{projectPath}\" -o \"{outputPath}\" --frame-accurate"), ExitCodes.InvalidArguments);
-        if (!savedFrameAccurate && frameAccurate)
-            CLIConsole.Warning(text.String_Export_KeyFrameProject);
-        frameAccurate = savedFrameAccurate;
+        var frameAccurate = project.CutMode == ClipCutMode.FrameAccurate;
 
         var container = ContainerOf(outputPath);
         var layout = TsPacketLayout.Detect(inputPath, token);
@@ -228,11 +222,11 @@ internal static partial class Commands
 
     /// <summary>
     /// 按保存的顺序执行导出队列。每项使用保存的来源、切点、节目、导出设置与目标；删除模式下加入队列的项目已是实际输出的片段，
-    /// 直接执行，不再取反。写出前预检整个队列：帧精确授权、帧精确支持、目标冲突与重名，有问题时一项都不写。
+    /// 直接执行，不再取反。写出前预检整个队列：帧精确支持、目标冲突与重名，有问题时一项都不写。
     /// TS 输出处理用于写出 TS 或 M2TS 的项目（去除纯填充包只用于 188 字节包的 TS）；没有任何项目适用某个处理时报错。
     /// </summary>
     private static async Task<int> ExportQueueAsync(CLIText text, string projectPath, CutterProject project,
-        string? outputDirectory, bool frameAccurate, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
+        string? outputDirectory, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
         CancellationToken token, bool overwrite)
     {
         if (project.Queue.Count == 0)
@@ -243,12 +237,6 @@ internal static partial class Commands
             if (!Directory.Exists(outputDirectory))
                 throw new OutputDirectoryNotFoundException(outputDirectory);
         }
-        var needFrameAccurate = project.Queue.Select((item, index) => (item, index))
-            .Where(pair => pair.item.FrameAccurate is not null).Select(pair => pair.index + 1).ToArray();
-        if (needFrameAccurate.Length > 0 && !frameAccurate)
-            throw new ClipPlanException(text.String_Export_QueueNeedsFrameAccurate(string.Join(", ", needFrameAccurate),
-                $"tscutter export \"{projectPath}\" --queue --frame-accurate"), ExitCodes.InvalidArguments);
-
         var ffmpegLoaded = false;
         if (project.Queue.Any(item => item.FrameAccurate is not null))
         {
