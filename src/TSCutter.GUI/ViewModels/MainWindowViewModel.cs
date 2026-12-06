@@ -26,7 +26,6 @@ using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
 using TSCutter.GUI.Rendering;
 using TSCutter.GUI.Rendering.Gpu;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Models.TransportStream.Processing;
@@ -1370,6 +1369,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 LocalizationManager.Instance.String_MergeClips_NoSync,
             TsClipMergeErrorCode.InvalidRange =>
                 LocalizationManager.Instance.String_MergeClips_InvalidRange,
+            TsClipMergeErrorCode.AudioDelayTracksUnavailable =>
+                LocalizationManager.Instance.String_MergeClips_AudioDelayTracksUnavailable,
             _ => LocalizationManager.Instance.String_MergeClips_SourceChanged
         };
     }
@@ -3298,7 +3299,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             var task = new BatchTask(clip.InFileInfo.FullName, destPath, clip.StartPosition, clip.EndPosition, SelectedOutputProgramId,
                 CurrentRemuxSettings?.Snapshot(), clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
                 StartSignature: clip.StartSignature, EndSignature: clip.EndPosition < 0 ? null : clip.EndSignature,
-                AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId, AudioRebuild: CurrentAudioRebuildPlan);
+                AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId,
+                AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids);
             if (UsesFrameAccurateCut)
             {
                 var (settings, startPts, endPts) = CreateFrameAccurateTask(clip);

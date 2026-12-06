@@ -1,0 +1,4 @@
+<Project>
+    <!-- 在发布配置加载后读取 FFmpeg 链接方式；与桌面端使用同一份配置。 -->
+    <Import Project="../TSCutter.FFmpeg/build/FFmpeg.Link.targets" />
+</Project>

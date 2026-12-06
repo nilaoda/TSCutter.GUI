@@ -1,5 +1,5 @@
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Rendering.Colors;
 

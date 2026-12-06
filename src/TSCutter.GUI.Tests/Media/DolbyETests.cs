@@ -1,7 +1,6 @@
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Utils.Media;
-using TSCutter.GUI.Utils.Media.DolbyE;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Media;
@@ -114,7 +113,7 @@ public sealed class DolbyETests
             Assert.NotNull(decoder);
             var frames = 0;
             var extracted = 0;
-            using var program = new global::TSCutter.GUI.FFmpeg.Frame();
+            using var program = new global::TSCutter.FFmpeg.Frame();
             long previous = long.MinValue;
             foreach (var packet in reopened.ReadPackets())
             {

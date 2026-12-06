@@ -2,10 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Services.Editing.ChannelMerge;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Player.Audio;
 

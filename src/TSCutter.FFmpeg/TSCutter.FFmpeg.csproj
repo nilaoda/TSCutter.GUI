@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <RootNamespace>TSCutter.FFmpeg</RootNamespace>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <LangVersion>preview</LangVersion>
+        <!-- FFmpeg 绑定、运行库加载与重封装引擎，供桌面端和命令行共用；不依赖界面，须保持可被 NativeAOT 裁剪。 -->
+        <IsAotCompatible>true</IsAotCompatible>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="FFmpeg.AutoGen.Abstractions" Version="9.0.1.1" />
+        <ProjectReference Include="..\TSCutter.Core\TSCutter.Core.csproj" />
+        <Using Include="TSCutter.Core.IO" />
+        <Using Include="TSCutter.Core.Media" />
+        <Using Include="TSCutter.Core.Discs" />
+        <Using Include="TSCutter.Core.Editing" />
+        <Using Include="TSCutter.Core.TransportStream.Packets" />
+        <Using Include="TSCutter.Core.TransportStream.Analysis" />
+        <Using Include="TSCutter.Core.TransportStream.Processing" />
+        <Using Include="TSCutter.Core.TransportStream.Psi" />
+        <Using Include="TSCutter.FFmpeg.Editing" />
+        <Using Include="TSCutter.FFmpeg.Editing.AudioRebuild" />
+        <Using Include="TSCutter.FFmpeg.Editing.ChannelMerge" />
+        <Using Include="TSCutter.FFmpeg.Editing.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Media" />
+        <Using Include="TSCutter.FFmpeg.Media.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Discs" />
+        <Using Include="TSCutter.FFmpeg.Muxing" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- 桌面端仍直接使用原生封装的内部成员（解码帧的包位置、光盘可选库等）。 -->
+        <InternalsVisibleTo Include="TSCutterGUI" />
+        <InternalsVisibleTo Include="TSCutter.GUI.Tests" />
+        <InternalsVisibleTo Include="tscutter" />
+        <InternalsVisibleTo Include="TSCutter.CLI.Tests" />
+    </ItemGroup>
+</Project>

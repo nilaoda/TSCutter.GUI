@@ -3,7 +3,7 @@ using System.Text;
 using FFmpeg.AutoGen.Abstractions;
 using Xunit;
 using TSCutter.GUI.Models.TransportStream.Analysis;
-using TSCutter.GUI.Utils.Media;
+using TSCutter.FFmpeg.Media;
 using TSCutter.GUI.Utils.TransportStream.Analysis;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 

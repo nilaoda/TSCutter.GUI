@@ -1,7 +1,7 @@
 using System;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
-using static TSCutter.GUI.FFmpeg.NativeMethods;
+using static TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Player.Audio;
 

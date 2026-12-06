@@ -642,8 +642,8 @@ public sealed class PreviewOptionsTests
                         new(input.SourcePath, protectedPath, 0, -1, RemuxSettings: settings)
                     ]);
                     await output.OutputCommand.ExecuteAsync(null);
-                    Assert.Equal(TSCutter.GUI.Models.Editing.RemuxExportError.SameFile,
-                        Assert.IsType<TSCutter.GUI.Models.Editing.RemuxExportException>(output.Exception).Code);
+                    Assert.Equal(RemuxExportError.SameFile,
+                        Assert.IsType<RemuxExportException>(output.Exception).Code);
                     Assert.Equal(2, output.FailedTaskIndices.Count);
                 }
                 finally

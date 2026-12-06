@@ -1,0 +1,724 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="String.App.Description" xml:space="preserve"><value>探測媒體、輸出詳細報告、複製、合併、拼接、剪輯、匯出、篩選、擷取、重封裝及修復傳輸串流。</value></data>
+  <data name="String.App.ExitCodes" xml:space="preserve"><value>結束碼：0 成功，1 參數錯誤，2 檔案錯誤，3 輸入或範圍無效或無法透過修復改善，4 檢測到錯誤，5 FFmpeg 執行庫無法使用，130 已取消。</value></data>
+  <data name="String.Common.Cancelled" xml:space="preserve"><value>已取消。</value></data>
+  <data name="String.Common.FileError" xml:space="preserve"><value>檔案錯誤：{0}</value></data>
+  <data name="String.Common.SourceShortened" xml:space="preserve"><value>讀取期間來源檔案變短。</value></data>
+  <data name="String.Common.SameFile" xml:space="preserve"><value>輸出檔案不能與輸入檔案相同。</value></data>
+  <data name="String.Common.OutputExists" xml:space="preserve"><value>輸出已存在（加上 --overwrite 可取代）：{0}</value></data>
+  <data name="String.Common.OutputDirectoryMissing" xml:space="preserve"><value>輸出目錄不存在：{0}</value></data>
+  <data name="String.Extract.OverwriteNeedsPid" xml:space="preserve"><value>--overwrite 只用於 --pid 指定的輸出。</value></data>
+  <data name="String.Common.OverwriteNeedsOutput" xml:space="preserve"><value>--overwrite 只用於 -o/--output。</value></data>
+  <data name="String.Common.OverwriteOption" xml:space="preserve"><value>輸出已存在時直接取代，不再報錯；命令失敗時舊檔案可能已被刪除；與輸入相同的輸出一律拒絕。</value></data>
+  <data name="String.Common.OutputIsFolder" xml:space="preserve"><value>輸出路徑是一個目錄：{0}</value></data>
+  <data name="String.Common.PartialNotRemoved" xml:space="preserve"><value>無法刪除未完成的輸出：{0}</value></data>
+  <data name="String.Common.Yes" xml:space="preserve"><value>是</value></data>
+  <data name="String.Common.No" xml:space="preserve"><value>否</value></data>
+  <data name="String.Help.Description" xml:space="preserve"><value>顯示命令說明。</value></data>
+  <data name="String.Help.Version" xml:space="preserve"><value>顯示版本號。</value></data>
+  <data name="String.Help.About" xml:space="preserve"><value>說明：</value></data>
+  <data name="String.Help.Usage" xml:space="preserve"><value>用法：</value></data>
+  <data name="String.Help.UsageCommand" xml:space="preserve"><value>[命令]</value></data>
+  <data name="String.Help.UsageOptions" xml:space="preserve"><value>[選項]</value></data>
+  <data name="String.Help.Arguments" xml:space="preserve"><value>引數：</value></data>
+  <data name="String.Help.Options" xml:space="preserve"><value>選項：</value></data>
+  <data name="String.Help.OptionsInput" xml:space="preserve"><value>輸入：</value></data>
+  <data name="String.Help.OptionsOutput" xml:space="preserve"><value>輸出：</value></data>
+  <data name="String.Help.OptionsRange" xml:space="preserve"><value>範圍：</value></data>
+  <data name="String.Help.OptionsTracks" xml:space="preserve"><value>節目與軌道：</value></data>
+  <data name="String.Help.OptionsMetadata" xml:space="preserve"><value>中繼資料：</value></data>
+  <data name="String.Help.OptionsAudioDelay" xml:space="preserve"><value>音訊延遲：</value></data>
+  <data name="String.Help.OptionsDolbyE" xml:space="preserve"><value>杜比 E：</value></data>
+  <data name="String.Help.OptionsStereoMerge" xml:space="preserve"><value>合併立體聲：</value></data>
+  <data name="String.Help.OptionsAnalysis" xml:space="preserve"><value>分析：</value></data>
+  <data name="String.Help.OptionsProcessing" xml:space="preserve"><value>TS 輸出處理：</value></data>
+  <data name="String.Help.OptionsGeneral" xml:space="preserve"><value>通用：</value></data>
+  <data name="String.Help.Commands" xml:space="preserve"><value>命令：</value></data>
+  <data name="String.Help.Required" xml:space="preserve"><value>（必填）</value></data>
+  <data name="String.Parameters.Input" xml:space="preserve"><value>來源 TS 或 M2TS 檔案。</value></data>
+  <data name="String.Cut.Input" xml:space="preserve"><value>來源 TS、M2TS 或可重新封裝的其他媒體檔案，例如 MP4 或 MKV。</value></data>
+  <data name="String.Edit.Input" xml:space="preserve"><value>來源 TS 檔案，封包長度須為 188 位元組。</value></data>
+  <data name="String.Filter.Input" xml:space="preserve"><value>來源 TS 或 M2TS 檔案；按 PID 篩選時須使用 188 位元組 TS。</value></data>
+  <data name="String.Parameters.Output" xml:space="preserve"><value>新輸出檔案。</value></data>
+  <data name="String.Parameters.Lang" xml:space="preserve"><value>顯示語言（預設使用系統語言）。</value></data>
+  <data name="String.Parameters.Format" xml:space="preserve"><value>結果格式為本地化文字（預設）或 JSON。</value></data>
+  <data name="String.Parameters.Color" xml:space="preserve"><value>彩色輸出：auto（預設，僅在終端機中啟用，設定了 NO_COLOR 時關閉）、always 或 never。</value></data>
+  <data name="String.Progress.Remaining" xml:space="preserve"><value>剩餘 {0}</value></data>
+  <data name="String.Arguments.UnknownToken" xml:space="preserve"><value>無法辨識的命令或引數：{0}</value></data>
+  <data name="String.Arguments.UnknownTokenSuggestion" xml:space="preserve"><value>無法辨識的命令或引數：{0}。是否要用 {1}？</value></data>
+  <data name="String.Arguments.MissingArgument" xml:space="preserve"><value>缺少引數 {0}。</value></data>
+  <data name="String.Arguments.MissingOption" xml:space="preserve"><value>缺少必填選項 {0}。</value></data>
+  <data name="String.Arguments.MissingValue" xml:space="preserve"><value>選項 {0} 需要一個值。</value></data>
+  <data name="String.Arguments.SingleValue" xml:space="preserve"><value>選項 {0} 只能指定一個值。</value></data>
+  <data name="String.Arguments.InvalidValue" xml:space="preserve"><value>{1} 的值「{0}」無效，可用值：{2}。</value></data>
+  <data name="String.Arguments.NonNegative" xml:space="preserve"><value>{0} 必須是非負整數。</value></data>
+  <data name="String.Transport.PacketSize" xml:space="preserve"><value>封包長度</value></data>
+  <data name="String.Transport.SyncOffset" xml:space="preserve"><value>同步偏移</value></data>
+  <data name="String.Transport.PacketOffset" xml:space="preserve"><value>封包起始偏移</value></data>
+  <data name="String.Transport.Layout.NoSync" xml:space="preserve"><value>未找到有效的 TS 封包結構。</value></data>
+  <data name="String.Transport.Layout.Unsupported" xml:space="preserve"><value>不支援 {0} 位元組 TS 封包；目前僅支援 188 位元組 TS 和 192 位元組 M2TS。</value></data>
+  <data name="String.Transport.Layout.StandardOnly" xml:space="preserve"><value>此工具暫不支援 {0} 位元組 TS 封包，目前僅支援 188 位元組 TS。</value></data>
+  <data name="String.Probe.Description" xml:space="preserve"><value>顯示簡明軌道摘要：原始 FFmpeg 串流索引、編碼、語言、標題和預設標記。TS/M2TS 另報告封包配置與加擾狀態；--programs 展開 TS 節目。軌道詳細資訊需要 FFmpeg。
+範例：
+  tscutter probe recording.mkv
+  tscutter probe recording.ts --programs</value></data>
+  <data name="String.Probe.Support" xml:space="preserve"><value>支援狀態</value></data>
+  <data name="String.Probe.Support.Supported" xml:space="preserve"><value>支援</value></data>
+  <data name="String.Probe.Support.Unsupported" xml:space="preserve"><value>不支援</value></data>
+  <data name="String.Probe.Support.NoSync" xml:space="preserve"><value>找不到同步點</value></data>
+  <data name="String.Probe.ScrambledPackets" xml:space="preserve"><value>有加擾封包</value></data>
+  <data name="String.Probe.ScrambledProgramStreams" xml:space="preserve"><value>節目串流加擾</value></data>
+  <data name="String.Probe.ProgramsOption" xml:space="preserve"><value>列出各節目的名稱以及視訊和音訊 PID。</value></data>
+  <data name="String.Probe.Programs" xml:space="preserve"><value>節目數</value></data>
+  <data name="String.Probe.ProgramHeading" xml:space="preserve"><value>節目 {0}</value></data>
+  <data name="String.Probe.ProgramName" xml:space="preserve"><value>名稱</value></data>
+  <data name="String.Probe.PmtPid" xml:space="preserve"><value>PMT PID</value></data>
+  <data name="String.Probe.PcrPid" xml:space="preserve"><value>PCR PID</value></data>
+  <data name="String.Probe.VideoPids" xml:space="preserve"><value>視訊 PID</value></data>
+  <data name="String.Probe.AudioPids" xml:space="preserve"><value>音訊 PID</value></data>
+  <data name="String.Check.Description" xml:space="preserve"><value>檢測傳輸串流完整性並報告問題。</value></data>
+  <data name="String.Check.Progress" xml:space="preserve"><value>正在檢測</value></data>
+  <data name="String.Check.Verdict" xml:space="preserve"><value>檢測結論</value></data>
+  <data name="String.Check.Verdict.Pass" xml:space="preserve"><value>通過</value></data>
+  <data name="String.Check.Verdict.Warning" xml:space="preserve"><value>警告</value></data>
+  <data name="String.Check.Verdict.Error" xml:space="preserve"><value>錯誤</value></data>
+  <data name="String.Check.Verdict.Incomplete" xml:space="preserve"><value>未完成</value></data>
+  <data name="String.Check.Packets" xml:space="preserve"><value>封包數</value></data>
+  <data name="String.Check.Errors" xml:space="preserve"><value>錯誤數</value></data>
+  <data name="String.Check.Warnings" xml:space="preserve"><value>警告數</value></data>
+  <data name="String.Check.Severity.Warning" xml:space="preserve"><value>警告</value></data>
+  <data name="String.Check.Severity.Error" xml:space="preserve"><value>錯誤</value></data>
+  <data name="String.Check.EventLine" xml:space="preserve"><value>  {0} {1} 時間={6} PID={2} 封包編號={3} 偏移={4}{5}</value></data>
+  <data name="String.Check.Event.SyncLoss" xml:space="preserve"><value>TS 同步遺失</value></data>
+  <data name="String.Check.Event.TrailingBytes" xml:space="preserve"><value>檔案尾端殘缺包</value></data>
+  <data name="String.Check.Event.TransportError" xml:space="preserve"><value>傳輸錯誤標記</value></data>
+  <data name="String.Check.Event.ContinuityGap" xml:space="preserve"><value>連續計數器跳變</value></data>
+  <data name="String.Check.Event.PesSizeMismatch" xml:space="preserve"><value>PES 長度不一致</value></data>
+  <data name="String.Check.Event.DuplicatePacket" xml:space="preserve"><value>重複 TS 包</value></data>
+  <data name="String.Check.Event.ConflictingDuplicate" xml:space="preserve"><value>衝突重複包</value></data>
+  <data name="String.Check.Event.PsiCrcError" xml:space="preserve"><value>PAT/PMT CRC 錯誤</value></data>
+  <data name="String.Check.Event.PsiMalformed" xml:space="preserve"><value>PAT/PMT 格式錯誤</value></data>
+  <data name="String.Check.Event.PcrBackward" xml:space="preserve"><value>PCR 倒退</value></data>
+  <data name="String.Check.Event.PcrJump" xml:space="preserve"><value>PCR 跳變</value></data>
+  <data name="String.Check.Event.PcrGap" xml:space="preserve"><value>PCR 間隔異常</value></data>
+  <data name="String.Check.Event.PtsBackward" xml:space="preserve"><value>PTS 倒退</value></data>
+  <data name="String.Check.Event.PtsJump" xml:space="preserve"><value>PTS 跳變</value></data>
+  <data name="String.Check.Event.DtsBackward" xml:space="preserve"><value>DTS 倒退</value></data>
+  <data name="String.Check.Event.DtsAfterPts" xml:space="preserve"><value>DTS 晚於 PTS</value></data>
+  <data name="String.Check.Event.AvSyncDrift" xml:space="preserve"><value>影音同步漂移</value></data>
+  <data name="String.Check.Event.StreamGap" xml:space="preserve"><value>基本流時間缺口</value></data>
+  <data name="String.Check.Event.MissingProgramTable" xml:space="preserve"><value>節目表缺失</value></data>
+  <data name="String.Check.Event.MissingPcr" xml:space="preserve"><value>PCR 缺失</value></data>
+  <data name="String.Check.Event.MissingTimestamp" xml:space="preserve"><value>PTS 缺失</value></data>
+  <data name="String.Check.Event.InvalidPacketHeader" xml:space="preserve"><value>TS 包頭無效</value></data>
+  <data name="String.Check.Event.SegmentContinuityReset" xml:space="preserve"><value>疑似分片 CC 重設</value></data>
+  <data name="String.Check.Event.Unknown" xml:space="preserve"><value>未知事件</value></data>
+  <data name="String.CopyRange.Description" xml:space="preserve"><value>將 [起點, 終點) 複製到新檔案。M2TS 範圍須按 192 位元組封包對齊。
+不提供 -o 時顯示檔案大小和可複製的位元組範圍（任何檔案都可以），是 TS 時另列封包結構。</value></data>
+  <data name="String.CopyRange.StartByte" xml:space="preserve"><value>起始位元組（含）。</value></data>
+  <data name="String.CopyRange.EndByte" xml:space="preserve"><value>結束位元組偏移（不含）。</value></data>
+  <data name="String.CopyRange.EndBeforeStart" xml:space="preserve"><value>--end-byte 必須大於 --start-byte。</value></data>
+  <data name="String.CopyRange.Alignment" xml:space="preserve"><value>M2TS 範圍須在來源檔案內，並按 192 位元組封包對齊。</value></data>
+  <data name="String.CopyRange.BeyondInput" xml:space="preserve"><value>範圍超過輸入長度（{0} 位元組）。</value></data>
+  <data name="String.CopyRange.Progress" xml:space="preserve"><value>正在複製</value></data>
+  <data name="String.CopyRange.Completed" xml:space="preserve"><value>已複製 {0} 位元組 [{1}, {2}) 至 {3}</value></data>
+  <data name="String.Merge.Description" xml:space="preserve"><value>把同一 TS 或 M2TS 檔案中的多個區間合併為連續的輸出，並在每個接縫處接續時間戳記、連續計數器、音訊影格和 M2TS 到達時間戳記。
+範例：先列出節目，再匯出某個節目的兩個區間並延遲其音軌：
+  tscutter probe recording.ts --programs
+  tscutter merge recording.ts -o news.ts --program 1024 --segment 0:3760000:0:10 --segment 7520000:11280000:20:30 --audio-delay-ms 120
+依播放時間剪輯請用 cut --range 起點:終點，重用桌面端剪輯點請用 cut --points，拼接完整檔案請用 concat。
+不提供 -o 時顯示輸入的 TS 封包結構和節目。</value></data>
+  <data name="String.Merge.Range" xml:space="preserve"><value>單一區間：起始位元組:結束位元組:起始秒:結束秒；位元組範圍為 [起點,終點)，時間為來源檔案時間軸上的秒數；可重複指定；M2TS 偏移須對齊 192 位元組封包；cut --range 僅接受以秒表示的起點:終點。</value></data>
+  <data name="String.Merge.VideoPidOption" xml:space="preserve"><value>用於接續時間戳記的視訊 PID；預設取 PMT 中的第一個視訊串流。</value></data>
+  <data name="String.Merge.InvalidRangeArgument" xml:space="preserve"><value>--segment 的值「{0}」無效。格式為 &lt;起始位元組&gt;:&lt;結束位元組&gt;:&lt;起始秒&gt;:&lt;結束秒&gt;，終點須大於起點。</value></data>
+  <data name="String.Merge.InvalidPid" xml:space="preserve"><value>--video-pid 的值「{0}」無效。PID 須在 0 到 8190 之間，可寫十進位或 0x 開頭的十六進位。</value></data>
+  <data name="String.Merge.PointsTimeBased" xml:space="preserve"><value>這些剪輯點來自按時間定位的素材，沒有可用的位元組位置。</value></data>
+  <data name="String.Merge.PointsOtherSource" xml:space="preserve"><value>這些剪輯點匯出自另一個檔案（大小或內容不同）。請在桌面端開啟此檔案重新定位。</value></data>
+  <data name="String.Merge.InvalidRange" xml:space="preserve"><value>區間不可用：每個區間須在輸入範圍內、終點晚於起點並由整個封包組成；M2TS 偏移須按 192 位元組封包對齊。</value></data>
+  <data name="String.Merge.SourceChanged" xml:space="preserve"><value>合併期間來源檔案發生變化或失去封包同步。</value></data>
+  <data name="String.Merge.Progress" xml:space="preserve"><value>正在合併</value></data>
+  <data name="String.Merge.Segments" xml:space="preserve"><value>片段數</value></data>
+  <data name="String.Merge.OutputBytes" xml:space="preserve"><value>輸出位元組數</value></data>
+  <data name="String.Merge.RewrittenPcr" xml:space="preserve"><value>改寫的 PCR</value></data>
+  <data name="String.Merge.RewrittenTimestamps" xml:space="preserve"><value>改寫的時間戳記</value></data>
+  <data name="String.Merge.RewrittenContinuity" xml:space="preserve"><value>改寫的連續計數器</value></data>
+  <data name="String.Merge.VideoPid" xml:space="preserve"><value>視訊 PID</value></data>
+  <data name="String.Merge.Output" xml:space="preserve"><value>輸出檔案</value></data>
+  <data name="String.Merge.ProgramOption" xml:space="preserve"><value>只匯出該節目（節目號見 probe --programs）；PAT、PMT 和 SDT 按該節目重寫，預設使用該節目的第一個視訊串流。</value></data>
+  <data name="String.Merge.AudioDelayOption" xml:space="preserve"><value>所選節目的音軌延遲毫秒數（-5000 到 5000，正數表示聲音推後）；只改寫音訊 PTS/DTS。</value></data>
+  <data name="String.Merge.InvalidProgram" xml:space="preserve"><value>--program 的值「{0}」無效。節目號須在 1 到 65535 之間。</value></data>
+  <data name="String.Merge.InvalidAudioDelay" xml:space="preserve"><value>--audio-delay-ms 的值「{0}」無效。須為 {1} 到 {2} 之間的整數毫秒。</value></data>
+  <data name="String.Merge.ProgramNotFound" xml:space="preserve"><value>輸入中沒有節目 {0}，或該節目沒有列出任何串流。可用 probe --programs 查看節目。</value></data>
+  <data name="String.Merge.VideoPidNotInProgram" xml:space="preserve"><value>--video-pid {0} 不是節目 {1} 的視訊串流。</value></data>
+  <data name="String.Merge.AudioDelayNeedsProgram" xml:space="preserve"><value>輸入包含 {0} 個節目，請用 --program 指定要延遲音軌的節目。</value></data>
+  <data name="String.Merge.ProgramTablesTooLarge" xml:space="preserve"><value>該節目的節目表超出單個 section 的容量。</value></data>
+  <data name="String.Merge.ProgramLabel" xml:space="preserve"><value>匯出節目</value></data>
+  <data name="String.Merge.AudioDelayLabel" xml:space="preserve"><value>音訊延遲（毫秒）</value></data>
+  <data name="String.Merge.AudioDelayProgramLabel" xml:space="preserve"><value>延遲的節目</value></data>
+  <data name="String.Merge.AllPrograms" xml:space="preserve"><value>全部音軌</value></data>
+  <data name="String.Merge.AudioDelayPidsLabel" xml:space="preserve"><value>延遲的音軌</value></data>
+  <data name="String.Merge.AudioDelayTracksUnavailable" xml:space="preserve"><value>無法確定節目 {0} 的音軌：切點附近和檔案開頭的節目表都沒有列出它的音訊。未寫入輸出。</value></data>
+  <data name="String.Merge.AudioDelayTracksUnknown" xml:space="preserve"><value>無法確定要延遲的音軌：切點附近的音訊屬於多個節目，或找不到音訊。請用 --program 指定節目。未寫入輸出。</value></data>
+  <data name="String.Remux.Description" xml:space="preserve"><value>使用桌面端混流引擎，把一個或多個來源的軌道寫成新檔案，不重新編碼。每個來源都用 -i 提供（從 0 編號）；--track 來源:串流 依輸出順序選擇軌道，串流是 probe 顯示的 FFmpeg 串流索引。只有一個來源時，--track 2 表示 0:2，不提供 --track 時沿用預設軌道；多個來源寫出時須用 --track 指定。各個 --track-* 設定寫成 軌道=值。
+不提供 -o 時列出每個來源及其軌道，提供了 --track 或逐軌設定時另列對應結果。輸出副檔名決定容器（mkv、mp4、ts 或 m2ts）；--convert-subtitles 轉換目標容器要求轉換的文字字幕。
+需要 FFmpeg 9，發布的程式已內建。
+範例：
+  tscutter remux -i recording.ts -o recording.mkv
+  tscutter remux -i main.mkv -i commentary.m4a -i captions.srt
+  tscutter remux -i main.mkv -i commentary.m4a -i captions.srt --track 0:0 --track 1:0 --track 2:0 --track-language 1:0=eng --convert-subtitles -o final.mp4</value></data>
+  <data name="String.Remux.ConvertSubtitlesOption" xml:space="preserve"><value>允許在目標容器要求轉換時轉換受支援的文字字幕；相容的軌道原樣複製。</value></data>
+  <data name="String.Remux.Output" xml:space="preserve"><value>新輸出檔案，副檔名決定容器（mkv、mp4、ts、m2ts）；不提供 -o 時只顯示來源與對應，不寫入任何檔案。</value></data>
+  <data name="String.Remux.FFmpegRootOption" xml:space="preserve"><value>未內建 FFmpeg 的建置所用的 FFmpeg 9 執行庫目錄（或含 lib 子目錄的上層目錄），發布的程式已內建 FFmpeg，無需指定；指定後只使用這個目錄；未指定時依序尋找程式所在目錄、TSCUTTER_FFMPEG_ROOT、FFMPEG_ROOT 和系統程式庫目錄（macOS、Linux）。</value></data>
+  <data name="String.Remux.Progress" xml:space="preserve"><value>正在重新封裝</value></data>
+  <data name="String.Remux.InputFormat" xml:space="preserve"><value>輸入格式</value></data>
+  <data name="String.Remux.Container" xml:space="preserve"><value>容器</value></data>
+  <data name="String.Remux.Tracks" xml:space="preserve"><value>軌道數</value></data>
+  <data name="String.Remux.Av3aRecovered" xml:space="preserve"><value>已補全 AV3A 設定</value></data>
+  <data name="String.Remux.UnsupportedContainer" xml:space="preserve"><value>輸出副檔名「{0}」不對應支援的容器，請使用：{1}。</value></data>
+  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>{0} 容器不重新編碼就無法容納這些軌道：{1}。請換用其他容器，例如 mkv。</value></data>
+  <data name="String.Remux.NoTracks" xml:space="preserve"><value>輸入中沒有可重新封裝的視訊、音訊或字幕軌道。</value></data>
+  <data name="String.Remux.InvalidMedia" xml:space="preserve"><value>無法把輸入作為媒體讀取：{0}</value></data>
+  <data name="String.Remux.ProbeTimeout" xml:space="preserve"><value>讀取串流資訊逾時</value></data>
+  <data name="String.Remux.SourceChanged" xml:space="preserve"><value>輸入檔案在重新封裝期間發生了變化。</value></data>
+  <data name="String.Remux.MissingTimestamp" xml:space="preserve"><value>有資料封包缺少時間戳記，不重新編碼無法重新封裝：{0}</value></data>
+  <data name="String.Remux.NonMonotonicTimestamp" xml:space="preserve"><value>時間戳記倒退，不重新編碼無法重新封裝：{0}</value></data>
+  <data name="String.Remux.FFmpegFailure" xml:space="preserve"><value>FFmpeg 在{0}時失敗（軌道：{1}）：{2}</value></data>
+  <data name="String.Remux.Operation.OpenInput" xml:space="preserve"><value>開啟輸入</value></data>
+  <data name="String.Remux.Operation.PrepareTracks" xml:space="preserve"><value>準備軌道</value></data>
+  <data name="String.Remux.Operation.CreateOutput" xml:space="preserve"><value>建立輸出</value></data>
+  <data name="String.Remux.Operation.WriteHeader" xml:space="preserve"><value>寫入容器標頭</value></data>
+  <data name="String.Remux.Operation.WritePackets" xml:space="preserve"><value>寫入資料封包</value></data>
+  <data name="String.Remux.Operation.ConvertSubtitle" xml:space="preserve"><value>轉換字幕</value></data>
+  <data name="String.Remux.Operation.FinalizeOutput" xml:space="preserve"><value>完成輸出</value></data>
+  <data name="String.FFmpeg.NotFound" xml:space="preserve"><value>找不到 FFmpeg 9。請用 --ffmpeg-root 指定包含 {0} 的目錄，或設定 TSCUTTER_FFMPEG_ROOT。</value></data>
+  <data name="String.FFmpeg.NotFoundIn" xml:space="preserve"><value>{0} 中沒有 FFmpeg 9 執行庫。該目錄（或其 lib 子目錄）須包含 {1}。</value></data>
+  <data name="String.FFmpeg.MissingLibraries" xml:space="preserve"><value>{0} 中的 FFmpeg 執行庫不完整，缺少：{1}。請使用完整的執行庫套件。</value></data>
+  <data name="String.FFmpeg.IncompatibleArchitecture" xml:space="preserve"><value>無法載入 {0} 中的 FFmpeg 執行庫：檔案已損毀，或適用於其他作業系統或 CPU 架構（本程式為 {1}）。</value></data>
+  <data name="String.FFmpeg.IncompatibleVersion" xml:space="preserve"><value>{0} 中的 FFmpeg 執行庫版本不符，需要 FFmpeg 9（avutil 61、avcodec 63、avformat 63）。</value></data>
+  <data name="String.FFmpeg.LoadFailed" xml:space="preserve"><value>無法載入 {0} 中的 FFmpeg 執行庫：{1}</value></data>
+  <data name="String.FFmpeg.NotIncluded" xml:space="preserve"><value>此版本的 tscutter 不包含 FFmpeg，無法執行此命令。請使用包含 FFmpeg 的版本。</value></data>
+  <data name="String.Repair.Description" xml:space="preserve"><value>用同一節目的其他錄製修復受損的 188 位元組 TS 錄製（不支援 M2TS）。位置參數是要修復的參考來源：保留它的軌道、節目資訊和時間軸，受損或缺失的封包由 --donor 提供的輔助來源補齊，優先使用錯誤較少的，其次是排在前面的。修復可以只完成一部分；複核沒有改善時不寫出檔案。不需要 FFmpeg。
+不提供 --analyze-only 或 -o 時列出錄製。兩者互斥，且都至少需要一個 --donor。
+範例：
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts --analyze-only
+  tscutter repair damaged.ts --donor backup.ts -o fixed.ts
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps</value></data>
+  <data name="String.Repair.Reference" xml:space="preserve"><value>參考來源錄製，保留其軌道、節目資訊和時間軸。</value></data>
+  <data name="String.Repair.Donor" xml:space="preserve"><value>同一節目的另一份錄製，用來補齊參考來源；多個輔助來源時重複使用，依優先順序提供。</value></data>
+  <data name="String.Repair.AnalyzeOnlyOption" xml:space="preserve"><value>只分析並報告可修復的內容，不建立任何檔案。</value></data>
+  <data name="String.Repair.OutputOption" xml:space="preserve"><value>寫出修復結果的新檔案，不能與任何輸入相同。</value></data>
+  <data name="String.Repair.MatchLargeGapsOption" xml:space="preserve"><value>另外在輔助來源中尋找大段缺口（缺失 1 秒到 10 分鐘），補齊能安全補全全部或部分軌道的缺口；會再次讀取輔助來源。</value></data>
+  <data name="String.Repair.Mode" xml:space="preserve"><value>--analyze-only 和 -o/--output 不能同時指定。</value></data>
+  <data name="String.Repair.DuplicateSource" xml:space="preserve"><value>同一檔案指定了多次：{0}</value></data>
+  <data name="String.Repair.Progress.Analyze" xml:space="preserve"><value>正在分析來源 {0}/{1}</value></data>
+  <data name="String.Repair.Progress.LargeGaps" xml:space="preserve"><value>正在輔助來源 {0}/{1} 中比對大段缺口</value></data>
+  <data name="String.Repair.Progress.Write" xml:space="preserve"><value>正在寫出</value></data>
+  <data name="String.Repair.Reference.Label" xml:space="preserve"><value>參考來源</value></data>
+  <data name="String.Repair.Source" xml:space="preserve"><value>來源 {0}</value></data>
+  <data name="String.Repair.Path" xml:space="preserve"><value>路徑</value></data>
+  <data name="String.Repair.Role" xml:space="preserve"><value>角色</value></data>
+  <data name="String.Repair.Role.Reference" xml:space="preserve"><value>參考來源</value></data>
+  <data name="String.Repair.Role.Donor" xml:space="preserve"><value>輔助來源</value></data>
+  <data name="String.Repair.ProgramsFound" xml:space="preserve"><value>找到節目</value></data>
+  <data name="String.Repair.ContinuityErrors" xml:space="preserve"><value>連續性錯誤</value></data>
+  <data name="String.Repair.TransportErrors" xml:space="preserve"><value>傳輸錯誤</value></data>
+  <data name="String.Repair.PesSizeErrors" xml:space="preserve"><value>PES 長度錯誤</value></data>
+  <data name="String.Repair.Tracks" xml:space="preserve"><value>軌道</value></data>
+  <data name="String.Repair.Issues" xml:space="preserve"><value>異常區域</value></data>
+  <data name="String.Repair.RepairableIssues" xml:space="preserve"><value>可修復的異常區域</value></data>
+  <data name="String.Repair.TrackLine" xml:space="preserve"><value>  PID {0}：{1} 個異常區域，{2} 個可修復</value></data>
+  <data name="String.Repair.LargeGaps" xml:space="preserve"><value>大段缺口</value></data>
+  <data name="String.Repair.LargeGapsMatched" xml:space="preserve"><value>已比對大段缺口</value></data>
+  <data name="String.Repair.LargeGapLine" xml:space="preserve"><value>  {0}–{1}（{2}），{3} 條軌道：{4}</value></data>
+  <data name="String.Repair.LargeGap.Full" xml:space="preserve"><value>可完整補齊</value></data>
+  <data name="String.Repair.LargeGap.Partial" xml:space="preserve"><value>僅部分軌道可補齊</value></data>
+  <data name="String.Repair.LargeGap.None" xml:space="preserve"><value>無法安全補齊</value></data>
+  <data name="String.Repair.LargeGap.Pending" xml:space="preserve"><value>未比對</value></data>
+  <data name="String.Repair.LargeGapHint" xml:space="preserve"><value>大段缺口只在指定 --match-large-gaps 時比對和補齊。</value></data>
+  <data name="String.Repair.TimelineIssues" xml:space="preserve"><value>時間軸異常</value></data>
+  <data name="String.Repair.PlannedGaps" xml:space="preserve"><value>待補齊的缺口</value></data>
+  <data name="String.Repair.PlannedRegions" xml:space="preserve"><value>待替換的區域</value></data>
+  <data name="String.Repair.PlannedLargeGaps" xml:space="preserve"><value>待補齊的大段缺口</value></data>
+  <data name="String.Repair.NothingToRepair" xml:space="preserve"><value>沒有輔助來源能涵蓋參考來源中的任何問題，未寫出檔案。</value></data>
+  <data name="String.Repair.NoImprovement" xml:space="preserve"><value>複核確認輸出沒有改善（{0} → {1} 個錯誤），未寫出檔案。</value></data>
+  <data name="String.Repair.ErrorsBefore" xml:space="preserve"><value>修復前錯誤</value></data>
+  <data name="String.Repair.ErrorsAfter" xml:space="preserve"><value>修復後錯誤</value></data>
+  <data name="String.Repair.RepairedGaps" xml:space="preserve"><value>已補齊的缺口</value></data>
+  <data name="String.Repair.RepairedRegions" xml:space="preserve"><value>已替換的區域</value></data>
+  <data name="String.Repair.RepairedPackets" xml:space="preserve"><value>來自輔助來源的封包</value></data>
+  <data name="String.Repair.RepairedLargeGaps" xml:space="preserve"><value>已補齊的大段缺口</value></data>
+  <data name="String.Repair.RepairedLargeGapDuration" xml:space="preserve"><value>已補齊的大段缺口時長</value></data>
+  <data name="String.Repair.TimelineRepaired" xml:space="preserve"><value>已修復的時間軸異常</value></data>
+  <data name="String.Repair.RemainingTimelineErrors" xml:space="preserve"><value>剩餘時間軸錯誤</value></data>
+  <data name="String.Repair.InvalidData" xml:space="preserve"><value>修復資料無效，請重新執行修復。</value></data>
+  <data name="String.Repair.SourceChanged" xml:space="preserve"><value>輔助來源在分析後發生了變化。</value></data>
+  <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>參考來源已變更或與分析結果不再一致。</value></data>
+  <data name="String.Cut.Description" xml:space="preserve"><value>保留或刪除視訊中的若干區間，寫成新檔案（TS 來源可寫成 .ts 或 .m2ts，也可寫成 .mkv 或 .mp4）。
+每個 --range 寫成 起點:終點，單位為相對所選視訊播放起點的秒數，範圍是 [起點, 終點)；起點:（例如 35:）表示到素材結尾。預設保留這些區間並按素材中的位置拼接；加 --remove 時刪除這些區間、保留其餘內容；--points 改用桌面端儲存的剪輯點檔案。
+預設按關鍵影格剪輯，與桌面端相同，不重新編碼；--frame-accurate 按顯示時間精確剪輯，只重新編碼切口附近的畫面。
+不提供 -o 時顯示素材：TS 來源列出節目，其他來源列出軌道。匯出桌面端專案（.tscut）請用 tscutter export。
+範例：
+  tscutter cut recording.ts -o highlights.ts --range 10:20 --range 35:40
+  tscutter cut recording.ts -o no-ads.ts --range 10:20 --range 35: --remove
+  tscutter cut recording.ts -o highlights.mkv --range 10:20 --range 35:40 --frame-accurate
+  tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints
+  tscutter cut recording.ts -o clip.ts --range 10:20 --dolby-e 0x0100</value></data>
+  <data name="String.Cut.RangeOption" xml:space="preserve"><value>一個區間 起點:終點（秒），範圍 [起點, 終點)；起點: 表示到結尾；可重複指定多個區間；按素材中的位置拼接，重疊或相接的區間只算一次。</value></data>
+  <data name="String.Cut.InvalidRange" xml:space="preserve"><value>區間「{0}」無效。請寫成 起點:終點（秒，終點大於起點），或用 起點: 表示到結尾。</value></data>
+  <data name="String.Cut.RemoveOption" xml:space="preserve"><value>刪除給定的區間，保留其餘內容（只用於 --range）。</value></data>
+  <data name="String.Cut.PointsOption" xml:space="preserve"><value>桌面端為該視訊儲存的剪輯點檔案（.tscutpoints）。</value></data>
+  <data name="String.Cut.FrameAccurateOption" xml:space="preserve"><value>按顯示時間精確剪輯；切口附近的畫面會重新編碼。</value></data>
+  <data name="String.Cut.RangeSource" xml:space="preserve"><value>--range 和 --points 必須且只能指定一個。</value></data>
+  <data name="String.Cut.RemoveNeedsRange" xml:space="preserve"><value>--remove 只用於 --range；剪輯點檔案已記錄其中的區間是保留還是刪除。</value></data>
+  <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>不支援輸出副檔名「{0}」。請使用 .ts、.m2ts、.mkv 或 .mp4。</value></data>
+  <data name="String.Cut.OutputProcessingNeedsTs" xml:space="preserve"><value>{0} 只用於 TS 和 M2TS 輸出。</value></data>
+  <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets 只用於 188 位元組封包的 TS 輸出，不用於 M2TS。</value></data>
+  <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>剪輯點檔案無效，不是 TSCutter 匯出的剪輯點檔案。</value></data>
+  <data name="String.Cut.PointsNeedFrameAccurate" xml:space="preserve"><value>該剪輯點檔案使用影格精確剪輯。加上 --frame-accurate 允許在切口處重新編碼，例如：
+  {0}</value></data>
+  <data name="String.Cut.PointsKeyFrame" xml:space="preserve"><value>該剪輯點檔案使用關鍵影格剪輯，忽略 --frame-accurate。</value></data>
+  <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>關鍵影格剪輯保持來源格式：請輸出 .{0}。需要 .mkv 或 .mp4 時加 --frame-accurate，或對結果使用 tscutter remux。</value></data>
+  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>該來源只能剪輯輸出為 .mkv 或 .mp4。</value></data>
+  <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>輸出 TS 需要封包格式相同的 TS 來源（188 位元組封包輸出 .ts，192 位元組封包輸出 .m2ts）。</value></data>
+  <data name="String.Cut.Indexing" xml:space="preserve"><value>正在讀取視訊影格</value></data>
+  <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>無法使用該視訊軌道：{0}</value></data>
+  <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起點為 {0} 的區間晚於視訊結尾（{1}）。</value></data>
+  <data name="String.Cut.EmptyRange" xml:space="preserve"><value>區間 {0}–{1} 內沒有畫面。</value></data>
+  <data name="String.Cut.NothingLeft" xml:space="preserve"><value>刪除這些區間後沒有剩餘內容，未寫出檔案。</value></data>
+  <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>刪除範圍的終點沒有記錄恢復播放的封包位置（舊版本儲存）。請在桌面端重新標記終點並儲存，或使用 --frame-accurate。</value></data>
+  <data name="String.Cut.PointsTrackMissing" xml:space="preserve"><value>輸入中沒有儲存的視訊軌道 {0}（或它不在所選節目中）。</value></data>
+  <data name="String.Cut.AudioRebuildWithDtsCorrection" xml:space="preserve"><value>此素材需要修正視訊 DTS，影格精確匯出無法同時重建音軌。</value></data>
+  <data name="String.Cut.AudioRebuildRequiresNativeTs" xml:space="preserve"><value>目前選用的 TS 寫出器無法在影格精確匯出時重建音軌。</value></data>
+  <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>該視訊不能影格精確剪輯：{0}</value></data>
+  <data name="String.Cut.FrameNotFound" xml:space="preserve"><value>無法在視訊中定位切口畫面：{0}</value></data>
+  <data name="String.Cut.Support.Codec" xml:space="preserve"><value>不支援該視訊編碼</value></data>
+  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支援交錯視訊</value></data>
+  <data name="String.Cut.Support.PixelFormat" xml:space="preserve"><value>不支援該像素格式</value></data>
+  <data name="String.Cut.Support.Encoder" xml:space="preserve"><value>沒有可用的對應編碼器</value></data>
+  <data name="String.Cut.Support.Container" xml:space="preserve"><value>輸出容器無法容納這些軌道</value></data>
+  <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>該視訊使用逐行刷新，沒有完整關鍵影格</value></data>
+  <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>來源時間戳記有跳變，本次匯出需要正規化時間戳記。</value></data>
+  <data name="String.Cut.TablesMissing" xml:space="preserve"><value>第一個區間起點附近沒有節目表（PAT/PMT），輸出保持來源封包原樣。</value></data>
+  <data name="String.Cut.FileEnd" xml:space="preserve"><value>檔案結尾</value></data>
+  <data name="String.Cut.Mode" xml:space="preserve"><value>模式</value></data>
+  <data name="String.Cut.ModeKeep" xml:space="preserve"><value>保留區間</value></data>
+  <data name="String.Cut.ModeRemove" xml:space="preserve"><value>刪除區間</value></data>
+  <data name="String.Cut.Precision" xml:space="preserve"><value>精度</value></data>
+  <data name="String.Cut.PrecisionKeyFrame" xml:space="preserve"><value>關鍵影格</value></data>
+  <data name="String.Cut.PrecisionFrame" xml:space="preserve"><value>影格精確</value></data>
+  <data name="String.Cut.RequestedKeep" xml:space="preserve"><value>要求保留的區間</value></data>
+  <data name="String.Cut.RequestedRemove" xml:space="preserve"><value>要求刪除的區間</value></data>
+  <data name="String.Cut.Removed" xml:space="preserve"><value>實際刪除的區間</value></data>
+  <data name="String.Cut.Kept" xml:space="preserve"><value>實際保留的片段</value></data>
+  <data name="String.Cut.SpanLine" xml:space="preserve"><value>  {0} – {1}</value></data>
+  <data name="String.Cut.ExcludePidOption" xml:space="preserve"><value>不輸出這個 PID 的 TS 軌道，可寫十進位或 0x 開頭的十六進位（僅 TS 來源）；多條軌道時重複使用；所剪的視訊一律保留。</value></data>
+  <data name="String.Cut.InvalidExcludePid" xml:space="preserve"><value>--exclude-pid 的值「{0}」無效。PID 須在 0 到 8190 之間，可寫十進位或 0x 開頭的十六進位。</value></data>
+  <data name="String.Cut.AudioDelayOption" xml:space="preserve"><value>音訊延遲毫秒數（-5000 到 5000，正數表示聲音推後）；TS 來源移動所剪視訊所屬節目（或 --program 指定節目）的音訊。</value></data>
+  <data name="String.Cut.ExcludeNeedsTs" xml:space="preserve"><value>--exclude-pid 只用於 TS 和 M2TS 來源。MP4 或 MKV 請用 tscutter remux --track 選擇軌道。</value></data>
+  <data name="String.Cut.ExcludeVideoPid" xml:space="preserve"><value>--exclude-pid {0} 是所剪的視訊，一律保留。</value></data>
+  <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>輸入的節目表中沒有 PID 為 {0} 的軌道（--exclude-pid）。tscutter probe 列出每條軌道的 TS PID。</value></data>
+  <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是節目 {1} 的軌道。</value></data>
+  <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未輸出的軌道</value></data>
+  <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上選取的片段寫成一個檔案，與桌面端匯出同一專案相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。含影格精確剪輯的專案需要 --frame-accurate，佇列會在寫出任何檔案前檢查全部項目。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。佇列中某項失敗時，已寫出的項目保留。
+只提供專案時，顯示來源、模式、片段數和匯出佇列，來源媒體不在也可以。
+範例：
+  tscutter export highlights.tscut -o highlights.ts
+  tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv --frame-accurate
+  tscutter export editing.tscut --queue
+  tscutter export editing.tscut --queue --output-dir exports --frame-accurate</value></data>
+  <data name="String.Export.ProjectArgument" xml:space="preserve"><value>桌面端儲存的專案檔案（.tscut）。</value></data>
+  <data name="String.Export.OutputOption" xml:space="preserve"><value>把時間軸上選取的片段寫到這個新檔案。</value></data>
+  <data name="String.Export.QueueOption" xml:space="preserve"><value>執行儲存的匯出佇列。</value></data>
+  <data name="String.Export.OutputDirOption" xml:space="preserve"><value>與 --queue 一起使用：各項保留檔名，寫到這個資料夾。</value></data>
+  <data name="String.Export.FrameAccurateOption" xml:space="preserve"><value>允許專案中儲存的影格精確剪輯（切口附近的畫面會重新編碼）。</value></data>
+  <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output 和 --queue 不能同時指定。</value></data>
+  <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用於 --queue。</value></data>
+  <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>佇列中沒有 {0} 適用的輸出項目。</value></data>
+  <data name="String.Export.DuplicateOutput" xml:space="preserve"><value>兩個項目會寫到同一個檔案：{0}</value></data>
+  <data name="String.Export.Progress" xml:space="preserve"><value>[{0}/{1}] {2}</value></data>
+  <data name="String.Export.StateDone" xml:space="preserve"><value>已完成</value></data>
+  <data name="String.Export.StateFailed" xml:space="preserve"><value>失敗</value></data>
+  <data name="String.Export.StateSkipped" xml:space="preserve"><value>未執行</value></data>
+  <data name="String.Export.ItemLine" xml:space="preserve"><value>  {0}. {1}：{2}</value></data>
+  <data name="String.Export.AudioRebuildFailed" xml:space="preserve"><value>匯出設定中的音軌重建失敗：{0}</value></data>
+  <data name="String.Export.SourceChanged" xml:space="preserve"><value>來源在匯出過程中發生了變化。</value></data>
+  <data name="String.Export.ExportFailed" xml:space="preserve"><value>匯出失敗：{0}</value></data>
+  <data name="String.Export.SourceMismatch" xml:space="preserve"><value>來源與專案或剪輯點檔案中儲存的不一致：{0}</value></data>
+  <data name="String.Export.SourceRelocated" xml:space="preserve"><value>來源 {0} 改用專案資料夾中的：{1}</value></data>
+  <data name="String.Export.SourceMissing" xml:space="preserve"><value>缺少專案的來源檔案：{0}。請放在專案檔案旁邊或原儲存位置。</value></data>
+  <data name="String.Export.ProjectInvalid" xml:space="preserve"><value>專案檔案無效：{0}</value></data>
+  <data name="String.Export.NoTimeline" xml:space="preserve"><value>該專案沒有時間軸（只有佇列），請使用 --queue。</value></data>
+  <data name="String.Export.NoSelection" xml:space="preserve"><value>專案時間軸上沒有選取的片段。</value></data>
+  <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 個選取的片段的起訖是按時間自動產生、尚未在桌面端核對的，按儲存的位置匯出。</value></data>
+  <data name="String.Export.NeedsFrameAccurate" xml:space="preserve"><value>該專案使用影格精確剪輯。加上 --frame-accurate 允許在切口處重新編碼，例如：
+  {0}</value></data>
+  <data name="String.Export.KeyFrameProject" xml:space="preserve"><value>該專案使用關鍵影格剪輯，忽略 --frame-accurate。</value></data>
+  <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>輸出副檔名「{0}」與該專案不符，請使用 {1}。</value></data>
+  <data name="String.Export.Project" xml:space="preserve"><value>專案</value></data>
+  <data name="String.Export.Items" xml:space="preserve"><value>項目數</value></data>
+  <data name="String.Export.QueueEmpty" xml:space="preserve"><value>專案的匯出佇列為空。</value></data>
+  <data name="String.Export.QueueNeedsFrameAccurate" xml:space="preserve"><value>佇列第 {0} 項使用影格精確剪輯。加上 --frame-accurate 允許在切口處重新編碼（關鍵影格項目不受影響），例如：
+  {1}</value></data>
+  <data name="String.Timeline.Description" xml:space="preserve"><value>分析並修復單份 188 位元組 TS 錄製的時間軸（不支援 M2TS），不需要其他錄製。分析結果列出每個時鐘問題（暫時 PCR 偏移、PCR 漸進漂移、持續時鐘跳變）及其 PCR PID、時間區間和能否修復。加 -o 時修復 PCR，並與桌面端一樣同步修正受影響的 PTS/DTS；--pcr-only 只修復 PCR。沒有可修復的問題時不寫出檔案（結束代碼 3）。
+只提供輸入時顯示 TS 封包結構和節目。--analyze-only 顯示時鐘分析報告，不能與 -o 同時使用。
+範例：
+  tscutter timeline recording.ts --analyze-only
+  tscutter timeline recording.ts -o fixed.ts
+  tscutter timeline recording.ts -o fixed.ts --pcr-only
+  tscutter check fixed.ts</value></data>
+  <data name="String.Timeline.Input" xml:space="preserve"><value>來源 TS（188 位元組封包）。</value></data>
+  <data name="String.Timeline.AnalyzeOnlyOption" xml:space="preserve"><value>只分析並報告時鐘問題，不建立檔案。</value></data>
+  <data name="String.Timeline.OutputOption" xml:space="preserve"><value>修復結果的新檔案，不能與輸入相同。</value></data>
+  <data name="String.Timeline.PcrOnlyOption" xml:space="preserve"><value>只修復 PCR，不改 PTS/DTS（只用於 --output）。</value></data>
+  <data name="String.Timeline.Mode" xml:space="preserve"><value>--analyze-only 和 -o/--output 不能同時指定。</value></data>
+  <data name="String.Timeline.PcrOnlyNeedsOutput" xml:space="preserve"><value>--pcr-only 只用於 --output。</value></data>
+  <data name="String.Timeline.Progress.Analyze" xml:space="preserve"><value>正在分析</value></data>
+  <data name="String.Timeline.Issues" xml:space="preserve"><value>時鐘問題</value></data>
+  <data name="String.Timeline.RepairableIssues" xml:space="preserve"><value>可修復</value></data>
+  <data name="String.Timeline.TimestampCorrections" xml:space="preserve"><value>修正 PTS/DTS</value></data>
+  <data name="String.Timeline.IssueLine" xml:space="preserve"><value>  {0}：PCR PID {1}，{2} – {3}，修正 {4} 秒，可修復：{5}，影響 PTS/DTS：{6}</value></data>
+  <data name="String.Timeline.Kind.TemporaryOffset" xml:space="preserve"><value>暫時 PCR 偏移</value></data>
+  <data name="String.Timeline.Kind.GradualDrift" xml:space="preserve"><value>PCR 漸進漂移</value></data>
+  <data name="String.Timeline.Kind.PersistentDiscontinuity" xml:space="preserve"><value>持續時鐘跳變</value></data>
+  <data name="String.Timeline.Repair" xml:space="preserve"><value>修復內容</value></data>
+  <data name="String.Timeline.Repair.PcrOnly" xml:space="preserve"><value>僅 PCR</value></data>
+  <data name="String.Timeline.Repair.PcrAndTimestamps" xml:space="preserve"><value>PCR 和 PTS/DTS</value></data>
+  <data name="String.Timeline.RepairedIssues" xml:space="preserve"><value>已修復問題</value></data>
+  <data name="String.Timeline.RewrittenTimestamps" xml:space="preserve"><value>改寫的 PTS/DTS</value></data>
+  <data name="String.Timeline.RemainingPcrErrors" xml:space="preserve"><value>剩餘 PCR 錯誤</value></data>
+  <data name="String.Timeline.RemainingPcrWarnings" xml:space="preserve"><value>剩餘 PCR 警告</value></data>
+  <data name="String.Timeline.NothingToRepair" xml:space="preserve"><value>沒有發現可修復的時鐘問題，未寫出檔案。</value></data>
+  <data name="String.Timeline.SourceChanged" xml:space="preserve"><value>輸入在分析之後發生了變化。</value></data>
+  <data name="String.Timeline.SyncLost" xml:space="preserve"><value>輸入在第 {0} 個封包處失去同步，可能在分析之後發生了變化。</value></data>
+  <data name="String.Filter.Description" xml:space="preserve"><value>不按區間，把整份錄製中的一個節目或選定的 PID 寫成新檔案。--program 與桌面端節目篩選相同：PAT、PMT、SDT 和 EIT 按該節目重寫，其他節目的內容都不寫出；TS 和 M2TS 保持原有封包格式。--keep-pid 與桌面端 PID 過濾相同：保留選定的 PID 並重寫 PAT 和 PMT，位於未選 PID 上的 PCR 只保留 PCR、不帶出負載，服務資訊 PID 預設保留，指定 --no-service-info 時不保留（只支援 188 位元組 TS）。兩種方式都跟隨錄製中途 PAT 與 PMT 的變化。
+不提供 -o 時顯示 TS 封包結構和節目，並列出每個節目的全部串流 PID。
+範例：
+  tscutter probe recording.ts --programs
+  tscutter filter recording.ts -o news.ts --program 1024
+  tscutter filter recording.ts -o selected.ts --keep-pid 0x0100 --keep-pid 0x0101</value></data>
+  <data name="String.Filter.ProgramOption" xml:space="preserve"><value>寫出這個節目（見 probe --programs），並按它重寫 PAT、PMT、SDT 和 EIT。</value></data>
+  <data name="String.Filter.PidOption" xml:space="preserve"><value>保留這個 PID，可寫十進位或 0x 開頭的十六進位；多個 PID 時重複使用。</value></data>
+  <data name="String.Filter.NoServiceInfoOption" xml:space="preserve"><value>與 --keep-pid 一起使用：不自動加入服務資訊 PID（NIT、SDT、EIT、TDT/TOT 等）。</value></data>
+  <data name="String.Filter.Mode" xml:space="preserve"><value>--program 和 --keep-pid 必須且只能指定一個。</value></data>
+  <data name="String.Filter.NoServiceInfoNeedsPid" xml:space="preserve"><value>--no-service-info 只用於 --keep-pid。</value></data>
+  <data name="String.Filter.InvalidPid" xml:space="preserve"><value>--keep-pid 的值「{0}」無效。PID 須在 0 到 8190 之間，可寫十進位或 0x 開頭的十六進位。</value></data>
+  <data name="String.Filter.PidNotFound" xml:space="preserve"><value>輸入中沒有以下 PID：{0}。可用 probe --programs 查看節目及其 PID。</value></data>
+  <data name="String.Filter.Selection" xml:space="preserve"><value>選擇方式</value></data>
+  <data name="String.Filter.Selection.Program" xml:space="preserve"><value>節目</value></data>
+  <data name="String.Filter.Selection.Pids" xml:space="preserve"><value>PID</value></data>
+  <data name="String.Filter.Program" xml:space="preserve"><value>節目</value></data>
+  <data name="String.Filter.StreamPids" xml:space="preserve"><value>串流 PID</value></data>
+  <data name="String.Filter.PacketsWritten" xml:space="preserve"><value>寫出的封包</value></data>
+  <data name="String.Filter.RequestedPids" xml:space="preserve"><value>要求的 PID</value></data>
+  <data name="String.Filter.OutputPids" xml:space="preserve"><value>輸出的 PID</value></data>
+  <data name="String.Filter.PcrOnlyPids" xml:space="preserve"><value>僅保留 PCR 的 PID</value></data>
+  <data name="String.Filter.ServiceInfo" xml:space="preserve"><value>服務資訊</value></data>
+  <data name="String.Filter.ServiceInfoPids" xml:space="preserve"><value>服務資訊 PID</value></data>
+  <data name="String.Filter.Programs" xml:space="preserve"><value>節目</value></data>
+  <data name="String.Filter.Progress.Search" xml:space="preserve"><value>正在尋找所選節目或 PID</value></data>
+  <data name="String.Extract.Description" xml:space="preserve"><value>一次讀取 TS/M2TS，移除 TS/PES 封裝並提取原始 ES 負載。無需 FFmpeg，不轉換編碼，輸出副檔名不改變負載。
+不提供 --pid 時顯示 TS 封包結構和節目，並列出每個節目的全部串流 PID。
+範例：
+  tscutter probe recording.ts --programs
+  tscutter extract recording.m2ts --pid 0x0100=video.h264 --pid 257=audio.aac</value></data>
+  <data name="String.Extract.TrackOption" xml:space="preserve"><value>PID=輸出路徑；至少提供一次，可重複；使用十進位或 0x 十六進位 TS PID，不同於 remux --track 使用的 來源:串流；僅依第一個 = 分割。</value></data>
+  <data name="String.Extract.InvalidTrack" xml:space="preserve"><value>--pid 的值無效：{0}。請使用 --pid PID=路徑（PID 為 0–8190 的十進位或 0x 十六進位，路徑不能為空）。</value></data>
+  <data name="String.Extract.DuplicatePid" xml:space="preserve"><value>重複指定 PID：{0}</value></data>
+  <data name="String.Extract.InvalidOutputPath" xml:space="preserve"><value>無效輸出路徑：{0}</value></data>
+  <data name="String.Extract.EmptyTracks" xml:space="preserve"><value>以下 PID 未寫出 ES 負載：{0}。未發佈任何軌道。</value></data>
+  <data name="String.Extract.Progress" xml:space="preserve"><value>正在提取 ES</value></data>
+  <data name="String.Extract.TrackHeading" xml:space="preserve"><value>軌道：{0}</value></data>
+  <data name="String.Extract.BytesWritten" xml:space="preserve"><value>寫出位元組數</value></data>
+  <data name="String.Extract.TransportErrors" xml:space="preserve"><value>傳輸錯誤</value></data>
+  <data name="String.Extract.ContinuityErrors" xml:space="preserve"><value>連續計數錯誤</value></data>
+  <data name="String.Extract.DuplicatePackets" xml:space="preserve"><value>重複封包</value></data>
+  <data name="String.Extract.InvalidPackets" xml:space="preserve"><value>無效封包</value></data>
+  <data name="String.Extract.MalformedPesHeaders" xml:space="preserve"><value>無效 PES 標頭</value></data>
+  <data name="String.Extract.ScrambledPackets" xml:space="preserve"><value>加擾封包</value></data>
+  <data name="String.Extract.SyncLossBytes" xml:space="preserve"><value>失步位元組數</value></data>
+  <data name="String.Extract.Anomalies" xml:space="preserve"><value>異常數</value></data>
+  <data name="String.Common.OutputRetained" xml:space="preserve"><value>輸出檔案身分已變更或無法安全刪除，已保留：{0}</value></data>
+  <data name="String.Concat.Description" xml:space="preserve"><value>依參數順序拼接完整的 188 位元組 TS 檔案；merge 處理單一來源內的多個區間。預設不分析重疊，無需 FFmpeg。
+不提供 -o 時依順序列出各輸入及其大小和封包長度。
+範例：
+  tscutter concat part1.ts part2.ts part3.ts -o full.ts
+  tscutter concat live-cut.ts replay-cut.ts -o full.ts --join-cc
+  tscutter concat part1.ts part2.ts -o full.ts --overlap exact
+  tscutter concat part1.ts part2.ts -o full.ts --overlap content
+  tscutter concat part1.ts part2.ts part3.ts -o full.ts --overlap exact --append-unmatched</value></data>
+  <data name="String.Concat.Inputs" xml:space="preserve"><value>至少兩個完整 TS 檔案；保留參數順序及重複輸入。</value></data>
+  <data name="String.Concat.OverlapOption" xml:space="preserve"><value>分析全部接縫：exact 嚴格位元組匹配，content 忽略 CC 差異匹配並銜接 CC；預設搜尋視窗為 1024 MiB。</value></data>
+  <data name="String.Concat.AppendUnmatchedOption" xml:space="preserve"><value>與 --overlap 配合，未比對分片從位元組零附加；未指定 --join-cc 時保留這些分片的原始 CC，已比對接縫仍跳過重疊。</value></data>
+  <data name="String.Concat.TooFewSources" xml:space="preserve"><value>concat 至少需要兩個輸入 TS 檔案。</value></data>
+  <data name="String.Concat.AppendNeedsOverlap" xml:space="preserve"><value>--append-unmatched 必須與 --overlap exact 或 --overlap content 一起使用。</value></data>
+  <data name="String.Concat.UnmatchedJoin" xml:space="preserve"><value>以下接縫未找到可靠重疊：{0} → {1}。可用 --append-unmatched 原樣附加該接縫。</value></data>
+  <data name="String.Concat.Unmatched" xml:space="preserve"><value>存在未匹配接縫，需使用 --append-unmatched。</value></data>
+  <data name="String.Concat.SourceMissing" xml:space="preserve"><value>找不到輸入檔案：{0}</value></data>
+  <data name="String.Concat.SourceChanged" xml:space="preserve"><value>拼接過程中輸入發生變化：{0}</value></data>
+  <data name="String.Concat.InvalidStructure" xml:space="preserve"><value>輸入必須是對齊的 188 位元組 TS 封包（至少五包）：{0}</value></data>
+  <data name="String.Concat.AnalysisMismatch" xml:space="preserve"><value>輸入已變更或與重疊分析時的輸入不一致。</value></data>
+  <data name="String.Concat.AnalysisRequired" xml:space="preserve"><value>寫入前需要完成重疊分析。</value></data>
+  <data name="String.Concat.Progress" xml:space="preserve"><value>正在拼接 TS</value></data>
+  <data name="String.Concat.Mode" xml:space="preserve"><value>模式</value></data>
+  <data name="String.Concat.ModeDirect" xml:space="preserve"><value>直接拼接</value></data>
+  <data name="String.Concat.ModeExact" xml:space="preserve"><value>嚴格重疊匹配</value></data>
+  <data name="String.Concat.ModeContent" xml:space="preserve"><value>內容重疊匹配</value></data>
+  <data name="String.Concat.Sources" xml:space="preserve"><value>輸入檔案數</value></data>
+  <data name="String.Concat.JoinHeading" xml:space="preserve"><value>接縫 {0}</value></data>
+  <data name="String.Concat.Reference" xml:space="preserve"><value>參考檔案</value></data>
+  <data name="String.Concat.Current" xml:space="preserve"><value>目前檔案</value></data>
+  <data name="String.Concat.SkippedBytes" xml:space="preserve"><value>實際跳過位元組數</value></data>
+  <data name="String.Concat.RemovedOverlapBytes" xml:space="preserve"><value>總跳過位元組數</value></data>
+  <data name="String.Concat.UnmatchedJoins" xml:space="preserve"><value>未匹配接縫數</value></data>
+  <data name="String.Concat.JoinCcOption" xml:space="preserve"><value>依 PID 接續輸出接縫的 CC，配合 --append-unmatched 時也接續未比對附加的 CC；本身不搜尋重疊，也不授權附加未比對檔案；僅改 CC 位元，保留段內跳號；不修復遺失封包或時間戳記，也不保證無縫播放。</value></data>
+  <data name="String.Concat.InvalidAnalysis" xml:space="preserve"><value>重疊分析結果無效，未發佈輸出。</value></data>
+  <data name="String.Probe.Input" xml:space="preserve"><value>來源 TS 或其他本機媒體檔案。</value></data>
+  <data name="String.Probe.TracksUnavailable" xml:space="preserve"><value>軌道詳細資訊無法取得：缺少 FFmpeg 或無法探測此 TS。傳輸串流探測結果仍然有效。</value></data>
+  <data name="String.Probe.ScrambledTracksUnavailable" xml:space="preserve"><value>加擾 TS：僅列出探測視窗內已確認有明文 PES 載荷的軌道。已知加擾或未確認的 PID 不列出；全加擾或僅有節目表的輸入可能沒有串流索引。</value></data>
+  <data name="String.Probe.StreamHeading" xml:space="preserve"><value>FFmpeg 串流 #{0}</value></data>
+  <data name="String.Probe.TypeVideo" xml:space="preserve"><value>視訊</value></data>
+  <data name="String.Probe.TypeAudio" xml:space="preserve"><value>音訊</value></data>
+  <data name="String.Probe.TypeSubtitle" xml:space="preserve"><value>字幕</value></data>
+  <data name="String.Probe.TypeAttachment" xml:space="preserve"><value>附件</value></data>
+  <data name="String.Probe.TypeData" xml:space="preserve"><value>資料/其他</value></data>
+  <data name="String.Probe.StreamType" xml:space="preserve"><value>類型</value></data>
+  <data name="String.Probe.Codec" xml:space="preserve"><value>編碼</value></data>
+  <data name="String.Probe.Pid" xml:space="preserve"><value>TS PID</value></data>
+  <data name="String.Probe.Language" xml:space="preserve"><value>語言</value></data>
+  <data name="String.Probe.Title" xml:space="preserve"><value>標題</value></data>
+  <data name="String.Probe.Default" xml:space="preserve"><value>預設</value></data>
+  <data name="String.Probe.Selectable" xml:space="preserve"><value>可供 remux 選擇</value></data>
+  <data name="String.Audio.Description" xml:space="preserve"><value>探測音軌，不寫入任何檔案：在全片抽樣偵測靜音軌；辨識 SMPTE 302M 軌中的杜比 E，列出聲道組以及 cut 將採用的預設輸出；判斷節目中的三條立體聲音軌是否承載同一個 5.1（L/R、C/LFE、Ls/Rs）。與桌面端的靜音偵測和聲道分析一樣，只在全片均勻讀取若干小段；只在其他位置有聲音的音軌可能被報為靜音。--merge 檢查給定的三條音軌；不指定時，恰好有三條候選的節目直接檢查這三條，多於三條時逐個組合檢查，只有一種組合能推出對應才給出建議。結果供 cut 的 --dolby-e 與 --merge-stereo 使用。需要 FFmpeg。
+範例：
+  tscutter audio recording.ts
+  tscutter audio recording.ts --merge 0x0101,0x0102,0x0103
+  tscutter audio recording.ts --format json</value></data>
+  <data name="String.Audio.Summary" xml:space="preserve"><value>偵測靜音軌、杜比 E 與拆分的 5.1 音訊。</value></data>
+  <data name="String.Audio.MergeOption" xml:space="preserve"><value>按前置（L/R）、中置與低音（C/LFE）、環繞（Ls/Rs）檢查這三條音軌，例如 0x0101,0x0102,0x0103；PID 後加 s 表示該音軌左右互換。</value></data>
+  <data name="String.Audio.InvalidMerge" xml:space="preserve"><value>--merge 的值「{0}」無效。請給出三個以逗號分隔、互不相同的 PID，每個後面可加 s，例如 0x0101,0x0102s,0x0103。</value></data>
+  <data name="String.Audio.MergeNotCandidates" xml:space="preserve"><value>{0} 不是同一節目中可以合併的三條立體聲音軌（取樣率相同的 MPEG 音訊、AAC、AC-3 或 E-AC-3）。tscutter audio 列出候選音軌。</value></data>
+  <data name="String.Audio.Progress" xml:space="preserve"><value>正在分析音訊</value></data>
+  <data name="String.Audio.Programs" xml:space="preserve"><value>所屬節目</value></data>
+  <data name="String.Audio.Channels" xml:space="preserve"><value>聲道數</value></data>
+  <data name="String.Audio.Level" xml:space="preserve"><value>電平</value></data>
+  <data name="String.Audio.LevelSound" xml:space="preserve"><value>有聲音</value></data>
+  <data name="String.Audio.LevelSilent" xml:space="preserve"><value>靜音</value></data>
+  <data name="String.Audio.LevelUnknown" xml:space="preserve"><value>無法解碼</value></data>
+  <data name="String.Audio.PeakDb" xml:space="preserve"><value>峰值（dBFS）</value></data>
+  <data name="String.Audio.DolbyE" xml:space="preserve"><value>杜比 E</value></data>
+  <data name="String.Audio.DolbyEConfig" xml:space="preserve"><value>杜比 E 設定</value></data>
+  <data name="String.Audio.DolbyEGroup" xml:space="preserve"><value>  聲道組 {0}（{1}）：峰值 {2} dBFS，預設輸出 {3}</value></data>
+  <data name="String.Audio.MergeCandidate" xml:space="preserve"><value>合併候選</value></data>
+  <data name="String.Audio.LowOnly" xml:space="preserve"><value>只有低頻的聲道</value></data>
+  <data name="String.Audio.LowOnlyLeft" xml:space="preserve"><value>左聲道</value></data>
+  <data name="String.Audio.LowOnlyRight" xml:space="preserve"><value>右聲道</value></data>
+  <data name="String.Audio.LowOnlyBoth" xml:space="preserve"><value>兩個聲道</value></data>
+  <data name="String.Audio.LowOnlyNone" xml:space="preserve"><value>無</value></data>
+  <data name="String.Audio.Mono" xml:space="preserve"><value>單聲道</value></data>
+  <data name="String.Audio.Tone" xml:space="preserve"><value>測試音</value></data>
+  <data name="String.Audio.DuplicateOf" xml:space="preserve"><value>內容相同的音軌</value></data>
+  <data name="String.Audio.MergePrograms" xml:space="preserve"><value>有合併候選的節目</value></data>
+  <data name="String.Audio.MergeProgramHeading" xml:space="preserve"><value>節目 {0}</value></data>
+  <data name="String.Audio.Candidates" xml:space="preserve"><value>候選音軌</value></data>
+  <data name="String.Audio.Checked" xml:space="preserve"><value>檢查的音軌</value></data>
+  <data name="String.Audio.Verdict" xml:space="preserve"><value>合併分析</value></data>
+  <data name="String.Audio.Suggestion" xml:space="preserve"><value>建議的 --merge-stereo</value></data>
+  <data name="String.Audio.Verdict.Suggested" xml:space="preserve"><value>可以推出對應</value></data>
+  <data name="String.Audio.Verdict.Ambiguous" xml:space="preserve"><value>有多種三條組合都符合；請用 tscutter audio --merge 檢查其中一種</value></data>
+  <data name="String.Audio.Verdict.None" xml:space="preserve"><value>沒有一種三條組合像拆分的 5.1</value></data>
+  <data name="String.Audio.Verdict.NotSurround" xml:space="preserve"><value>有靜音、單聲道或內容重複的音軌，不像拆分的 5.1</value></data>
+  <data name="String.Audio.Verdict.ToneOnly" xml:space="preserve"><value>全是測試音，無法判斷</value></data>
+  <data name="String.Audio.Verdict.Undetermined" xml:space="preserve"><value>沒有只有低頻的聲道（抽樣處的 LFE 可能是靜音），無法判斷</value></data>
+  <data name="String.Audio.Verdict.TooMany" xml:space="preserve"><value>候選超過 {0} 條；請用 tscutter audio --merge 檢查其中三條</value></data>
+  <data name="String.Cut.DolbyEOption" xml:space="preserve"><value>轉碼這條杜比 E 軌（僅 TS 來源，多條時重複使用）；須探測確認為杜比 E；預設每個聲道組轉成一條保持原聲道配置的 AC-3，取代原軌；可用 --dolby-e-output 與 --dolby-e-keep 改變；參見 tscutter audio。</value></data>
+  <data name="String.Cut.InvalidDolbyE" xml:space="preserve"><value>--dolby-e 的值「{0}」無效。PID 須在 0 到 8190 之間，可寫十進位或 0x 開頭的十六進位。</value></data>
+  <data name="String.Cut.MergeStereoOption" xml:space="preserve"><value>把三條立體聲音軌合併為一條 5.1 音軌，預設是取代原來三條的 AC-3（僅 TS 來源；可用 --merge-output 與 --merge-keep 改變）：auto 採用分析推出的對應；也可依次給出前置、中置、環繞的 PID（PID 後加 s 表示左右互換），給定的對應須與分析一致，除非加 --merge-unverified。</value></data>
+  <data name="String.Cut.InvalidMergeStereo" xml:space="preserve"><value>--merge-stereo 的值「{0}」無效。請寫 auto，或三個以逗號分隔、互不相同的 PID，每個後面可加 s，例如 0x0101,0x0102s,0x0103。</value></data>
+  <data name="String.Cut.MergeUnverifiedOption" xml:space="preserve"><value>分析無法確認時（例如抽樣處的 LFE 是靜音）也按給定的 --merge-stereo 對應合併。</value></data>
+  <data name="String.Cut.DolbyEOutputOption" xml:space="preserve"><value>指定轉碼後杜比 E 軌的輸出，取代每個聲道組一路 AC-3（可重複；隱含對該 PID 使用 --dolby-e）；寫作 PID[:聲道組]=編碼[,配置][,位元率][,語言]：編碼為 ac3、eac3、aac、flac 或 pcm；配置為 original、stereo 或 mono；不寫聲道組時每個聲道組各產生這一路；省略的項保持原聲道配置、預設位元率與原軌語言。</value></data>
+  <data name="String.Cut.DolbyEKeepOption" xml:space="preserve"><value>在轉碼輸出之外保留原來的杜比 E 軌（多個 PID 時重複使用）。</value></data>
+  <data name="String.Cut.MergeOutputOption" xml:space="preserve"><value>指定合併後 5.1 音軌的輸出，取代一路 5.1 的 AC-3（可重複）；寫法與 --dolby-e-output 的「編碼[,配置][,位元率][,語言]」相同。</value></data>
+  <data name="String.Cut.MergeKeepOption" xml:space="preserve"><value>在合併結果之外保留三條立體聲來源音軌。</value></data>
+  <data name="String.Cut.ZeroStartTimeOption" xml:space="preserve"><value>把輸出中的 PCR、PTS、DTS 整體前移，讓檔案從 0 開始（僅 TS 和 M2TS 輸出）；不重新編碼；時鐘不同的多個節目各自從 0 開始。</value></data>
+  <data name="String.Cut.RemoveNullPacketsOption" xml:space="preserve"><value>刪去輸出中 PID 0x1FFF 的空封包（僅 TS 和 M2TS 輸出）；檔案可能變小，位元率可能改變。</value></data>
+  <data name="String.Cut.RemoveStuffingPacketsOption" xml:space="preserve"><value>刪去整個封包只有填充位元組的封包，保留載荷、PCR 和其他調適欄位資訊（僅 188 位元組封包的 TS 輸出）。</value></data>
+  <data name="String.Cut.InvalidAudioOutput" xml:space="preserve"><value>{0} 的值「{1}」無效。請寫作 編碼[,配置][,位元率][,語言]（--dolby-e-output 在前面加 PID[:聲道組]=）：編碼為 ac3、eac3、aac、flac 或 pcm，配置為 original、stereo 或 mono，語言為三個字母。</value></data>
+  <data name="String.Cut.MergeOptionNeedsMerge" xml:space="preserve"><value>{0} 需要搭配 --merge-stereo 使用。</value></data>
+  <data name="String.Cut.DolbyEKeepNeedsTranscode" xml:space="preserve"><value>--dolby-e-keep {0} 要求該軌用 --dolby-e 或 --dolby-e-output 轉碼。</value></data>
+  <data name="String.Cut.DolbyEGroupMissing" xml:space="preserve"><value>--dolby-e-output {0}：杜比 E 軌 {1} 的聲道組為 {2}。</value></data>
+  <data name="String.Cut.AudioLayoutUnavailable" xml:space="preserve"><value>{0} {1}：{4} 聲道的來源編碼為 {3} 時不能用 {2}。可用的配置：{5}。</value></data>
+  <data name="String.Cut.AudioBitrateLossless" xml:space="preserve"><value>{0} {1}：{2} 是無損編碼，不接受位元率。</value></data>
+  <data name="String.Cut.AudioBitrateUnavailable" xml:space="preserve"><value>{0} {1}：{2} 輸出 {3} 聲道時可選的位元率為 {4} kbps。</value></data>
+  <data name="String.Cut.DolbyEOutput" xml:space="preserve"><value>杜比 E 輸出</value></data>
+  <data name="String.Cut.DolbyEKeep" xml:space="preserve"><value>保留的杜比 E 原軌</value></data>
+  <data name="String.Cut.MergeOutput" xml:space="preserve"><value>合併輸出</value></data>
+  <data name="String.Cut.OutputFlac" xml:space="preserve"><value>FLAC 輸出</value></data>
+  <data name="String.Cut.OutputProcessing" xml:space="preserve"><value>輸出處理</value></data>
+  <data name="String.Cut.ProcessingZeroStartTime" xml:space="preserve"><value>起始時間歸零</value></data>
+  <data name="String.Cut.ProcessingNullPackets" xml:space="preserve"><value>去除空封包</value></data>
+  <data name="String.Cut.ProcessingStuffingPackets" xml:space="preserve"><value>去除純填充封包</value></data>
+  <data name="String.Cut.PcmContainer" xml:space="preserve"><value>{0} 會將 PCM 寫為 S302M，{1} 容器無法原樣封裝。請輸出 {2}，或選擇 {1} 支援的編碼（例如 ac3 或 aac）。</value></data>
+  <data name="String.Cut.MergeKeep" xml:space="preserve"><value>保留立體聲來源</value></data>
+  <data name="String.Cut.MergeUnverifiedNeedsMapping" xml:space="preserve"><value>--merge-unverified 需要給出三個 PID 的 --merge-stereo；auto 一律以分析結論為準。</value></data>
+  <data name="String.Cut.AudioRebuildNeedsTs" xml:space="preserve"><value>--dolby-e 與 --merge-stereo 只用於 TS 和 M2TS 來源。</value></data>
+  <data name="String.Cut.NotDolbyE" xml:space="preserve"><value>--dolby-e {0} 不是杜比 E 軌：其中沒有讀到杜比 E 幀。輸入中的杜比 E 軌：{1}。</value></data>
+  <data name="String.Cut.AudioPidNotInProgram" xml:space="preserve"><value>{0} {1} 不是節目 {2} 的軌道。</value></data>
+  <data name="String.Cut.RebuildExcluded" xml:space="preserve"><value>{0} {1} 同時出現在 --exclude-pid 中；請從其中一處去掉。</value></data>
+  <data name="String.Cut.MergeNoCandidates" xml:space="preserve"><value>所剪視訊所屬的節目中沒有可以合併的三條立體聲音軌。tscutter audio 列出候選音軌；可用 --program 選擇其他節目。</value></data>
+  <data name="String.Cut.MergeNotVerified" xml:space="preserve"><value>分析不能確認 --merge-stereo {0}：{1}。建議的對應：{2}。如確認無誤，可加 --merge-unverified 強制合併。未寫出任何檔案。</value></data>
+  <data name="String.Cut.MergeUnverifiedWarning" xml:space="preserve"><value>分析不能確認 {0}，仍按它合併：{1}。建議的對應：{2}。</value></data>
+  <data name="String.Cut.MergeAutoFailed" xml:space="preserve"><value>--merge-stereo auto 沒有為節目 {0} 推出唯一的對應：{1}。建議的對應：{2}。請明確給出三條音軌。未寫出任何檔案。</value></data>
+  <data name="String.Cut.DolbyENotApplied" xml:space="preserve"><value>沒有轉碼任何杜比 E 軌：匯出的範圍或節目中沒有給定的音軌。</value></data>
+  <data name="String.Cut.MergeNotApplied" xml:space="preserve"><value>沒有合併音軌：匯出的範圍或節目中沒有同時承載這三條音軌。</value></data>
+  <data name="String.Cut.DolbyEPids" xml:space="preserve"><value>已轉碼的杜比 E</value></data>
+  <data name="String.Cut.MergeStereo" xml:space="preserve"><value>合併為 5.1</value></data>
+  <data name="String.Cut.MergeVerified" xml:space="preserve"><value>對應經分析確認</value></data>
+  <data name="String.Arguments.OutputRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output。不提供 -o 時命令只顯示輸入的資訊。</value></data>
+  <data name="String.Repair.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 --analyze-only 或 -o/--output。只提供錄製時命令只列出它們。</value></data>
+  <data name="String.Export.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output 或 --queue。只提供專案時命令只顯示專案摘要。</value></data>
+  <data name="String.Remux.InputOption" xml:space="preserve"><value>來源媒體檔案（TS、M2TS、MP4、MKV 及 FFmpeg 能讀取的其他格式）；多個來源時重複使用，依提供的順序從 0 編號。</value></data>
+  <data name="String.Remux.InvalidTrack" xml:space="preserve"><value>--track 的值「{0}」無效。請寫成 來源:串流（例如 1:0），只有一個來源時也可只寫串流索引。</value></data>
+  <data name="String.Remux.TrackLanguageOption" xml:space="preserve"><value>設定軌道語言：軌道=代碼，使用 eng 這類三字母代碼，留空表示不寫語言。</value></data>
+  <data name="String.Remux.TrackTitleOption" xml:space="preserve"><value>設定軌道標題：軌道=標題（只依第一個 = 分割；留空表示清除標題）。</value></data>
+  <data name="String.Remux.TrackDelayOption" xml:space="preserve"><value>調整軌道時間：軌道=毫秒（最多三位小數，正數表示推後）。</value></data>
+  <data name="String.Remux.TrackDefaultOption" xml:space="preserve"><value>設定是否為預設軌道：軌道=yes|no；設為預設時，同類型的其他軌道不再預設。</value></data>
+  <data name="String.Remux.TrackForcedOption" xml:space="preserve"><value>設定是否為強制軌道：軌道=yes|no。</value></data>
+  <data name="String.Remux.InvalidSetting" xml:space="preserve"><value>{0} 的值「{1}」無效。請寫成 軌道=值，值為{2}。</value></data>
+  <data name="String.Remux.SettingFormatLanguage" xml:space="preserve"><value>eng 這類三字母語言代碼，或留空表示不寫語言</value></data>
+  <data name="String.Remux.SettingFormatTitle" xml:space="preserve"><value>任意文字</value></data>
+  <data name="String.Remux.SettingFormatDelay" xml:space="preserve"><value>-{0} 到 {0} 之間的毫秒數，最多三位小數</value></data>
+  <data name="String.Remux.SettingFormatFlag" xml:space="preserve"><value>yes 或 no</value></data>
+  <data name="String.Remux.BareInput" xml:space="preserve"><value>「{0}」不是選項。remux 的每個輸入都要用 -i 提供，例如 -i {0}。</value></data>
+  <data name="String.Remux.TrackNeedsSource" xml:space="preserve"><value>「{0}」沒有來源編號，但提供了多個來源。請寫成 來源:串流，例如 {1}。</value></data>
+  <data name="String.Remux.InvalidSource" xml:space="preserve"><value>「{0}」指向沒有提供的來源。來源依 -i 的順序從 0 編號，共提供 {1} 個。</value></data>
+  <data name="String.Remux.SettingUnselected" xml:space="preserve"><value>{0} 設定的軌道 {1} 不在對應中。請先用 --track 選擇它。</value></data>
+  <data name="String.Remux.DuplicateSetting" xml:space="preserve"><value>{0} 對軌道 {1} 提供了不止一次。</value></data>
+  <data name="String.Remux.DuplicateInput" xml:space="preserve"><value>{0} 被 -i 指定了不止一次。</value></data>
+  <data name="String.Remux.InvalidSourceMedia" xml:space="preserve"><value>無法讀取來源 {0}（{1}）：{2}</value></data>
+  <data name="String.Remux.MappingRequired" xml:space="preserve"><value>提供了多個來源：請用 --track 選擇要寫出的軌道，例如 --track 0:0 --track 1:0。只提供 -i 執行 remux 可列出軌道。</value></data>
+  <data name="String.Remux.DelayNotTimed" xml:space="preserve"><value>{0}：軌道 {1} 是附件或封面，不能調整時間。</value></data>
+  <data name="String.Remux.DefaultConflict" xml:space="preserve"><value>軌道 {0} 和 {1} 都被設為預設；同類型只能有一條預設軌道。</value></data>
+  <data name="String.Remux.Sources" xml:space="preserve"><value>來源數</value></data>
+  <data name="String.Remux.Path" xml:space="preserve"><value>路徑</value></data>
+  <data name="String.Remux.SourceHeading" xml:space="preserve"><value>來源 {0}</value></data>
+  <data name="String.Remux.TrackHeading" xml:space="preserve"><value>軌道 {0}</value></data>
+  <data name="String.Remux.StreamIndex" xml:space="preserve"><value>FFmpeg 串流索引</value></data>
+  <data name="String.Remux.Forced" xml:space="preserve"><value>強制</value></data>
+  <data name="String.Remux.Mapping" xml:space="preserve"><value>對應（輸出軌道數）</value></data>
+  <data name="String.Remux.OutputTrackHeading" xml:space="preserve"><value>輸出軌道 {0}</value></data>
+  <data name="String.Remux.TrackId" xml:space="preserve"><value>輸入軌道</value></data>
+  <data name="String.Remux.DelayMs" xml:space="preserve"><value>時間偏移（毫秒）</value></data>
+  <data name="String.Inspect.File" xml:space="preserve"><value>檔案</value></data>
+  <data name="String.Inspect.Size" xml:space="preserve"><value>大小（位元組）</value></data>
+  <data name="String.Inspect.FirstByte" xml:space="preserve"><value>起始位元組</value></data>
+  <data name="String.Inspect.EndByte" xml:space="preserve"><value>結束位元組（不含）</value></data>
+  <data name="String.Inspect.Inputs" xml:space="preserve"><value>輸入數</value></data>
+  <data name="String.Inspect.InputHeading" xml:space="preserve"><value>輸入 {0}</value></data>
+  <data name="String.Inspect.Role" xml:space="preserve"><value>角色</value></data>
+  <data name="String.Inspect.RoleReference" xml:space="preserve"><value>參考來源（待修復）</value></data>
+  <data name="String.Inspect.RoleDonor" xml:space="preserve"><value>輔助來源</value></data>
+  <data name="String.Inspect.RolePart" xml:space="preserve"><value>分段</value></data>
+  <data name="String.Inspect.Source" xml:space="preserve"><value>來源</value></data>
+  <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>來源可用</value></data>
+  <data name="String.Inspect.Clips" xml:space="preserve"><value>片段數</value></data>
+  <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>選取的片段數</value></data>
+  <data name="String.Inspect.Queue" xml:space="preserve"><value>佇列項目數</value></data>
+  <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>佇列項目 {0}</value></data>
+  <data name="String.Inspect.FrameAccurate" xml:space="preserve"><value>影格精確</value></data>
+  <data name="String.Inspect.StreamPids" xml:space="preserve"><value>全部串流 PID</value></data>
+  <data name="String.MediaInfo.Description" xml:space="preserve"><value>輸出本機檔案的桌面版完整分節媒體報告。使用 --format json 取得結構化結果。此命令需要 FFmpeg。
+範例：
+  tscutter mediainfo recording.mkv
+  tscutter mediainfo recording.ts &gt; report.txt</value></data>
+  <data name="String.Remux.TrackOption" xml:space="preserve"><value>要寫出的軌道，寫成 來源:串流（例如 1:0）：來源編號是 -i 的順序，串流是清單中顯示的 FFmpeg 串流索引；只有一個來源時可只寫串流索引；可重複指定以設定輸出順序；只有一個來源且不提供 --track 時寫出預設選擇的軌道；多個來源寫出時須用 --track 指定。</value></data>
+  <data name="String.Remux.DuplicateTrack" xml:space="preserve"><value>軌道 {0} 被選擇了不止一次。</value></data>
+  <data name="String.Remux.UnavailableTrack" xml:space="preserve"><value>軌道 {0} 不存在或不可選擇。只提供 -i 執行 remux 可列出軌道。</value></data>
+  <data name="String.Help.GroupInspect" xml:space="preserve"><value>檢視與檢查：</value></data>
+  <data name="String.Help.GroupEdit" xml:space="preserve"><value>剪輯與匯出：</value></data>
+  <data name="String.Help.GroupTransport" xml:space="preserve"><value>TS 篩選、擷取與區間操作：</value></data>
+  <data name="String.Help.GroupRepair" xml:space="preserve"><value>修復：</value></data>
+  <data name="String.Help.CommandHelp" xml:space="preserve"><value>使用 tscutter help &lt;命令&gt; 或 tscutter &lt;命令&gt; --help 檢視完整語法、參數與範例。</value></data>
+  <data name="String.Help.UsageHint" xml:space="preserve"><value>執行 {0} 檢視語法與範例。</value></data>
+  <data name="String.Probe.Summary" xml:space="preserve"><value>檢視軌道索引與媒體摘要。</value></data>
+  <data name="String.MediaInfo.Summary" xml:space="preserve"><value>輸出完整的分節媒體報告。</value></data>
+  <data name="String.Check.Summary" xml:space="preserve"><value>檢查 TS 完整性與傳輸錯誤。</value></data>
+  <data name="String.Cut.Summary" xml:space="preserve"><value>依播放時間剪輯單一媒體檔案。</value></data>
+  <data name="String.Export.Summary" xml:space="preserve"><value>匯出已儲存的桌面專案或佇列。</value></data>
+  <data name="String.Concat.Summary" xml:space="preserve"><value>依參數順序拼接多個完整 TS 檔案。</value></data>
+  <data name="String.Remux.Summary" xml:space="preserve"><value>選軌或更換容器，可選文字字幕轉換。</value></data>
+  <data name="String.Filter.Summary" xml:space="preserve"><value>篩選節目或 PID，輸出保留 TS 封裝。</value></data>
+  <data name="String.Extract.Summary" xml:space="preserve"><value>依 TS PID 擷取原始 ES，移除 TS/PES 封裝。</value></data>
+  <data name="String.CopyRange.Summary" xml:space="preserve"><value>複製 TS/M2TS 中的單一位元組區間。</value></data>
+  <data name="String.Merge.Summary" xml:space="preserve"><value>合併同一 TS/M2TS 內已知邊界的多個區間。</value></data>
+  <data name="String.Repair.Summary" xml:space="preserve"><value>使用其他錄製補全損壞或缺失的內容。</value></data>
+  <data name="String.Timeline.Summary" xml:space="preserve"><value>修復單份 TS 錄製的時鐘。</value></data>
+  <data name="String.Merge.SegmentPlaceholder" xml:space="preserve"><value>起始位元組:結束位元組:起始秒:結束秒</value></data>
+  <data name="String.Edit.Description" xml:space="preserve"><value>檢視或編輯 188 位元組 TS 的節目和軌道。只提供輸入時列出原節目號和 PID。所有選擇器都引用輸入識別碼。編輯需用 -o，預設緊湊輸出並保留 EPG。
+範例：
+  tscutter edit recording.ts
+  tscutter edit recording.ts --map-pid 0x0101=0x0201 --language 0x0101=eng -o edited.ts
+  tscutter check edited.ts</value></data>
+  <data name="String.Edit.Summary" xml:space="preserve"><value>編輯 TS 的節目、PID 和中繼資料。</value></data>
+  <data name="String.Edit.MapPid" xml:space="preserve"><value>把原基本流 PID 改為新 PID，PCR 引用自動跟隨；可重複指定不同 PID。</value></data>
+  <data name="String.Edit.PmtPid" xml:space="preserve"><value>按原節目號設定 PMT PID；可重複指定不同節目。</value></data>
+  <data name="String.Edit.MapProgram" xml:space="preserve"><value>把原節目號改為新節目號；可重複指定不同節目。</value></data>
+  <data name="String.Edit.ServiceName" xml:space="preserve"><value>按原節目號設定服務名稱；空值清除服務名稱。</value></data>
+  <data name="String.Edit.ProviderName" xml:space="preserve"><value>按原節目號設定提供者名稱；空值清除提供者名稱。</value></data>
+  <data name="String.Edit.Language" xml:space="preserve"><value>按原基本流 PID 設定三字母語言代碼；空值清除語言。</value></data>
+  <data name="String.Edit.Transfer" xml:space="preserve"><value>按原 HEVC 視訊 PID 改寫位元流中既有色彩描述裡的傳輸特性標記：bt709、bt601、srgb、pq 或 hlg；請選擇素材實際使用的傳輸特性。</value></data>
+  <data name="String.Edit.TransferChange" xml:space="preserve"><value>傳輸特性</value></data>
+  <data name="String.Edit.NotHevc" xml:space="preserve"><value>--transfer 只能用於 HEVC 視訊，原 PID {0} 不是 HEVC。</value></data>
+  <data name="String.Edit.TransferRewriteFailed" xml:space="preserve"><value>無法安全改寫原 PID {0} 的傳輸特性。需要完整的 HEVC 參數集和既有的色彩描述，改寫後的參數集長度必須保持一致。</value></data>
+  <data name="String.Edit.DropProgram" xml:space="preserve"><value>按原節目號刪除節目；可重複指定不同節目。</value></data>
+  <data name="String.Edit.DropPid" xml:space="preserve"><value>按原 PID 刪除基本流；需要時保留該 PID 上的 PCR。</value></data>
+  <data name="String.Edit.Preserve" xml:space="preserve"><value>使用空封包填補未使用的位置，保持 TS 封包數。</value></data>
+  <data name="String.Edit.DropEpg" xml:space="preserve"><value>從輸出中刪除 EIT 節目指南資料。</value></data>
+  <data name="String.Edit.NoOperations" xml:space="preserve"><value>使用 -o/--output 時至少指定一項編輯或輸出策略。</value></data>
+  <data name="String.Edit.InvalidValue" xml:space="preserve"><value>{0} 的值無效：{1}。</value></data>
+  <data name="String.Edit.ReservedPid" xml:space="preserve"><value>{0} 不能使用保留 PID {1}。</value></data>
+  <data name="String.Edit.Duplicate" xml:space="preserve"><value>{0} 重複指定輸入識別碼 {1}。</value></data>
+  <data name="String.Edit.Unknown" xml:space="preserve"><value>{0} 找不到原節目號或基本流 PID {1}。</value></data>
+  <data name="String.Edit.Deleted" xml:space="preserve"><value>{0} 選取的輸入識別碼 {1} 已指定刪除。</value></data>
+  <data name="String.Edit.Progress" xml:space="preserve"><value>正在編輯 TS</value></data>
+  <data name="String.Edit.OutputMode" xml:space="preserve"><value>輸出模式</value></data>
+  <data name="String.Edit.ModePreserve" xml:space="preserve"><value>保持封包數</value></data>
+  <data name="String.Edit.ModeCompact" xml:space="preserve"><value>緊湊</value></data>
+  <data name="String.Edit.PacketsWritten" xml:space="preserve"><value>已寫封包數</value></data>
+  <data name="String.Edit.ProgramMap" xml:space="preserve"><value>節目號變更</value></data>
+  <data name="String.Edit.PidMap" xml:space="preserve"><value>PID 變更</value></data>
+  <data name="String.Edit.Provider" xml:space="preserve"><value>提供者</value></data>
+  <data name="String.Edit.NoProgram" xml:space="preserve"><value>至少保留一個節目。</value></data>
+  <data name="String.Edit.NoTrack" xml:space="preserve"><value>在原節目 {0} 中至少保留一條基本流，或用 --drop-program 刪除該節目。</value></data>
+  <data name="String.Edit.InvalidProgram" xml:space="preserve"><value>編輯計畫中的輸出節目號 {0} 無效。</value></data>
+  <data name="String.Edit.InvalidPid" xml:space="preserve"><value>PID {0} 不能用於編輯計畫。請檢查 PMT、基本流和 PCR 的 PID。</value></data>
+  <data name="String.Edit.ProgramConflict" xml:space="preserve"><value>輸出節目號 {0} 重複。請檢查 --map-program 和保留的節目。</value></data>
+  <data name="String.Edit.PidConflict" xml:space="preserve"><value>輸出 PID {0} 衝突。請檢查 --map-pid、--pmt-pid 以及保留的流和時鐘。</value></data>
+  <data name="String.Edit.SharedPmt" xml:space="preserve"><value>保留的節目共用原 PMT PID {0}。請用 --drop-program 只保留其中一個節目。</value></data>
+  <data name="String.Edit.Scrambled" xml:space="preserve"><value>原節目 {0} 的保留軌道中存在加擾封包。</value></data>
+  <data name="String.Edit.PatTooLarge" xml:space="preserve"><value>編輯後的 PAT 超出單一 section 的大小。</value></data>
+  <data name="String.Edit.PmtTooLarge" xml:space="preserve"><value>編輯後節目 {0} 的 PMT 超出單一 section 的大小。</value></data>
+  <data name="String.Edit.SdtTooLarge" xml:space="preserve"><value>編輯後的服務資訊超過 SDT 或描述符大小上限。</value></data>
+  <data name="String.Edit.NoSdtSlots" xml:space="preserve"><value>輸入沒有可用於寫入服務資訊的 SDT 封包位置。省略 --preserve-packet-count 可使用緊湊輸出。</value></data>
+  <data name="String.Edit.EpgConflict" xml:space="preserve"><value>節目改號或刪除時，--preserve-packet-count 無法保留 EPG。請加 --drop-epg 或使用緊湊輸出。</value></data>
+  <data name="String.Edit.NoPsiSlots" xml:space="preserve"><value>原 PID {0} 的封包位置不足以容納編輯後的表。請使用緊湊輸出。</value></data>
+  <data name="String.Edit.SyncLost" xml:space="preserve"><value>TS 封包在位元組位置 {0} 失去同步。</value></data>
+  <data name="String.Edit.TableChanged" xml:space="preserve"><value>原節目 {0} 的節目表在位元組位置 {1} 處發生變化：{2}。編輯計畫已與輸入不一致，未寫出輸出。</value></data>
+  <data name="String.Edit.TableDiffers" xml:space="preserve"><value>原節目 {0} 在位元組位置 {1} 處首次生效的節目表就與編輯計畫不同：相比計畫，{2}。節目表可能在探測範圍內已經變化過，編輯計畫不適用於整個檔案，未寫出輸出。</value></data>
+  <data name="String.Edit.TableChange.ProgramRemoved" xml:space="preserve"><value>PAT 不再列出該節目</value></data>
+  <data name="String.Edit.TableChange.PmtPidChanged" xml:space="preserve"><value>PMT PID 由 {0} 改為 {1}</value></data>
+  <data name="String.Edit.TableChange.ProgramAdded" xml:space="preserve"><value>PAT 新增了該節目（PMT PID {0}），它不在編輯計畫中</value></data>
+  <data name="String.Edit.TableChange.PcrPidChanged" xml:space="preserve"><value>PCR PID 由 {0} 改為 {1}</value></data>
+  <data name="String.Edit.TableChange.StreamRemoved" xml:space="preserve"><value>保留的串流 {0} 已從 PMT 中移除</value></data>
+  <data name="String.Edit.TableChange.StreamPidChanged" xml:space="preserve"><value>保留的串流 {0} 改用 PID {1}</value></data>
+  <data name="String.Edit.TableChange.StreamAdded" xml:space="preserve"><value>PMT 新增了串流 {0}（串流類型 {1}）</value></data>
+  <data name="String.Edit.TableChange.StreamTypeChanged" xml:space="preserve"><value>保留的串流 {0} 的串流類型由 {1} 改為 {2}</value></data>
+  <data name="String.Edit.TableChange.ProgramDescriptorsChanged" xml:space="preserve"><value>節目描述元發生變化</value></data>
+  <data name="String.Edit.TableChange.StreamDescriptorsChanged" xml:space="preserve"><value>保留的串流 {0} 的描述元發生變化</value></data>
+  <data name="String.Edit.PlanFailed" xml:space="preserve"><value>無法套用 TS 編輯計畫。</value></data>
+  <data name="String.Edit.StreamType" xml:space="preserve"><value>PMT 串流類型</value></data>
+</root>

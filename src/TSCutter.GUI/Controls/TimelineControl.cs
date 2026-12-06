@@ -304,7 +304,7 @@ public sealed class TimelineControl : Control
 
     // 删除范围统一用删除颜色，不随片段标注颜色变化，避免与保留片段混淆。
     private IBrush RangeBrush(ClipTimelineRange range, IBrush clip) =>
-        range.Removed ? RemovedBrush ?? Brushes.Red : string.IsNullOrEmpty(range.Color) ? clip : ClipLabels.Brush(range.Color);
+        range.Removed ? RemovedBrush ?? Brushes.Red : string.IsNullOrEmpty(range.Color) ? clip : ClipLabelBrushes.Brush(range.Color);
 
     private void DrawPlayhead(DrawingContext context, Rect bounds, IBrush brush)
     {

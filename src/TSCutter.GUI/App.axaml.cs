@@ -148,7 +148,7 @@ public partial class App : Application
             }
         }
         DialogFolderMemory.Shared = new DialogFolderMemory(configService, BusyCursor.ShowOnActiveWindow);
-        FFmpegNativeBootstrapper.Configure(configService.CurrentConfig);
+        FFmpegNativeBootstrapper.Configure(configService.CurrentConfig.FFmpegRootPath);
 
         GC.KeepAlive(typeof(DialogService));
         DialogService.Show(null, MainWindow);

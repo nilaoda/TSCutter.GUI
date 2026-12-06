@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <RootNamespace>TSCutter.Core</RootNamespace>
+        <!-- 只依赖基础类库，供界面、服务端和命令行共用；须保持可被 NativeAOT 裁剪。 -->
+        <IsAotCompatible>true</IsAotCompatible>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- 多源修复等引擎的内部成员供宿主与测试使用。 -->
+        <InternalsVisibleTo Include="TSCutter.FFmpeg" />
+        <InternalsVisibleTo Include="TSCutterGUI" />
+        <InternalsVisibleTo Include="TSCutter.GUI.Tests" />
+        <InternalsVisibleTo Include="tscutter" />
+        <InternalsVisibleTo Include="TSCutter.CLI.Tests" />
+    </ItemGroup>
+</Project>

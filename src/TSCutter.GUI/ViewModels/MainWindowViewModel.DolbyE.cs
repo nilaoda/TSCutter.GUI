@@ -3,9 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Media.DolbyE;
 using TSCutter.GUI.ViewModels.Media;
 
 namespace TSCutter.GUI.ViewModels;

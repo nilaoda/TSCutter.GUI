@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Models.Application;

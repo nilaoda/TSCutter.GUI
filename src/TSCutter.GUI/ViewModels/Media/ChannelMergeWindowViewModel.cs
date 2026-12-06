@@ -7,9 +7,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application.SystemProgress;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Media;
 
@@ -27,12 +25,11 @@ internal static class ChannelMergeDefaults
     /// <summary>新打开的文件：不合并；三个槽位按 PID 顺序取前三条音轨，输出行预先生成。</summary>
     public static ChannelMergeSettings Create(ChannelMergeProgramInfo program)
     {
-        var outputs = ChannelMergeWindowViewModel.CreateOutputList(program);
         return new ChannelMergeSettings
         {
             ProgramId = program.ProgramId,
             Sources = program.Tracks.Take(ChannelMergeSettings.SlotCount).Select(track => new ChannelMergeSource { Pid = track.Pid }).ToList(),
-            Outputs = outputs.Defaults().Select(pair => pair.Output).ToList()
+            Outputs = [AudioRebuildDefaults.ChannelMerge(program.Tracks.Count > 0 ? program.Tracks[0].Language : "")]
         };
     }
 }

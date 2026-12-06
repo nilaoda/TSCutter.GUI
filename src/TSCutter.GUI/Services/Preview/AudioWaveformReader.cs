@@ -3,14 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Player.Audio;
 using TSCutter.GUI.Utils.Media;
-using TSCutter.GUI.Utils.Media.DolbyE;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Services.Preview;
 

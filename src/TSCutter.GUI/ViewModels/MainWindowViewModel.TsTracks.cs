@@ -145,8 +145,8 @@ public partial class MainWindowViewModel
         var dolbyE = plan?.Tracks.Select(track => track.Pid).ToHashSet() ?? [];
         // 多轨合并：新音轨跟随前置来源输出（取消勾选它就不合并）；替换来源时其他来源已并入新音轨，不能单独勾选。
         // 同一 PID 可能属于多个节目、各有合并设置：标注取第一个。
-        var mergeAnchors = new Dictionary<int, Models.Media.ChannelMergeSettings>();
-        var mergedSources = new Dictionary<int, Models.Media.ChannelMergeSettings>();
+        var mergeAnchors = new Dictionary<int, ChannelMergeSettings>();
+        var mergedSources = new Dictionary<int, ChannelMergeSettings>();
         foreach (var merge in plan?.Merges ?? [])
         {
             mergeAnchors.TryAdd(merge.AnchorPid, merge);

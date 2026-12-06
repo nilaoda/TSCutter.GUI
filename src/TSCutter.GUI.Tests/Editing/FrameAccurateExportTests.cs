@@ -2,13 +2,12 @@ using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
-using TSCutter.GUI.Services.Editing.AudioRebuild;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 using Xunit;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Editing;
 

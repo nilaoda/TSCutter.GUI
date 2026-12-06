@@ -6,9 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
-using TSCutter.GUI.Extensions;
-using TSCutter.GUI.Models.Discs;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Rendering;
 using static TSCutter.GUI.Utils.CommonUtil;
 using TSCutter.GUI.Models.Application;
@@ -39,7 +37,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private const int MAX_FAILURE_COUT = 100;
     private const int FastPathNoFrameThreshold = 8;
     // 逐行刷新码流从恢复点起需要数秒才能刷新完整（实测最长约 9 秒），定位时从更早处连续解码。
-    internal const double GradualRefreshPrerollSeconds = 12;
+    internal const double GradualRefreshPrerollSeconds = FrameAccurateExportService.GradualRefreshPrerollSeconds;
     // MPEG-2 入口包（带序列头的 P 帧）跨过这么长仍没有 I 帧，才认定为帧内刷新，避免误判长 GOP 的普通码流。
     private const double Mpeg2RefreshProbeSeconds = 10;
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
@@ -81,9 +79,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     internal IReadOnlyList<PreviewAudioTrackOption> PreviewAudioTracks { get; private set; } = [];
     /// <summary>按 PID 识别出的杜比 E 轨（只识别可按字节剪辑的 TS）。</summary>
     /// <summary>可以多轨合并为 5.1 的节目（TS 原包导出时）。</summary>
-    internal IReadOnlyList<Utils.Media.ChannelMergeProgramInfo> ChannelMergePrograms { get; private set; } = [];
-    internal IReadOnlyDictionary<int, Utils.Media.DolbyE.DolbyETrackInfo> DolbyETracks { get; private set; } =
-        new Dictionary<int, Utils.Media.DolbyE.DolbyETrackInfo>();
+    internal IReadOnlyList<ChannelMergeProgramInfo> ChannelMergePrograms { get; private set; } = [];
+    internal IReadOnlyDictionary<int, DolbyETrackInfo> DolbyETracks { get; private set; } =
+        new Dictionary<int, DolbyETrackInfo>();
     internal int AudioTrackCount => inFc.Streams.Count(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);
     internal double TimelineOriginSeconds => firstFrameTimestamp * timeBase.num / (double)timeBase.den;
     internal int TimeBaseNumerator => timeBase.num;
@@ -108,15 +106,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     internal IReadOnlyList<TsExportTrack> TsExportTracks { get; private set; } = [];
     /// <summary>预览视频的 PID（TS 中为流 ID）；导出时这条轨道不能取消。</summary>
     internal int VideoPid => inVideoStream.Id;
-    internal RemuxExportSettings CreateExportSettings() => new()
-    {
-        Container = ClipExtension, ReferenceVideoIndex = videoStreamIndex,
-        TimelineOriginSeconds = firstFrameTimestamp * timeBase.num / (double)timeBase.den,
-        Disc = Disc,
-        StreamIndices = inFc.Streams.Where(stream => stream.Codecpar?.CodecType is
-            AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or
-            AVMediaType.AVMEDIA_TYPE_SUBTITLE or AVMediaType.AVMEDIA_TYPE_ATTACHMENT).Select(stream => stream.Index).ToList()
-    };
+    internal RemuxExportSettings CreateExportSettings() =>
+        ClipExportSettings.CreateRemux(inFc, videoStreamIndex, firstFrameTimestamp, timeBase, ClipExtension, Disc);
     public bool IsHardwareDecoding { get; private set; }
     public bool IsHardwareDecodingAvailable { get; private set; }
     public bool IsGpuPresentation { get; private set; }
@@ -265,8 +256,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (isMpegTs && tsProbe.HasScrambledPayload)
             throw new ScrambledTsException();
         CanBinaryClip = isMpegTs && tsProbe.IsSupportedTransportStream;
-        CanRemuxClip = Disc is not null || Services.Editing.RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
-        if (CanRemuxClip) ExportTracks = Services.Editing.RemuxExportService.DescribeTracks(inFc);
+        CanRemuxClip = Disc is not null || RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
+        if (CanRemuxClip) ExportTracks = RemuxExportService.DescribeTracks(inFc);
         else if (CanBinaryClip) TsExportTracks = DescribeTsTracks();
         PacketLayout = tsProbe.Layout;
         if (isMpegTs)
@@ -283,8 +274,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         PreviewSubtitleTracks = PreviewStreamUtil.CreateSubtitleOptions(inFc, StreamSelection);
         if (CanBinaryClip)
         {
-            DolbyETracks = Utils.Media.DolbyE.DolbyEProbe.Probe(inFc, videoPath, TsSyncOffset, cancellationToken);
-            ChannelMergePrograms = Utils.Media.ChannelMergeProbe.Probe(inFc);
+            DolbyETracks = DolbyEProbe.Probe(inFc, videoPath, TsSyncOffset, cancellationToken);
+            ChannelMergePrograms = ChannelMergeProbe.Probe(inFc);
         }
         PreviewAudioTracks = PreviewStreamUtil.CreateAudioOptions(inFc, StreamSelection, DolbyETracks);
         if (inVideoStream.Codecpar?.CodecId is null)
@@ -1618,7 +1609,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     /// <summary>TS 的可选轨道：节目中列出的每个 PID 一条（同一 PID 出现在多个节目中时只列一次），按 PID 排序。</summary>
     private IReadOnlyList<TsExportTrack> DescribeTsTracks()
     {
-        var described = Services.Editing.RemuxExportService.DescribeTracks(inFc);
+        var described = RemuxExportService.DescribeTracks(inFc);
         return inFc.Streams
             .Select(stream => new TsExportTrack(stream.Id, described[stream.Index],
                 inFc.Programs.Where(program => program.ContainsStream(stream.Index)).Select(program => program.Id).ToArray()))

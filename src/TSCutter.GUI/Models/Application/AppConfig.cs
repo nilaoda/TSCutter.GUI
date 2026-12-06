@@ -89,9 +89,9 @@ public class AppConfig : ObservableObject
     public bool TsBatchCheckSaveLogs { get; set; }
     public bool ExportCurrentProgramOnly { get; set; }
     // 上次选择的剪辑模式；默认关键帧剪辑。
-    public Models.Editing.ClipCutMode ClipCutMode { get; set; }
+    public ClipCutMode ClipCutMode { get; set; }
     // 上次选择的片段模式（保留或删除）；默认保留。
-    public Models.Editing.ClipListMode ClipListMode { get; set; }
+    public ClipListMode ClipListMode { get; set; }
     // 单个导出完成后显示结果窗口（耗时、大小、路径与检测结论）；队列等批量导出不显示。导出失败时总是显示。
     public bool ShowExportResult { get; set; } = true;
     // 在任务栏按钮（Windows）或 Dock 图标（macOS）上显示导出等长时间操作的进度；默认开启。

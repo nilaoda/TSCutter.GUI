@@ -2,13 +2,12 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Rendering.Gpu;
 using TSCutter.GUI.Tests.FFmpeg;
 using Xunit;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Preview;
 

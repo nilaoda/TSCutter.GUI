@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
 
@@ -64,7 +63,7 @@ internal static class NativeTestEnvironment
             if (!File.Exists(Path.Combine(candidate, fileName)))
                 continue;
             // 文件存在但损坏、ABI 或架构不匹配时由实际加载报错，不静默跳过。
-            FFmpegNativeBootstrapper.Configure(new AppConfig { FFmpegRootPath = candidate });
+            FFmpegNativeBootstrapper.Configure(candidate);
             return candidate;
         }
         return null;

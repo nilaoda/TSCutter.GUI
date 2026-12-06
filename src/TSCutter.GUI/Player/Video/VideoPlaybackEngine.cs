@@ -5,16 +5,14 @@ using System.Threading.Channels;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Models.Discs;
 using System.Diagnostics;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Rendering.Gpu;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Player.Video;
 

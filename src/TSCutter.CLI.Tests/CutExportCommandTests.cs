@@ -1,0 +1,375 @@
+﻿using System.Text.Json;
+using TSCutter.Core.Editing;
+using Xunit;
+
+namespace TSCutter.CLI.Tests;
+
+/// <summary>
+/// 在进程内运行 cut 与 export：参数错误在读取输入之前报告且不创建文件；队列导出中途取消时保留已完成的项目，
+/// 只清理当前项目的半成品，工程文件不变。素材为生成的单视频轨 TS，关键帧 TS 队列不需要 FFmpeg。
+/// </summary>
+[Collection(nameof(ConsoleCollection))]
+public sealed class CutExportCommandTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"tscutter-cutexport-{Guid.NewGuid():N}");
+
+    public CutExportCommandTests() => Directory.CreateDirectory(_directory);
+
+    private string Source => Path.Combine(_directory, "source.ts");
+
+    public void Dispose()
+    {
+        try
+        {
+            Directory.Delete(_directory, recursive: true);
+        }
+        catch (IOException)
+        {
+            // 清理失败不覆盖测试断言。
+        }
+    }
+
+    [Theory]
+    [InlineData("-1:5")]
+    [InlineData("5:3")]
+    [InlineData("3:3")]
+    [InlineData(":5")]
+    [InlineData("NaN:5")]
+    [InlineData("1:Infinity")]
+    [InlineData("1,5:3")]
+    [InlineData("1:2:3")]
+    [InlineData("abc")]
+    public async Task InvalidRangesAreRejectedBeforeReadingTheInput(string range)
+    {
+        RepairCommandTests.WriteStream(Source, 10, _ => true);
+        var result = await RunAsync(ExitCodes.InvalidArguments, "cut", Source, Output("out.ts"), "--range", "1:2",
+            "--range=" + range, "--remove");
+        Assert.Contains("Invalid range", result.Error);
+        AssertOnlyFiles("source.ts");
+    }
+
+    [Theory]
+    [InlineData("Use either --range or --points.", "cut", "{source}", "-o", "{out}")]
+    [InlineData("Use either --range or --points.", "cut", "{source}", "-o", "{out}", "--range", "1:2", "--points", "{points}")]
+    [InlineData("Use either --range or --points.", "cut", "{source}", "-o", "{out}", "--remove")]
+    [InlineData("--remove only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}", "--remove")]
+    [InlineData("--range needs -o/--output.", "cut", "{source}", "--range", "1:2")]
+    [InlineData("--frame-accurate needs -o/--output or --queue.", "export", "{project}", "--frame-accurate")]
+    [InlineData("Use either -o/--output or --queue, not both.", "export", "{project}", "-o", "{out}", "--queue")]
+    [InlineData("--output-dir only applies to --queue.", "export", "{project}", "-o", "{out}", "--output-dir", "{dir}")]
+    [InlineData("--remove", "export", "{project}", "-o", "{out}", "--remove")]
+    [InlineData("--remove-null-packets needs -o/--output.", "cut", "{source}", "--remove-null-packets")]
+    [InlineData("--zero-start-time needs -o/--output or --queue.", "export", "{project}", "--zero-start-time")]
+    [InlineData("--zero-start-time only applies to TS and M2TS output.", "cut", "{source}", "-o", "{out}.mkv", "--range", "1:2",
+        "--zero-start-time", "--remove-null-packets")]
+    [InlineData("--remove-stuffing-packets only applies to 188-byte TS output", "cut", "{source}", "-o", "{out}.m2ts",
+        "--range", "1:2", "--remove-stuffing-packets")]
+    public async Task ConflictingModesAreRejectedWithoutWritingAnything(string message, params string[] args)
+    {
+        RepairCommandTests.WriteStream(Source, 10, _ => true);
+        File.WriteAllText(Output("points.tscutpoints"), "{}");
+        File.WriteAllText(Output("project.tscut"), "{}");
+        var result = await RunAsync(ExitCodes.InvalidArguments, args.Select(arg => arg
+            .Replace("{source}", Source).Replace("{out}", Output("out.ts"))
+            .Replace("{points}", Output("points.tscutpoints")).Replace("{project}", Output("project.tscut"))
+            .Replace("{dir}", _directory)).ToArray());
+        Assert.Contains(message, result.Error);
+        AssertOnlyFiles("source.ts", "points.tscutpoints", "project.tscut");
+    }
+
+    [Fact]
+    public async Task OverwriteReplacesAnExistingQueueTarget()
+    {
+        RepairCommandTests.WriteStream(Source, 2000, _ => true);
+        var project = new CutterProject
+        {
+            Version = 6,
+            Queue =
+            [
+                new ProjectQueueItem
+                {
+                    ClipIndex = 1, GeneratedFileName = "first.ts", OutputFilePath = Output("first.ts"),
+                    StartPosition = 0, EndPosition = 188 * 1000, StartTime = 1, EndTime = 2
+                }
+            ]
+        };
+        project.Queue[0].Source = CutterProjectFile.Snapshot(Source, [0, 188 * 1000]);
+        var projectPath = Output("queue.tscut");
+        File.WriteAllText(projectPath, JsonSerializer.Serialize(project, CutterJsonContext.Default.CutterProject));
+        File.WriteAllText(Output("first.ts"), "existing");
+
+        Assert.Contains("add --overwrite", (await RunAsync(ExitCodes.FileError, "export", projectPath, "--queue")).Error);
+        Assert.Equal("existing", File.ReadAllText(Output("first.ts")));
+
+        await RunAsync(ExitCodes.Success, "export", projectPath, "--queue", "--overwrite");
+        Assert.Equal(File.ReadAllBytes(Source).AsSpan(0, 188 * 1000).ToArray(), File.ReadAllBytes(Output("first.ts")));
+        AssertOnlyFiles("source.ts", "queue.tscut", "first.ts");
+    }
+
+    [Fact]
+    public async Task OverwriteReplacesAnExistingByteRangeTargetButNeverTheInputOrAFolder()
+    {
+        RepairCommandTests.WriteStream(Source, 20, _ => true);
+        var input = File.ReadAllBytes(Source);
+        File.WriteAllText(Output("out.ts"), "existing");
+        Directory.CreateDirectory(Output("folder"));
+        string[] range = ["--start-byte", "0", "--end-byte", "940"];
+
+        Assert.Contains("add --overwrite", (await RunAsync(ExitCodes.FileError,
+            ["copy-range", Source, "-o", Output("out.ts"), .. range])).Error);
+        Assert.Contains("different file", (await RunAsync(ExitCodes.FileError,
+            ["copy-range", Source, "-o", Source, .. range, "--overwrite"])).Error);
+        Assert.Contains("is a folder", (await RunAsync(ExitCodes.FileError,
+            ["copy-range", Source, "-o", Output("folder"), .. range, "--overwrite"])).Error);
+        Assert.Equal("existing", File.ReadAllText(Output("out.ts")));
+
+        await RunAsync(ExitCodes.Success, ["copy-range", Source, "-o", Output("out.ts"), .. range, "--overwrite"]);
+        Assert.Equal(input.AsSpan(0, 940).ToArray(), File.ReadAllBytes(Output("out.ts")));
+        Assert.Equal(input, File.ReadAllBytes(Source));
+        AssertOnlyFiles("source.ts", "out.ts", "folder");
+    }
+
+    [Theory]
+    [InlineData("--overwrite needs -o/--output.", "cut", "{source}", "--overwrite")]
+    [InlineData("--overwrite needs -o/--output.", "copy-range", "{source}", "--overwrite")]
+    [InlineData("--overwrite needs -o/--output or --queue.", "export", "{project}", "--overwrite")]
+    [InlineData("--overwrite only applies to -o/--output.", "remux", "-i", "{source}", "--overwrite")]
+    public async Task OverwriteWithoutAnOutputIsRejected(string message, params string[] args)
+    {
+        RepairCommandTests.WriteStream(Source, 10, _ => true);
+        File.WriteAllText(Output("project.tscut"), "{}");
+        var result = await RunAsync(ExitCodes.InvalidArguments, args.Select(arg => arg
+            .Replace("{source}", Source).Replace("{project}", Output("project.tscut"))).ToArray());
+        Assert.Contains(message, result.Error);
+        AssertOnlyFiles("source.ts", "project.tscut");
+    }
+
+    [Fact]
+    public async Task OverwriteReplacesAnExistingEditTarget()
+    {
+        RepairCommandTests.WriteStream(Source, 20, _ => true);
+        File.WriteAllText(Output("out.ts"), "existing");
+        string[] edit = ["edit", Source, "-o", Output("out.ts"), "--map-pid", "0x0101=0x0201"];
+
+        Assert.Contains("add --overwrite", (await RunAsync(ExitCodes.FileError, edit)).Error);
+        Assert.Equal("existing", File.ReadAllText(Output("out.ts")));
+        await RunAsync(ExitCodes.Success, [.. edit, "--overwrite"]);
+        Assert.Equal(0x47, File.ReadAllBytes(Output("out.ts"))[0]);
+        AssertOnlyFiles("source.ts", "out.ts");
+    }
+
+    [Fact]
+    public async Task CancellingAQueueKeepsFinishedItemsAndRemovesOnlyThePartialOne()
+    {
+        // 第 2 项复制整个大文件，使写出持续到观察到目标文件之后。
+        RepairCommandTests.WriteStream(Source, 500_000, _ => true);
+        var length = new FileInfo(Source).Length;
+        var project = new CutterProject
+        {
+            Version = 6,
+            Queue = [Item(1, "first.ts", 0, 188 * 1000), Item(2, "second.ts", 0, length)]
+        };
+        var snapshot = CutterProjectFile.Snapshot(Source,
+            project.Queue.SelectMany(item => new[] { item.StartPosition, item.EndPosition }));
+        foreach (var item in project.Queue)
+            item.Source = snapshot;
+        var projectPath = Output("queue.tscut");
+        File.WriteAllText(projectPath, JsonSerializer.Serialize(project, CutterJsonContext.Default.CutterProject));
+        var saved = File.ReadAllBytes(projectPath);
+
+        using var cancellation = new CancellationTokenSource();
+        using var watcher = new FileSystemWatcher(_directory, "second.ts");
+        watcher.Created += (_, _) => cancellation.Cancel();
+        watcher.EnableRaisingEvents = true;
+        var result = await RunAsync(ExitCodes.Cancelled, cancellation.Token, "export", projectPath, "--queue");
+
+        Assert.True(cancellation.IsCancellationRequested);
+        Assert.Contains("Cancelled.", result.Error);
+        var items = result.Output.Report().Rows("items").ToArray();
+        Assert.Contains(items, item => item.Number("index") == 1 && item.Text("state") == "done" &&
+            item.Text("output") == Output("first.ts"));
+        Assert.Contains(items, item => item.Number("index") == 2 && item.Text("state") == "failed" &&
+            item.Text("output") == Output("second.ts"));
+        Assert.Equal(File.ReadAllBytes(Source).AsSpan(0, 188 * 1000).ToArray(), File.ReadAllBytes(Output("first.ts")));
+        Assert.Equal(saved, File.ReadAllBytes(projectPath));
+        if (OperatingSystem.IsWindows())
+            AssertOnlyFiles("source.ts", "queue.tscut", "first.ts");
+        else
+        {
+            Assert.Contains(Output("second.ts"), result.Error);
+            AssertOnlyFiles("source.ts", "queue.tscut", "first.ts", "second.ts");
+        }
+
+        ProjectQueueItem Item(int index, string name, long start, long end) => new()
+        {
+            ClipIndex = index, GeneratedFileName = name, OutputFilePath = Output(name),
+            StartPosition = start, EndPosition = end, StartTime = index, EndTime = index + 1
+        };
+    }
+
+    [Fact]
+    public async Task QueuedTargetsThatExistOrCollideStopTheWholeQueue()
+    {
+        RepairCommandTests.WriteStream(Source, 100, _ => true);
+        var nested = Path.Combine(Directory.CreateDirectory(Output("sub")).FullName, "a.ts");
+        var project = new CutterProject
+        {
+            Version = 6,
+            Queue =
+            [
+                new ProjectQueueItem
+                {
+                    ClipIndex = 1, GeneratedFileName = "a.ts", OutputFilePath = Output("a.ts"),
+                    StartPosition = 0, EndPosition = 188 * 20, EndTime = 1
+                },
+                new ProjectQueueItem
+                {
+                    ClipIndex = 2, GeneratedFileName = "a.ts", OutputFilePath = nested,
+                    StartPosition = 188 * 20, EndPosition = 188 * 40, StartTime = 1, EndTime = 2
+                }
+            ]
+        };
+        var snapshot = CutterProjectFile.Snapshot(Source, [0, 188 * 20, 188 * 40]);
+        foreach (var item in project.Queue)
+            item.Source = snapshot;
+        var projectPath = Output("queue.tscut");
+        File.WriteAllText(projectPath, JsonSerializer.Serialize(project, CutterJsonContext.Default.CutterProject));
+
+        // 两项写到同一文件夹时文件名相同：整次拒绝。
+        var exports = Directory.CreateDirectory(Output("exports")).FullName;
+        var collision = await RunAsync(ExitCodes.InvalidArguments, "export", projectPath, "--queue", "--output-dir", exports);
+        Assert.Contains("a.ts", collision.Error);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(exports));
+
+        // 第 2 项的目标已存在：第 1 项也不写出，已有文件不变。
+        File.WriteAllText(nested, "existing");
+        var existing = await RunAsync(ExitCodes.FileError, "export", projectPath, "--queue");
+        Assert.Contains(nested, existing.Error);
+        Assert.False(File.Exists(Output("a.ts")));
+        Assert.Equal("existing", File.ReadAllText(nested));
+
+        File.Delete(nested);
+        var done = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue");
+        var source = File.ReadAllBytes(Source);
+        Assert.Equal(source.AsSpan(0, 188 * 20).ToArray(), File.ReadAllBytes(Output("a.ts")));
+        Assert.Equal(source.AsSpan(188 * 20, 188 * 20).ToArray(), File.ReadAllBytes(nested));
+        Assert.Contains(done.Output.Report().Rows("items"), item => item.Number("index") == 2 && item.Text("state") == "done");
+    }
+
+    [Fact]
+    public async Task QueuedTsItemsApplyTheRequestedOutputProcessing()
+    {
+        // 视频从第 5 帧开始（PTS 18000），每 4 个包后插入一个空包。
+        RepairCommandTests.WriteStream(Source, 40, frame => frame >= 5);
+        var packets = File.ReadAllBytes(Source).Chunk(188).ToArray();
+        var withNulls = packets.SelectMany((packet, index) => index % 4 == 3 ? [packet, NullPacket()] : new[] { packet })
+            .SelectMany(packet => packet).ToArray();
+        File.WriteAllBytes(Source, withNulls);
+        var projectPath = QueueProject(Source, withNulls.Length);
+
+        var result = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue", "--zero-start-time",
+            "--remove-null-packets");
+        var item = Assert.Single(result.Output.Report().Rows("items"));
+        Assert.Equal(["zero_start_time", "remove_null_packets"], item.Rows("output_processing").Select(value => value.GetString()));
+        var output = File.ReadAllBytes(Output("a.ts")).Chunk(188).ToArray();
+        Assert.Equal(packets.Length, output.Length);
+        Assert.DoesNotContain(output, packet => Pid(packet) == 0x1FFF);
+        Assert.Equal(0, FirstPts(output));
+        Assert.Equal(18_000, FirstPts(packets));
+    }
+
+    [Fact]
+    public async Task ProcessingThatNoQueuedItemCanUseIsRejected()
+    {
+        // M2TS 来源的关键帧剪辑保持 192 字节包，不去除纯填充包。
+        RepairCommandTests.WriteStream(Source, 10, _ => true);
+        var m2ts = Output("source.m2ts");
+        File.WriteAllBytes(m2ts, File.ReadAllBytes(Source).Chunk(188).SelectMany(packet => new byte[4].Concat(packet)).ToArray());
+        var projectPath = QueueProject(m2ts, new FileInfo(m2ts).Length);
+
+        var result = await RunAsync(ExitCodes.InvalidArguments, "export", projectPath, "--queue", "--remove-stuffing-packets");
+        Assert.Contains("No item in the queue writes output that --remove-stuffing-packets applies to.", result.Error);
+        Assert.False(File.Exists(Output("a.ts")));
+    }
+
+    private string QueueProject(string source, long length)
+    {
+        var project = new CutterProject
+        {
+            Version = 6,
+            Queue =
+            [
+                new ProjectQueueItem
+                {
+                    ClipIndex = 1, GeneratedFileName = "a.ts", OutputFilePath = Output("a.ts"),
+                    StartPosition = 0, EndPosition = length, EndTime = 1,
+                    Source = CutterProjectFile.Snapshot(source, [0, length])
+                }
+            ]
+        };
+        var projectPath = Output("queue.tscut");
+        File.WriteAllText(projectPath, JsonSerializer.Serialize(project, CutterJsonContext.Default.CutterProject));
+        return projectPath;
+    }
+
+    private static byte[] NullPacket()
+    {
+        var packet = new byte[188];
+        Array.Fill(packet, (byte)0xFF);
+        packet[0] = 0x47;
+        packet[1] = 0x1F;
+        packet[2] = 0xFF;
+        packet[3] = 0x10;
+        return packet;
+    }
+
+    private static int Pid(byte[] packet) => (packet[1] & 0x1F) << 8 | packet[2];
+
+    /// <summary>第一个带 PTS 的 PES 包头（无适配字段）中的 PTS。</summary>
+    private static long FirstPts(IEnumerable<byte[]> packets)
+    {
+        var packet = packets.First(packet => (packet[1] & 0x40) != 0 && packet[4] == 0 && packet[5] == 0 && packet[6] == 1 &&
+                                             (packet[11] & 0x80) != 0);
+        var pts = packet.AsSpan(13, 5);
+        return (long)((pts[0] >> 1) & 7) << 30 | (long)pts[1] << 22 | (long)(pts[2] >> 1) << 15 | (long)pts[3] << 7 |
+               (long)(pts[4] >> 1);
+    }
+
+    private string Output(string name) => Path.Combine(_directory, name);
+
+    private void AssertOnlyFiles(params string[] names) =>
+        Assert.Equal(names.Order(StringComparer.Ordinal),
+            Directory.EnumerateFileSystemEntries(_directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+
+    private static Task<CLIRun> RunAsync(int expected, params string[] args) =>
+        RunAsync(expected, CancellationToken.None, args);
+
+    private static async Task<CLIRun> RunAsync(int expected, CancellationToken token, params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var (previousOutput, previousError) = (Console.Out, Console.Error);
+        Console.SetOut(output);
+        Console.SetError(error);
+        int code;
+        try
+        {
+            code = await CommandLine.RunAsync([.. args, "--lang", "en-US", "--format", "json"], token);
+        }
+        finally
+        {
+            Console.SetOut(previousOutput);
+            Console.SetError(previousError);
+        }
+        var run = new CLIRun(output.ToString(), error.ToString());
+        Assert.True(code == expected, $"exit {code}{Environment.NewLine}{run.Output}{run.Error}");
+        return run;
+    }
+
+    /// <summary>一次命令运行的标准输出与标准错误。</summary>
+    private sealed class CLIRun(string output, string error)
+    {
+        public string Output { get; } = output;
+        public string Error { get; } = error;
+    }
+}

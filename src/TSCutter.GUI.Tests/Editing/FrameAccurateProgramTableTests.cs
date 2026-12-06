@@ -82,7 +82,7 @@ public sealed class FrameAccurateProgramTableTests
         using var files = SparseSource(188);
         var frames = FrameAccurateExportTests.DecodeFrames(files.Source);
         var settings = FrameAccurateExportTests.Settings(files.Source);
-        await RunAsync(async () =>
+        await RunAsync(async registry =>
         {
             var vm = new OutputWindowViewModel
             {
@@ -90,8 +90,11 @@ public sealed class FrameAccurateProgramTableTests
                 StartPts = frames[17], EndPts = frames[150], FrameAccurate = settings
             };
             if (mode == "batch")
+            {
+                settings.StreamIndices = [settings.VideoIndex];
                 vm.SetBatchTasks([new(files.Source, files.Output, 0, -1, FrameAccurate: settings,
-                    StartPts: frames[17], EndPts: frames[150])]);
+                    StartPts: frames[17], EndPts: frames[150], ExcludedPids: [0x0101])]);
+            }
             if (mode == "merge")
                 vm.SetFrameAccurateTask(new(files.Output,
                     [new(files.Source, frames[17], frames[90], settings),
@@ -117,8 +120,19 @@ public sealed class FrameAccurateProgramTableTests
             Assert.Equal(choice != TsProgramTableExportChoice.Cancel, vm.DialogResult);
             Assert.Equal(choice != TsProgramTableExportChoice.Cancel, File.Exists(files.Output));
             if (File.Exists(files.Output))
+            {
                 Assert.Equal(choice != TsProgramTableExportChoice.Original,
                     await TsExportProgramTableProbe.HasTablesAsync(files.Output, 0, -1, default));
+                var expected = choice switch
+                {
+                    TsProgramTableExportChoice.CurrentProgram => ExportModifiers.ProgramOnly,
+                    TsProgramTableExportChoice.Supplement => ExportModifiers.TablesSupplemented,
+                    _ => ExportModifiers.None
+                };
+                if (mode == "batch")
+                    expected |= ExportModifiers.TracksSelected;
+                ExportRecordRegistryTests.AssertRegistered(registry, Assert.Single(vm.Outcomes), expected);
+            }
         });
     }
 
@@ -197,7 +211,63 @@ public sealed class FrameAccurateProgramTableTests
         Assert.Equal(previous, File.ReadAllBytes(files.Output));
     }
 
-    private static async Task RunAsync(Func<Task> action)
+    [NativeMediaFact("frameaccurate")]
+    public async Task FrameAccurateM2tsKeepsTheMuxerOffExcludedSourcePids()
+    {
+        const int excluded = 0x1011;
+        var fixture = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        var frames = FrameAccurateExportTests.DecodeFrames(fixture);
+        var ts = File.ReadAllBytes(fixture);
+        var m2ts = new byte[ts.Length / 188 * 192];
+        Span<byte> pts = stackalloc byte[5];
+        // 只推后视频解码时间戳，使帧精确导出通过 M2TS 复用器修正 DTS。
+        for (int source = 0, target = 4; source < ts.Length; source += 188, target += 192)
+        {
+            var packet = ts.AsSpan(source, 188);
+            if (((packet[1] & 31) << 8 | packet[2]) == 0x100 &&
+                TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out var dtsOffset) && dtsOffset >= 0)
+            {
+                packet.Slice(ptsOffset, 5).CopyTo(pts);
+                TsTimestampFieldCodec.RewritePesTimestamps(packet, 45_000, ptsOffset, dtsOffset);
+                pts.CopyTo(packet[ptsOffset..]);
+            }
+            packet.CopyTo(m2ts.AsSpan(target, 188));
+        }
+
+        var directory = Directory.CreateTempSubdirectory("tscutter-m2ts-selection-");
+        try
+        {
+            var source = Path.Combine(directory.FullName, "source.m2ts");
+            var output = Path.Combine(directory.FullName, "output.m2ts");
+            File.WriteAllBytes(source, m2ts);
+            var settings = FrameAccurateExportTests.Settings(source);
+            await RunAsync(async registry =>
+            {
+                var vm = new OutputWindowViewModel
+                {
+                    SourceFilePath = source, OutputPath = output, EndPosition = -1,
+                    FrameAccurate = settings, StartPts = frames[30], EndPts = frames[90], ExcludedPids = [excluded],
+                    ConfirmTimestampNormalizationAsync = (_, _) => Task.FromResult(true),
+                    ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original)
+                };
+                await vm.OutputCommand.ExecuteAsync(null);
+                Assert.Null(vm.Exception);
+                Assert.True(vm.DialogResult);
+                ExportRecordRegistryTests.AssertRegistered(registry, Assert.Single(vm.Outcomes),
+                    ExportModifiers.TimestampsCorrected | ExportModifiers.TracksSelected);
+            });
+            using var analyzer = new TsStreamAnalyzer();
+            var program = Assert.Single((await analyzer.AnalyzeAsync(output)).Programs.Values);
+            Assert.Equal(0x100, program.PmtPid);
+            Assert.NotEqual(excluded, Assert.Single(program.GetVideoPids()));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    private static async Task RunAsync(Func<ExportRecordRegistry, Task> action)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch<bool>(async () =>
@@ -207,7 +277,9 @@ public sealed class FrameAccurateProgramTableTests
             var locale = new LocalizationService();
             locale.SwitchLanguage("zh-CN");
             Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
-            await action();
+            var registry = new ExportRecordRegistry();
+            Locator.CurrentMutable.RegisterConstant(registry);
+            await action(registry);
             return true;
         }, CancellationToken.None);
     }

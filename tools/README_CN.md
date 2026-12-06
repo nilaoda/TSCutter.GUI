@@ -43,6 +43,11 @@ Sdcb 的原始参考代码单独保存在 `design/reference/Sdcb.FFmpeg.VideoFra
 共享的 `release-info` 任务生成一次 TXT，并上传为 `third-party-notices` 构建产物；Windows、Linux、macOS 打包任务下载同一份文件。
 macOS 包中，该 TXT 与可执行文件一起放在 `TSCutter.GUI.app/Contents/MacOS` 内。
 
+命令行包的声明由同一任务另外生成，上传为 `third-party-notices-cli` 构建产物。
+`--product cli`（Windows 与 macOS）和 `--product cli-linux`（全静态 Linux 包）以 `src/TSCutter.CLI/THIRD_PARTY_NOTICES.md` 开头，只包含链入 `tscutter` 的组件：
+按标题从 `THIRD_PARTY_LICENSES.txt` 选取的段落、`src/TSCutter.CLI/THIRD_PARTY_LICENSES.txt` 中的完整正文，以及不含 ASP.NET Core 的 .NET 运行时许可。
+Linux 版另外加入 Fontconfig、Expat 和 `tools/musl-static/THIRD_PARTY_LICENSES.txt` 中的 OpenSSL 一节。
+
 三个平台的构建使用共享任务选定的同一个 SDK 版本。这些目标平台的 .NET 运行时许可正文相同，只有 Windows 的换行格式不同，因此共享任务从该 SDK 解析出的 Linux 运行时包中读取许可。
 合并后的依赖许可同时包含 Windows 静态图形库和跨平台共享库。
 

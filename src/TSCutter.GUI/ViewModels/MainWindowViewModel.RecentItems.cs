@@ -7,7 +7,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Input;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
 

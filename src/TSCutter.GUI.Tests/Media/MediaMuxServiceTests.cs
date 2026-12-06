@@ -2,12 +2,10 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Models.Media;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Media;
 
@@ -259,9 +257,9 @@ public sealed class MediaMuxServiceTests
         var muxed = Path.Combine(directory.Path, "muxed.mp4");
         await service.ExportAsync(new(muxed, "mp4", [Select(await service.ProbeAsync(hev1), 0)]));
         var cut = Path.Combine(directory.Path, "cut.mp4");
-        await new TSCutter.GUI.Services.Editing.RemuxExportService().ExportAsync(new TSCutter.GUI.Models.Editing.RemuxExportRequest(cut,
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(cut,
         [
-            new TSCutter.GUI.Models.Editing.RemuxExportSegment(hev1, 0, null, new TSCutter.GUI.Models.Editing.RemuxExportSettings
+            new RemuxExportSegment(hev1, 0, null, new RemuxExportSettings
             {
                 Container = "mp4", ReferenceVideoIndex = 0, TimelineOriginSeconds = VideoStart(hev1), StreamIndices = [0]
             })
@@ -275,14 +273,14 @@ public sealed class MediaMuxServiceTests
 
         // 两段的 PPS 编号相同、内容不同，放不进同一个配置记录：沿用 hev1，输出仍能正常打开。
         var halves = Path.Combine(directory.Path, "halves.mp4");
-        var settings = new TSCutter.GUI.Models.Editing.RemuxExportSettings
+        var settings = new RemuxExportSettings
         {
             Container = "mp4", ReferenceVideoIndex = 0, TimelineOriginSeconds = VideoStart(hev1), StreamIndices = [0]
         };
-        await new TSCutter.GUI.Services.Editing.RemuxExportService().ExportAsync(new TSCutter.GUI.Models.Editing.RemuxExportRequest(halves,
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(halves,
         [
-            new TSCutter.GUI.Models.Editing.RemuxExportSegment(hev1, 0, 1, settings, EndExclusive: true),
-            new TSCutter.GUI.Models.Editing.RemuxExportSegment(hev1, 1, null, settings.Snapshot())
+            new RemuxExportSegment(hev1, 0, 1, settings, EndExclusive: true),
+            new RemuxExportSegment(hev1, 1, null, settings.Snapshot())
         ]));
         Assert.Equal(VideoDynamicRangeDetector.MakeCodecTag('h', 'e', 'v', '1'), CodecTag(halves));
         Assert.Equal(expected, RemuxExportServiceTests.DecodeVideoFrames(halves).Select(frame => frame.Hash));

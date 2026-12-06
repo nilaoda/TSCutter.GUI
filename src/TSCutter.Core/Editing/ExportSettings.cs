@@ -1,0 +1,66 @@
+using System.Collections.Generic;
+using System.Text.Json.Serialization;
+using TSCutter.Core.Discs;
+
+namespace TSCutter.Core.Editing;
+
+public enum ClipCutMode
+{
+    KeyFrame,
+    FrameAccurate
+}
+
+// 时间均相对于预览视频轨道的首个显示时间戳。
+public sealed class RemuxExportSettings
+{
+    public string Container { get; set; } = "";
+    public int ReferenceVideoIndex { get; set; }
+    public double TimelineOriginSeconds { get; set; }
+    public List<int> StreamIndices { get; set; } = [];
+    public bool FastSubtitleSeek { get; set; } = true;
+    /// <summary>音频相对视频的延迟（毫秒，正数推后），见 <see cref="AudioDelay"/>。</summary>
+    public int AudioDelayMs { get; set; }
+    // 光盘标题随导出任务快照保留；光盘来源仍不写入工程文件。
+    [JsonIgnore]
+    public DiscInput? Disc { get; set; }
+
+    public RemuxExportSettings Snapshot() => new()
+    {
+        Container = Container, ReferenceVideoIndex = ReferenceVideoIndex,
+        TimelineOriginSeconds = TimelineOriginSeconds, StreamIndices = [.. StreamIndices],
+        FastSubtitleSeek = FastSubtitleSeek, AudioDelayMs = AudioDelayMs, Disc = Disc
+    };
+
+    [JsonIgnore]
+    public bool IsValid => (Container is "mp4" or "mkv" ||
+        Disc is { Kind: DiscKind.Dvd } && Container == "vob" ||
+        Disc is { Kind: DiscKind.BluRay } && Container == "m2ts") && ReferenceVideoIndex >= 0 &&
+        double.IsFinite(TimelineOriginSeconds) && StreamIndices is { Count: > 0 and <= 256 } &&
+        StreamIndices.TrueForAll(index => index >= 0) &&
+        new HashSet<int>(StreamIndices).Count == StreamIndices.Count && StreamIndices.Contains(ReferenceVideoIndex);
+}
+
+/// <summary>帧精确导出的轨道与容器设置；加入任务时复制快照，之后不再读取界面状态。</summary>
+public sealed class FrameAccurateExportSettings
+{
+    public string Container { get; set; } = "";
+    public int VideoIndex { get; set; }
+    public List<int> StreamIndices { get; set; } = [];
+    /// <summary>音频相对视频的延迟（毫秒，正数推后），见 <see cref="AudioDelay"/>。</summary>
+    public int AudioDelayMs { get; set; }
+    /// <summary>光盘标题：导出时经光盘读取层打开输入；与封装导出相同，随任务快照保留、不写入工程文件。</summary>
+    [JsonIgnore]
+    public DiscInput? Disc { get; set; }
+
+    public FrameAccurateExportSettings Snapshot() => new()
+    {
+        Container = Container, VideoIndex = VideoIndex, StreamIndices = [.. StreamIndices], AudioDelayMs = AudioDelayMs,
+        Disc = Disc
+    };
+
+    [JsonIgnore]
+    public bool IsValid => (Container is "ts" or "m2ts" or "mp4" or "mkv" || Disc is { Kind: DiscKind.Dvd } && Container == "vob") &&
+        VideoIndex >= 0 &&
+        StreamIndices is { Count: > 0 and <= 256 } && StreamIndices.Contains(VideoIndex) &&
+        StreamIndices.TrueForAll(index => index >= 0) && new HashSet<int>(StreamIndices).Count == StreamIndices.Count;
+}

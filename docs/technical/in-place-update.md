@@ -78,7 +78,8 @@ browser opens the releases page
 ### 1.2 Current version identity
 
 `ReleaseInfo` (`../src/TSCutter.GUI/Utils/Application/ReleaseInfo.cs`) reads
-`AssemblyMetadata` values emitted by `TSCutter.GUI.csproj:4,8,26-29`:
+`AssemblyMetadata` values that `TSCutter.GUI.csproj` emits from the release properties in
+`../src/Version.props` (shared with the CLI):
 
 | Metadata | Value | Used for |
 | --- | --- | --- |

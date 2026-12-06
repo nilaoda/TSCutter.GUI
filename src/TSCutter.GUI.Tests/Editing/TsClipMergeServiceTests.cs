@@ -285,10 +285,10 @@ public sealed class TsClipMergeServiceTests
             var output = await File.ReadAllBytesAsync(outputPath);
             var end = output.AsSpan(4 * PacketSize, PacketSize);
             var next = output.AsSpan(5 * PacketSize, PacketSize);
-            Assert.Equal(45_000, Utils.TransportStream.Packets.TsTimestampFieldCodec.ReadPesTimestamp(next[26..31]));
+            Assert.Equal(45_000, TsTimestampFieldCodec.ReadPesTimestamp(next[26..31]));
             Assert.True(ReadPts(next) > ReadPts(end));
             // 一整段采用同一偏移，原有 PTS-DTS 差不能被接缝修复改写。
-            Assert.Equal(100_000, ReadPts(next) - Utils.TransportStream.Packets.TsTimestampFieldCodec.ReadPesTimestamp(next[26..31]));
+            Assert.Equal(100_000, ReadPts(next) - TsTimestampFieldCodec.ReadPesTimestamp(next[26..31]));
         }
         finally { File.Delete(sourcePath); File.Delete(outputPath); }
     }
@@ -419,7 +419,7 @@ public sealed class TsClipMergeServiceTests
         Assert.DoesNotContain(verification.Events, item => item.Type == TsCheckEventType.PcrGap);
         if (stride == 188)
         {
-            var timeline = await new TSCutter.GUI.Services.TransportStream.Repair.TsTimelineRepairService()
+            var timeline = await new TSCutter.Core.TransportStream.Repair.TsTimelineRepairService()
                 .AnalyzeAsync(files.Output, verification);
             Assert.Empty(timeline.Issues);
         }

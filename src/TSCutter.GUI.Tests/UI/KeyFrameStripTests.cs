@@ -79,8 +79,8 @@ public sealed class KeyFrameStripTests
             strip.Arrange(new Rect(0, 0, 448, 80));
             var tiles = strip.GetTiles();
             strip.Ranges = [range];
-            Assert.Same(ClipLabels.Brush("blue"), strip.GetRetentionBrush(first));
-            Assert.Same(ClipLabels.Brush("blue"), strip.GetRetentionBrush(last));
+            Assert.Same(ClipLabelBrushes.Brush("blue"), strip.GetRetentionBrush(first));
+            Assert.Same(ClipLabelBrushes.Brush("blue"), strip.GetRetentionBrush(last));
             Assert.Same(Brushes.Gray, strip.GetRetentionBrush(first with { Pts = 179_999 }));
             Assert.Same(Brushes.Gray, strip.GetRetentionBrush(last with { Pts = 360_001 }));
             var markers = strip.GetBoundaryMarkers(tiles);
@@ -88,7 +88,7 @@ public sealed class KeyFrameStripTests
             Assert.Equal(tiles[1].Bounds.Left + 4, Assert.Single(markers, marker => marker.IsStart).Bounds.Left);
             Assert.Equal(tiles[2].Bounds.Right - 4, Assert.Single(markers, marker => !marker.IsStart).Bounds.Right);
             strip.Ranges = [range, range with { IsActive = true, Color = "red" }, range with { Color = "purple" }];
-            Assert.Same(ClipLabels.Brush("red"), strip.GetRetentionBrush(first));
+            Assert.Same(ClipLabelBrushes.Brush("red"), strip.GetRetentionBrush(first));
             strip.Ranges = [range with { End = double.PositiveInfinity, EndPts = null, Color = "" }];
             Assert.Same(Brushes.Green, strip.GetRetentionBrush(last with { Pts = 900_000, Timestamp = TimeSpan.FromSeconds(9) }));
             Assert.True(Assert.Single(strip.GetBoundaryMarkers(tiles)).IsStart);
@@ -97,8 +97,8 @@ public sealed class KeyFrameStripTests
             // 旧项目没有 PTS 时仍按时间判断；未知帧不提前声称被保留或丢弃。
             strip.Ranges = [range with { StartPts = null, EndPts = null }];
             Assert.Same(Brushes.Gray, strip.GetRetentionBrush(first));
-            Assert.Same(ClipLabels.Brush("blue"), strip.GetRetentionBrush(first with { Timestamp = TimeSpan.FromSeconds(1) }));
-            Assert.Same(ClipLabels.Brush("blue"), strip.GetRetentionBrush(last with { Timestamp = TimeSpan.FromSeconds(3) }));
+            Assert.Same(ClipLabelBrushes.Brush("blue"), strip.GetRetentionBrush(first with { Timestamp = TimeSpan.FromSeconds(1) }));
+            Assert.Same(ClipLabelBrushes.Brush("blue"), strip.GetRetentionBrush(last with { Timestamp = TimeSpan.FromSeconds(3) }));
             Assert.Null(strip.GetRetentionBrush(first with { Pts = long.MinValue }));
             strip.Ranges = [];
             Assert.Same(Brushes.Gray, strip.GetRetentionBrush(first));
@@ -449,8 +449,8 @@ public sealed class KeyFrameStripTests
                 vm.SelectClip(clip);
                 Assert.True(Assert.Single(strip.Ranges!).Contains(endFrame.Pts, endFrame.Timestamp.TotalSeconds));
                 vm.UpdateClipDetails(clip, "", "", "purple");
-                Assert.Same(ClipLabels.Brush("purple"), strip.GetRetentionBrush(startFrame));
-                Assert.Same(ClipLabels.Brush("purple"), strip.GetRetentionBrush(endFrame));
+                Assert.Same(ClipLabelBrushes.Brush("purple"), strip.GetRetentionBrush(startFrame));
+                Assert.Same(ClipLabelBrushes.Brush("purple"), strip.GetRetentionBrush(endFrame));
                 vm.UndoCommand.Execute(null);
                 Assert.Equal("", Assert.Single(strip.Ranges!).Color);
                 var boundaries = (clip.StartTime, clip.StartPts, clip.StartPosition,

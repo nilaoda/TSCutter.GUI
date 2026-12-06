@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:TSCutter.GUI.ViewModels.Media"
-        xmlns:models="using:TSCutter.GUI.Models.Media"
+        xmlns:models="clr-namespace:TSCutter.FFmpeg.Muxing;assembly=TSCutter.FFmpeg"
         xmlns:themes="using:TSCutter.GUI.Themes"
         xmlns:common="clr-namespace:Classic.CommonControls;assembly=Classic.CommonControls.Avalonia"
         x:Class="TSCutter.GUI.Views.Media.MediaMuxWindow"

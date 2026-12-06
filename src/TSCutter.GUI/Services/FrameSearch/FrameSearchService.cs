@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using TSCutter.GUI.Models.FrameSearch;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Media;

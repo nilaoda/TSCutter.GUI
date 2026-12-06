@@ -5,7 +5,7 @@ using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Player.Audio;
 using TSCutter.GUI.Tests.FFmpeg;
 using Xunit;
-using static TSCutter.GUI.FFmpeg.NativeMethods;
+using static TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Player;
 

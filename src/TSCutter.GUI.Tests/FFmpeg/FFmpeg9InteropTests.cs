@@ -1,10 +1,9 @@
 using System.Text;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.FFmpeg;
 using Xunit;
 using Xunit.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Utils.Media;
@@ -436,12 +435,12 @@ public sealed class FFmpeg9InteropTests(ITestOutputHelper output)
             // 节目相关工具使用独立逐包扫描，不依赖 FFmpeg 的 5 MB 探测上限。
             foreach (var options in new[]
             {
-                new Models.TransportStream.Analysis.TsStreamAnalyzeOptions { InventoryOnly = true, MinimumBytes = Models.TransportStream.Analysis.TsStreamAnalyzeOptions.StandardProbeBytes, MaxBytes = 64L * 1024 * 1024 },
-                new Models.TransportStream.Analysis.TsStreamAnalyzeOptions { InventoryOnly = true, IncludeServiceMetadata = true, MaxBytes = 64L * 1024 * 1024 },
-                new Models.TransportStream.Analysis.TsStreamAnalyzeOptions { InventoryOnly = true, MaxBytes = 256L * 1024 * 1024 }
+                new TsStreamAnalyzeOptions { InventoryOnly = true, MinimumBytes = TsStreamAnalyzeOptions.StandardProbeBytes, MaxBytes = 64L * 1024 * 1024 },
+                new TsStreamAnalyzeOptions { InventoryOnly = true, IncludeServiceMetadata = true, MaxBytes = 64L * 1024 * 1024 },
+                new TsStreamAnalyzeOptions { InventoryOnly = true, MaxBytes = 256L * 1024 * 1024 }
             })
             {
-                var catalog = await new Services.TransportStream.Analysis.TsStreamAnalyzer().AnalyzeAsync(temporary, options: options);
+                var catalog = await new TsStreamAnalyzer().AnalyzeAsync(temporary, options: options);
                 Assert.NotEmpty(catalog.Programs);
                 Assert.All(catalog.Programs.Values, program => Assert.NotEmpty(program.Streams));
             }
@@ -453,7 +452,7 @@ public sealed class FFmpeg9InteropTests(ITestOutputHelper output)
             Assert.Equal(AVCodecID.AV_CODEC_ID_H264, delayed.GetVideoStream().Codecpar!.CodecId);
             unsafe
             {
-                Assert.Equal(Models.TransportStream.Analysis.TsStreamAnalyzeOptions.StandardProbeBytes,
+                Assert.Equal(TsStreamAnalyzeOptions.StandardProbeBytes,
                     ((AVFormatContext*)delayed)->probesize);
             }
         }

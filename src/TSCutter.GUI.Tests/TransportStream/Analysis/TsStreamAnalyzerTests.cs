@@ -975,7 +975,7 @@ public sealed class TsStreamAnalyzerTests
                 video[26] = (byte)((video[26] & 15) | 0x10);
                 break;
             case "pcr-gap":
-                TSCutter.GUI.Utils.TransportStream.Packets.TsTimestampFieldCodec.WritePcrBase(
+                TSCutter.Core.TransportStream.Packets.TsTimestampFieldCodec.WritePcrBase(
                     video.AsSpan(6, 5), 900_000 + 9 * 1_800);
                 break;
             case "changed-pmt":

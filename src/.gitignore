@@ -59,6 +59,8 @@ libSkiaSharp.lib
 
 # Core dumps
 *.core
+# 共用库项目目录名也以 .Core 结尾
+!TSCutter.Core/
 
 # JetBrains Rider
 .idea/

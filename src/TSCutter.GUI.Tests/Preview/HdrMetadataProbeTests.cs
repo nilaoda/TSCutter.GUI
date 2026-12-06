@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Tests.FFmpeg;
-using TSCutter.GUI.Utils.Media;
+using TSCutter.FFmpeg.Media;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Preview;

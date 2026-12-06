@@ -1,6 +1,6 @@
 # 使用指南
 
-[English](USAGE.md) | **简体中文** · [返回首页](../README_CN.md)
+[English](USAGE.md) | **简体中文** · [返回首页](../README_CN.md) · [命令行工具](CLI_CN.md)
 
 ## 主剪辑界面
 

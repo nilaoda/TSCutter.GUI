@@ -14,7 +14,6 @@ namespace TSCutter.GUI.Utils.Application;
 [JsonSerializable(typeof(GitHubVersionInfo))]
 [JsonSerializable(typeof(UpdateManifest))]
 [JsonSerializable(typeof(CutterProject))]
-[JsonSerializable(typeof(ClipPointFile))]
 [JsonSerializable(typeof(ProjectRecoveryFile))]
 [JsonSerializable(typeof(SavedFrameLibrary))]
 public partial class AppJsonContext : JsonSerializerContext

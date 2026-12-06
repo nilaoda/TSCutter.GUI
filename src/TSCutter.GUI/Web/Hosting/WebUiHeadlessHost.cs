@@ -181,7 +181,8 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
                         RestartWatching();
                     await RefreshAccountsAsync();
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+                    or JsonException or ArgumentException)
                 {
                     Console.Error.WriteLine($"Could not reload Web UI accounts: {error.Message}");
                     if (watcher is null)
