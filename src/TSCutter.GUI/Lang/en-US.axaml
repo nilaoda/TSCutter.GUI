@@ -806,6 +806,7 @@
     <x:String x:Key="String.TsCheck.Type.TrailingBytes">Incomplete trailing packet</x:String>
     <x:String x:Key="String.TsCheck.Type.TransportError">Transport error indicator</x:String>
     <x:String x:Key="String.TsCheck.Type.ContinuityGap">Continuity counter gap</x:String>
+    <x:String x:Key="String.TsCheck.Type.SegmentContinuityReset">Suspected segment CC reset</x:String>
     <x:String x:Key="String.TsCheck.Type.PesSizeMismatch">PES size mismatch</x:String>
     <x:String x:Key="String.TsCheck.Type.DuplicatePacket">Duplicate TS packet</x:String>
     <x:String x:Key="String.TsCheck.Type.ConflictingDuplicate">Conflicting duplicate packet</x:String>
@@ -833,6 +834,7 @@
     <x:String x:Key="String.TsCheck.Message.DuplicatePacket">Repeated payload packet with continuity counter {0}.</x:String>
     <x:String x:Key="String.TsCheck.Message.ConflictingDuplicate">Continuity counter {0} was reused with different packet data.</x:String>
     <x:String x:Key="String.TsCheck.Message.ContinuityGap">Expected continuity counter {0}, got {1}; at least {2} packet(s) may be missing.</x:String>
+    <x:String x:Key="String.TsCheck.Message.SegmentContinuityReset">Program {0}: suspected continuity counter reset at a segment join; PCR and media decoding timestamps remain continuous. {1} PID(s) affected. CC (previous→actual/expected) and packet index: {2}.</x:String>
     <x:String x:Key="String.TsCheck.Message.PesSizeMismatch">PES boundary contains {0} byte(s), but PES_packet_length declares {1} byte(s) (difference: {2:+#;-#;0}). Payload may be missing, inserted, or assigned to an incorrect PES boundary.</x:String>
     <x:String x:Key="String.TsCheck.Message.PcrBackward">PCR moved backwards by {0:0.000} s.</x:String>
     <x:String x:Key="String.TsCheck.Message.PcrJump">PCR jumped forward by {0:0.000} s.</x:String>
