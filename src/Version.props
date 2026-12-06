@@ -1,8 +1,8 @@
 <Project>
     <!-- 桌面端与命令行共用的发布版本；更新 Version 时同步刷新 BuildDate。 -->
     <PropertyGroup>
-        <Version>0.11.1</Version>
-        <BuildDate>2026-11-30</BuildDate>
+        <Version>0.12.0</Version>
+        <BuildDate>2026-12-06</BuildDate>
         <ReleaseStage>Beta</ReleaseStage>
         <ReleaseTag>v$(Version)</ReleaseTag>
     </PropertyGroup>
