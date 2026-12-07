@@ -69,6 +69,7 @@ public sealed class WebUiServerTests
             // 双栈入口仍须支持 IPv4，并用 IPv6 验证账号登录、首帧及工作区重连。
             using var ipv4 = new HttpClient(new HttpClientHandler { UseProxy = false });
             Assert.Equal("login", await ipv4.GetStringAsync($"http://127.0.0.1:{server.Port}/auth", token));
+            await WebUiTests.VerifyFaviconAsync(ipv4, $"http://127.0.0.1:{server.Port}", token);
             var address = allowLan && enableIpv6 && System.Net.Sockets.Socket.OSSupportsIPv6
                 ? WebUiHttp.GetAddresses(true, true).FirstOrDefault(item => item.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
                     ?? IPAddress.IPv6Loopback : IPAddress.Loopback;

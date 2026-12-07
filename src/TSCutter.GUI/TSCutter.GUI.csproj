@@ -96,6 +96,7 @@
     <ItemGroup>
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <EmbeddedResource Include="Web/Client/*" LogicalName="TSCutter.GUI.Web.Client.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Assets/logo.ico" LogicalName="TSCutter.GUI.Web.Client.favicon.ico" />
         <EmbeddedResource Include="Web/Client/locales/*.json" LogicalName="TSCutter.GUI.Web.Client.Locales.%(Filename)%(Extension)" />
     </ItemGroup>
 
