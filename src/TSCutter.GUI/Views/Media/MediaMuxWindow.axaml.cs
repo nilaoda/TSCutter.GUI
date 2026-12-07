@@ -26,6 +26,8 @@ public partial class MediaMuxWindow : ClassicWindow
     public MediaMuxWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is MediaMuxWindowViewModel { IsBusy: true });
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
         AddHandler(DragDrop.DropEvent, OnDrop);
         Closing += OnClosing;
@@ -46,6 +48,8 @@ public partial class MediaMuxWindow : ClassicWindow
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        if (e.Cancel)
+            return;
         if (_viewModel is not { IsBusy: true } vm)
             return;
         e.Cancel = true;

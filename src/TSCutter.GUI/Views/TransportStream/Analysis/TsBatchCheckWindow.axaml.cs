@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Classic.Avalonia.Theme;
+using TSCutter.GUI.Themes;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.ViewModels.TransportStream.Analysis;
@@ -15,6 +16,8 @@ public partial class TsBatchCheckWindow : ClassicWindow
     public TsBatchCheckWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsBatchCheckWindowViewModel vm && (vm.IsScanning || vm.IsAddingFiles));
         AddHandler(DragDrop.DragOverEvent, Files_OnDragOver);
         AddHandler(DragDrop.DropEvent, Files_OnDrop);
         Closed += (_, _) => (DataContext as TsBatchCheckWindowViewModel)?.OnClosed();
