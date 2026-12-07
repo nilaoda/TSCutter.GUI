@@ -36,7 +36,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     private readonly PidState?[] _pidStateLookup = new PidState?[0x2000];
     private readonly Dictionary<int, TsPsiSectionAssembler> _psiAssemblers = [];
     private readonly TsPatAssembly _pat = new();
-    private readonly Dictionary<int, int> _pmtPidPrograms = [];
+    private readonly Dictionary<int, HashSet<int>> _pmtPidPrograms = [];
     private readonly Dictionary<int, int> _streamPidPrograms = [];
     private readonly Dictionary<int, int> _pcrPidPrograms = [];
     private readonly Dictionary<int, ProgramClockState> _programClocks = [];
@@ -837,8 +837,11 @@ public sealed partial class TsStreamAnalyzer : IDisposable
 
         if (section[0] is 0x00 or 0x02 && (section[5] & 1) == 0)
             return;
+        var isPmt = section[0] == 0x02 && _pmtPidPrograms.TryGetValue(pid, out var programs) &&
+                    programs.Contains((section[3] << 8) | section[4]);
+        // 分片重置仅识别单节目；共享 PID 上交替广播的 PMT 不能当作同一张表的变化。
         if (_detectSegmentResets && (pid == 0 && section[0] == 0x00 ||
-            _pmtPidPrograms.ContainsKey(pid) && section[0] == 0x02))
+            isPmt && _pmtPidPrograms[pid].Count == 1))
         {
             var state = GetPidState(pid);
             if (!section.SequenceEqual(state.LastPsiSection))
@@ -849,8 +852,8 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         }
         if (pid == 0 && section[0] == 0x00)
             ParsePat(section);
-        else if (_pmtPidPrograms.TryGetValue(pid, out var programNumber) && section[0] == 0x02)
-            ParsePmt(programNumber, pid, section, fileOffset);
+        else if (isPmt)
+            ParsePmt((section[3] << 8) | section[4], pid, section, fileOffset);
         else if (_options.IncludeServiceMetadata && pid == 0x0011 && section[0] == 0x42)
             ParseSdt(section);
     }
@@ -863,14 +866,26 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         _result.PatVersion = table.Version;
         if (_options.InventoryOnly)
             RemoveRetiredPrograms(table.Programs);
+        var currentPmtPids = table.Programs.Values.ToHashSet();
+        foreach (var pid in _pmtPidPrograms.Keys)
+        {
+            if (currentPmtPids.Contains(pid))
+                continue;
+            _psiAssemblers.Remove(pid);
+            var summary = GetPidState(pid).Summary;
+            summary.IsPmtPid = false;
+            summary.ProgramNumber = null;
+        }
+        _pmtPidPrograms.Clear();
         foreach (var (programNumber, pmtPid) in table.Programs)
         {
-            var catalogChanged = !_pmtPidPrograms.TryGetValue(pmtPid, out var oldProgramNumber) ||
-                                 oldProgramNumber != programNumber;
-            _pmtPidPrograms[pmtPid] = programNumber;
+            if (!_pmtPidPrograms.TryGetValue(pmtPid, out var programs))
+                _pmtPidPrograms[pmtPid] = programs = [];
+            programs.Add(programNumber);
+            var catalogChanged = false;
             _psiAssemblers.TryAdd(pmtPid, new TsPsiSectionAssembler());
             var pmtSummary = GetPidState(pmtPid).Summary;
-            pmtSummary.ProgramNumber = programNumber;
+            pmtSummary.ProgramNumber = programs.Count == 1 ? programNumber : null;
             pmtSummary.IsPmtPid = true;
             if (!_result.Programs.TryGetValue(programNumber, out var program))
             {
@@ -898,8 +913,6 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         {
             _result.Programs.Remove(program.ProgramNumber);
             _programClocks.Remove(program.ProgramNumber);
-            _pmtPidPrograms.Remove(program.PmtPid);
-            _psiAssemblers.Remove(program.PmtPid);
         }
 
         _streamPidPrograms.Clear();
@@ -916,7 +929,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
 
     private void ParsePmt(int programNumber, int pmtPid, ReadOnlySpan<byte> section, long fileOffset)
     {
-        if (section.Length < 16 || _options.InventoryOnly && ((section[3] << 8) | section[4]) != programNumber)
+        if (section.Length < 16)
             return;
 
         var sectionLength = ((section[1] & 0x0F) << 8) | section[2];
@@ -2094,8 +2107,12 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         var pid = state.Summary.Pid;
         int programNumber;
         var hasProgram = _streamPidPrograms.TryGetValue(pid, out programNumber) ||
-                         _pmtPidPrograms.TryGetValue(pid, out programNumber) ||
                          _pcrPidPrograms.TryGetValue(pid, out programNumber);
+        if (!hasProgram && state.Summary.IsPmtPid && state.Summary.ProgramNumber is { } pmtProgram)
+        {
+            programNumber = pmtProgram;
+            hasProgram = true;
+        }
         if (hasProgram &&
             _result.Programs.TryGetValue(programNumber, out var program) &&
             _pidStates.TryGetValue(program.PcrPid, out var pcrState) &&

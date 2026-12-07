@@ -27,6 +27,7 @@ public sealed class TsProgramTableTracker
     private readonly bool[] _tablePid = new bool[8192];
     private readonly TsPatAssembly _pat = new();
     private readonly Dictionary<int, TsPsiPacketAssembler> _assemblers = [];
+    // 同一 PID 可承载多个节目的 PMT，按节目号分别缓存。
     private readonly Dictionary<int, byte[]> _appliedPmts = [];
     private readonly Action<ReadOnlySpan<byte>> _handler;
     private readonly TsCheckResult _catalog;
@@ -140,7 +141,7 @@ public sealed class TsProgramTableTracker
             return;
         Programs[programNumber] = new TsCheckProgramSummary { ProgramNumber = programNumber, PmtPid = program.PmtPid };
         _confirmedPrograms.Remove(programNumber);
-        _appliedPmts.Remove(program.PmtPid);
+        _appliedPmts.Remove(programNumber);
     }
 
     private void Reset()
@@ -176,12 +177,15 @@ public sealed class TsProgramTableTracker
             ObservePat(section);
             return;
         }
-        if (_appliedPmts.TryGetValue(pid, out var applied) && section.SequenceEqual(applied))
+        if (section.Length < 16 || section[0] != 0x02)
             return;
-        if (section.Length < 16 || section[0] != 0x02 || (section[5] & 1) == 0 || section[6] != 0 || section[7] != 0 ||
+        var programNumber = (section[3] << 8) | section[4];
+        if (_appliedPmts.TryGetValue(programNumber, out var applied) && section.SequenceEqual(applied))
+            return;
+        if ((section[5] & 1) == 0 || section[6] != 0 || section[7] != 0 ||
             !TsPsiCrc.IsValid(section) || !ApplyPmt(pid, section))
             return;
-        _appliedPmts[pid] = section.ToArray();
+        _appliedPmts[programNumber] = section.ToArray();
         _changed = true;
     }
 
@@ -204,6 +208,7 @@ public sealed class TsProgramTableTracker
             // 节目撤销或改用其他 PMT PID：旧 PMT 不再生效，改到新 PID 后须等新 PMT 出现才有流定义。
             Programs.Remove(program.ProgramNumber);
             _confirmedPrograms.Remove(program.ProgramNumber);
+            _appliedPmts.Remove(program.ProgramNumber);
             ForgetTable(program.PmtPid);
         }
         foreach (var (programNumber, pmtPid) in listed)
@@ -221,7 +226,6 @@ public sealed class TsProgramTableTracker
             if (program.PmtPid == pmtPid)
                 return;
         _tablePid[pmtPid] = false;
-        _appliedPmts.Remove(pmtPid);
         _assemblers.Remove(pmtPid);
     }
 
