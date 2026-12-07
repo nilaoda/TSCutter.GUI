@@ -201,6 +201,24 @@ public sealed class TsStreamFilterService
         TsProgramTableTracker? tables = null)
     {
         ValidateOutputPath(sourcePath, outputPath);
+        if (insertions is not null)
+        {
+            var ranges = BuildAnchoredPacketInsertions(catalog, insertions, out var grouped);
+            if (ranges.Count > 0)
+            {
+                insertions = insertions.ToDictionary(pair => pair.Key,
+                    pair => pair.Value.Where(item => !grouped.Contains(item)).ToList());
+                var combined = largeGapInsertions?.ToDictionary(pair => pair.Key,
+                    pair => new List<TsLargeGapInsertion>(pair.Value)) ?? [];
+                foreach (var (offset, values) in ranges)
+                {
+                    if (!combined.TryGetValue(offset, out var existing))
+                        combined[offset] = existing = [];
+                    existing.AddRange(values);
+                }
+                largeGapInsertions = combined;
+            }
+        }
         DynamicTables? dynamicTables = null;
         if (tables is not null)
         {
@@ -511,8 +529,10 @@ public sealed class TsStreamFilterService
                         packet[1] = (byte)((packet[1] & 0x60) | ((track.TargetPid >> 8) & 0x1F));
                         packet[2] = (byte)track.TargetPid;
                         var continuityCounter = continuityCounters[track.TargetPid];
-                        packet[3] = (byte)((packet[3] & 0xF0) | continuityCounter);
                         var hasPayload = (((packet[3] >> 4) & 0x03) & 0x01) != 0;
+                        // 独立 PCR 包没有负载，CC 应沿用上一负载包，而不是提前使用下一包的 CC。
+                        packet[3] = (byte)((packet[3] & 0xF0) |
+                            (hasPayload ? continuityCounter : (continuityCounter + 15) & 15));
                         if (hasPayload)
                         {
                             continuityCounters[track.TargetPid] = (continuityCounter + 1) & 0x0F;
@@ -977,6 +997,92 @@ public sealed class TsStreamFilterService
             result.BytesProcessed, catalog.FileSize, result.BytesWritten, result.PacketsWritten,
             Math.Max(0, result.BytesProcessed - catalog.SyncOffset) / Math.Max(0.001, result.Elapsed.TotalSeconds),
             result.Elapsed));
+        return result;
+    }
+
+    internal static Dictionary<long, List<TsLargeGapInsertion>> BuildAnchoredPacketInsertions(
+        TsCheckResult catalog,
+        IReadOnlyDictionary<long, List<TsPacketInsertion>> insertions,
+        out HashSet<TsPacketInsertion> grouped)
+    {
+        grouped = [];
+        var selected = grouped;
+        var result = new Dictionary<long, List<TsLargeGapInsertion>>();
+        var candidates = insertions.SelectMany(pair => pair.Value
+            .Where(item => item.SourcePacketRange is not null && item.ReferencePacketRangeStartOffset >= 0)
+            .Select(item => (Offset: pair.Key, Insertion: item,
+                Program: catalog.Pids.GetValueOrDefault(item.TargetPid)?.ProgramNumber)));
+        foreach (var source in candidates.Where(item => item.Program is not null)
+                     .GroupBy(item => (item.Insertion.SourcePath, item.Program)))
+        {
+            var group = new List<(long Offset, TsPacketInsertion Insertion)>();
+            var pids = new HashSet<int>();
+            var sourcePids = new HashSet<int>();
+            long referenceStart = 0, referenceEnd = 0, sourceStart = 0, sourceEnd = 0;
+            void CompleteGroup()
+            {
+                // 小缺口继续使用原有逐包路径；含大区间时才按源顺序联合写入，保留独立 PCR 包。
+                if (!group.Any(item => item.Insertion.SourcePacketOffsets.Length == 0))
+                    return;
+                var insertion = new TsLargeGapInsertion
+                {
+                    SourcePath = source.Key.SourcePath,
+                    SourceStartOffset = group.Min(item => item.Insertion.SourcePacketRange!.StartOffset),
+                    SourceEndOffset = group.Max(item => item.Insertion.SourcePacketRange!.EndOffset),
+                    Duration90k = 0
+                };
+                foreach (var (_, item) in group)
+                {
+                    var range = item.SourcePacketRange!;
+                    insertion.Tracks.Add(new TsLargeGapTrackInsertion
+                    {
+                        SourcePid = item.SourcePid, TargetPid = item.TargetPid,
+                        StartContinuityCounter = item.StartContinuityCounter,
+                        SourcePacketCount = range.PacketCount, SourcePayloadPacketCount = range.PayloadPacketCount,
+                        TimestampOffset90k = item.TimestampOffset90k, PcrTimestampOffset90k = item.PcrTimestampOffset90k,
+                        SourceStartOffset = range.StartOffset, SourceEndOffset = range.EndOffset,
+                        ReferenceDiscardStartOffset = referenceEnd, ReferenceDiscardEndOffset = referenceEnd
+                    });
+                    selected.Add(item);
+                }
+                if (!result.TryGetValue(referenceEnd, out var values))
+                    result[referenceEnd] = values = [];
+                values.Add(insertion);
+            }
+            foreach (var item in source.OrderBy(item => item.Offset))
+            {
+                var range = item.Insertion.SourcePacketRange!;
+                // 每条轨道都须证明该位置在前后参考包之间，且辅助源缺失区间有共同交集。
+                // 因此不会把邻近但独立的丢包合并，也不覆盖已收到的媒体或独立 PCR 包。
+                if (group.Count > 0 && (pids.Contains(item.Insertion.TargetPid) || sourcePids.Contains(item.Insertion.SourcePid) ||
+                    Math.Max(referenceStart, item.Insertion.ReferencePacketRangeStartOffset) > Math.Min(referenceEnd, item.Offset) ||
+                    Math.Max(sourceStart, range.StartOffset) >= Math.Min(sourceEnd, range.EndOffset)))
+                {
+                    CompleteGroup();
+                    group.Clear();
+                    pids.Clear();
+                    sourcePids.Clear();
+                }
+                if (group.Count == 0)
+                {
+                    referenceStart = item.Insertion.ReferencePacketRangeStartOffset;
+                    referenceEnd = item.Offset;
+                    sourceStart = range.StartOffset;
+                    sourceEnd = range.EndOffset;
+                }
+                else
+                {
+                    referenceStart = Math.Max(referenceStart, item.Insertion.ReferencePacketRangeStartOffset);
+                    referenceEnd = Math.Min(referenceEnd, item.Offset);
+                    sourceStart = Math.Max(sourceStart, range.StartOffset);
+                    sourceEnd = Math.Min(sourceEnd, range.EndOffset);
+                }
+                group.Add((item.Offset, item.Insertion));
+                pids.Add(item.Insertion.TargetPid);
+                sourcePids.Add(item.Insertion.SourcePid);
+            }
+            CompleteGroup();
+        }
         return result;
     }
 

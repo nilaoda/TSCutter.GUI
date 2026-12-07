@@ -33,12 +33,14 @@ public sealed class TsMultiSourceGapRepairTests
         Latm
     }
 
-    [Fact]
-    public async Task SmallContinuityGapIsFilledWithDonorPackets()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SmallContinuityGapIsFilledWithDonorPackets(bool widePacketSpacing)
     {
         using var directory = new TemporaryDirectory("ts-small-gap");
-        var donor = BuildVideoStream(out var donorFrames);
-        var reference = BuildVideoStream(out var referenceFrames);
+        var donor = BuildVideoStream(out var donorFrames, widePacketSpacing);
+        var reference = BuildVideoStream(out var referenceFrames, widePacketSpacing);
         reference.Drop(referenceFrames[60]);
         reference.Drop(referenceFrames[61]);
         await donor.WriteAsync(directory.DonorPath);
@@ -81,6 +83,161 @@ public sealed class TsMultiSourceGapRepairTests
         Assert.Equal(
             ExtractPackets(await File.ReadAllBytesAsync(directory.DonorPath), VideoPid),
             ExtractPackets(await File.ReadAllBytesAsync(directory.OutputPath), VideoPid));
+    }
+
+    [Fact]
+    public void SmallPacketInsertionUsesThePayloadPositionForTimestampCorrection()
+    {
+        var catalog = new TsCheckResult { FilePath = "reference.ts", FileSize = 4 * PacketSize, SyncOffset = 0 };
+        var program = new TsCheckProgramSummary { ProgramNumber = 1, PmtPid = PmtPid, PcrPid = VideoPid };
+        program.Streams[VideoPid] = TsStreamTypes.Avs2;
+        catalog.Programs[1] = program;
+        catalog.Pids[VideoPid] = new TsCheckPidSummary { Pid = VideoPid, ProgramNumber = 1 };
+        var reference = new TsRepairSourceAnalysis { FilePath = "reference.ts", Catalog = catalog, IsReference = true };
+        var donor = new TsRepairSourceAnalysis { FilePath = "donor.ts", Catalog = catalog };
+        donor.TimelineAnalysis = new TsTimelineRepairAnalysis
+        {
+            FilePath = donor.FilePath, FileSize = 4 * PacketSize, SyncOffset = 0, CheckResult = catalog
+        };
+        // 校正区间只含首个补包之前的独立适配字段包，实际媒体包不需要时间偏移。
+        donor.TimelineAnalysis.Segments.Add(new TsTimelineCorrectionSegment
+        {
+            PcrPid = VideoPid, StartPacket = 1, EndPacketExclusive = 2,
+            StartAnchorPacket = 1, EndAnchorPacket = 1, ConstantOffset90k = 45_000,
+            UseInterpolation = false, AffectsStreamTimestamps = true
+        });
+        var analysis = new TsMultiSourceAnalysisResult { ReferenceSource = reference };
+        analysis.Sources.AddRange([reference, donor]);
+        var track = new TsRepairTrackAnalysis { ReferencePid = VideoPid, ProgramNumber = 1, StreamType = TsStreamTypes.Avs2 };
+        var gap = new TsRepairGap
+        {
+            ReferencePid = VideoPid, ReferenceInsertOffset = PacketSize, PacketRangeStartOffset = PacketSize,
+            ExpectedContinuityCounter = 1, MissingPacketModulo = 1,
+            BeforeAnchor = [1, 2, 3, 4], AfterAnchor = [5, 6, 7, 8]
+        };
+        gap.Candidates.Add(new TsRepairGapCandidate
+        {
+            SourcePath = donor.FilePath, SourcePid = VideoPid, SourcePacketOffsets = [2L * PacketSize],
+            SourcePacketRange = new TsRepairPacketRange(PacketSize, 3L * PacketSize, 2, 1)
+        });
+        track.Gaps.Add(gap);
+        track.Matches.Add(new TsRepairTrackMatch { SourcePath = donor.FilePath, SourcePid = VideoPid, TimestampOffset90k = 0 });
+        analysis.Tracks.Add(track);
+
+        var plan = new TsMultiSourceRepairService().BuildOutputPlan(
+            analysis, new HashSet<int> { VideoPid }, includeServiceInformation: false);
+        var insertion = Assert.Single(Assert.Single(plan.Insertions).Value);
+        Assert.Null(insertion.SourcePacketRange);
+        Assert.Equal(0, insertion.TimestampOffset90k);
+        Assert.Equal(0, insertion.PcrTimestampOffset90k);
+    }
+
+    [Theory]
+    [InlineData("clean")]
+    [InlineData("shifted donor")]
+    [InlineData("damaged donor")]
+    [InlineData("damaged reference")]
+    [InlineData("clock error")]
+    [InlineData("ambiguous donor")]
+    [InlineData("retained PCR")]
+    public async Task AnchoredSubsecondGapPreservesInterleavingAndStandalonePcr(string scenario)
+    {
+        using var directory = new TemporaryDirectory("ts-anchored-gap");
+        var mux = new TsTestMux();
+        mux.AddSection(0, BuildPatSection());
+        mux.AddSection(PmtPid, BuildPmtSection(VideoPid,
+            (TsStreamTypes.Avs2, VideoPid), (TsStreamTypes.Ac3, AudioPid)));
+        var video = new PesPacket[240][];
+        for (var frame = 0; frame < video.Length; frame++)
+        {
+            mux.AddSection(0x0011, BuildPatSection());
+            mux.AddPcr(VideoPid, frame * 1_800L);
+            video[frame] = mux.AddPes(VideoPid, 0xE0, frame * 1_800L,
+                CreateRandomBytes(184 * 30 - 14, frame), declareLength: false);
+            var audio = mux.AddPes(AudioPid, 0xBD, frame * 1_800L,
+                CreateRandomBytes(scenario == "shifted donor" ? 184 * 30 - 14 : 170, frame + 1000));
+            if (scenario == "shifted donor")
+                mux.InterleavePes(video[frame], audio);
+        }
+        await mux.WriteAsync(directory.DonorPath);
+        var donor = await File.ReadAllBytesAsync(directory.DonorPath);
+        var first = video[40][5].Index;
+        var end = video[57][5].Index;
+        for (var index = first; index < end; index++)
+        {
+            if (scenario == "damaged reference" && index == video[45][5].Index)
+                continue;
+            if (scenario == "retained PCR" && (donor[index * PacketSize + 3] & 0x30) == 0x20)
+                continue;
+            mux.Drop(index);
+        }
+        await mux.WriteAsync(directory.ReferencePath);
+        if (scenario == "damaged reference")
+        {
+            var damaged = await File.ReadAllBytesAsync(directory.ReferencePath);
+            damaged[checked((int)mux.OffsetOf(video[45][5].Index)) + 3] &= 0x0F;
+            await File.WriteAllBytesAsync(directory.ReferencePath, damaged);
+        }
+        if (scenario == "shifted donor")
+        {
+            var shifted = donor.ToArray();
+            for (var offset = 0; offset < shifted.Length; offset += PacketSize)
+            {
+                var packet = shifted.AsSpan(offset, PacketSize);
+                TsTimestampFieldCodec.RewritePesTimestamps(packet, 90_000);
+                TsTimestampFieldCodec.RewritePcr(packet, 90_000);
+            }
+            await File.WriteAllBytesAsync(directory.DonorPath, shifted);
+        }
+        else if (scenario == "clock error")
+        {
+            for (var frame = 45; frame < 49; frame++)
+                TsTimestampFieldCodec.RewritePcr(donor.AsSpan((video[frame][0].Index - 1) * PacketSize, PacketSize), 90_000);
+            await File.WriteAllBytesAsync(directory.DonorPath, donor);
+        }
+        else if (scenario == "damaged donor")
+        {
+            donor[video[45][5].Index * PacketSize + 1] |= 0x80;
+            await File.WriteAllBytesAsync(directory.DonorPath, donor);
+        }
+        else if (scenario == "ambiguous donor")
+        {
+            // 相同内容和 PTS 重复出现，两组完整包锚点都能命中，不能擅自选择其中一处。
+            await File.WriteAllBytesAsync(directory.DonorPath, [.. donor, .. donor]);
+        }
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync(
+            [directory.ReferencePath, directory.DonorPath], directory.ReferencePath, normalizeTimeline: scenario == "clock error");
+        Assert.Empty(analysis.LargeGaps);
+        if (scenario == "clock error")
+            Assert.NotEmpty(analysis.Sources.Single(item => !item.IsReference).TimelineAnalysis!.Issues);
+        var track = Assert.Single(analysis.Tracks, item => item.ReferencePid == VideoPid);
+        var gap = Assert.Single(track.Gaps);
+        if (scenario is not ("clean" or "shifted donor"))
+        {
+            Assert.Empty(gap.Candidates);
+            return;
+        }
+        var candidate = Assert.Single(gap.Candidates);
+        Assert.Empty(candidate.SourcePacketOffsets);
+        Assert.NotNull(candidate.SourcePacketRange);
+        Assert.Equal(510, candidate.SourcePacketRange.PayloadPacketCount);
+        Assert.Equal(527, candidate.SourcePacketRange.PacketCount);
+        var plan = service.BuildOutputPlan(analysis, new HashSet<int> { VideoPid, AudioPid }, includeServiceInformation: true);
+        Assert.Equal(2, plan.RepairedGapCount);
+        Assert.Equal(scenario == "shifted donor" ? 1037 : 544, plan.RepairedPacketCount);
+        var result = await service.OutputAsync(plan, directory.OutputPath);
+        Assert.Equal(0, result.RemainingErrorCount);
+        var output = await File.ReadAllBytesAsync(directory.OutputPath);
+        // 按源交织顺序核对两个媒体 PID 的全部包，包含独立 PCR 包及其连续计数器。
+        byte[] Media(byte[] data) => data.Chunk(PacketSize)
+            .Where(packet => (((packet[1] & 31) << 8) | packet[2]) is VideoPid or AudioPid)
+            .SelectMany(packet => packet).ToArray();
+        Assert.Equal(Media(donor), Media(output));
+        using var analyzer = new TsStreamAnalyzer();
+        var check = await analyzer.AnalyzeAsync(directory.OutputPath);
+        Assert.Equal(0, check.ErrorCount);
+        Assert.Equal(0, check.WarningCount);
     }
 
     [Fact]
@@ -311,13 +468,14 @@ public sealed class TsMultiSourceGapRepairTests
         Assert.Equal(referenceBytes, await File.ReadAllBytesAsync(directory.ReferencePath));
     }
 
-    private static TsTestMux BuildVideoStream(out int[] framePackets) =>
-        BuildVideoStream(out framePackets, _ => null, out _);
+    private static TsTestMux BuildVideoStream(out int[] framePackets, bool widePacketSpacing = false) =>
+        BuildVideoStream(out framePackets, _ => null, out _, widePacketSpacing);
 
     private static TsTestMux BuildVideoStream(
         out int[] framePackets,
         Func<int, byte[]?> timeTableBeforeFrame,
-        out List<int> timeTablePackets)
+        out List<int> timeTablePackets,
+        bool widePacketSpacing = false)
     {
         var mux = new TsTestMux();
         mux.AddSection(0x0000, BuildPatSection());
@@ -326,6 +484,8 @@ public sealed class TsMultiSourceGapRepairTests
         timeTablePackets = [];
         for (var frame = 0; frame < framePackets.Length; frame++)
         {
+            if (widePacketSpacing && frame == 61)
+                mux.AddNullPackets(33 * 1024 * 1024 / PacketSize);
             if (timeTableBeforeFrame(frame) is { } section)
                 timeTablePackets.Add(mux.AddSection(TimeTablePid, section));
             // 每帧恰好一个 TS 包：14 字节 PES 头 + 170 字节 ES。
@@ -602,6 +762,42 @@ public sealed class TsMultiSourceGapRepairTests
             }
             return result.ToArray();
         }
+
+        public void InterleavePes(PesPacket[] first, PesPacket[] second)
+        {
+            Assert.Equal(first.Length, second.Length);
+            var start = first[0].Index;
+            var left = first.Select(item => _packets[item.Index]).ToArray();
+            var right = second.Select(item => _packets[item.Index]).ToArray();
+            for (var index = 0; index < first.Length; index++)
+            {
+                _packets[start + index * 2] = left[index];
+                _packets[start + index * 2 + 1] = right[index];
+                first[index] = first[index] with { Index = start + index * 2 };
+                second[index] = second[index] with { Index = start + index * 2 + 1 };
+            }
+        }
+
+        public void AddPcr(int pid, long pcr90k)
+        {
+            var packet = Enumerable.Repeat((byte)0xFF, PacketSize).ToArray();
+            packet[0] = 0x47;
+            packet[1] = (byte)(pid >> 8);
+            packet[2] = (byte)pid;
+            packet[3] = (byte)(0x20 | ((_continuity.GetValueOrDefault(pid) + 15) & 15));
+            packet[4] = 183;
+            packet[5] = 0x10;
+            packet[6] = (byte)(pcr90k >> 25);
+            packet[7] = (byte)(pcr90k >> 17);
+            packet[8] = (byte)(pcr90k >> 9);
+            packet[9] = (byte)(pcr90k >> 1);
+            packet[10] = (byte)(((pcr90k & 1) << 7) | 0x7E);
+            packet[11] = 0;
+            _packets.Add(packet);
+        }
+
+        public void AddNullPackets(int count) =>
+            _packets.AddRange(Enumerable.Repeat(CreatePacket(0x1FFF, payloadStart: false), count));
 
         public void Drop(int index) => _dropped.Add(index);
 
