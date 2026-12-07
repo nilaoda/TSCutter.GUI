@@ -162,6 +162,7 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
         });
         // 直接注册 RequestDelegate，使桌面发布不依赖运行时生成路由绑定代码。
         app.MapGet("/", (RequestDelegate)(context => ServeAsset(context, "index.html", "text/html; charset=utf-8").ExecuteAsync(context)));
+        app.MapGet("/favicon.ico", (RequestDelegate)(context => ServeAsset(context, "favicon.ico", "image/x-icon").ExecuteAsync(context)));
         app.MapGet("/remote.js", (RequestDelegate)(context => ServeAsset(context, "remote.js", "text/javascript; charset=utf-8").ExecuteAsync(context)));
         app.MapGet("/touchpad.js", (RequestDelegate)(context => ServeAsset(context, "touchpad.js", "text/javascript; charset=utf-8").ExecuteAsync(context)));
         app.MapGet("/viewport.js", (RequestDelegate)(context => ServeAsset(context, "viewport.js", "text/javascript; charset=utf-8").ExecuteAsync(context)));

@@ -350,6 +350,8 @@ public sealed class WebUiTests
             Assert.Empty(await cached.Content.ReadAsByteArrayAsync(token));
             var page = await http.GetStringAsync(origin, token);
             Assert.Contains("/remote.js", page);
+            Assert.Contains("href=\"/favicon.ico\"", page);
+            await VerifyFaviconAsync(http, origin, token);
             Assert.Equal("en-US", await http.GetStringAsync($"{origin}/startup-locale", token));
             var endpoint = new UriBuilder(link) { Scheme = "ws", Path = "/connect", Fragment = "" }.Uri;
             using var denied = new ClientWebSocket();
@@ -437,6 +439,17 @@ public sealed class WebUiTests
             }
             root.Delete(recursive: true);
         }
+    }
+
+    internal static async Task VerifyFaviconAsync(HttpClient http, string origin, CancellationToken token)
+    {
+        using var icon = await http.GetAsync(origin + "/favicon.ico", token);
+        icon.EnsureSuccessStatusCode();
+        Assert.Equal("image/x-icon", icon.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(new byte[] { 0, 0, 1, 0 }, (await icon.Content.ReadAsByteArrayAsync(token)).Take(4));
+        using var page = await http.GetAsync(origin, token);
+        page.EnsureSuccessStatusCode();
+        Assert.Contains("img-src 'self' blob:", page.Headers.GetValues("Content-Security-Policy").Single());
     }
 
     internal static async Task VerifyPublishedEditingAsync(ClientWebSocket socket, string outputDirectory, CancellationToken token)
