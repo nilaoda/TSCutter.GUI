@@ -9,6 +9,7 @@
     <x:String x:Key="String.Window.Maximize">Maximize</x:String>
     <x:String x:Key="String.Window.Restore">Restore</x:String>
     <x:String x:Key="String.Window.Close">Close</x:String>
+    <x:String x:Key="String.Window.ConfirmCloseBusy">A task is still running. Closing this window will stop it.&#10;&#10;Close this window?</x:String>
     <x:String x:Key="String.Window.ExitFullScreen">Exit full screen</x:String>
     <x:String x:Key="String.PleaseLoadVideo">Please Load Video</x:String>
     <x:String x:Key="String.PleaseLoadAVideo">Please load a video</x:String>

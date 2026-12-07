@@ -1,5 +1,6 @@
 using System;
 using Classic.Avalonia.Theme;
+using TSCutter.GUI.Themes;
 using TSCutter.GUI.ViewModels.TransportStream.Repair;
 
 namespace TSCutter.GUI.Views.TransportStream.Repair;
@@ -9,6 +10,8 @@ public partial class TsTimelineRepairWindow : ClassicWindow
     public TsTimelineRepairWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsTimelineRepairWindowViewModel { IsBusy: true });
         Loaded += OnLoaded;
         Closed += OnClosed;
     }

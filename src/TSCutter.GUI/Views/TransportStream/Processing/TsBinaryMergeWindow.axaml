@@ -146,7 +146,7 @@
                     Command="{Binding CancelCommand}" MinWidth="80" />
             <Button Grid.Column="4" Content="{DynamicResource String.TsBinaryMerge.Merge}"
                     Command="{Binding MergeCommand}" MinWidth="120" />
-            <Button Grid.Column="5" Content="{DynamicResource String.Window.Close}" MinWidth="80" IsCancel="True"
+            <Button Grid.Column="5" Content="{DynamicResource String.Window.Close}" MinWidth="80"
                     Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
         </Grid>
     </Grid>

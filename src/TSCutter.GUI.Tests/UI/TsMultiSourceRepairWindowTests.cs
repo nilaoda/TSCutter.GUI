@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
@@ -63,6 +64,34 @@ public sealed class TsMultiSourceRepairWindowTests
                     Assert.Equal(0, vm.AnalysisIssueCount);
                     Assert.True(vm.CanOutput);
                     Assert.Equal(3, vm.CoverageSpans.Count);
+                    window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                    Assert.True(window.IsVisible);
+                    Assert.Empty(window.OwnedWindows);
+                    Assert.True(vm.HasAnalysis);
+                    Action[] closeRequests =
+                    [
+                        () => WindowCommands.Close.Execute(window),
+                        () => window.Close()
+                    ];
+                    vm.IsBusy = true;
+                    foreach (var request in closeRequests)
+                    {
+                        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+                        Assert.Empty(window.OwnedWindows);
+                        request();
+                        var prompt = Assert.Single(window.OwnedWindows);
+                        window.Close();
+                        Assert.Same(prompt, Assert.Single(window.OwnedWindows));
+                        Assert.True(vm.HasAnalysis);
+                        Assert.Equal(2, vm.Sources.Count);
+                        prompt.Close();
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.True(window.IsVisible);
+                        Assert.True(vm.HasAnalysis);
+                        Assert.Equal(3, vm.CoverageSpans.Count);
+                    }
+                    vm.IsBusy = false;
+                    Assert.True(vm.CanOutput);
                     foreach (var language in new[] { "zh-CN", "en-US" })
                     foreach (var theme in new[] { ClassicTheme.Standard, CustomTheme.MacOS, CustomTheme.MacOSDark })
                     foreach (var width in new[] { 900, 720 })

@@ -192,7 +192,7 @@
                     <Button Content="{DynamicResource String.PlaybackBenchmark.Cancel}" Command="{Binding CancelCommand}"
                             IsVisible="{Binding IsBusy}" HorizontalAlignment="Stretch" />
                 </Grid>
-                <Button Content="{DynamicResource String.Window.Close}" MinWidth="80" IsCancel="True"
+                <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
                         Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
             </StackPanel>
         </Grid>

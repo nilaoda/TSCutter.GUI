@@ -9,6 +9,7 @@
     <x:String x:Key="String.Window.Maximize">最大化</x:String>
     <x:String x:Key="String.Window.Restore">還原</x:String>
     <x:String x:Key="String.Window.Close">關閉</x:String>
+    <x:String x:Key="String.Window.ConfirmCloseBusy">目前工作仍在執行，關閉視窗將停止工作。&#10;&#10;是否關閉視窗？</x:String>
     <x:String x:Key="String.Window.ExitFullScreen">結束全螢幕</x:String>
     <x:String x:Key="String.PleaseLoadVideo">請載入影片</x:String>
     <x:String x:Key="String.PleaseLoadAVideo">請載入一個影片</x:String>

@@ -2,6 +2,7 @@ using System;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Classic.Avalonia.Theme;
+using TSCutter.GUI.Themes;
 using TSCutter.GUI.Controls;
 using TSCutter.GUI.ViewModels.TransportStream.Analysis;
 
@@ -12,6 +13,8 @@ public partial class TsCheckWindow : ClassicWindow
     public TsCheckWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsCheckWindowViewModel { IsScanning: true });
         Loaded += OnLoaded;
         Closed += OnClosed;
     }

@@ -12,6 +12,8 @@ using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Themes;
 using TSCutter.GUI.ViewModels.TransportStream.Processing;
 using TSCutter.GUI.Views.Application;
+using TSCutter.GUI.Views.Media;
+using TSCutter.GUI.Views.Player;
 using TSCutter.GUI.Views.Editing;
 using TSCutter.GUI.Views.Preview;
 using TSCutter.GUI.Views.TransportStream.Analysis;
@@ -24,6 +26,14 @@ namespace TSCutter.GUI.Tests.UI;
 [Collection("Avalonia UI")]
 public sealed class DialogCloseTests
 {
+    internal static void CloseWithConfirmation(Window window)
+    {
+        window.Close();
+        if (window.OwnedWindows.SingleOrDefault()?.Content is MessageBox message)
+            message.PickOption(MessageBoxResult.Yes);
+        Dispatcher.UIThread.RunJobs();
+    }
+
     [Theory]
     [InlineData("en-US")]
     [InlineData("zh-CN")]
@@ -90,6 +100,13 @@ public sealed class DialogCloseTests
                     WindowCommands.Close.Execute(window);
                     Dispatcher.UIThread.RunJobs();
                     Assert.True(window.IsVisible);
+                    Assert.IsType<MessageBox>(Assert.Single(window.OwnedWindows).Content).PickOption(MessageBoxResult.No);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(window.IsVisible);
+                    WindowCommands.Close.Execute(window);
+                    Assert.IsType<MessageBox>(Assert.Single(window.OwnedWindows).Content).PickOption(MessageBoxResult.Yes);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.True(window.IsVisible);
                     finish();
                     Dispatcher.UIThread.RunJobs();
                     Assert.False(window.IsVisible);
@@ -104,7 +121,38 @@ public sealed class DialogCloseTests
     }
 
     [Fact]
-    public async Task ToolFootersFitMinimumWidthsAndEscapeClosesAcrossThemes()
+    public async Task FinishingATaskDoesNotBypassAnOpenCloseConfirmation()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(new LocalizationService());
+            var isBusy = true;
+            var window = new ClassicWindow();
+            WindowCommands.ConfirmBeforeClose(window, () => isBusy);
+            try
+            {
+                window.Show();
+                window.Close();
+                var prompt = Assert.Single(window.OwnedWindows);
+                isBusy = false;
+                window.Close();
+                Assert.True(window.IsVisible);
+                Assert.Same(prompt, Assert.Single(window.OwnedWindows));
+                prompt.Close();
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(window.IsVisible);
+                window.Close();
+                Assert.False(window.IsVisible);
+            }
+            finally { CloseWithConfirmation(window); }
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ToolFootersFitMinimumWidthsAndWorkingWindowsStayOpenOnEscape()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch(() =>
@@ -120,7 +168,9 @@ public sealed class DialogCloseTests
                 () => new TsFilterWindow(), () => new TsServiceFilterWindow(),
                 () => new TsEsExtractorWindow(), () => new TsRemuxWindow(),
                 () => new TsBinaryMergeWindow(), () => new TsMultiSourceRepairWindow(),
-                () => new TsTimelineRepairWindow(), () => new UpdatesInfoWindow()
+                () => new TsTimelineRepairWindow(), () => new UpdatesInfoWindow(),
+                () => new TsBatchCheckWindow(), () => new MediaMuxWindow(),
+                () => new PlaybackBenchmarkWindow()
             ];
             foreach (var create in factories)
             {
@@ -147,7 +197,8 @@ public sealed class DialogCloseTests
                             Dispatcher.UIThread.RunJobs();
                             window.UpdateLayout();
                             var close = Assert.Single(window.GetVisualDescendants().OfType<Button>(),
-                                button => button.Command == WindowCommands.Close);
+                                button => button.Command == WindowCommands.Close ||
+                                    window is TsBatchCheckWindow && Equals(button.Content, LocalizationManager.Instance.String_Window_Close));
                             Assert.True(close.IsEffectivelyVisible && close.IsEffectivelyEnabled);
                             var position = close.TranslatePoint(default, window)!.Value;
                             Assert.True(position.X >= 0 && position.X + close.Bounds.Width <= window.Bounds.Width + 1,
@@ -162,7 +213,15 @@ public sealed class DialogCloseTests
                         }
                     }
                     window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
-                    Assert.False(window.IsVisible);
+                    if (window is MediainfoWindow or UpdatesInfoWindow)
+                        Assert.False(window.IsVisible);
+                    else
+                    {
+                        Assert.True(window.IsVisible);
+                        Assert.Empty(window.OwnedWindows);
+                        WindowCommands.Close.Execute(window);
+                        Assert.False(window.IsVisible);
+                    }
                 }
                 finally
                 {

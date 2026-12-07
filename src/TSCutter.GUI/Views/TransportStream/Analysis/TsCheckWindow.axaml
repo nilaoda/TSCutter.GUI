@@ -256,7 +256,7 @@
             <Button Content="{DynamicResource String.TsCheck.Start}" Command="{Binding StartCommand}" Width="100" />
             <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" Width="100" />
             <Button Content="{DynamicResource String.TsCheck.Export}" Command="{Binding ExportCommand}" Width="120" />
-            <Button Content="{DynamicResource String.Window.Close}" MinWidth="80" IsCancel="True"
+            <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
                     Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
         </StackPanel>
     </Grid>
