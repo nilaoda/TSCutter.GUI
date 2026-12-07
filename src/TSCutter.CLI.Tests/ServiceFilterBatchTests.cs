@@ -28,12 +28,15 @@ public sealed class ServiceFilterBatchTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task EachProgramFollowsItsOwnTables()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EachProgramFollowsItsOwnTables(bool sharedPmtPid)
     {
         var source = Path.Combine(_directory, "source.ts");
         var packets = new List<byte[]>();
-        var pat = Pat((1, 0x1000), (2, 0x1001));
+        var secondTable = sharedPmtPid ? 0x1000 : 0x1001;
+        var pat = Pat((1, 0x1000), (2, secondTable));
         var program1 = Pmt(1, 0, 0x0100, (0x1B, 0x0100), (0x0F, 0x0101));
         var program2Before = Pmt(2, 0, 0x0200, (0x1B, 0x0200));
         var program2After = Pmt(2, 1, 0x0200, (0x1B, 0x0200), (0x0F, 0x0201));
@@ -42,8 +45,9 @@ public sealed class ServiceFilterBatchTests : IDisposable
             if (index % 500 == 0)
             {
                 packets.Add(Section(0x0000, pat, index / 500));
-                packets.Add(Section(0x1000, program1, index / 500));
-                packets.Add(Section(0x1001, index < 2_000 ? program2Before : program2After, index / 500));
+                packets.Add(Section(0x1000, program1, sharedPmtPid ? index / 250 : index / 500));
+                packets.Add(Section(secondTable, index < 2_000 ? program2Before : program2After,
+                    sharedPmtPid ? index / 250 + 1 : index / 500));
             }
             packets.Add(Media((index % 5) switch { 0 => 0x0100, 1 => 0x0101, 2 => 0x0200, _ => 0x0201 }, index));
         }
@@ -52,22 +56,100 @@ public sealed class ServiceFilterBatchTests : IDisposable
         TsCheckResult catalog;
         using (var analyzer = new TsStreamAnalyzer())
             catalog = await analyzer.AnalyzeAsync(source, null, CancellationToken.None, TsProgramFilterWriter.CatalogOptions);
+        Assert.Equal([0x0100, 0x0101], catalog.Programs[1].StreamDefinitions.Keys.Order());
+        Assert.Equal([0x0200, 0x0201], catalog.Programs[2].StreamDefinitions.Keys.Order());
         var first = Path.Combine(_directory, "one.ts");
         var second = Path.Combine(_directory, "two.ts");
         var result = await new TsServiceFilterService().FilterAsync(source, catalog,
             [new TsServiceFilterOutput { ServiceId = 1, OutputPath = first }, new TsServiceFilterOutput { ServiceId = 2, OutputPath = second }]);
 
         Assert.Equal([0x0000, 0x0100, 0x0101, 0x1000], result.Outputs[0].WrittenPids);
-        Assert.Equal([0x0000, 0x0200, 0x0201, 0x1001], result.Outputs[1].WrittenPids);
+        Assert.Equal([0x0000, 0x0200, 0x0201, secondTable], result.Outputs[1].WrittenPids);
         Assert.Equal([0x0200, 0x0201], result.Outputs[1].StreamPids);
         var one = Read(first);
         Assert.DoesNotContain(one, packet => Pid(packet) is 0x0200 or 0x0201 or 0x1001);
         Assert.Equal(packets.Where(packet => Pid(packet) is 0x0100 or 0x0101), one.Where(packet => Pid(packet) is 0x0100 or 0x0101));
         // 节目 2：新音轨 0x0201 只在新版 PMT 生效之后写出，此前源中的 0x0201 包没有节目表声明，不写入。
         var two = Read(second);
-        var switchAt = packets.FindIndex(packet => packet.AsSpan().SequenceEqual(Section(0x1001, program2After, 4)));
+        Assert.All(one.Where(packet => Pid(packet) == 0x1000), packet => Assert.Equal(1, (packet[8] << 8) | packet[9]));
+        Assert.All(two.Where(packet => Pid(packet) == secondTable), packet => Assert.Equal(2, (packet[8] << 8) | packet[9]));
+        var switchAt = packets.FindIndex(packet => packet.AsSpan().SequenceEqual(Section(secondTable, program2After, sharedPmtPid ? 9 : 4)));
         Assert.Equal(packets.Skip(switchAt).Where(packet => Pid(packet) == 0x0201), two.Where(packet => Pid(packet) == 0x0201));
         Assert.Equal(packets.Where(packet => Pid(packet) == 0x0200), two.Where(packet => Pid(packet) == 0x0200));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SharedPmtPidUsesTheSectionProgramNumber(bool inventoryOnly)
+    {
+        byte[][] packets = [Section(0, Pat((1, 0x1000), (2, 0x1000), (3, 0x1001)), 0),
+            Section(0x1000, Pmt(1, 0, 0x100, (0x1B, 0x100)), 0),
+            Section(0x1000, Pmt(2, 0, 0x200, (0x0F, 0x200)), 1),
+            Section(0x1001, Pmt(3, 0, 0x300, (0x0F, 0x300)), 0),
+            Section(0x1000, Pmt(3, 1, 0x555, (0x0F, 0x555)), 2),
+            Section(0x1000, Pmt(4, 0, 0x666, (0x0F, 0x666)), 3)];
+        using var input = new MemoryStream(packets.SelectMany(packet => packet).ToArray());
+        using var analyzer = new TsStreamAnalyzer();
+        var catalog = await analyzer.AnalyzeAsync(input, "shared.ts", null, default,
+            new TsStreamAnalyzeOptions { InventoryOnly = inventoryOnly });
+
+        Assert.Equal([1, 2, 3], catalog.Programs.Keys.Order());
+        foreach (var program in catalog.Programs.Values)
+        {
+            Assert.Equal(program.ProgramNumber * 0x100, program.PcrPid);
+            Assert.Equal([program.PcrPid], program.StreamDefinitions.Keys);
+        }
+        Assert.Null(catalog.Pids[0x1000].ProgramNumber);
+        Assert.Equal(3, catalog.Pids[0x1001].ProgramNumber);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SharedPmtSurvivesAnotherProgramsWithdrawalOrMove(bool move)
+    {
+        var pat = Section(0, Pat((1, 0x1000), (2, 0x1000)), 0);
+        var first = Section(0x1000, Pmt(1, 0, 0x100, (0x1B, 0x100)), 0);
+        var second = Section(0x1000, Pmt(2, 0, 0x200, (0x0F, 0x200)), 1);
+        byte[][] initial = [pat, first, second, Media(0x100, 0), Media(0x200, 0)];
+        using var input = new MemoryStream(initial.SelectMany(packet => packet).ToArray());
+        using var analyzer = new TsStreamAnalyzer();
+        var catalog = await analyzer.AnalyzeAsync(input, "shared.ts", null, default, TsProgramFilterWriter.CatalogOptions);
+        var tables = new TsProgramTableTracker(catalog, seedStreams: false);
+        foreach (var packet in initial)
+            tables.Observe(packet);
+        var retained = tables.Programs[2];
+        Assert.False(tables.Observe(first));
+        Assert.False(tables.Observe(second));
+        Assert.Same(retained, tables.Programs[2]);
+        var changed = Section(0, move ? Pat((1, 0x1001), (2, 0x1000)) : Pat((2, 0x1000)), 1);
+        Assert.True(tables.Observe(changed));
+        Assert.True(tables.IsTablePid(0x1000));
+        Assert.False(tables.Observe(first));
+        Assert.False(tables.Observe(second));
+        Assert.Same(retained, tables.Programs[2]);
+        if (move)
+        {
+            Assert.Empty(tables.Programs[1].StreamDefinitions);
+            Assert.True(tables.Observe(Section(0x1001, Pmt(1, 0, 0x100, (0x1B, 0x100)), 0)));
+        }
+        else
+        {
+            Assert.True(tables.Observe(pat));
+            Assert.True(tables.Observe(first));
+        }
+        Assert.Equal([0x100], tables.Programs[1].StreamDefinitions.Keys);
+
+        // 清单在节目撤销或换 PID 后继续接收共享 PID 上剩余节目的新版 PMT。
+        byte[][] later = [changed, Section(0x1000, Pmt(2, 1, 0x201, (0x0F, 0x201)), 2)];
+        using var updated = new MemoryStream(initial.Concat(later).SelectMany(packet => packet).ToArray());
+        var updatedCatalog = await analyzer.AnalyzeAsync(updated, "updated.ts", null, default, TsProgramFilterWriter.CatalogOptions);
+        Assert.Equal([0x201], updatedCatalog.Programs[2].StreamDefinitions.Keys);
+        if (move)
+            Assert.Empty(updatedCatalog.Programs[1].StreamDefinitions);
+        else
+            Assert.False(updatedCatalog.Programs.ContainsKey(1));
     }
 
     [Theory]
