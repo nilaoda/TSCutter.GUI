@@ -855,14 +855,14 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
             ? GetInsertionPacketCount(insertion)
             : candidate is null ? 0 : candidate.SynthesizedPacketCount > 0
             ? candidate.SynthesizedPacketCount
-            : candidate.SourcePacketOffsets.Length;
+            : candidate.SourcePacketRange?.PacketCount ?? candidate.SourcePacketOffsets.Length;
         return string.Format(_text.Strings.String_TsRepair_Map_GapPackets,
             gap.MissingPacketModulo, packetCount);
     }
 
     private static int GetInsertionPacketCount(TsPacketInsertion insertion) => insertion.SynthesizedPacketCount > 0
         ? insertion.SynthesizedPacketCount
-        : insertion.SourcePacketOffsets.Length;
+        : insertion.SourcePacketRange?.PacketCount ?? insertion.SourcePacketOffsets.Length;
 
     private string FormatTimeRange(double start, double end, bool estimated)
     {

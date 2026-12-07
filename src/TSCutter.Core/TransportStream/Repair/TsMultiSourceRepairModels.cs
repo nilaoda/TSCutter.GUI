@@ -145,6 +145,8 @@ public sealed class TsRepairGap
 {
     public required int ReferencePid { get; init; }
     public required long ReferenceInsertOffset { get; init; }
+    // 参考源最后一包负载之后的位置；其间已有适配字段包或重复包时不使用区间补入。
+    internal long PacketRangeStartOffset { get; init; } = -1;
     public required int ExpectedContinuityCounter { get; init; }
     public required int MissingPacketModulo { get; init; }
     public long ReferencePts90k { get; set; } = long.MinValue;
@@ -162,11 +164,16 @@ public sealed class TsRepairGap
     public List<TsRepairGapCandidate> Candidates { get; } = [];
 }
 
+/// <summary>辅助源同 PID 的完整包区间（起点含、终点不含），包数包含独立适配字段包。</summary>
+public sealed record TsRepairPacketRange(long StartOffset, long EndOffset, int PacketCount, int PayloadPacketCount);
+
 public sealed class TsRepairGapCandidate
 {
     public required string SourcePath { get; init; }
     public required int SourcePid { get; init; }
     public long[] SourcePacketOffsets { get; init; } = [];
+    public TsRepairPacketRange? SourcePacketRange { get; init; }
+    internal long SourceAnchorPts90k { get; init; } = long.MinValue;
     public byte[]? ElementaryPayload { get; init; }
     public TsRepairPesBoundary[] PesBoundaries { get; init; } = [];
     public int SynthesizedPacketCount { get; init; }
@@ -347,6 +354,8 @@ public sealed class TsPacketInsertion
     public required int TargetPid { get; init; }
     public required int StartContinuityCounter { get; init; }
     public long[] SourcePacketOffsets { get; init; } = [];
+    public TsRepairPacketRange? SourcePacketRange { get; internal set; }
+    internal long ReferencePacketRangeStartOffset { get; init; } = -1;
     public byte[]? ElementaryPayload { get; init; }
     public TsRepairPesBoundary[] PesBoundaries { get; init; } = [];
     public int SynthesizedPacketCount { get; init; }

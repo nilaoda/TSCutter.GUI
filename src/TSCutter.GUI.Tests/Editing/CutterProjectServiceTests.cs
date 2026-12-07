@@ -82,10 +82,12 @@ public sealed class CutterProjectServiceTests
         var source = files.CreateSource();
         var json = CutterProjectService.Serialize(CreateProject(source));
 
-        using (var stream = new FileStream(source.Path, FileMode.Open, FileAccess.Write))
+        using (var stream = new FileStream(source.Path, FileMode.Open, FileAccess.ReadWrite))
         {
             stream.Position = 30_000;
-            stream.WriteByte(255);
+            var original = stream.ReadByte();
+            stream.Position--;
+            stream.WriteByte((byte)(original ^ 0xFF));
         }
         Assert.Throws<ProjectSourceChangedException>(() => CutterProjectService.Deserialize(json));
 
