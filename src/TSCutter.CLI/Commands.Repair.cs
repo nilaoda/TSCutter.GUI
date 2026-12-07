@@ -27,7 +27,7 @@ internal static partial class Commands
     /// 取消、失败或没有改善时只删除该临时文件，输入与已有文件保持不变。
     /// </summary>
     internal static async Task<int> RepairAsync(CLIText text, string referencePath, IReadOnlyList<string> donorPaths,
-        string? outputPath, bool matchLargeGaps, JsonObject? json, CancellationToken token, bool overwrite = false)
+        string? outputPath, bool matchLargeGaps, JsonObject? json, CancellationToken token, bool overwrite = false, bool extendCoverage = false)
     {
         var status = new ProgressLine(text);
         referencePath = Path.GetFullPath(referencePath);
@@ -53,7 +53,7 @@ internal static partial class Commands
                     ? new ImmediateProgress<TsMultiSourceProgress>(value => status.Report(
                         text.String_Repair_Progress_Analyze(value.SourceIndex + 1, value.SourceCount), value.Percent))
                     : null,
-                cancellationToken: token);
+                cancellationToken: token, analyzeCoverage: extendCoverage);
             if (matchLargeGaps && analysis.LargeGaps.Count > 0)
             {
                 status.End();
@@ -77,14 +77,15 @@ internal static partial class Commands
                 .Select(gap => gap.ReferenceInsertOffset).ToHashSet()
             : null;
         var plan = service.BuildOutputPlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
-            includeServiceInformation: true, largeGaps, repairTimelineOnOutput: true);
+            includeServiceInformation: true, largeGaps, repairTimelineOnOutput: true, extendCoverage);
         WriteRepairAnalysis(text, analysis, plan, largeGapsMatched, json);
         if (analysis.LargeGaps.Count > 0 && !matchLargeGaps)
             CLIConsole.Notice(text.String_Repair_LargeGapHint);
         if (outputPath is null)
             return ExitCodes.Success;
 
-        if (plan.RepairedGapCount == 0 && plan.RepairedPesRegionCount == 0 && plan.RepairedLargeGapCount == 0)
+        if (plan.RepairedGapCount == 0 && plan.RepairedPesRegionCount == 0 && plan.RepairedLargeGapCount == 0 &&
+            plan.Coverage is not { AddedDuration90k: > 0 })
         {
             CLIConsole.Warning(text.String_Repair_NothingToRepair);
             return ExitCodes.InvalidInput;
@@ -220,6 +221,39 @@ internal static partial class Commands
             json["planned_gaps"] = plan.RepairedGapCount;
             json["planned_regions"] = plan.RepairedPesRegionCount;
             json["planned_long_gaps"] = plan.RepairedLargeGapCount;
+            if (plan.Coverage is { } coverage)
+            {
+                json["coverage"] = new JsonObject
+                {
+                    ["added_head_seconds"] = coverage.AddedHead90k / 90_000.0,
+                    ["added_tail_seconds"] = coverage.AddedTail90k / 90_000.0,
+                    ["output_seconds"] = coverage.OutputDuration90k / 90_000.0,
+                    ["spans"] = JsonRows(coverage.Spans, span => new JsonObject
+                    {
+                        ["source"] = span.SourcePath,
+                        ["reference"] = span.IsReference,
+                        ["start"] = span.StartPts90k / 90_000.0,
+                        ["end"] = span.EndPts90k / 90_000.0
+                    }),
+                    ["uncovered_intervals"] = JsonRows(coverage.UncoveredIntervals, gap => new JsonObject
+                    {
+                        ["source"] = gap.SourcePath,
+                        ["pid"] = gap.ReferencePid,
+                        ["start"] = gap.StartPts90k / 90_000.0,
+                        ["end"] = gap.EndPts90k / 90_000.0
+                    }),
+                    ["exclusions"] = JsonRows(coverage.ExcludedSources, pair => new JsonObject
+                    {
+                        ["path"] = pair.Key,
+                        ["reason"] = pair.Value.ToString()
+                    }),
+                    ["sources"] = JsonRows(analysis.Coverage!.Sources, source => new JsonObject
+                    {
+                        ["path"] = source.SourcePath,
+                        ["status"] = source.Exclusion.ToString()
+                    })
+                };
+            }
             return;
         }
 
@@ -274,7 +308,28 @@ internal static partial class Commands
         WriteTextField(text.String_Repair_PlannedGaps, Invariant(plan.RepairedGapCount));
         WriteTextField(text.String_Repair_PlannedRegions, Invariant(plan.RepairedPesRegionCount));
         WriteTextField(text.String_Repair_PlannedLargeGaps, Invariant(plan.RepairedLargeGapCount));
+        if (plan.Coverage is { } coveragePlan)
+        {
+            Console.WriteLine(text.String_Repair_CoverageSummary(
+                TsCheckEvent.FormatTime(coveragePlan.OutputDuration90k / 90_000.0),
+                TsCheckEvent.FormatTime(coveragePlan.AddedHead90k / 90_000.0),
+                TsCheckEvent.FormatTime(coveragePlan.AddedTail90k / 90_000.0)));
+            foreach (var (path, reason) in coveragePlan.ExcludedSources)
+                CLIConsole.Warning(text.String_Repair_CoverageExcluded(path, CoverageExclusionText(text, reason)));
+            foreach (var gap in coveragePlan.UncoveredIntervals)
+                CLIConsole.Warning(text.String_Repair_CoverageGap(gap.SourcePath, Pid(gap.ReferencePid),
+                    TsCheckEvent.FormatTime((gap.EndPts90k - gap.StartPts90k) / 90_000.0)));
+        }
     }
+
+    private static string CoverageExclusionText(CLIText text, TsRepairCoverageExclusion reason) => reason switch
+    {
+        TsRepairCoverageExclusion.IncompleteTrackMapping => text.String_Repair_CoverageIncomplete,
+        TsRepairCoverageExclusion.DamagedSource => text.String_Repair_CoverageDamaged,
+        TsRepairCoverageExclusion.UnstableClock => text.String_Repair_CoverageClock,
+        TsRepairCoverageExclusion.IndexLimit => text.String_Repair_CoverageLimit,
+        _ => text.String_Repair_CoverageUnaligned
+    };
 
     /// <summary>
     /// 经同目录临时文件写出新文件：<paramref name="write"/> 调用传入的打开函数时才以 CreateNew 独占创建临时文件，

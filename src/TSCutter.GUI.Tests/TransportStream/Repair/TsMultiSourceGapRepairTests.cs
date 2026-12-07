@@ -34,6 +34,312 @@ public sealed class TsMultiSourceGapRepairTests
     }
 
     [Theory]
+    [InlineData(0, 100, false, 0)]
+    [InlineData(0, 60, false, 0)]
+    [InlineData(40, 100, false, 0)]
+    [InlineData(0, 100, true, 0)]
+    [InlineData(0, 100, false, 270_000)]
+    public async Task CoverageExtensionDeduplicatesEachTrackAndKeepsTheReferenceTimeline(
+        int donorStart, int donorEnd, bool damagedReference, long audioDelay)
+    {
+        using var directory = new TemporaryDirectory("ts-coverage");
+        await BuildCoverageStream(20, 80, 0, false, damagedReference, audioDelay: audioDelay).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(donorStart, donorEnd, damagedReference ? 0 : 450_000, true).WriteAsync(directory.DonorPath);
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        var pids = analysis.Tracks.Select(track => track.ReferencePid).ToHashSet();
+        Assert.Null(service.BuildOutputPlan(analysis, pids, true).Coverage);
+        var plan = service.BuildOutputPlan(analysis, pids, true, extendCoverage: true);
+        Assert.True(plan.Coverage!.AddedDuration90k > 0);
+        using var output = new MemoryStream();
+        var result = await service.OutputAsync(plan, directory.OutputPath, () => output);
+        Assert.Equal(0, result.RemainingErrorCount);
+        var bytes = output.ToArray();
+        var first = Math.Min(20, donorStart);
+        var last = Math.Max(80, donorEnd);
+        foreach (var (pid, audioOffset) in new[] { (VideoPid, 0L), (AudioPid, 1800 + audioDelay) })
+        {
+            var actual = new List<long>();
+            for (var offset = 0; offset < bytes.Length; offset += PacketSize)
+            {
+                var packet = bytes.AsSpan(offset, PacketSize);
+                var info = TsPacketParser.Parse(packet);
+                if (info.Pid == pid && info.PayloadStart)
+                    actual.Add(TsTimestampFieldCodec.ReadPesTimestamp(
+                        packet.Slice(info.PayloadOffset + 9, 5)));
+            }
+            Assert.Equal(Enumerable.Range(first, last - first).Select(frame => 900_000L + frame * 3600 + audioOffset), actual);
+        }
+        Assert.Equal(0, ((bytes[1] & 0x1F) << 8) | bytes[2]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoverageCanExtendThroughAnOverlappingDonorAndExcludesUnrelatedContent(bool extendHead)
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-chain");
+        var tailPath = Path.ChangeExtension(directory.DonorPath, ".tail.ts");
+        var unrelatedPath = Path.ChangeExtension(directory.DonorPath, ".unrelated.ts");
+        await BuildCoverageStream(extendHead ? 60 : 0, extendHead ? 100 : 40, 0, false).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(extendHead ? 30 : 20, extendHead ? 80 : 70, 0, true).WriteAsync(directory.DonorPath);
+        await BuildCoverageStream(extendHead ? 0 : 50, extendHead ? 50 : 100, 0, true).WriteAsync(tailPath);
+        await BuildCoverageStream(150, 190, 0, true).WriteAsync(unrelatedPath);
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, tailPath, directory.DonorPath, unrelatedPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        var plan = service.BuildOutputPlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+            true, extendCoverage: true);
+        Assert.Equal(3, plan.Coverage!.Spans.Count);
+        Assert.Equal(TsRepairCoverageExclusion.NoVerifiedOverlap,
+            analysis.Coverage!.Sources.Single(source => source.SourcePath == unrelatedPath).Exclusion);
+        using var output = new MemoryStream();
+        var result = await service.OutputAsync(plan, directory.OutputPath, () => output);
+        Assert.Equal(0, result.RemainingErrorCount);
+        var bytes = output.ToArray();
+        Assert.Equal(100, Enumerable.Range(0, bytes.Length / PacketSize).Count(index =>
+            ((bytes[index * PacketSize + 1] & 0x1F) << 8 | bytes[index * PacketSize + 2]) == VideoPid &&
+            (bytes[index * PacketSize + 1] & 0x40) != 0));
+    }
+
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(45, true)]
+    public async Task CoverageRejectsDamageOnlyWhenItIsInsideTheExtension(int damagedFrame, bool includesHead)
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-damage");
+        await BuildCoverageStream(20, 80, 0, false).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 0, true, true, damageFrame: damagedFrame).WriteAsync(directory.DonorPath);
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        var plan = service.BuildOutputPlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+            true, extendCoverage: true);
+        Assert.Equal(includesHead, plan.Coverage!.AddedHead90k > 0);
+        Assert.True(plan.Coverage.AddedTail90k > 0);
+        using var output = new MemoryStream();
+        Assert.Equal(0, (await service.OutputAsync(plan, directory.OutputPath, () => output)).RemainingErrorCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoverageRoutesDedicatedAndMediaPcrToTheReferencePid(bool referenceHasDedicatedPcr)
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-pcr");
+        await BuildCoverageStream(20, 80, 0, false, dedicatedPcr: referenceHasDedicatedPcr).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 450_000, true, dedicatedPcr: !referenceHasDedicatedPcr).WriteAsync(directory.DonorPath);
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        var plan = service.BuildOutputPlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+            true, extendCoverage: true);
+        using var output = new MemoryStream();
+        Assert.Equal(0, (await service.OutputAsync(plan, directory.OutputPath, () => output)).RemainingErrorCount);
+        var bytes = output.ToArray();
+        var pcrPid = referenceHasDedicatedPcr ? 0x1000 : VideoPid;
+        var clocks = new List<long>();
+        for (var offset = 0; offset < bytes.Length; offset += PacketSize)
+        {
+            var packet = bytes.AsSpan(offset, PacketSize);
+            if (TsPacketParser.Parse(packet).Pid == pcrPid &&
+                TsTimestampFieldCodec.TryReadPcr(packet, out var pcr, out _, out _))
+                clocks.Add(pcr);
+        }
+        Assert.Equal(100, clocks.Count);
+        Assert.Equal(Enumerable.Range(0, 100).Select(frame => 891_000L + frame * 3600), clocks);
+    }
+
+    [Fact]
+    public async Task CoverageDoesNotGuessWithRepeatedContentAndChecksSourceChangesBeforeOpeningOutput()
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-guards");
+        await BuildCoverageStream(20, 80, 0, false, repeatContent: true).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 0, true, repeatContent: true).WriteAsync(directory.DonorPath);
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        Assert.Equal(0, service.BuildCoveragePlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet()).AddedDuration90k);
+
+        await BuildCoverageStream(20, 80, 0, false).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 0, true).WriteAsync(directory.DonorPath);
+        analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        var plan = service.BuildOutputPlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+            true, extendCoverage: true);
+        await using (var changed = new FileStream(directory.DonorPath, FileMode.Append))
+            changed.WriteByte(0);
+        var exception = await Assert.ThrowsAsync<TsRepairException>(() =>
+            service.OutputAsync(plan, directory.OutputPath, () => throw new InvalidOperationException("Output must not open.")));
+        Assert.Equal(TsRepairErrorCode.SourceChanged, exception.Code);
+    }
+
+    [Fact]
+    public async Task CoverageReportsUncoveredIntervalsWithoutCompressingTime()
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-uncovered");
+        await BuildCoverageStream(60, 100, 0, false).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 0, true).WriteAsync(directory.DonorPath);
+        var donor = await File.ReadAllBytesAsync(directory.DonorPath);
+        using var shortened = new MemoryStream();
+        var frame = -1L;
+        for (var offset = 0; offset < donor.Length; offset += PacketSize)
+        {
+            var packet = donor.AsSpan(offset, PacketSize);
+            if (TsTimestampFieldCodec.TryReadPcr(packet, out var pcr, out _, out _))
+                frame = (pcr - 891_000) / 3600;
+            // 去掉 32 帧，两个 PID 的 CC 恰好各回绕整数次，仍需通过时间戳报告未覆盖区间。
+            if (frame is < 10 or >= 42)
+                shortened.Write(packet);
+        }
+        await File.WriteAllBytesAsync(directory.DonorPath, shortened.ToArray());
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        var plan = service.BuildOutputPlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+            true, extendCoverage: true);
+        Assert.Equal(2, plan.Coverage!.UncoveredIntervals.Count);
+        Assert.All(plan.Coverage.UncoveredIntervals, gap => Assert.Equal(32 * 3600, gap.EndPts90k - gap.StartPts90k));
+        using var output = new MemoryStream();
+        Assert.Equal(0, (await service.OutputAsync(plan, directory.OutputPath, () => output)).RemainingErrorCount);
+        var bytes = output.ToArray();
+        var timestamps = new List<long>();
+        for (var offset = 0; offset < bytes.Length; offset += PacketSize)
+        {
+            var packet = bytes.AsSpan(offset, PacketSize);
+            var info = TsPacketParser.Parse(packet);
+            if (info.Pid == VideoPid && info.PayloadStart)
+                timestamps.Add(TsTimestampFieldCodec.ReadPesTimestamp(packet.Slice(info.PayloadOffset + 9, 5)));
+        }
+        Assert.Equal(Enumerable.Range(0, 100).Except(Enumerable.Range(10, 32))
+            .Select(index => 900_000L + index * 3600), timestamps);
+    }
+
+    [Fact]
+    public async Task CoverageExcludesAClockResetOutsideTheReferenceOverlap()
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-clock");
+        await BuildCoverageStream(20, 60, 0, false).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 0, true).WriteAsync(directory.DonorPath);
+        var bytes = await File.ReadAllBytesAsync(directory.DonorPath);
+        var reset = false;
+        for (var offset = 0; offset < bytes.Length; offset += PacketSize)
+        {
+            var packet = bytes.AsSpan(offset, PacketSize);
+            if (TsTimestampFieldCodec.TryReadPcr(packet, out var pcr, out _, out _) && pcr >= 891_000 + 80 * 3600)
+                reset = true;
+            if (reset)
+            {
+                TsTimestampFieldCodec.RewritePcr(packet, -450_000);
+                TsTimestampFieldCodec.RewritePesTimestamps(packet, -450_000, preserveFirstMarkerBit: false);
+            }
+        }
+        await File.WriteAllBytesAsync(directory.DonorPath, bytes);
+        var service = new TsMultiSourceRepairService();
+        var analysis = await service.AnalyzeAsync([directory.ReferencePath, directory.DonorPath],
+            directory.ReferencePath, normalizeTimeline: false, analyzeCoverage: true);
+        Assert.Equal(TsRepairCoverageExclusion.UnstableClock,
+            analysis.Coverage!.Sources.Single(source => source.SourcePath == directory.DonorPath).Exclusion);
+        Assert.Equal(0, service.BuildCoveragePlan(analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet()).AddedDuration90k);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoverageCollectedDuringRepairMatchesTheIndependentScan(bool normalizeTimeline)
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-shared-scan");
+        await BuildCoverageStream(20, 80, 0, false, damaged: true).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 450_000, true).WriteAsync(directory.DonorPath);
+        var service = new TsMultiSourceRepairService();
+        string[] sources = [directory.DonorPath, directory.ReferencePath];
+        var independent = await service.AnalyzeAsync(sources, directory.ReferencePath, normalizeTimeline);
+        Assert.Null(independent.Coverage);
+        await service.AnalyzeCoverageAsync(independent);
+        var extraScans = 0;
+        var progress = new InlineRepairProgress(value =>
+        {
+            if (value.Phase == TsMultiSourceProgressPhase.CoverageAnalysis)
+                System.Threading.Interlocked.Increment(ref extraScans);
+        });
+        var shared = await service.AnalyzeAsync(sources, directory.ReferencePath, normalizeTimeline,
+            progress: progress, analyzeCoverage: true);
+        Assert.Equal(0, extraScans);
+        Assert.Equal(independent.TotalGapCount, shared.TotalGapCount);
+        Assert.Equal(independent.RepairableGapCount, shared.RepairableGapCount);
+        Assert.Equal(independent.Coverage!.Sources.Select(source => source.SourcePath),
+            shared.Coverage!.Sources.Select(source => source.SourcePath));
+        foreach (var source in independent.Coverage.Sources)
+        {
+            Assert.Equal(source.Exclusion, shared.Coverage!.Sources.Single(item => item.SourcePath == source.SourcePath).Exclusion);
+            var expected = independent.Coverage.Indexes[source.SourcePath];
+            var actual = shared.Coverage.Indexes[source.SourcePath];
+            Assert.Equal(expected.HasClockDiscontinuity, actual.HasClockDiscontinuity);
+            foreach (var (pid, track) in expected.Tracks)
+            {
+                Assert.Equal(track.Anchors, actual.Tracks[pid].Anchors);
+                Assert.Equal(track.DamageOffsets, actual.Tracks[pid].DamageOffsets);
+                Assert.Equal(track.Track.LastPts90k, actual.Tracks[pid].Track.LastPts90k);
+            }
+        }
+        var pids = shared.Tracks.Select(track => track.ReferencePid).ToHashSet();
+        var expectedPlan = service.BuildCoveragePlan(independent, pids);
+        var actualPlan = service.BuildCoveragePlan(shared, pids);
+        Assert.Equal(expectedPlan.AddedHead90k, actualPlan.AddedHead90k);
+        Assert.Equal(expectedPlan.AddedTail90k, actualPlan.AddedTail90k);
+    }
+
+    [Fact]
+    public async Task CancelledSharedScanDoesNotPublishPartialCoverage()
+    {
+        using var directory = new TemporaryDirectory("ts-coverage-cancel");
+        await BuildCoverageStream(20, 80, 0, false).WriteAsync(directory.ReferencePath);
+        await BuildCoverageStream(0, 100, 0, true).WriteAsync(directory.DonorPath);
+        using var cancellation = new System.Threading.CancellationTokenSource();
+        var progress = new InlineRepairProgress(value =>
+        {
+            if (value.FilePath == directory.DonorPath && value.Phase == TsMultiSourceProgressPhase.DonorScan &&
+                value.BytesProcessed == value.FileSize)
+                cancellation.Cancel();
+        });
+        var service = new TsMultiSourceRepairService();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.AnalyzeAsync(
+            [directory.ReferencePath, directory.DonorPath], directory.ReferencePath, normalizeTimeline: false,
+            progress: progress, cancellationToken: cancellation.Token, analyzeCoverage: true));
+    }
+
+    private sealed class InlineRepairProgress(Action<TsMultiSourceProgress> report) : IProgress<TsMultiSourceProgress>
+    {
+        public void Report(TsMultiSourceProgress value) => report(value);
+    }
+
+    internal static Task WriteCoverageStreamAsync(string path, int start, int end) =>
+        BuildCoverageStream(start, end, 0, false).WriteAsync(path);
+
+    private static TsTestMux BuildCoverageStream(int start, int end, long clockOffset, bool donor,
+        bool damaged = false, int damageFrame = 45, long audioDelay = 0, bool dedicatedPcr = false,
+        bool repeatContent = false)
+    {
+        var videoPid = donor ? 0x201 : VideoPid;
+        var audioPid = donor ? 0x202 : AudioPid;
+        var pcrPid = dedicatedPcr ? 0x1000 : videoPid;
+        var mux = new TsTestMux();
+        mux.AddSection(0, BuildPatSection());
+        mux.AddSection(PmtPid, BuildPmtSection(pcrPid, (TsStreamTypes.H264, videoPid), (TsStreamTypes.Ac3, audioPid)));
+        for (var frame = start; frame < end; frame++)
+        {
+            mux.AddPcr(pcrPid, 900_000L + frame * 3600 + clockOffset - 9000);
+            var video = mux.AddPes(videoPid, 0xE0, 900_000L + frame * 3600 + clockOffset,
+                CreateRandomBytes(500, repeatContent ? 1 : frame));
+            mux.AddPes(audioPid, 0xBD, 901_800L + frame * 3600 + clockOffset + audioDelay, CreateRandomBytes(200, repeatContent ? 1 : frame + 1000));
+            if (damaged && frame == damageFrame)
+                mux.Drop(video[1].Index);
+        }
+        return mux;
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task SmallContinuityGapIsFilledWithDonorPackets(bool widePacketSpacing)

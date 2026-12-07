@@ -255,6 +255,7 @@ public sealed class TsMultiSourceAnalysisResult
     public long TimelineStartPts90k { get; set; } = long.MinValue;
     public long TimelineEndPts90k { get; set; } = long.MinValue;
     public long LargeGapTimelineStartPts90k { get; set; } = long.MinValue;
+    public TsRepairCoverageAnalysis? Coverage { get; internal set; }
     public int TotalGapCount => GetIssueCount(repairableOnly: false);
     public int RepairableGapCount => GetIssueCount(repairableOnly: true);
     public int RepairableLargeGapCount => LargeGaps.Count(item => item.Candidates.Count > 0);
@@ -275,7 +276,8 @@ public enum TsMultiSourceProgressPhase
     DonorTimelineAnalysis,
     DonorScan,
     DonorMatchingScan,
-    LargeGapMatching
+    LargeGapMatching,
+    CoverageAnalysis
 }
 
 public readonly record struct TsMultiSourceProgress(
@@ -316,6 +318,7 @@ public sealed class TsRepairOutputPlan
     public Dictionary<long, List<TsLargeGapInsertion>> LargeGapInsertions { get; } = [];
     public List<TsPacketReplacement> Replacements { get; } = [];
     public HashSet<long> DiscardPacketOffsets { get; } = [];
+    public TsRepairCoveragePlan? Coverage { get; internal set; }
     public int RepairedGapCount { get; set; }
     public long RepairedPacketCount { get; set; }
     public int RepairedPesRegionCount { get; set; }
@@ -325,6 +328,7 @@ public sealed class TsRepairOutputPlan
 
 public sealed class TsLargeGapTrackInsertion
 {
+    internal bool PcrOnly { get; init; }
     public required int SourcePid { get; init; }
     public required int TargetPid { get; init; }
     public required int StartContinuityCounter { get; init; }
@@ -344,6 +348,7 @@ public sealed class TsLargeGapInsertion
     public required long SourceStartOffset { get; init; }
     public required long SourceEndOffset { get; init; }
     public required long Duration90k { get; init; }
+    internal bool IsCoverageExtension { get; init; }
     public List<TsLargeGapTrackInsertion> Tracks { get; } = [];
 }
 

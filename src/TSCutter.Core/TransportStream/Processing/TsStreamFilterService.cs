@@ -179,10 +179,11 @@ public sealed class TsStreamFilterService
         IReadOnlySet<long> discardPacketOffsets,
         TsRepairOutputValidator outputValidator,
         TsTimelineRepairService.OutputPacketRewriter? timelineRewriter,
+        IReadOnlyDictionary<int, (long Start, long End)>? coverageRanges = null,
         IProgress<TsFilterProgress>? progress = null,
         CancellationToken cancellationToken = default) =>
         FilterCoreAsync(sourcePath, outputPath, openOutput, catalog, plan, insertions, largeGapInsertions, replacements,
-            discardPacketOffsets, outputValidator, timelineRewriter, progress, cancellationToken);
+            discardPacketOffsets, outputValidator, timelineRewriter, progress, cancellationToken, coverageRanges: coverageRanges);
 
     private async Task<TsFilterResult> FilterCoreAsync(
         string sourcePath,
@@ -198,7 +199,8 @@ public sealed class TsStreamFilterService
         TsTimelineRepairService.OutputPacketRewriter? timelineRewriter,
         IProgress<TsFilterProgress>? progress,
         CancellationToken cancellationToken,
-        TsProgramTableTracker? tables = null)
+        TsProgramTableTracker? tables = null,
+        IReadOnlyDictionary<int, (long Start, long End)>? coverageRanges = null)
     {
         ValidateOutputPath(sourcePath, outputPath);
         if (insertions is not null)
@@ -373,7 +375,8 @@ public sealed class TsStreamFilterService
                             throw new TsRepairException(TsRepairErrorCode.InvalidRepairData);
                         }
 
-                        var synthesizedContinuityCounter = insertion.StartContinuityCounter;
+                        var synthesizedContinuityCounter = (insertion.StartContinuityCounter +
+                            (hasContinuityOffset[insertion.TargetPid] ? continuityOffsets[insertion.TargetPid] : 0)) & 15;
                         foreach (var segment in layout)
                         {
                             var segmentPayloadOffset = 0;
@@ -431,7 +434,8 @@ public sealed class TsStreamFilterService
                             PacketSize * 256, FileOptions.Asynchronous | FileOptions.RandomAccess);
                         donorStreams[insertion.SourcePath] = donor;
                     }
-                    var continuityCounter = insertion.StartContinuityCounter;
+                    var continuityCounter = (insertion.StartContinuityCounter +
+                        (hasContinuityOffset[insertion.TargetPid] ? continuityOffsets[insertion.TargetPid] : 0)) & 15;
                     foreach (var sourceOffset in insertion.SourcePacketOffsets)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -487,6 +491,11 @@ public sealed class TsStreamFilterService
 
                 foreach (var insertion in rangeInsertions)
                 {
+                    if (insertion.IsCoverageExtension)
+                    {
+                        foreach (var (pid, section) in plan.PsiSections.OrderBy(pair => pair.Key))
+                            await WriteTableAsync(pid, section, 0, referenceFileOffset).ConfigureAwait(false);
+                    }
                     if (!donorStreams.TryGetValue(insertion.SourcePath, out var donor))
                     {
                         donor = MediaFileUtil.OpenRead(
@@ -495,15 +504,18 @@ public sealed class TsStreamFilterService
                         donorStreams[insertion.SourcePath] = donor;
                     }
 
-                    var tracks = insertion.Tracks.ToDictionary(item => item.SourcePid);
-                    var continuityCounters = insertion.Tracks.ToDictionary(
+                    var tracks = insertion.Tracks.GroupBy(item => item.SourcePid)
+                        .ToDictionary(group => group.Key, group => group.ToArray());
+                    var outputTracks = insertion.Tracks.DistinctBy(item => item.TargetPid).ToArray();
+                    var continuityCounters = outputTracks.ToDictionary(
                         item => item.TargetPid,
                         item => hasWrittenContinuity[item.TargetPid]
                             ? nextWrittenContinuity[item.TargetPid]
                             : item.StartContinuityCounter);
-                    var packetCounts = insertion.Tracks.ToDictionary(item => item.TargetPid, _ => 0);
-                    var payloadPacketCounts = insertion.Tracks.ToDictionary(item => item.TargetPid, _ => 0);
+                    var packetCounts = outputTracks.ToDictionary(item => item.TargetPid, _ => 0);
+                    var payloadPacketCounts = outputTracks.ToDictionary(item => item.TargetPid, _ => 0);
                     donor.Position = insertion.SourceStartOffset;
+                    var extensionPackets = 0;
                     while (donor.Position < insertion.SourceEndOffset)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -513,45 +525,64 @@ public sealed class TsStreamFilterService
                             .ConfigureAwait(false);
                         if (repairPacket[0] != 0x47)
                             throw new TsRepairException(TsRepairErrorCode.SourceChanged);
+                        if (insertion.IsCoverageExtension && ++extensionPackets % 8192 == 0)
+                        {
+                            foreach (var (tablePid, section) in plan.PsiSections.OrderBy(pair => pair.Key))
+                                await WriteTableAsync(tablePid, section, 0, referenceFileOffset).ConfigureAwait(false);
+                        }
                         var sourcePid = ((repairPacket[1] & 0x1F) << 8) | repairPacket[2];
-                        if (!tracks.TryGetValue(sourcePid, out var track) ||
-                            sourceOffset < track.SourceStartOffset ||
-                            sourceOffset >= track.SourceEndOffset)
-                        {
+                        if (!tracks.TryGetValue(sourcePid, out var routes))
                             continue;
-                        }
-                        if ((repairPacket[1] & 0x80) != 0)
-                            throw new TsRepairException(TsRepairErrorCode.SourceChanged);
-
-                        await EnsurePacketSpaceAsync().ConfigureAwait(false);
-                        var packet = outputBuffer.AsSpan(outputLength, PacketSize);
-                        repairPacket.CopyTo(packet);
-                        packet[1] = (byte)((packet[1] & 0x60) | ((track.TargetPid >> 8) & 0x1F));
-                        packet[2] = (byte)track.TargetPid;
-                        var continuityCounter = continuityCounters[track.TargetPid];
-                        var hasPayload = (((packet[3] >> 4) & 0x03) & 0x01) != 0;
-                        // 独立 PCR 包没有负载，CC 应沿用上一负载包，而不是提前使用下一包的 CC。
-                        packet[3] = (byte)((packet[3] & 0xF0) |
-                            (hasPayload ? continuityCounter : (continuityCounter + 15) & 15));
-                        if (hasPayload)
+                        foreach (var track in routes)
                         {
-                            continuityCounters[track.TargetPid] = (continuityCounter + 1) & 0x0F;
-                            payloadPacketCounts[track.TargetPid]++;
+                            if (sourceOffset < track.SourceStartOffset || sourceOffset >= track.SourceEndOffset)
+                                continue;
+                            if ((repairPacket[1] & 0x80) != 0)
+                                throw new TsRepairException(TsRepairErrorCode.SourceChanged);
+
+                            await EnsurePacketSpaceAsync().ConfigureAwait(false);
+                            var packet = outputBuffer.AsSpan(outputLength, PacketSize);
+                            repairPacket.CopyTo(packet);
+                            if (track.PcrOnly)
+                            {
+                                if (!TryWritePcrOnlyPacket(repairPacket, outputBuffer, ref outputLength))
+                                    continue;
+                                outputLength -= PacketSize;
+                                packet = outputBuffer.AsSpan(outputLength, PacketSize);
+                            }
+                            packet[1] = (byte)((packet[1] & 0x60) | ((track.TargetPid >> 8) & 0x1F));
+                            packet[2] = (byte)track.TargetPid;
+                            var continuityCounter = continuityCounters[track.TargetPid];
+                            var hasPayload = (((packet[3] >> 4) & 0x03) & 0x01) != 0;
+                            // 独立 PCR 包没有负载，CC 应沿用上一负载包，而不是提前使用下一包的 CC。
+                            packet[3] = (byte)((packet[3] & 0xF0) |
+                                (hasPayload ? continuityCounter : (continuityCounter + 15) & 15));
+                            if (hasPayload)
+                            {
+                                continuityCounters[track.TargetPid] = (continuityCounter + 1) & 0x0F;
+                                payloadPacketCounts[track.TargetPid]++;
+                            }
+                            if ((packet[1] & 0x40) != 0)
+                                TsTimestampFieldCodec.RewritePesTimestamps(
+                                    packet, track.TimestampOffset90k,
+                                    preserveFirstMarkerBit: false);
+                            TsTimestampFieldCodec.RewritePcr(
+                                packet, track.PcrTimestampOffset90k);
+                            packetCounts[track.TargetPid]++;
+                            CompletePacket(referenceFileOffset, true, false);
                         }
-                        if ((packet[1] & 0x40) != 0)
-                            TsTimestampFieldCodec.RewritePesTimestamps(
-                                packet, track.TimestampOffset90k,
-                                preserveFirstMarkerBit: false);
-                        TsTimestampFieldCodec.RewritePcr(
-                            packet, track.PcrTimestampOffset90k);
-                        packetCounts[track.TargetPid]++;
-                        CompletePacket(referenceFileOffset, true, false);
                     }
+                    // 同一位置可能串接多个来源，下一段必须接续本段实际写出的 CC。
+                    TrackWrittenContinuity(
+                        outputBuffer.AsSpan(continuityTrackedLength, outputLength - continuityTrackedLength),
+                        nextWrittenContinuity, hasWrittenContinuity);
+                    continuityTrackedLength = outputLength;
 
                     foreach (var track in insertion.Tracks)
                     {
-                        if (packetCounts[track.TargetPid] != track.SourcePacketCount ||
-                            payloadPacketCounts[track.TargetPid] != track.SourcePayloadPacketCount)
+                        if (!insertion.IsCoverageExtension &&
+                            (packetCounts[track.TargetPid] != track.SourcePacketCount ||
+                             payloadPacketCounts[track.TargetPid] != track.SourcePayloadPacketCount))
                         {
                             throw new TsRepairException(TsRepairErrorCode.SourceChanged);
                         }
@@ -802,6 +833,9 @@ public sealed class TsStreamFilterService
                         await WriteLargeGapInsertionsAsync(rangeInsertions, absoluteOffset)
                             .ConfigureAwait(false);
                     }
+                    if (coverageRanges is not null && coverageRanges.TryGetValue(pid, out var retained) &&
+                        (absoluteOffset < retained.Start || absoluteOffset >= retained.End))
+                        continue;
                     if (insertions is not null &&
                         insertions.TryGetValue(absoluteOffset, out var packetInsertions))
                     {
