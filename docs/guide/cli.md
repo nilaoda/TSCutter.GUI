@@ -100,13 +100,24 @@ tscutter repair damaged.ts --donor backup.ts --analyze-only
 | `concat` | 按参数顺序拼接完整的 188 字节 TS 文件，可选重叠匹配与接续 CC |
 | `remux` | 选择一个或多个来源的轨道，混流为新容器 |
 | `timeline` | 分析或修复单份 188 字节 TS 的时间轴 |
-| `repair` | 用同一节目的其他录制修复受损的 188 字节 TS |
+| `repair` | 用同一节目的其他录制修复 188 字节 TS，可选合并覆盖范围 |
 | `extract`、`edit` | 提取原始 ES，或编辑 TS 的节目、PID、语言等信息 |
 | `copy-range`、`merge` | 按字节复制区间，或合并同一 TS 文件内的多个区间 |
 
 `remux` 的每个来源都用 `-i` 指定。多来源写出时，使用 `--track 来源:流` 选择轨道；流索引来自 `probe`。**流索引与 TS PID 不同**，`extract --pid`、`filter --keep-pid` 等选项使用 PID。各命令支持的包格式和参数见命令帮助。
 
 `--analyze-only` 只分析，不生成媒体文件。确认方案后，`timeline` 或 `repair` 可改用 `-o fixed.ts` 写出结果。
+
+### 修复并合并录制范围
+
+`repair` 默认只输出参考源范围。加上 `--extend`，可在修复丢包的同时补入辅助源中可用的片头和片尾：
+
+```sh
+tscutter repair live.ts --donor replay.ts --extend --analyze-only
+tscutter repair live.ts --donor replay.ts --extend -o combined.ts
+```
+
+`live.ts` 是参考源，可以重复使用 `--donor` 指定更多录制。来源之间需要有可验证的相同媒体内容；输出保留参考源的轨道、PID 和音画偏移。报告会列出覆盖区间、新增时长、未采用的扩展及未覆盖区间。接缝无法安全确认时不会强行合并，未覆盖区间保留原始时间间隔。桌面端的对应入口见 [TS 工具](./ts-tools#多源修复与合并覆盖范围)。
 
 ## 脚本输出与退出码
 

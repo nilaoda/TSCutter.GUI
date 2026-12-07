@@ -100,13 +100,24 @@ tscutter repair damaged.ts --donor backup.ts --analyze-only
 | `concat` | Join complete 188-byte TS files in argument order, with optional overlap matching and CC continuation |
 | `remux` | Select tracks from one or more sources and mux them into a new container |
 | `timeline` | Analyze or repair the clock of one 188-byte TS recording |
-| `repair` | Repair a damaged 188-byte TS using other recordings of the same program |
+| `repair` | Repair an 188-byte TS using other recordings of the same program, with optional combined coverage |
 | `extract`, `edit` | Extract raw elementary streams, or edit TS programs, PIDs, languages and other fields |
 | `copy-range`, `merge` | Copy a byte range, or join several ranges from the same TS file |
 
 Give every `remux` source with `-i`. When writing from multiple sources, select tracks with `--track source:stream`, using the stream indices from `probe`. **Stream indices and TS PIDs are different**: `extract --pid`, `filter --keep-pid` and similar options use PIDs. Check each command's help for supported packet formats and options.
 
 `--analyze-only` generates no media file. After reviewing the analysis, use `-o fixed.ts` instead with `timeline` or `repair` to write the result.
+
+### Repair and combine recording coverage
+
+By default, `repair` writes only the reference range. Add `--extend` to repair packet loss while adding available head/tail content from donors:
+
+```sh
+tscutter repair live.ts --donor replay.ts --extend --analyze-only
+tscutter repair live.ts --donor replay.ts --extend -o combined.ts
+```
+
+`live.ts` is the reference; repeat `--donor` to add more recordings. Sources must share verifiable identical media content. Output retains the reference tracks, PIDs and audio/video offsets. The report lists coverage intervals, added duration, omitted extensions and uncovered intervals. Unverified joins are omitted, and uncovered intervals retain their original time gaps. For the desktop workflow, see [TS tools](./ts-tools#multi-source-repair-and-combined-coverage).
 
 ## Script output and exit codes
 
