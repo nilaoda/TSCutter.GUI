@@ -29,10 +29,16 @@ internal sealed partial class CLICommands
             Arity = ArgumentArity.Zero
         };
         repair.Options.Add(matchLargeGaps);
+        var extend = new Option<bool>("--extend")
+        {
+            Description = text.String_Repair_ExtendOption,
+            Arity = ArgumentArity.Zero
+        };
+        repair.Options.Add(extend);
         _sectionedHelp.Add(repair);
         GroupOptions(OptionGroup.Input, donors);
         GroupOptions(OptionGroup.Output, repairOutput, repairOverwrite);
-        GroupOptions(OptionGroup.Analysis, analyzeOnly, matchLargeGaps);
+        GroupOptions(OptionGroup.Analysis, analyzeOnly, matchLargeGaps, extend);
         _commandChecks.Add(repair, result =>
         {
             var runs = result.GetValue(analyzeOnly) || Given(result, repairOutput);
@@ -43,6 +49,8 @@ internal sealed partial class CLICommands
             // 只给参考源与辅助源时列出各自的角色；--match-large-gaps 只用于分析或写出。
             if (!runs && result.GetValue(matchLargeGaps))
                 return text.String_Repair_ModeRequiredFor(matchLargeGaps.Name);
+            if (!runs && result.GetValue(extend))
+                return text.String_Repair_ModeRequiredFor(extend.Name);
             // 分析与修复至少需要一个辅助源。
             if (runs && (result.GetValue(donors) ?? []).Length == 0)
                 return text.String_Arguments_MissingOption(donors.Name);
@@ -58,7 +66,7 @@ internal sealed partial class CLICommands
         });
         repair.SetAction((result, token) => result.GetValue(analyzeOnly) || Given(result, repairOutput)
             ? Commands.RepairAsync(text, result.GetValue(reference)!, result.GetValue(donors) ?? [], result.GetValue(repairOutput),
-                result.GetValue(matchLargeGaps), JsonResult, token, result.GetValue(repairOverwrite))
+                result.GetValue(matchLargeGaps), JsonResult, token, result.GetValue(repairOverwrite), result.GetValue(extend))
             : Commands.DescribeFilesAsync(text, (result.GetValue(donors) ?? []).Select(path => (InputRole.Donor, path))
                 .Prepend((InputRole.Reference, result.GetValue(reference)!)).ToArray(), JsonResult, token));
 

@@ -202,12 +202,13 @@ Examples:
   <data name="String.FFmpeg.IncompatibleVersion" xml:space="preserve"><value>The FFmpeg runtime in {0} is a different version. FFmpeg 9 is required (avutil 61, avcodec 63, avformat 63).</value></data>
   <data name="String.FFmpeg.LoadFailed" xml:space="preserve"><value>The FFmpeg runtime in {0} cannot be loaded: {1}</value></data>
   <data name="String.FFmpeg.NotIncluded" xml:space="preserve"><value>This tscutter build does not include FFmpeg, so this command cannot run. Use a build that includes FFmpeg.</value></data>
-  <data name="String.Repair.Description" xml:space="preserve"><value>Repair a damaged 188-byte TS recording (not M2TS) with other recordings of the same broadcast. The positional file is the reference to repair: its tracks, service information and timeline are kept, and damaged or missing packets are filled from the --donor recordings, preferring the donor with fewer errors, then the one listed first. The repair can be partial; if verification shows no improvement, no file is written. Does not need FFmpeg.
+  <data name="String.Repair.Description" xml:space="preserve"><value>Repair a damaged 188-byte TS recording (not M2TS) with other recordings of the same broadcast. The positional file is the reference to repair: its tracks, service information and timeline are kept, and damaged or missing packets are filled from the --donor recordings, preferring the donor with fewer errors, then the one listed first. The repair can be partial; if verification shows no improvement, no file is written. Does not need FFmpeg. Add --extend to include verified head/tail coverage from aligned donors, even when the reference is clean.
 With neither --analyze-only nor -o, lists the recordings. --analyze-only and -o are mutually exclusive, and each needs at least one --donor.
 Examples:
   tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts --analyze-only
   tscutter repair damaged.ts --donor backup.ts -o fixed.ts
-  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps</value></data>
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps
+  tscutter repair live.ts --donor replay.ts --extend -o combined.ts</value></data>
   <data name="String.Repair.Reference" xml:space="preserve"><value>The reference recording; its tracks, service information and timeline are kept.</value></data>
   <data name="String.Repair.Donor" xml:space="preserve"><value>Another recording of the same broadcast, used to fill the reference; repeat for several donors, in order of preference.</value></data>
   <data name="String.Repair.AnalyzeOnlyOption" xml:space="preserve"><value>Only analyze and report what can be repaired; no file is created.</value></data>
@@ -713,4 +714,13 @@ Examples:
   <data name="String.Edit.TableChange.StreamDescriptorsChanged" xml:space="preserve"><value>the descriptors of retained stream {0} changed</value></data>
   <data name="String.Edit.PlanFailed" xml:space="preserve"><value>The TS edit plan could not be applied.</value></data>
   <data name="String.Edit.StreamType" xml:space="preserve"><value>PMT stream type</value></data>
+  <data name="String.Repair.ExtendOption" xml:space="preserve"><value>Extend the output to the combined coverage of verified, aligned sources.</value></data>
+  <data name="String.Repair.CoverageSummary" xml:space="preserve"><value>Output: {0}; added head: {1}; added tail: {2}.</value></data>
+  <data name="String.Repair.CoverageExcluded" xml:space="preserve"><value>Extension omitted: {0} ({1})</value></data>
+  <data name="String.Repair.CoverageIncomplete" xml:space="preserve"><value>Some reference tracks could not be aligned.</value></data>
+  <data name="String.Repair.CoverageDamaged" xml:space="preserve"><value>The extension range contains damaged or repeated packets.</value></data>
+  <data name="String.Repair.CoverageClock" xml:space="preserve"><value>The source clock changes within the recording.</value></data>
+  <data name="String.Repair.CoverageLimit" xml:space="preserve"><value>The PES index limit was reached.</value></data>
+  <data name="String.Repair.CoverageUnaligned" xml:space="preserve"><value>No unique content overlap was verified.</value></data>
+  <data name="String.Repair.CoverageGap" xml:space="preserve"><value>Uncovered interval in {0}, PID {1}: {2}. Original timestamps are preserved.</value></data>
 </root>

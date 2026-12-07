@@ -17,9 +17,10 @@ using TSCutter.Core.TransportStream.Psi;
 
 namespace TSCutter.Core.TransportStream.Repair;
 
-public sealed class TsMultiSourceRepairService
+public sealed partial class TsMultiSourceRepairService
 {
     private const int PacketSize = TsStreamAnalyzer.PacketSize;
+    private const ulong PesHashInitialValue = 1469598103934665603UL;
     private const int ReadBufferSize = PacketSize * 32_768;
     private const int ParallelReadBufferSize = PacketSize * 8_192;
     private const int AnchorLength = 4;
@@ -89,7 +90,8 @@ public sealed class TsMultiSourceRepairService
         bool normalizeTimeline = true,
         IProgress<TsMultiSourceProgress>? progress = null,
         IProgress<TsRepairSourceCompleted>? sourceCompleted = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool analyzeCoverage = false)
     {
         if (sourcePaths.Count < 2)
             throw new ArgumentException("At least two source files are required.", nameof(sourcePaths));
@@ -129,15 +131,19 @@ public sealed class TsMultiSourceRepairService
         var timelineService = new TsTimelineRepairService();
         var result = new TsMultiSourceAnalysisResult { ReferenceSource = reference };
         result.Sources.AddRange(sources);
+        var coverageIndexes = analyzeCoverage ? new List<TsRepairCoverageIndex>(sources.Count) : null;
         var referenceStates = BuildReferenceTracks(reference, result.Tracks);
         var referencePcrCollector = normalizeTimeline
             ? new ReferencePcrCollector(reference.Catalog.SyncOffset, reference.Catalog)
             : null;
 
+        var referenceCoverage = analyzeCoverage ? new CoverageIndexCollector(reference) : null;
         var scanOrdinal = 0;
         await ScanReferenceAsync(reference, referenceStates, result.ReferenceBroadcastTimes,
-                referencePcrCollector, scanOrdinal++, sources.Count, progress, cancellationToken)
+                referencePcrCollector, scanOrdinal++, sources.Count, progress, cancellationToken, referenceCoverage)
             .ConfigureAwait(false);
+        if (referenceCoverage is not null)
+            coverageIndexes!.Add(referenceCoverage.Complete());
         foreach (var state in referenceStates.Values)
             state.CompletePesRegions();
         var rawTimedTracks = result.Tracks
@@ -170,6 +176,7 @@ public sealed class TsMultiSourceRepairService
             var source = sources[sourceIndex];
             if (source.IsReference)
                 continue;
+            var sourceCoverage = analyzeCoverage ? new CoverageIndexCollector(source) : null;
             if (normalizeTimeline && source.Catalog.SyncOffset >= 0 &&
                 source.Catalog.Programs.Count > 0)
             {
@@ -189,12 +196,24 @@ public sealed class TsMultiSourceRepairService
             var mappings = BuildTrackMappings(source, referenceStates);
             if (mappings.Count == 0)
             {
+                if (sourceCoverage is not null)
+                {
+                    await ScanPacketsAsync(source.FilePath, source.Catalog.SyncOffset, scanOrdinal,
+                        sources.Count, progress, TsMultiSourceProgressPhase.CoverageAnalysis,
+                        static (_, _) => { }, cancellationToken, sourceCoverage).ConfigureAwait(false);
+                    coverageIndexes!.Add(sourceCoverage.Complete());
+                }
                 scanOrdinal++;
                 ReportSourceCompleted(source, sourceCompleted);
                 continue;
             }
-            await ScanDonorAsync(source, mappings, scanOrdinal++, sources.Count, progress, cancellationToken)
+            await ScanDonorAsync(source, mappings, scanOrdinal++, sources.Count, progress, cancellationToken, sourceCoverage)
                 .ConfigureAwait(false);
+            if (sourceCoverage is not null)
+            {
+                coverageIndexes!.Add(sourceCoverage.Complete());
+                mappings.Clear();
+            }
             ReportSourceCompleted(source, sourceCompleted);
         }
 
@@ -224,6 +243,15 @@ public sealed class TsMultiSourceRepairService
         {
             result.TimelineStartPts90k = timedTracks.Min(track => track.FirstPts90k);
             result.TimelineEndPts90k = timedTracks.Max(track => track.LastPts90k);
+        }
+        if (coverageIndexes is not null)
+        {
+            // 关联候选已经写入结果；建立覆盖查找表前释放主扫描的历史状态，避免两者叠加占用内存。
+            referenceStates.Clear();
+            // 合并读取后不再有独立扫描的异步边界；先让读取回调栈退出，避免 PES 历史
+            // 被内联续体一直保留到覆盖规划或宿主后续操作结束。
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            result.Coverage = BuildCoverageAnalysis(result, coverageIndexes, cancellationToken);
         }
         return result;
     }
@@ -457,7 +485,8 @@ public sealed class TsMultiSourceRepairService
         IReadOnlySet<int> selectedPids,
         bool includeServiceInformation,
         IReadOnlySet<long>? selectedLargeGapOffsets = null,
-        bool repairTimelineOnOutput = false)
+        bool repairTimelineOnOutput = false,
+        bool extendCoverage = false)
     {
         var plan = new TsRepairOutputPlan
         {
@@ -468,6 +497,17 @@ public sealed class TsMultiSourceRepairService
         plan.SelectedPids.UnionWith(selectedPids);
         if (selectedLargeGapOffsets is not null)
             plan.SelectedLargeGapOffsets.UnionWith(selectedLargeGapOffsets);
+
+        if (extendCoverage)
+        {
+            if (analysis.Coverage is null)
+                throw new InvalidOperationException("Coverage must be analyzed before extending the output.");
+            plan.Coverage = BuildCoveragePlan(analysis, selectedPids);
+        }
+        var retainedRanges = plan.Coverage is { AddedDuration90k: > 0 }
+            ? plan.Coverage.Spans.Single(span => span.IsReference).Ranges : null;
+        bool IsRetained(int pid, long start, long end) => retainedRanges is null ||
+            retainedRanges.TryGetValue(pid, out var range) && start >= range.Start && end <= range.End;
 
         var sourceRank = new Dictionary<string, (int Errors, int Order)>(StringComparer.Ordinal);
         for (var index = 0; index < analysis.Sources.Count; index++)
@@ -512,6 +552,8 @@ public sealed class TsMultiSourceRepairService
                 {
                     var boundary = gap.Tracks.First(item =>
                         item.ReferencePid == candidateTrack.ReferencePid);
+                    if (!IsRetained(candidateTrack.ReferencePid, gap.ReferenceInsertOffset, boundary.ReferenceAfterOffset))
+                        continue;
                     var startContinuityCounter =
                         (boundary.ReferenceAfterContinuityCounter -
                          (candidateTrack.SourcePayloadPacketCount & 0x0F) + 16) & 0x0F;
@@ -565,11 +607,14 @@ public sealed class TsMultiSourceRepairService
             var selectedInsertionOffsets = new List<long>();
             var denseDamageCoveredRanges = track.PesRegions
                 .Where(item => item.Reason == TsRepairPesRegionReason.DenseTransportDamage &&
-                               item.Candidates.Count > 0)
+                               item.Candidates.Count > 0 &&
+                               IsRetained(track.ReferencePid, item.ReferenceStartOffset, item.ReferenceEndOffset))
                 .Select(item => (item.ReferenceStartOffset, item.ReferenceEndOffset))
                 .ToArray();
             foreach (var gap in track.Gaps)
             {
+                if (!IsRetained(track.ReferencePid, gap.ReferenceInsertOffset, gap.ReferenceInsertOffset + PacketSize))
+                    continue;
                 if (largeGapCoveredBoundaries.Contains((
                         track.ReferencePid, gap.ReferenceInsertOffset)))
                 {
@@ -680,6 +725,8 @@ public sealed class TsMultiSourceRepairService
                     .First();
                 var referenceStartOffset = candidate.ReferenceStartOffset ?? region.ReferenceStartOffset;
                 var referenceEndOffset = candidate.ReferenceEndOffset ?? region.ReferenceEndOffset;
+                if (!IsRetained(track.ReferencePid, referenceStartOffset, referenceEndOffset))
+                    continue;
                 // 连续性缺口会同时让所在 PES 呈现长度不符。若该缺口已能按包或 ES 精确补齐，
                 // 不再整段替换同一范围，避免补包与区域替换重复写入同一份媒体内容。
                 if (region.Reason != TsRepairPesRegionReason.DenseTransportDamage &&
@@ -733,6 +780,8 @@ public sealed class TsMultiSourceRepairService
             else
                 insertion.SourcePacketRange = null;
         }
+        if (extendCoverage)
+            AddCoverageToOutputPlan(plan);
         return plan;
     }
 
@@ -822,6 +871,7 @@ public sealed class TsMultiSourceRepairService
         CancellationToken cancellationToken = default)
     {
         ValidateOutputPath(plan.Analysis, outputPath);
+        ValidateCoverageSources(plan);
 
         var filter = new TsStreamFilterService();
         var filterPlan = filter.BuildPlan(
@@ -851,6 +901,8 @@ public sealed class TsMultiSourceRepairService
             plan.DiscardPacketOffsets,
             outputValidator,
             timelineRewriter,
+            plan.Coverage is { AddedDuration90k: > 0 }
+                ? plan.Coverage.Spans.Single(span => span.IsReference).Ranges : null,
             progress,
             cancellationToken).ConfigureAwait(false);
         // 输出缓冲在写盘时已经同步经过轻量结构复检，不需要重新打开并顺序读取完整文件。
@@ -874,7 +926,10 @@ public sealed class TsMultiSourceRepairService
             RewrittenPcrCount: > 0,
             RemainingPcrErrorCount: 0
         };
-        if (!mediaImproved && !timelineImproved)
+        var coverageImproved = plan.Coverage is { AddedDuration90k: > 0 } &&
+                               verificationErrors <= referenceErrors;
+        ValidateCoverageSources(plan);
+        if (!mediaImproved && !timelineImproved && !coverageImproved)
         {
             throw new TsRepairException(
                 TsRepairErrorCode.NoImprovement, referenceErrors, verificationErrors);
@@ -927,22 +982,28 @@ public sealed class TsMultiSourceRepairService
         {
             foreach (var stream in program.Streams.OrderBy(item => item.Key))
             {
-                catalog.Pids.TryGetValue(stream.Key, out var summary);
-                var track = new TsRepairTrackAnalysis
-                {
-                    ReferencePid = stream.Key,
-                    ProgramNumber = program.ProgramNumber,
-                    StreamType = stream.Value,
-                    MpegAudioLayer = summary?.MpegAudioLayer,
-                    SupplementaryStreamType = summary?.SupplementaryStreamType,
-                    Language = summary?.Language
-                };
+                var track = CreateTrackAnalysis(source, program, stream.Key, stream.Value);
                 output.Add(track);
                 result[track.ReferencePid] = new ReferenceTrackState(
                     track, program.PcrPid, CreateTimelineNormalizer(source, program.PcrPid));
             }
         }
         return result;
+    }
+
+    private static TsRepairTrackAnalysis CreateTrackAnalysis(
+        TsRepairSourceAnalysis source, TsCheckProgramSummary program, int pid, byte streamType)
+    {
+        source.Catalog.Pids.TryGetValue(pid, out var summary);
+        return new TsRepairTrackAnalysis
+        {
+            ReferencePid = pid,
+            ProgramNumber = program.ProgramNumber,
+            StreamType = streamType,
+            MpegAudioLayer = summary?.MpegAudioLayer,
+            SupplementaryStreamType = summary?.SupplementaryStreamType,
+            Language = summary?.Language
+        };
     }
 
     private static void ApplyReferenceTimelineNormalization(
@@ -1440,8 +1501,10 @@ public sealed class TsMultiSourceRepairService
         int sourceIndex,
         int sourceCount,
         IProgress<TsMultiSourceProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CoverageIndexCollector? coverage = null)
     {
+        coverage?.BindReferenceStates(states);
         var broadcastClock = new ReferenceBroadcastClockCollector(broadcastTimes, source.Catalog.SyncOffset);
         var serviceInformationContinuity = new int[8192];
         Array.Fill(serviceInformationContinuity, -1);
@@ -1633,7 +1696,7 @@ public sealed class TsMultiSourceRepairService
                 state.ProcessElementarySamples(elementaryPayload);
                 state.ProcessElementaryStructure(elementaryPayload);
                 state.UpdatePesLength(packet, info);
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, coverage).ConfigureAwait(false);
     }
 
     private static async Task ScanDonorAsync(
@@ -1642,11 +1705,13 @@ public sealed class TsMultiSourceRepairService
         int sourceIndex,
         int sourceCount,
         IProgress<TsMultiSourceProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CoverageIndexCollector? coverage = null)
     {
         var states = mappings
             .GroupBy(item => item.SourcePid)
             .ToDictionary(item => item.Key, item => new DonorPidState(item, item.First().TimelineNormalizer));
+        coverage?.BindDonorStates(states);
         var phase = source.TimelineAnalysis is null
             ? TsMultiSourceProgressPhase.DonorScan
             : TsMultiSourceProgressPhase.DonorMatchingScan;
@@ -1715,7 +1780,7 @@ public sealed class TsMultiSourceRepairService
                     : default;
                 state.ProcessElementaryPayload(
                     elementaryPayload, source.FilePath, startsNewPes, pesHeader);
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, coverage).ConfigureAwait(false);
 
         source.PesSizeErrors = states.Values.Sum(item => item.PesSizeErrorCount);
         var validTrackStates = new List<DonorTrackState>();
@@ -1761,6 +1826,12 @@ public sealed class TsMultiSourceRepairService
             .Where(state => state.Mapping.ReferenceState.Track.Matches.Contains(state.Mapping.Match))
             .ToArray();
         CreateCorrelatedSparseDenseCandidates(source.FilePath, states, confirmedTrackStates);
+        if (coverage is not null)
+        {
+            validTrackStates.Clear();
+            Array.Clear(confirmedTrackStates);
+            states.Clear();
+        }
     }
 
     private static void CreateCorrelatedSparseDenseCandidates(
@@ -1950,6 +2021,7 @@ public sealed class TsMultiSourceRepairService
         }
         foreach (var item in addedByOwner)
             item.Key.ApplyParallelElementaryResults(item.Value);
+        jobs.Clear();
     }
 
     private static async Task<List<ElementaryGapCandidateResult>> SearchElementaryGapWindowAsync(
@@ -2051,7 +2123,8 @@ public sealed class TsMultiSourceRepairService
         IProgress<TsMultiSourceProgress>? progress,
         TsMultiSourceProgressPhase phase,
         PacketHandler packetHandler,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CoverageIndexCollector? coverage = null)
     {
         var fileSize = new FileInfo(path).Length;
         var buffer = ArrayPool<byte>.Shared.Rent(ReadBufferSize + PacketSize);
@@ -2096,9 +2169,11 @@ public sealed class TsMultiSourceRepairService
                                 Phase: phase));
                         }
                     }
-                    if (buffer[offset] != 0x47)
-                        continue;
-                    packetHandler(buffer.AsSpan(offset, PacketSize), bytesProcessed + offset);
+                    var packet = buffer.AsSpan(offset, PacketSize);
+                    var fileOffset = bytesProcessed + offset;
+                    if (packet[0] == 0x47)
+                        packetHandler(packet, fileOffset);
+                    coverage?.Process(packet, fileOffset);
                 }
                 bytesProcessed += completeLength;
                 buffered -= completeLength;
@@ -2645,6 +2720,7 @@ public sealed class TsMultiSourceRepairService
         private readonly Queue<ReferencePesInfo> _recentGoodPes = new(PesRegionAnchorCount);
         private readonly List<ReferencePesInfo> _pendingRegionAfter = new(PesRegionClosingGoodPesCount);
         private ReferencePesInfo? _activePes;
+        public ReferencePesInfo? ActivePes => _activePes;
         private ReferencePesRegionBuilder? _activePesRegion;
         private readonly List<ReferencePesInfo> _indexedVideoPes = [];
         private readonly Queue<ReferencePesInfo> _recentLargeGapPes = new(LargeGapAnchorCount);
@@ -3438,7 +3514,7 @@ public sealed class TsMultiSourceRepairService
         public int ActualLength { get; set; }
         public int PacketCount { get; set; }
         public long Pts90k { get; set; } = pts90k;
-        public ulong Hash { get; set; } = 1469598103934665603UL;
+        public ulong Hash { get; set; } = PesHashInitialValue;
         public int ElementaryLength { get; set; }
         public TsRepairPesSignature Signature { get; set; }
         public bool IsMismatch { get; set; }
@@ -3603,6 +3679,7 @@ public sealed class TsMultiSourceRepairService
         public bool HasContinuity;
         public int LastContinuityCounter;
         private DonorPesInfo? _activePes;
+        public DonorPesInfo? ActivePes => _activePes;
         private readonly Queue<DonorPesInfo> _recentPes = new();
         private readonly byte[] _elementarySampleWindow = new byte[ElementarySampleLength];
         private readonly Dictionary<ulong, List<DonorTrackState>> _elementarySampleTargets = [];
@@ -3826,7 +3903,7 @@ public sealed class TsMultiSourceRepairService
         public int ActualLength { get; set; }
         public int PacketCount { get; set; }
         public long Pts90k { get; } = pts90k;
-        public ulong Hash { get; set; } = 1469598103934665603UL;
+        public ulong Hash { get; set; } = PesHashInitialValue;
         public int ElementaryLength { get; set; }
         public TsRepairPesSignature Signature { get; set; }
         public bool IsValid { get; set; }
@@ -4324,7 +4401,7 @@ public sealed class TsMultiSourceRepairService
             public long Pts90k { get; } = pts90k;
             public int PacketCount { get; set; }
             public int PayloadPacketCount { get; set; }
-            public ulong Hash { get; set; } = 1469598103934665603UL;
+            public ulong Hash { get; set; } = PesHashInitialValue;
             public int ElementaryLength { get; set; }
             public bool IsInvalid { get; set; }
         }

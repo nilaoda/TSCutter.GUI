@@ -202,12 +202,13 @@
   <data name="String.FFmpeg.IncompatibleVersion" xml:space="preserve"><value>{0} 中的 FFmpeg 运行库版本不符，需要 FFmpeg 9（avutil 61、avcodec 63、avformat 63）。</value></data>
   <data name="String.FFmpeg.LoadFailed" xml:space="preserve"><value>无法加载 {0} 中的 FFmpeg 运行库：{1}</value></data>
   <data name="String.FFmpeg.NotIncluded" xml:space="preserve"><value>此版本的 tscutter 不包含 FFmpeg，无法执行此命令。请使用包含 FFmpeg 的版本。</value></data>
-  <data name="String.Repair.Description" xml:space="preserve"><value>用同一节目的其他录制修复受损的 188 字节 TS 录制（不支持 M2TS）。位置参数是要修复的参考源：保留它的轨道、节目信息和时间轴，受损或缺失的包由 --donor 给出的辅助源补齐，优先使用错误较少的，其次是排在前面的。修复可以只完成一部分；复检没有改善时不写出文件。不需要 FFmpeg。
+  <data name="String.Repair.Description" xml:space="preserve"><value>用同一节目的其他录制修复受损的 188 字节 TS 录制（不支持 M2TS）。位置参数是要修复的参考源：保留它的轨道、节目信息和时间轴，受损或缺失的包由 --donor 给出的辅助源补齐，优先使用错误较少的，其次是排在前面的。修复可以只完成一部分；复检没有改善时不写出文件。不需要 FFmpeg。 加 --extend 可纳入已对齐辅助源中经过验证的片头和片尾，参考源没有错误时也能输出。
 不给 --analyze-only 或 -o 时列出录制。两者互斥，且都至少需要一个 --donor。
 示例：
   tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts --analyze-only
   tscutter repair damaged.ts --donor backup.ts -o fixed.ts
-  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps</value></data>
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps
+  tscutter repair live.ts --donor replay.ts --extend -o combined.ts</value></data>
   <data name="String.Repair.Reference" xml:space="preserve"><value>参考源录制，保留其轨道、节目信息和时间轴。</value></data>
   <data name="String.Repair.Donor" xml:space="preserve"><value>同一节目的另一份录制，用来补齐参考源；多个辅助源时重复使用，按优先顺序给出。</value></data>
   <data name="String.Repair.AnalyzeOnlyOption" xml:space="preserve"><value>只分析并报告可修复的内容，不创建任何文件。</value></data>
@@ -713,4 +714,13 @@
   <data name="String.Edit.TableChange.StreamDescriptorsChanged" xml:space="preserve"><value>保留的基本流 {0} 的描述符发生变化</value></data>
   <data name="String.Edit.PlanFailed" xml:space="preserve"><value>无法应用 TS 编辑计划。</value></data>
   <data name="String.Edit.StreamType" xml:space="preserve"><value>PMT 流类型</value></data>
+  <data name="String.Repair.ExtendOption" xml:space="preserve"><value>将输出扩展至已验证、已对齐来源的合并覆盖范围。</value></data>
+  <data name="String.Repair.CoverageSummary" xml:space="preserve"><value>预计输出：{0}；新增片头：{1}；新增片尾：{2}。</value></data>
+  <data name="String.Repair.CoverageExcluded" xml:space="preserve"><value>未采用的扩展：{0}（{1}）</value></data>
+  <data name="String.Repair.CoverageIncomplete" xml:space="preserve"><value>部分参考轨道无法对齐。</value></data>
+  <data name="String.Repair.CoverageDamaged" xml:space="preserve"><value>扩展区间包含损坏或重复的包。</value></data>
+  <data name="String.Repair.CoverageClock" xml:space="preserve"><value>录制内的时钟存在变化。</value></data>
+  <data name="String.Repair.CoverageLimit" xml:space="preserve"><value>已达到 PES 索引上限。</value></data>
+  <data name="String.Repair.CoverageUnaligned" xml:space="preserve"><value>未确认唯一的内容重叠。</value></data>
+  <data name="String.Repair.CoverageGap" xml:space="preserve"><value>{0} 的 PID {1} 仍有 {2} 的未覆盖区间，保留原始时间戳。</value></data>
 </root>

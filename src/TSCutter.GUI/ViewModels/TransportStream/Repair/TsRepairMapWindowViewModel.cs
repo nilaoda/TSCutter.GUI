@@ -22,6 +22,8 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
     private IReadOnlySet<int> _selectedPids;
     private IReadOnlySet<long> _selectedLargeGapOffsets;
     private TsRepairOutputResult? _outputResult;
+    private long _timelineOrigin90k;
+    private double _coverageHeadSeconds;
     private TsBroadcastTimeAnchor[] _broadcastAnchors = [];
     private IReadOnlyDictionary<int, TsBroadcastTimeAnchor[]> _broadcastAnchorsByProgram =
         new Dictionary<int, TsBroadcastTimeAnchor[]>();
@@ -216,7 +218,13 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
             ? _outputResult?.Plan
             : _repairService.BuildOutputPlan(
                 _analysis, _selectedPids, includeServiceInformation: true,
-                _selectedLargeGapOffsets);
+                _selectedLargeGapOffsets, extendCoverage: _analysis.Coverage is not null);
+        var coverage = activePlan?.Coverage;
+        _timelineOrigin90k = coverage is { AddedDuration90k: > 0 }
+            ? coverage.Spans[0].StartPts90k : _analysis.TimelineStartPts90k;
+        _coverageHeadSeconds = coverage?.AddedHead90k / 90_000.0 ?? 0;
+        if (coverage is { AddedDuration90k: > 0 })
+            DurationSeconds = Math.Max(1, coverage.OutputDuration90k / 90_000.0);
         var activeSelectedPids = actual && activePlan is not null
             ? activePlan.SelectedPids
             : _selectedPids;
@@ -232,7 +240,7 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
         {
             var hasLargeGap = _analysis.LargeGaps.Any(gap =>
                 gap.Tracks.Any(item => item.ReferencePid == track.ReferencePid));
-            if (track.IssueCount == 0 && !hasLargeGap)
+            if (track.IssueCount == 0 && !hasLargeGap && coverage is not { AddedDuration90k: > 0 })
                 continue;
             var isSelected = activeSelectedPids.Contains(track.ReferencePid);
             var row = new TsRepairMapTrackView
@@ -242,6 +250,8 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
                 StatusText = string.Empty,
                 IsSelected = isSelected
             };
+            AddCoverageRegions(row, coverage);
+            AddUncoveredRegions(row, coverage);
             AddGapRegions(row, track, isSelected, activePlan);
             AddPesRegions(row, track, isSelected, activePlan);
             AddLargeGapRegions(
@@ -251,8 +261,9 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
             row.StatusText = isSelected
                 ? string.Format(_text.Strings.String_TsRepair_Map_TrackStatus, successful, row.Regions.Count)
                 : _text.Strings.String_TsRepair_Map_StatusNotSelected;
-            total += row.Regions.Count;
-            repairable += successful;
+            total += row.Regions.Count(region => region.Kind != TsRepairMapIssueKind.Coverage);
+            repairable += row.Regions.Count(region => region.Kind != TsRepairMapIssueKind.Coverage &&
+                region.Status == TsRepairMapRegionStatus.Success);
             Tracks.Add(row);
         }
 
@@ -280,10 +291,91 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
             ? string.Format(_text.Strings.String_TsRepair_Map_SummaryActual,
                 total, repairable, _outputResult?.RemainingErrorCount ?? 0)
             : string.Format(_text.Strings.String_TsRepair_Map_SummaryExpected, total, repairable);
+        if (coverage is { AddedDuration90k: > 0 })
+            SummaryText += Environment.NewLine + string.Format(_text.Strings.String_TsRepair_CoverageSummary,
+                TsCheckEvent.FormatTime(coverage.OutputDuration90k / 90_000.0),
+                TsCheckEvent.FormatTime(coverage.AddedHead90k / 90_000.0),
+                TsCheckEvent.FormatTime(coverage.AddedTail90k / 90_000.0));
         UpdateHintText();
         SelectedRegion = Tracks.SelectMany(item => item.Regions)
             .FirstOrDefault(item => item.Key == previousKey)
             ?? Tracks.SelectMany(item => item.Regions).FirstOrDefault();
+    }
+
+    private void AddCoverageRegions(TsRepairMapTrackView row, TsRepairCoveragePlan? coverage)
+    {
+        if (coverage is not { AddedDuration90k: > 0 })
+            return;
+        foreach (var span in coverage.Spans.Where(span => !span.IsReference))
+        {
+            var start = (span.StartPts90k - _timelineOrigin90k) / 90_000.0;
+            var end = (span.EndPts90k - _timelineOrigin90k) / 90_000.0;
+            var sourceText = Path.GetFileName(span.SourcePath);
+            var region = new TsRepairMapRegionView
+            {
+                Key = $"C:{row.Pid}:{span.SourcePath}:{span.StartPts90k}",
+                Pid = row.Pid,
+                Kind = TsRepairMapIssueKind.Coverage,
+                Status = TsRepairMapRegionStatus.Success,
+                StartSeconds = start,
+                EndSeconds = end,
+                IsEstimatedTime = false,
+                StartOffset = span.Ranges[row.Pid].Start,
+                EndOffset = span.Ranges[row.Pid].End,
+                TrackText = row.DisplayText,
+                IssueText = _text.Strings.String_TsRepair_CoverageExtension,
+                StatusText = _text.Strings.String_TsRepair_CoverageExtension,
+                TimeText = $"{TsCheckEvent.FormatTime(start)} – {TsCheckEvent.FormatTime(end)}",
+                BroadcastTimeText = string.Empty,
+                PositionText = string.Empty,
+                SourceText = sourceText,
+                MatchText = _text.Strings.String_TsRepair_CoverageMatched,
+                PacketText = string.Empty
+            };
+            region.Candidates.Add(new TsRepairMapCandidateView
+            {
+                SourcePath = span.SourcePath,
+                SourcePid = _analysis.Coverage!.Sources.Single(source => source.SourcePath == span.SourcePath)
+                    .Tracks[row.Pid].Index.Track.ReferencePid,
+                SourceText = sourceText,
+                MatchText = region.MatchText,
+                PacketText = string.Empty,
+                IsChosen = true
+            });
+            row.Regions.Add(region);
+        }
+    }
+
+    private void AddUncoveredRegions(TsRepairMapTrackView row, TsRepairCoveragePlan? coverage)
+    {
+        if (coverage is null)
+            return;
+        foreach (var gap in coverage.UncoveredIntervals.Where(gap => gap.ReferencePid == row.Pid))
+        {
+            var start = (gap.StartPts90k - _timelineOrigin90k) / 90_000.0;
+            var end = (gap.EndPts90k - _timelineOrigin90k) / 90_000.0;
+            row.Regions.Add(new TsRepairMapRegionView
+            {
+                Key = $"U:{row.Pid}:{gap.StartPts90k}",
+                Pid = row.Pid,
+                Kind = TsRepairMapIssueKind.LongGap,
+                Status = TsRepairMapRegionStatus.Error,
+                StartSeconds = start,
+                EndSeconds = end,
+                IsEstimatedTime = true,
+                StartOffset = 0,
+                EndOffset = 0,
+                TrackText = row.DisplayText,
+                IssueText = _text.Strings.String_TsRepair_CoverageGapLabel,
+                StatusText = _text.Strings.String_TsRepair_Map_StatusUnrepairable,
+                TimeText = $"{TsCheckEvent.FormatTime(start)} – {TsCheckEvent.FormatTime(end)}",
+                BroadcastTimeText = string.Empty,
+                PositionText = string.Empty,
+                SourceText = Path.GetFileName(gap.SourcePath),
+                MatchText = _text.Strings.String_TsRepair_Map_NoCandidate,
+                PacketText = string.Empty
+            });
+        }
     }
 
     private void AddGapRegions(
@@ -777,9 +869,10 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
     private double GetTimeSeconds(long pts90k, long fileOffset)
     {
         if (IsTimelinePtsUsable(pts90k))
-            return Math.Clamp((pts90k - _analysis.TimelineStartPts90k) / 90_000.0, 0, DurationSeconds);
+            return Math.Clamp((pts90k - _timelineOrigin90k) / 90_000.0, 0, DurationSeconds);
         var size = Math.Max(1, _analysis.ReferenceSource.Catalog.FileSize);
-        return Math.Clamp(fileOffset / (double)size * DurationSeconds, 0, DurationSeconds);
+        return Math.Clamp(_coverageHeadSeconds + fileOffset / (double)size *
+            GetTimelineDuration(_analysis), 0, DurationSeconds);
     }
 
     private bool IsTimelinePtsUsable(long pts90k)
@@ -802,7 +895,7 @@ public partial class TsRepairMapWindowViewModel : ViewModelBase
         if (pts90k == long.MinValue || _analysis.LargeGapTimelineStartPts90k == long.MinValue)
             return 0;
         return Math.Clamp(
-            (pts90k - _analysis.LargeGapTimelineStartPts90k) / 90_000.0,
+            _coverageHeadSeconds + (pts90k - _analysis.LargeGapTimelineStartPts90k) / 90_000.0,
             0, DurationSeconds);
     }
 

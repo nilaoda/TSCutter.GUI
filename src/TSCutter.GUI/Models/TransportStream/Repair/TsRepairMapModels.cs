@@ -26,7 +26,8 @@ public enum TsRepairMapIssueKind
 {
     PacketGap,
     MediaRegion,
-    LongGap
+    LongGap,
+    Coverage
 }
 
 public enum TsRepairMapSourceCellStatus

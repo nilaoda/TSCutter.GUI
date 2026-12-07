@@ -202,12 +202,13 @@
   <data name="String.FFmpeg.IncompatibleVersion" xml:space="preserve"><value>{0} 中的 FFmpeg 執行庫版本不符，需要 FFmpeg 9（avutil 61、avcodec 63、avformat 63）。</value></data>
   <data name="String.FFmpeg.LoadFailed" xml:space="preserve"><value>無法載入 {0} 中的 FFmpeg 執行庫：{1}</value></data>
   <data name="String.FFmpeg.NotIncluded" xml:space="preserve"><value>此版本的 tscutter 不包含 FFmpeg，無法執行此命令。請使用包含 FFmpeg 的版本。</value></data>
-  <data name="String.Repair.Description" xml:space="preserve"><value>用同一節目的其他錄製修復受損的 188 位元組 TS 錄製（不支援 M2TS）。位置參數是要修復的參考來源：保留它的軌道、節目資訊和時間軸，受損或缺失的封包由 --donor 提供的輔助來源補齊，優先使用錯誤較少的，其次是排在前面的。修復可以只完成一部分；複核沒有改善時不寫出檔案。不需要 FFmpeg。
+  <data name="String.Repair.Description" xml:space="preserve"><value>用同一節目的其他錄製修復受損的 188 位元組 TS 錄製（不支援 M2TS）。位置參數是要修復的參考來源：保留它的軌道、節目資訊和時間軸，受損或缺失的封包由 --donor 提供的輔助來源補齊，優先使用錯誤較少的，其次是排在前面的。修復可以只完成一部分；複核沒有改善時不寫出檔案。不需要 FFmpeg。 加 --extend 可納入已對齊輔助來源中經過驗證的片頭和片尾，參考來源沒有錯誤時也能輸出。
 不提供 --analyze-only 或 -o 時列出錄製。兩者互斥，且都至少需要一個 --donor。
 範例：
   tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts --analyze-only
   tscutter repair damaged.ts --donor backup.ts -o fixed.ts
-  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps</value></data>
+  tscutter repair damaged.ts --donor backup1.ts --donor backup2.ts -o fixed.ts --match-large-gaps
+  tscutter repair live.ts --donor replay.ts --extend -o combined.ts</value></data>
   <data name="String.Repair.Reference" xml:space="preserve"><value>參考來源錄製，保留其軌道、節目資訊和時間軸。</value></data>
   <data name="String.Repair.Donor" xml:space="preserve"><value>同一節目的另一份錄製，用來補齊參考來源；多個輔助來源時重複使用，依優先順序提供。</value></data>
   <data name="String.Repair.AnalyzeOnlyOption" xml:space="preserve"><value>只分析並報告可修復的內容，不建立任何檔案。</value></data>
@@ -713,4 +714,13 @@
   <data name="String.Edit.TableChange.StreamDescriptorsChanged" xml:space="preserve"><value>保留的串流 {0} 的描述元發生變化</value></data>
   <data name="String.Edit.PlanFailed" xml:space="preserve"><value>無法套用 TS 編輯計畫。</value></data>
   <data name="String.Edit.StreamType" xml:space="preserve"><value>PMT 串流類型</value></data>
+  <data name="String.Repair.ExtendOption" xml:space="preserve"><value>將輸出擴展至已驗證、已對齊來源的合併覆蓋範圍。</value></data>
+  <data name="String.Repair.CoverageSummary" xml:space="preserve"><value>預計輸出：{0}；新增片頭：{1}；新增片尾：{2}。</value></data>
+  <data name="String.Repair.CoverageExcluded" xml:space="preserve"><value>未採用的擴展：{0}（{1}）</value></data>
+  <data name="String.Repair.CoverageIncomplete" xml:space="preserve"><value>部分參考軌道無法對齊。</value></data>
+  <data name="String.Repair.CoverageDamaged" xml:space="preserve"><value>擴展區間包含損壞或重複的封包。</value></data>
+  <data name="String.Repair.CoverageClock" xml:space="preserve"><value>錄製內的時鐘存在變化。</value></data>
+  <data name="String.Repair.CoverageLimit" xml:space="preserve"><value>已達到 PES 索引上限。</value></data>
+  <data name="String.Repair.CoverageUnaligned" xml:space="preserve"><value>未確認唯一的內容重疊。</value></data>
+  <data name="String.Repair.CoverageGap" xml:space="preserve"><value>{0} 的 PID {1} 仍有 {2} 的未覆蓋區間，保留原始時間戳。</value></data>
 </root>

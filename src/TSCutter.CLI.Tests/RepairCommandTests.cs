@@ -37,6 +37,24 @@ public sealed class RepairCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ExtendCanWriteACleanReferenceAndAnalysisDoesNotCreateOutput()
+    {
+        WriteStream(Reference, 100, frame => frame is >= 20 and < 80);
+        WriteStream(Donor, 100, _ => true);
+        var analysis = await RunAsync(ExitCodes.Success, "repair", Reference, "--donor", Donor,
+            "--extend", "--analyze-only");
+        var coverage = analysis.Report.GetProperty("coverage");
+        Assert.True(coverage.GetProperty("added_head_seconds").GetDouble() > 0);
+        Assert.True(coverage.GetProperty("added_tail_seconds").GetDouble() > 0);
+        AssertOnlyFiles("reference.ts", "donor.ts");
+        var repair = await RunAsync(ExitCodes.Success, "repair", Reference, "--donor", Donor, "--extend", "-o", Output);
+        Assert.Equal(0, repair.Report.Number("errors_before"));
+        Assert.Equal(0, repair.Report.Number("errors_after"));
+        Assert.Equal(Enumerable.Range(0, 100), SplitPackets(ReadPackets(Output, VideoPid)).Select(FrameNumber));
+        Assert.Equal(0, (await RunAsync(ExitCodes.Success, "check", Output)).Report.Number("errors"));
+    }
+
+    [Fact]
     public async Task RepairFillsMissingPacketsAndCheckConfirmsTheOutput()
     {
         WriteStream(Reference, 120, frame => frame is not (60 or 61));
@@ -288,6 +306,7 @@ public sealed class RepairCommandTests : IDisposable
     [Theory]
     [InlineData("Use either --analyze-only or -o/--output, not both.", "--analyze-only", "-o", "output.ts")]
     [InlineData("--match-large-gaps needs --analyze-only or -o/--output.", "--match-large-gaps")]
+    [InlineData("--extend needs --analyze-only or -o/--output.", "--extend")]
     public async Task ModeMustBeAnalyzeOnlyOrOutput(string message, params string[] options)
     {
         WriteStream(Reference, 120, _ => true);
