@@ -70,9 +70,10 @@ button { cursor: pointer; }
     opacity: 0.85;
 }
 #controls-toggle:hover, #controls-toggle:focus-visible { opacity: 1; }
-/* 收起入口避开右下角的保存片段和播放控制。 */
-#controls[data-open="false"] { left: auto; right: env(safe-area-inset-right, 0px); bottom: 42%; }
-#controls[data-open="false"] #controls-toggle { margin: 0; padding-inline: 0.65rem; border-right: 0; border-radius: 0.8rem 0 0 0.8rem; }
+/* 收起入口避开右下角的保存片段和播放控制；可沿右边缘上下拖动，位置不超出工作区。 */
+#controls[data-open="false"] { left: auto; right: env(safe-area-inset-right, 0px); bottom: clamp(0px, var(--controls-edge, 42%), calc(100% - 3rem)); }
+#controls[data-open="false"] #controls-toggle { margin: 0; padding-inline: 0.65rem; border-right: 0; border-radius: 0.8rem 0 0 0.8rem; touch-action: none; }
+#controls[data-dragging="true"] #controls-toggle { cursor: grabbing; opacity: 1; }
 #controls-panel {
     display: grid;
     grid-template-rows: auto auto minmax(0, 1fr) auto;
