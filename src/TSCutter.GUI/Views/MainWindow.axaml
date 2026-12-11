@@ -197,6 +197,10 @@
         <KeyBinding Gesture="OemPeriod" Command="{Binding NextFrameCommand}"/>
         <KeyBinding Gesture="I" Command="{Binding MarkClipStartShortcutCommand}"/>
         <KeyBinding Gesture="O" Command="{Binding MarkClipEndShortcutCommand}"/>
+        <!-- 美式键盘上 + 要按 Shift+=，两种都绑定；小键盘的 + 由 Avalonia 按 OemPlus 匹配。
+             窗口快捷键先于焦点控件处理按键，在输入框中输入 + 时由命令自身让出。 -->
+        <KeyBinding Gesture="OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
     </Window.KeyBindings>
 
     <NativeMenu.Menu>

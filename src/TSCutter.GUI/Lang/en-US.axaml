@@ -157,7 +157,7 @@
     <x:String x:Key="String.Table.Status">Status</x:String>
     <x:String x:Key="String.Navigate.MarkStart">Mark Start (I)</x:String>
     <x:String x:Key="String.Navigate.MarkEnd">Mark End (O)</x:String>
-    <x:String x:Key="String.Navigate.AddClip">Add Clip</x:String>
+    <x:String x:Key="String.Navigate.AddClip">Add Clip (+)</x:String>
     <x:String x:Key="String.Navigate.RemoveClip">Remove Clip</x:String>
     <x:String x:Key="String.Navigate.Previous20">Previous 20</x:String>
     <x:String x:Key="String.Navigate.Previous10">Previous 10</x:String>
@@ -1711,7 +1711,8 @@
     <x:String x:Key="String.Shortcuts.SaveClip">Save clip</x:String>
     <x:String x:Key="String.Shortcuts.Undo">Undo</x:String>
     <x:String x:Key="String.Shortcuts.Redo">Redo</x:String>
-    <x:String x:Key="String.Shortcuts.MarkStart">Mark clip start</x:String>
+    <x:String x:Key="String.Shortcuts.AddClip">Add clip</x:String>
+    <x:String x:Key="String.Shortcuts.MarkStart">Mark clip start; starts a new clip after the selected clip's end</x:String>
     <x:String x:Key="String.Shortcuts.MarkEnd">Mark clip end</x:String>
     <x:String x:Key="String.Shortcuts.PreviousKeyFrame">Previous keyframe</x:String>
     <x:String x:Key="String.Shortcuts.NextKeyFrame">Next keyframe</x:String>

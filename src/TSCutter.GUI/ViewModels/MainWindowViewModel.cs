@@ -723,6 +723,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         if (!await SnapDisplayedFrameToKeyFrameAsync())
             return;
         RecordHistory();
+        // 当前画面在选中片段已标记的终点处或之后时，新建一段而不是改动选中片段，按 I、O 即可连续剪出多段。
+        if (SelectedClip is { } clip && clip.EndTime < DurationMax && _displayedFrameTime >= clip.EndTime)
+        {
+            AddClipCore();
+            return;
+        }
         EnsureSelectedClipCore();
         MarkClipStartCore();
     }

@@ -10,6 +10,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
+using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using TSCutter.GUI.Controls;
 using TSCutter.GUI.Themes;
@@ -58,6 +59,8 @@ public partial class MainWindow : ClassicWindow
     
     public MainWindow()
     {
+        AddClipShortcutCommand = new(() => ViewModel.AddClipCommand.Execute(null),
+            () => !IsTextEntryFocused() && DataContext is MainWindowViewModel vm && vm.AddClipCommand.CanExecute(null));
         ToggleVideoFullScreenCommand = new(ToggleVideoFullScreen,
             () => IsVideoFullScreen || !IsLocalEditorLocked && DataContext is MainWindowViewModel { IsVideoInitialized: true });
         InitializeComponent();
@@ -285,6 +288,22 @@ public partial class MainWindow : ClassicWindow
             return;
         _playbackSpacePressed = false;
         e.Handled = true;
+    }
+
+    /// <summary>添加片段的 + 键。不可执行时按键交给焦点控件，例如在音频延迟框中输入正号。</summary>
+    public RelayCommand AddClipShortcutCommand { get; }
+
+    // 聚焦链上有可输入文字的控件时，字符快捷键让给输入。
+    private bool IsTextEntryFocused()
+    {
+        var focused = FocusManager?.GetFocusedElement() as Avalonia.Visual;
+        for (Avalonia.Visual? visual = focused; visual is not null && !ReferenceEquals(visual, this);
+             visual = visual.GetVisualParent())
+        {
+            if (visual is TextBox or NumericUpDown or AutoCompleteBox)
+                return true;
+        }
+        return false;
     }
 
     // 聚焦链上出现文本输入、下拉、菜单等控件时不抢占空格，保留其正常交互。
