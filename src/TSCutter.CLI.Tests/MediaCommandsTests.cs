@@ -67,6 +67,56 @@ public sealed class MediaCommandsTests : IDisposable
     }
 
     [FFmpegMediaFact]
+    public async Task MediaInfoJsonListsTrackDetailsFromTheReport()
+    {
+        var directory = Path.GetDirectoryName(FFmpegMediaFactAttribute.Sample)!;
+        var streams = (await RunAsync(0, "mediainfo", Path.Combine(directory, "hevc-hdr10.mp4"), "--format", "json")).Output
+            .Report().Rows("streams").ToArray();
+        var video = streams.Single(stream => stream.Text("type") == "video");
+        Assert.Equal(["Main 10"], video.Rows("profiles").Select(profile => profile.GetString()));
+        Assert.Equal("hvc1", video.Text("codec_id"));
+        Assert.Contains("HDR10", video.Text("hdr_format"));
+        Assert.Equal("16:9", video.Text("display_aspect_ratio"));
+        Assert.Equal("yuv", video.Text("color_space"));
+        Assert.Equal("4:2:0", video.Text("chroma_subsampling"));
+        Assert.Equal(10, video.Number("bit_depth"));
+        Assert.Equal("limited", video.Text("color_range"));
+        Assert.Equal("bt2020", video.Text("color_primaries"));
+        Assert.Equal("smpte2084", video.Text("transfer_characteristics"));
+        Assert.Equal("bt2020_ncl", video.Text("matrix_coefficients"));
+        Assert.True(video.Number("stream_size") > 0);
+        Assert.Equal("VideoHandler", video.GetProperty("metadata").Text("handler_name"));
+        var audio = streams.Single(stream => stream.Text("type") == "audio");
+        Assert.Equal("mono", audio.Text("channel_layout"));
+        Assert.Null(audio.Text("color_primaries"));
+    }
+
+    [FFmpegMediaFact]
+    public async Task MediaInfoJsonDescribesVideoScanType()
+    {
+        var directory = Path.GetDirectoryName(FFmpegMediaFactAttribute.Sample)!;
+        (string Name, string ScanType, string? StoreMethod, string? ScanOrder, string? PictureStructure)[] cases =
+        [
+            ("interlaced.ts", "mbaff", "interleaved_fields", "bff", null),
+            ("mpeg2.ts", "interlaced", null, "tff", "frame"),
+            ("h264.ts", "progressive", null, null, null)
+        ];
+        foreach (var (name, scanType, storeMethod, scanOrder, pictureStructure) in cases)
+        {
+            var streams = (await RunAsync(0, "mediainfo", Path.Combine(directory, name), "--format", "json")).Output.Report()
+                .Rows("streams").ToArray();
+            var video = streams.Single(stream => stream.Text("type") == "video");
+            Assert.Equal(scanType, video.Text("scan_type"));
+            Assert.Equal(storeMethod, video.Text("scan_store_method"));
+            Assert.Equal(scanOrder, video.Text("scan_order"));
+            Assert.Equal(pictureStructure, video.Text("picture_structure"));
+            // 音轨也带这几个字段，值为 null。
+            Assert.All(streams.Where(stream => stream.Text("type") != "video"), stream =>
+                Assert.Null(stream.Text("scan_type")));
+        }
+    }
+
+    [FFmpegMediaFact]
     public async Task OverwriteReplacesExistingCutAndRemuxTargets()
     {
         var source = Path.Combine(_directory, "recording.ts");

@@ -14,46 +14,53 @@ public sealed class MediaInfoBuilderTests
     [Fact]
     public void AudioVividSeparates714BedFromFourObjects()
     {
-        var text = new StringBuilder();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 1, 2, 10, 4, 0, 1, 6, 64]));
-        var result = text.ToString();
-        Assert.Contains("Channels + Objects", result);
-        Assert.Contains("Channel(s)                         : 12 channels", result);
-        Assert.Contains("Channel layout                     : 7.1.4", result);
-        Assert.Contains("Number of objects                  : 4", result);
-        Assert.DoesNotContain("16 channels", result);
+        var layout = MediaInfoBuilder.ParseAv3aLayout([2, 2, 1, 2, 10, 4, 0, 1, 6, 64]);
+        // 混合音频的声道床与对象分开：12 声道（7.1.4）加 4 个对象，而不是 16 声道。
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("Channels + Objects", 12, "7.1.4", 4), layout);
     }
 
     [Fact]
     public void AudioVividDistinguishesSpeakersObjectsAndAmbisonics()
     {
-        var text = new StringBuilder();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 0, 0, 8, 0, 0, 1, 1, 128]));
-        Assert.Contains("5.1.4", text.ToString());
-        Assert.DoesNotContain("objects", text.ToString());
-        text.Clear();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 1, 1, 0, 4, 0, 1, 1, 128]));
-        Assert.Contains("Number of objects                  : 4", text.ToString());
-        Assert.DoesNotContain("Channel layout", text.ToString());
-        text.Clear();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 0, 3, 0, 0, 3, 1, 1, 128]));
-        Assert.Contains("16 channels", text.ToString());
-        Assert.Contains("Ambisonics (order 3)", text.ToString());
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("Channel-based", 10, "5.1.4", null),
+            MediaInfoBuilder.ParseAv3aLayout([2, 2, 0, 0, 8, 0, 0, 1, 1, 128]));
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("Objects", null, null, 4),
+            MediaInfoBuilder.ParseAv3aLayout([2, 2, 1, 1, 0, 4, 0, 1, 1, 128]));
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("HOA", 16, "Ambisonics (order 3)", null),
+            MediaInfoBuilder.ParseAv3aLayout([2, 2, 0, 3, 0, 0, 3, 1, 1, 128]));
+    }
+
+    [Fact]
+    public void TextReportListsAudioVividBedAndObjectsSeparately()
+    {
+        var layout = MediaInfoBuilder.ParseAv3aLayout([2, 2, 1, 2, 10, 4, 0, 1, 6, 64])!;
+        var info = new MediaInfo(new MediaInfoGeneral { Path = "recording.ts" },
+        [
+            new MediaInfoStream
+            {
+                Id = 257, Type = AVMediaType.AVMEDIA_TYPE_AUDIO, Formats = ["AV3A"], Profiles = [layout.Profile],
+                Channels = layout.Channels, ChannelLayout = layout.Layout, Objects = layout.Objects
+            }
+        ], []);
+        var text = MediaInfoText.Render(info);
+        Assert.Contains("Format profile                     : Channels + Objects", text);
+        Assert.Contains("Channel(s)                         : 12 channels", text);
+        Assert.Contains("Channel layout                     : 7.1.4", text);
+        Assert.Contains("Number of objects                  : 4", text);
+        Assert.DoesNotContain("16 channels", text);
     }
 
     [Fact]
     public void InvalidAudioVividConfigurationLeavesGenericChannelInfoAvailable()
     {
-        var text = new StringBuilder();
         byte[] valid = [2, 2, 1, 2, 10, 4, 0, 1, 6, 64];
-        Assert.False(MediaInfoBuilder.WriteAv3aChannels(text, valid.AsSpan(0, 9)));
+        Assert.Null(MediaInfoBuilder.ParseAv3aLayout(valid.AsSpan(0, 9)));
         foreach (var (index, value) in new[] { (0, 3), (3, 4), (4, 11), (5, 0), (7, 3) })
         {
             var invalid = (byte[])valid.Clone();
             invalid[index] = (byte)value;
-            Assert.False(MediaInfoBuilder.WriteAv3aChannels(text, invalid));
+            Assert.Null(MediaInfoBuilder.ParseAv3aLayout(invalid));
         }
-        Assert.Empty(text.ToString());
     }
 
     [Fact]

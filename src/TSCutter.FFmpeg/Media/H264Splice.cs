@@ -369,6 +369,84 @@ internal static class H264Splice
         }
     }
 
+    /// <summary>
+    /// 判断扫描方式所需的 SPS 字段：场编码、MBAFF，以及解析 pic_timing SEI 要用的 HRD 延迟长度和 pic_struct 是否存在。
+    /// </summary>
+    internal sealed record ScanSyntax(int Id, bool FrameMbsOnly, bool Mbaff, bool CpbDpbDelaysPresent,
+        int CpbRemovalDelayLength, int DpbOutputDelayLength, bool PicStructPresent);
+
+    /// <summary>从 SPS NAL（含 NAL 头）读取 <see cref="ScanSyntax"/>；语法截断或不支持时返回 null。</summary>
+    internal static ScanSyntax? TryParseScanSyntax(ReadOnlySpan<byte> nal)
+    {
+        if (nal.Length < 2 || (nal[0] & 0x1F) != 7)
+            return null;
+        var buffer = ArrayPool<byte>.Shared.Rent(nal.Length);
+        try
+        {
+            var r = new BitReader(buffer.AsSpan(0, Unescape(nal[1..], buffer)));
+            if (TryParseSps(ref r) is not { } sps)
+                return null;
+            var mbaff = !sps.FrameMbsOnly && r.ReadBit();
+            r.Skip(1);
+            if (r.ReadBit())
+                for (var i = 0; i < 4; i++)
+                    r.ReadUe();
+            var syntax = new ScanSyntax(sps.Id, sps.FrameMbsOnly, mbaff, false, 0, 0, false);
+            if (!r.ReadBit())
+                return syntax;
+            if (r.ReadBit() && r.ReadBits(8) == 255)
+                r.Skip(32);
+            if (r.ReadBit())
+                r.Skip(1);
+            if (r.ReadBit())
+            {
+                r.Skip(4);
+                if (r.ReadBit())
+                    r.Skip(24);
+            }
+            if (r.ReadBit())
+            {
+                r.ReadUe();
+                r.ReadUe();
+            }
+            if (r.ReadBit())
+                r.Skip(65);
+            int cpbLength = 0, dpbLength = 0;
+            var nalHrd = r.ReadBit() && SkipHrd(ref r, ref cpbLength, ref dpbLength);
+            var vclHrd = r.ReadBit() && SkipHrd(ref r, ref cpbLength, ref dpbLength);
+            if (nalHrd || vclHrd)
+                r.Skip(1);
+            return syntax with
+            {
+                CpbDpbDelaysPresent = nalHrd || vclHrd,
+                CpbRemovalDelayLength = cpbLength,
+                DpbOutputDelayLength = dpbLength,
+                PicStructPresent = r.ReadBit()
+            };
+        }
+        catch (InvalidDataException) { return null; }
+        finally { ArrayPool<byte>.Shared.Return(buffer); }
+
+        static bool SkipHrd(ref BitReader r, ref int cpbLength, ref int dpbLength)
+        {
+            var count = r.ReadUe() + 1;
+            if (count > 32)
+                throw new InvalidDataException("Invalid H.264 HRD parameters.");
+            r.Skip(8);
+            for (var i = 0; i < count; i++)
+            {
+                r.ReadUe();
+                r.ReadUe();
+                r.Skip(1);
+            }
+            r.Skip(5);
+            cpbLength = (int)r.ReadBits(5) + 1;
+            dpbLength = (int)r.ReadBits(5) + 1;
+            r.Skip(5);
+            return true;
+        }
+    }
+
     private static Sps? TryParseSps(ref BitReader r)
     {
         var profile = (int)r.ReadBits(8);
