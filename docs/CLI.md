@@ -375,6 +375,14 @@ TS and M2TS output can be post-processed in three ways, matching the options of 
 
 The last two can change the bitrate, so devices or workflows that need a constant bitrate may not accept the result. Giving any of them for MKV or MP4 output, or `--remove-stuffing-packets` for M2TS output, is an argument error. They work the same with `export -o`. With `export --queue` they apply to the items that write TS or M2TS. The summary lists the processing actually applied under `output_processing`.
 
+Before writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the start of the clip has complete program tables (PAT/PMT). When they are missing, the tables near the cut are looked up and `--missing-tables` decides what happens, with the same choices as the desktop warning:
+- `keep` (default) writes the packets unchanged. A note on standard error says so and names the fix that would work for this source.
+- `supplement` adds the PAT/PMT found near the cut to the start of the output. This needs complete tables for every program listed near the cut.
+- `current-program` writes only the program of the cut video and rebuilds its tables; other programs are dropped. This needs the complete mapping of that program.
+- `stop` writes nothing and exits with code 3.
+
+Nothing is re-encoded in any case. If the chosen fix cannot be used for this source, the command reports why and writes nothing (exit 3). With `export --queue` one choice applies to every item that lacks tables, and nothing is written if any of them cannot use it. As in the desktop batch export, an item that cannot be read during the check is skipped with a note, and its error is reported when it is exported. Exports limited to one program, such as `cut --program`, already write that program's tables and are not checked. Giving `--missing-tables` other than `keep` for MKV or MP4 output is an argument error.
+
 There are three ways to remove ads:
 
 1. Ranges with `--remove`, as above.

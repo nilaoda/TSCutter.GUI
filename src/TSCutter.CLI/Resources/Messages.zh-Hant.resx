@@ -301,7 +301,15 @@
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>輸出容器無法容納這些軌道</value></data>
   <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>該視訊使用逐行刷新，沒有完整關鍵影格</value></data>
   <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>來源時間戳記有跳變，本次匯出需要正規化時間戳記。</value></data>
-  <data name="String.Cut.TablesMissing" xml:space="preserve"><value>第一個區間起點附近沒有節目表（PAT/PMT），輸出保持來源封包原樣。</value></data>
+  <data name="String.Cut.TablesMissing" xml:space="preserve"><value>{0}：片段起點附近缺少完整的節目表（PAT/PMT），輸出保持來源封包原樣。</value></data>
+  <data name="String.Cut.TablesMissingStopped" xml:space="preserve"><value>{0}：片段起點附近缺少完整的節目表（PAT/PMT），已依 --missing-tables stop 停止，未寫出任何檔案。</value></data>
+  <data name="String.Cut.TablesCannotSupplement" xml:space="preserve"><value>{0}：片段起點附近缺少完整的節目表（PAT/PMT），切點附近也沒有找到全部節目的完整節目表，無法補充，未寫出任何檔案。</value></data>
+  <data name="String.Cut.TablesCannotUseProgram" xml:space="preserve"><value>{0}：片段起點附近缺少完整的節目表（PAT/PMT），切點附近也沒有找到視訊所在節目的完整對應資訊，未寫出任何檔案。</value></data>
+  <data name="String.Cut.TablesSupplementHint" xml:space="preserve"><value>可用 --missing-tables supplement 將切點附近的 PAT/PMT 補充到輸出開頭，影音不重新編碼。</value></data>
+  <data name="String.Cut.TablesCurrentProgramHint" xml:space="preserve"><value>來源檔案的節目目錄列出了 {0} 個節目，但只找到 {1} 個節目的完整資訊。可用 --missing-tables current-program 僅匯出節目 {2} 並重建節目表，其他節目不保留，影音不重新編碼。</value></data>
+  <data name="String.Cut.TablesUnrecoverableHint" xml:space="preserve"><value>未能從切點附近復原完整節目表，播放器或媒體資訊工具可能無法正確辨識全部軌道。</value></data>
+  <data name="String.Cut.MissingTablesOption" xml:space="preserve"><value>TS 或 M2TS 片段起點附近缺少完整節目表（PAT/PMT）時的處理，與桌面端匯出提示中的選擇相同：keep（預設）原樣匯出並提示；supplement 將切點附近找到的節目表補充到輸出開頭；current-program 僅匯出所剪視訊所在的節目並重建節目表；stop 不寫出（結束代碼 3）。補充與僅匯出目前節目都不重新編碼。只匯出一個節目的剪輯本就寫出該節目的節目表，不做檢查。</value></data>
+  <data name="String.Cut.MissingTablesNeedsTs" xml:space="preserve"><value>--missing-tables 只用於 TS 或 M2TS 輸出。</value></data>
   <data name="String.Cut.FileEnd" xml:space="preserve"><value>檔案結尾</value></data>
   <data name="String.Cut.Mode" xml:space="preserve"><value>模式</value></data>
   <data name="String.Cut.ModeKeep" xml:space="preserve"><value>保留區間</value></data>
@@ -336,6 +344,7 @@
   <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output 和 --queue 不能同時指定。</value></data>
   <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用於 --queue。</value></data>
   <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>佇列中沒有 {0} 適用的輸出項目。</value></data>
+  <data name="String.Export.TablesCheckSkipped" xml:space="preserve"><value>{0}：已跳過節目表檢查（{1}），此項目的問題會在匯出時報告。</value></data>
   <data name="String.Export.DuplicateOutput" xml:space="preserve"><value>兩個項目會寫到同一個檔案：{0}</value></data>
   <data name="String.Export.Progress" xml:space="preserve"><value>[{0}/{1}] {2}</value></data>
   <data name="String.Export.StateDone" xml:space="preserve"><value>已完成</value></data>

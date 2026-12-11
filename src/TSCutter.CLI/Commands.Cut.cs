@@ -64,7 +64,8 @@ internal static partial class Commands
     internal static async Task<int> CutAsync(CLIText text, string inputPath, string outputPath, IReadOnlyList<ManualRange> ranges,
         bool remove, string? pointsPath, bool frameAccurate, int? programId, int? videoPid, IReadOnlyList<int> excludedPids,
         int audioDelayMs, DolbyERequest dolbyE, MergeRequest? merge, TsOutputProcessing processing, string? ffmpegRoot,
-        JsonObject? json, CancellationToken token, bool overwrite = false)
+        JsonObject? json, CancellationToken token, bool overwrite = false,
+        MissingTablesMode missingTables = MissingTablesMode.Keep)
     {
         var rebuildRequested = dolbyE.TranscodedPids.Count > 0 || merge is not null;
         inputPath = Path.GetFullPath(inputPath);
@@ -82,6 +83,11 @@ internal static partial class Commands
         if (OutputProcessingError(text, processing, container) is { } processingError)
         {
             CLIConsole.Error(processingError);
+            return ExitCodes.InvalidArguments;
+        }
+        if (missingTables != MissingTablesMode.Keep && container is not ("ts" or "m2ts"))
+        {
+            CLIConsole.Error(text.String_Cut_MissingTablesNeedsTs);
             return ExitCodes.InvalidArguments;
         }
         var layout = TsPacketLayout.Detect(inputPath, token);
@@ -176,6 +182,13 @@ internal static partial class Commands
             else
                 plan = await PlanRangesAsync(text, label, inputPath, cutOutput, cutContainer, sourceTs, ranges, remove,
                     frameAccurate, index!, programId, options, catalog, token);
+            // 写出 TS 时与桌面端相同，导出前检查剪辑起点附近的节目表。
+            if (!remuxAfter)
+                plan = plan with
+                {
+                    Task = await ApplyMissingTablesAsync(text, plan.Task, missingTables,
+                        index?.ProgramId ?? points?.PreviewSelection?.ProgramId, token)
+                };
             if (remuxAfter)
                 plan = plan with { Task = RemuxedTask(text, plan.Task, outputPath, container) };
             index?.Dispose();
@@ -678,7 +691,6 @@ internal static partial class Commands
             AudioPids = AudioPids(catalog, programId), Ranges = ranges,
             AudioOffset90k = AudioDelay.To90k(options.AudioDelayMs), AudioDelayProgramId = options.AudioDelayProgramId
         };
-        await WarnMissingTablesAsync(text, request, token);
         return TsMergeTask(label, request, options.Rebuild, options.ExcludedPids, options.Processing);
     }
 
