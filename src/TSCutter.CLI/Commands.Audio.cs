@@ -111,7 +111,7 @@ internal static partial class Commands
         {
             var phases = 1 + programs.Count;
             IProgress<double>? Phase(int phase) => status.Enabled
-                ? new ImmediateProgress<double>(value => status.Report(text.String_Audio_Progress, (phase + value) * 100 / phases))
+                ? new ImmediateProgress<double>(value => status.Report("audio_analysis", text.String_Audio_Progress, (phase + value) * 100 / phases))
                 : null;
             var levels = SilentTrackDetector.Analyze(path, null, offset, audio.Select(stream => stream.Index).ToArray(),
                 Phase(0), token);

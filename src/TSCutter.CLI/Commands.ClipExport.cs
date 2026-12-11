@@ -316,7 +316,7 @@ internal static partial class Commands
                 try
                 {
                     modifiers = await task.Run(sideFiles, status.Enabled
-                        ? new ImmediateProgress<double>(percent => status.Report(
+                        ? new ImmediateProgress<double>(percent => status.Report("export",
                             text.String_Export_Progress(position, tasks.Count, Path.GetFileName(task.OutputPath)), percent))
                         : null, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();

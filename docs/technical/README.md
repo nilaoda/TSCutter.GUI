@@ -10,6 +10,7 @@
 
 - [智能剪辑实现说明](smart-cut.md)
 - [远程剪辑设计方案](remote-editing.md)
+- [自动剪辑设计方案](auto-cut-mcp.md)
 - [媒体混流工具实现说明](media-mux.md)
 
 ## TS 工具

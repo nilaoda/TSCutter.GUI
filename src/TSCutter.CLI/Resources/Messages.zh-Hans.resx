@@ -48,7 +48,12 @@
   <data name="String.Parameters.Lang" xml:space="preserve"><value>显示语言（默认使用系统语言）。</value></data>
   <data name="String.Parameters.Format" xml:space="preserve"><value>结果格式为本地化文本（默认）或 JSON。</value></data>
   <data name="String.Parameters.Color" xml:space="preserve"><value>彩色输出：auto（默认，仅在终端中启用，设置了 NO_COLOR 时关闭）、always 或 never。</value></data>
+  <data name="String.Parameters.Progress" xml:space="preserve"><value>进度输出：auto（默认，仅在标准错误接到终端时显示进度条）、plain（每次更新一行文字）、json（每行一个 JSON 对象）或 never。默认值可由 TSCUTTER_PROGRESS 设置。</value></data>
+  <data name="String.Parameters.ProgressOutput" xml:space="preserve"><value>把进度写到这个文件或管道，而不是标准错误；未指定 --progress plain 时使用 json。</value></data>
   <data name="String.Progress.Remaining" xml:space="preserve"><value>剩余 {0}</value></data>
+  <data name="String.Progress.OutputNeedsProgress" xml:space="preserve"><value>--progress-output 不能与 --progress never 同时使用。</value></data>
+  <data name="String.Progress.OutputFailed" xml:space="preserve"><value>无法打开进度输出 {0}：{1}</value></data>
+  <data name="String.Progress.OutputIsCommandFile" xml:space="preserve"><value>--progress-output 不能是本命令读取或写入的文件：{0}</value></data>
   <data name="String.Arguments.UnknownToken" xml:space="preserve"><value>无法识别的命令或参数：{0}</value></data>
   <data name="String.Arguments.UnknownTokenSuggestion" xml:space="preserve"><value>无法识别的命令或参数：{0}。是否要用 {1}？</value></data>
   <data name="String.Arguments.MissingArgument" xml:space="preserve"><value>缺少参数 {0}。</value></data>
@@ -260,7 +265,7 @@
   <data name="String.Repair.SourceChanged" xml:space="preserve"><value>辅助源在分析后发生了变化。</value></data>
   <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>参考源已变化或与分析结果不再一致。</value></data>
   <data name="String.Cut.Description" xml:space="preserve"><value>保留或删除视频中的若干区间，写成新文件（TS 来源可写成 .ts 或 .m2ts，也可写成 .mkv 或 .mp4）。
-每个 --range 写成 起点:终点，单位为相对所选视频播放起点的秒数，范围是 [起点, 终点)；起点:（例如 35:）表示到素材结尾。默认保留这些区间并按素材中的位置拼接；加 --remove 时删除这些区间、保留其余内容；--points 改用桌面端保存的剪辑点文件。
+每个 --range 写成 起点:终点，单位为相对所选视频播放起点的秒数，终点画面保留，与桌面端的出点相同；加 --remove 时删除 [起点, 终点)，终点画面同样保留；起点:（例如 35:）表示到素材结尾。默认保留这些区间并按素材中的位置拼接；加 --remove 时删除这些区间、保留其余内容；--points 改用桌面端保存的剪辑点文件。
 默认按关键帧剪辑，与桌面端相同，不重新编码；--frame-accurate 按显示时间精确剪辑，只重新编码切口附近的画面。
 不给 -o 时显示素材：TS 来源列出节目，其他来源列出轨道。导出桌面端工程（.tscut）请用 tscutter export。
 示例：
@@ -269,7 +274,7 @@
   tscutter cut recording.ts -o highlights.mkv --range 10:20 --range 35:40 --frame-accurate
   tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints
   tscutter cut recording.ts -o clip.ts --range 10:20 --dolby-e 0x0100</value></data>
-  <data name="String.Cut.RangeOption" xml:space="preserve"><value>一个区间 起点:终点（秒），范围 [起点, 终点)；起点: 表示到结尾；可重复指定多个区间；按素材中的位置拼接，重叠或相接的区间只算一次。</value></data>
+  <data name="String.Cut.RangeOption" xml:space="preserve"><value>一个区间 起点:终点（秒），保留或删除时终点画面都保留；起点: 表示到结尾；可重复指定多个区间；按素材中的位置拼接，重叠或相接的区间只算一次。</value></data>
   <data name="String.Cut.InvalidRange" xml:space="preserve"><value>区间“{0}”无效。请写成 起点:终点（秒，终点大于起点），或用 起点: 表示到结尾。</value></data>
   <data name="String.Cut.RemoveOption" xml:space="preserve"><value>删除给定的区间，保留其余内容（只用于 --range）。</value></data>
   <data name="String.Cut.PointsOption" xml:space="preserve"><value>桌面端为该视频保存的剪辑点文件（.tscutpoints）。</value></data>
@@ -734,6 +739,8 @@
   <data name="String.Repair.CoverageGap" xml:space="preserve"><value>{0} 的 PID {1} 仍有 {2} 的未覆盖区间，保留原始时间戳。</value></data>
   <data name="String.Help.OptionsFrames" xml:space="preserve"><value>画面：</value></data>
   <data name="String.Help.OptionsImage" xml:space="preserve"><value>图片：</value></data>
+  <data name="String.Mcp.Summary" xml:space="preserve"><value>运行 MCP 服务，让 AI 助手查看画面并写出剪辑点。</value></data>
+  <data name="String.Mcp.Description" xml:space="preserve"><value>通过标准输入输出运行 MCP（Model Context Protocol）服务。支持 MCP 的 AI 助手启动此命令后，可以用其中的工具读取视频信息、以网格图查看画面，并写出剪辑点文件，由用户在桌面端导入核对。服务一直运行，直到客户端将其关闭。</value></data>
   <data name="String.Snapshot.Summary" xml:space="preserve"><value>把视频画面保存为 PNG 或 JPG 图片。</value></data>
   <data name="String.Snapshot.Description" xml:space="preserve"><value>把视频画面保存为 PNG 或 JPG 图片，与桌面端截图相同：HDR 与杜比视界画面映射为 SDR，非方形像素校正为方形像素，不做去隔行。
 时间是相对所选视频播放起点的秒数，也可写成 HH:MM:SS.mmm，与 tscutter cut 相同。每个时间截取在该时刻或之后显示的第一帧，与帧精确剪辑的起点相同；--keyframe 改为截取不晚于该时刻的最后一个关键帧。不给 --at、--count 和 --every 时截取第一帧。

@@ -21,8 +21,16 @@ public readonly unsafe struct Codec
     public static Codec FindDecoderById(AVCodecID id)
     {
         var raw = FF.avcodec_find_decoder(id);
-        if (raw == null) throw new InvalidOperationException($"Decoder unavailable: {id}");
+        if (raw == null) throw new DecoderUnavailableException(id);
         return new Codec(raw);
+    }
+    /// <summary>运行库中有能在不带硬件设备时解码该编码的解码器。</summary>
+    public static bool HasSoftwareDecoder(AVCodecID id)
+    {
+        foreach (var codec in FindDecoders(id))
+            if (!codec.RequiresHardwareAcceleration)
+                return true;
+        return false;
     }
     public static IReadOnlyList<Codec> FindDecoders(AVCodecID id)
     {
@@ -33,6 +41,13 @@ public readonly unsafe struct Codec
             if (codec->id == id && FF.av_codec_is_decoder(codec) != 0) result.Add(new Codec(codec));
         return result;
     }
+}
+
+/// <summary>运行库中没有该编码的解码器。</summary>
+public sealed class DecoderUnavailableException(AVCodecID codecId)
+    : InvalidOperationException($"Decoder unavailable: {codecId}")
+{
+    public AVCodecID CodecId { get; } = codecId;
 }
 
 // 编码参数由输入流持有，此封装不释放或复制原生参数。

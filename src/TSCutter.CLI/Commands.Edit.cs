@@ -77,7 +77,7 @@ internal static partial class Commands
             var plan = new TsRemuxEngine().BuildPlan(catalog, configuration);
             var temporary = Path.Combine(Path.GetDirectoryName(outputPath)!, $".tscutter-edit-{Guid.NewGuid():N}.tmp");
             IProgress<TsRemuxProgress>? progress = status.Enabled
-                ? new ImmediateProgress<TsRemuxProgress>(value => status.Report(text.String_Edit_Progress, value.Percent)) : null;
+                ? new ImmediateProgress<TsRemuxProgress>(value => status.Report("edit", text.String_Edit_Progress, value.Percent)) : null;
             var result = await WritePathThroughTemporaryAsync(text, temporary, outputPath, async target =>
             {
                 var written = await TsRemuxEngine.WriteAsync(path, target, plan, MediaFileAccessHost.Current, progress, token,

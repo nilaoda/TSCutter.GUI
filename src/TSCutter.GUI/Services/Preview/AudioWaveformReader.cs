@@ -36,6 +36,8 @@ internal sealed class AudioWaveformReader : IDisposable
     private readonly Frame frame = new();
     private AudioResampler resampler = new();
     private readonly double origin;
+    // 上一帧的结束时间：没有时间戳的帧接着它计时。
+    private double? next;
 
     private AudioWaveformReader(AudioWaveformSource source, FormatContext input, MediaStream video, MediaStream audio,
         CodecContext? decoder, DolbyEProgramDecoder? dolbyE, ChannelMergePreviewDecoder? merge = null)
@@ -145,6 +147,7 @@ internal sealed class AudioWaveformReader : IDisposable
         merge?.Flush();
         resampler.Dispose();
         resampler = new AudioResampler();
+        next = null;
         var stopAt = endSecond + MarginSeconds;
         var invalid = 0;
         foreach (var packet in input.ReadPackets())
@@ -221,12 +224,18 @@ internal sealed class AudioWaveformReader : IDisposable
         var pts = decoded.BestEffortTimestamp;
         if (pts == FF.AV_NOPTS_VALUE)
             pts = decoded.Pts;
-        if (pts == FF.AV_NOPTS_VALUE)
+        // 探测后没有音轨参数时，一个包里的多帧只有第一帧带时间戳，后面的帧与播放相同地接着上一帧计时。
+        double start;
+        if (pts != FF.AV_NOPTS_VALUE)
+            // 与播放相同地扣除重采样延迟，使波形与声音输出对齐。
+            start = Seconds(pts, audio.TimeBase) - resampler.DelaySeconds;
+        else if (next is { } following)
+            start = following;
+        else
             return;
-        // 与播放相同地扣除重采样延迟，使波形与声音输出对齐。
-        var start = Seconds(pts, audio.TimeBase) - resampler.DelaySeconds;
         var samples = resampler.Convert(decoded);
         var channels = AudioOutputFormat.Channels;
+        next = start + samples.Length / channels / (double)AudioOutputFormat.SampleRate;
         for (var index = 0; index + channels <= samples.Length; index += channels)
         {
             var bucket = (long)Math.Floor((start + index / channels / (double)AudioOutputFormat.SampleRate)

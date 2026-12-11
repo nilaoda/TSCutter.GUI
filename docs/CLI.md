@@ -24,6 +24,7 @@
 | `cut` | one TS, M2TS or other remuxable media file such as MP4 or MKV, positional | the programs of a TS, or the tracks of other files | `--range` or `--points`, `-o` |
 | `export` | a `.tscut` project, positional | source, mode, clips and queue from the project file | `-o`, or `--queue` |
 | `remux` | every source with `-i` | sources and tracks; with `--track` or track settings, also the mapping | `-o` |
+| `mcp` | none | not applicable: runs as an MCP server and waits for client requests | clip point files, projects and exported videos, written by tool calls |
 
 ## CI builds
 
@@ -37,7 +38,16 @@ CLI builds are produced by the `Build and Release` GitHub Actions workflow. To t
 
 Reports default to localized text in the terminal and when stdout is redirected. Use `--format json` for a JSON result or `--format text` to select text explicitly. Diagnostics and progress go to stderr. Command names, options and exit codes are independent of language. An argument error prints the diagnostic and the help command to run, such as `tscutter cut --help`, and a misspelled option or command name comes with the closest match. Help text wraps to the width of the terminal; redirected help keeps each paragraph on one line. `tscutter --version` prints the version.
 
-On a terminal, long operations show a progress bar on stderr with the current stage, percentage, elapsed time and an estimate of the time left; the line is redrawn in place at most about ten times a second and fits the window width. Redirected stderr gets no progress. Errors, warnings, result headings and verdicts are colored. `--color auto` (default) colors only output that goes to a terminal and turns color off when `NO_COLOR` is set or `TERM` is `dumb`; `--color always` keeps color even when output is redirected, and `--color never` turns it off. JSON output is never colored.
+On a terminal, long operations show a progress bar on stderr with the current stage, percentage, elapsed time and an estimate of the time left; the line is redrawn in place at most about ten times a second and fits the window width. Redirected stderr gets no progress bar. Errors, warnings, result headings and verdicts are colored. `--color auto` (default) colors only output that goes to a terminal and turns color off when `NO_COLOR` is set or `TERM` is `dumb`; `--color always` keeps color even when output is redirected, and `--color never` turns it off. JSON output is never colored.
+
+`--progress` chooses how progress is reported, so that a program running the CLI can follow it:
+
+- `auto` (default): the progress bar above, only when stderr is a terminal.
+- `plain`: one line of text per update in the same form as the bar, without the bar, at most once a second per stage, plus a final line when the stage ends.
+- `json`: one JSON object per line, at most four times a second per stage, plus a line with `"state": "end"` when the stage ends. See [Progress lines](#progress-lines).
+- `never`: no progress.
+
+The `TSCUTTER_PROGRESS` environment variable sets the default with the same values; `--progress` overrides it and unknown values are ignored. `--progress-output <file>` writes progress to that file or named pipe instead of stderr, emptying an existing file first, so it cannot be a file the command reads or writes. It uses `json` unless `--progress plain` (or `TSCUTTER_PROGRESS=plain`) is given; `never` in `TSCUTTER_PROGRESS` does not turn it off, and `--progress never` cannot be combined with it. With `--progress json` and no `--progress-output`, TSCutter's own errors, warnings and notices on stderr, argument errors included, are also written as JSON lines; messages that libraries such as some decoders print themselves can still appear and should be skipped.
 
 | Code | Meaning |
 | --- | --- |
@@ -48,6 +58,8 @@ On a terminal, long operations show a progress bar on stderr with the current st
 | 4 | Check found errors |
 | 5 | FFmpeg runtime unavailable |
 | 130 | Cancelled |
+
+Ctrl+C, SIGTERM (a request to end the process, for example from a service manager) and SIGHUP (the terminal closing) all cancel the running command the same way: it cleans up and exits with 130. A second signal ends the process at once.
 
 ## FFmpeg runtime
 
@@ -306,7 +318,7 @@ tscutter cut recording.ts -o no-ads.ts --range 35: --remove
 tscutter cut recording.ts -o no-ads.mkv --range 10:20 --range 35:40 --remove --frame-accurate
 ```
 
-Each `--range start:end` is in decimal seconds (with `.` as the decimal point), counted from the start of the selected video, and covers `[start, end)`. `start:` (for example `35:`) runs to the end of the file. All ranges of one output are placed in source order, whatever order they are given in, as in the desktop app's merged export. Ranges whose actual cuts overlap or touch are written once; ranges with a real gap stay separate. With A = `2.5:4.5` and B = `7.2:9.3`, `--range B --range A` plays A and then B, and `--range A --range A` writes A once. With `--remove` the ranges are removed and the rest is joined in source order; a removal may start at 0 or run to the end. If nothing is left, the command exits with code 3 and writes nothing. Negative, reversed, zero-length and empty-start ranges are argument errors. The summary lists `requested` exactly as given (B, A stays B, A; A, A stays two entries), `kept` as the segments of the output in playback order, and `segments` as the number actually written: A, A gives two requested, one kept and one segment.
+Each `--range start:end` is in decimal seconds (with `.` as the decimal point), counted from the start of the selected video. A kept range includes the frame shown at its end, like the out mark in the desktop app. Times count to the millisecond as the desktop app shows them, so an end copied from a frame's displayed time selects that frame; a removed range covers `[start, end)`, so the frame at its end stays too. `start:` (for example `35:`) runs to the end of the file. All ranges of one output are placed in source order, whatever order they are given in, as in the desktop app's merged export. Ranges whose actual cuts overlap or touch are written once; ranges with a real gap stay separate. With A = `2.5:4.5` and B = `7.2:9.3`, `--range B --range A` plays A and then B, and `--range A --range A` writes A once. With `--remove` the ranges are removed and the rest is joined in source order; a removal may start at 0 or run to the end. If nothing is left, the command exits with code 3 and writes nothing. Negative, reversed, zero-length and empty-start ranges are argument errors. The summary lists `requested` exactly as given (B, A stays B, A; A, A stays two entries), `kept` as the segments of the output in playback order, and `segments` as the number actually written: A, A gives two requested, one kept and one segment.
 
 Cuts snap to keyframes by default, as in the desktop app, and nothing is re-encoded:
 - a start moves back to the keyframe at or before it;
@@ -314,7 +326,7 @@ Cuts snap to keyframes by default, as in the desktop app, and nothing is re-enco
 - after a removal, output resumes at the keyframe at or before the removal's end, and that keyframe is kept;
 - when the start and end of a `--range` fall back to the same keyframe, the end moves to the next keyframe instead (or to the end of the file if there is none), for kept and removed ranges alike. With keyframes at 2 s and 3 s, `--range 2.2:2.4 --remove` removes 2–3 s and output resumes at the 3 s keyframe, and `--range 2.2:2.4` keeps 2 s up to and including the 3 s keyframe picture.
 
-With `--frame-accurate` the display time decides instead. A frame shown exactly at the start of a removal is removed, and a frame shown exactly at its end is kept. Only the frames around each cut are re-encoded. Example: a 29.97 fps video with a keyframe every 30 frames and `--range 2.5:4.5 --remove`:
+With `--frame-accurate` the display time decides instead. Frames shown exactly at the start and end of a kept range are both kept. A frame shown exactly at the start of a removal is removed, and a frame shown exactly at its end is kept. Only the frames around each cut are re-encoded. Example: a 29.97 fps video with a keyframe every 30 frames and `--range 2.5:4.5 --remove`:
 
 | Mode | Frames removed |
 | --- | --- |
@@ -452,11 +464,66 @@ By default, every selected track must be copied as it is into the container. `--
 
 The output must differ from every input, including sources without a selected track, and an existing file is replaced only with `--overwrite`. The muxer writes to a temporary file next to the target and publishes it when complete; on failure or cancellation it removes only that temporary file. TS PIDs are used by other commands, such as `extract recording.ts --pid 0x0101=audio.aac`.
 
+## MCP server
+
+`tscutter mcp` runs a Model Context Protocol (MCP) server over standard input and output, so AI assistants that support MCP can view frames, write clip point files and projects, and export them. The client starts the command as a child process, and it runs until the client closes its input. When the client closes its input or exits, a tool call still running is cancelled (an export leaves no partial file) and the server exits; standard output carries only protocol messages. For example, in Claude Code:
+
+```
+claude mcp add tscutter -- tscutter mcp
+```
+
+Other clients set the command to `tscutter` and the argument to `mcp`; development builds that need the FFmpeg runtime also take `--ffmpeg-root`.
+
+The server has eight tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
+
+| Tool | Purpose |
+|---|---|
+| `media_info` | Duration, video format, cut precision (frame or keyframe, with the reason), the average keyframe interval and the audio tracks, each marked with whether TSCutter can decode it; for TS recordings also the channel name and the EPG programmes found in the file |
+| `contact_sheet` | Samples frames over a time range, a given number of them or one every given number of seconds, into one JPEG grid image. Each tile shows its number and time in its top-left corner, and the text lists the time and PTS of each tile and marks frames that are almost entirely black, where programmes and breaks usually meet. The image stays within 1568×1568 pixels and about 1.2 megapixels, the size vision models see without downscaling; with more frames the tiles get smaller, and with a few frames they can be up to 960 pixels wide to read small text |
+| `frames_around` | Consecutive frames (or keyframes) before and after a time, up to 24 on each side, for choosing a cut point |
+| `black_frames` | Decodes every frame over up to 30 minutes and lists the stretches of (almost) entirely black frames, with the last frame before and the first frame after each, as candidate boundaries; no image |
+| `audio_waveform` | The level of one audio track over up to 10 minutes as a JPEG waveform on a dB scale, with the quiet stretches and the gaps without audio data listed in text |
+| `write_clip_points` | Writes the clips to keep as a clip point file (`.tscutpoints`) |
+| `write_project` | Writes the clips to keep as a project (`.tscut`) with default export settings |
+| `export` | Exports a clip point file or project as one video file, the same as `cut --points` and `export` |
+
+A video that TSCutter has no decoder for cannot be opened in the desktop app either: `media_info` says so, and the tools that show frames and the clip writers report that there is no decoder. An audio track without a decoder, such as Audio Vivid (AV3A), has no waveform.
+
+The cut precision is decided as when the desktop app loads the video: a file that does not support smart cutting can only be cut at keyframes, so `frames_around` lists keyframes only by default and clip points are written with keyframe precision by default. Times are seconds from the start of the selected video, or `HH:MM:SS.mmm`. The tools list every frame with its seconds and its PTS (presentation timestamp in the video stream's time base, which `media_info` gives together with the PTS of the first frame). To select exactly a listed frame, pass its PTS back: `pts` in `frames_around`, `start_pts` and `end_pts` in a clip. Finding a frame by PTS reads only the part of the file around it, as finding it by time does. A clip keeps both its start frame and its end frame, like the in and out marks in the desktop app: a start time selects the first frame at or after it and an end time the last frame at or before it, comparing displayed times truncated to the millisecond, so a time copied from a tile label or the desktop app selects that frame; with keyframe precision both move back to the keyframe at or before them. The EPG is found as in the desktop app, by reading a few places in the file rather than all of it; its times follow the broadcaster's schedule and can be minutes or even tens of minutes away from the actual programme boundaries, so they only tell roughly what is on air; the fields are named `epg_start_seconds` and `epg_end_seconds` for that reason. A frame that cannot be decoded, such as an incomplete last frame of a recording, appears in a grid as a crossed-out tile and is marked in the text, and the other tiles are returned as usual; if a clip starts or ends on such a frame, the clip is written without that thumbnail. The server instructions ask the assistant to finish every boundary with `frames_around` and pass the PTS of the chosen frame back. `write_clip_points` and `write_project` return the name, actual boundaries, length and notes of each clip written, followed by a boundary check: one row per boundary with two frames on each side, kept frames bordered in green and cut frames in red, up to eight rows per image; with keyframe precision on a TS file the borders follow which frames lie in the cut bytes. The server instructions ask the assistant to look at every row and write the clips again if a boundary is wrong. A clip field the tools do not know, such as a misspelled `note`, is rejected with the list of clip fields rather than ignored, so notes and boundaries are never dropped silently.
+
+`black_frames` judges each frame by the same rule as the black marks in a grid: a small logo on black still counts as black, while a fade in which the picture can still be seen does not. Black frames between programmes and breaks often last only a few frames, which sampling would miss, so the tool decodes every frame from the keyframe before the range. Films and old series can flash black for a frame or two many times, so `min_frames` lists only longer stretches; it defaults to 1 because black frames between programmes and breaks can be only a few frames long. A scene that is almost entirely black, such as a night shot lit by a single small lamp, is judged black as well, so a long stretch may belong to the programme and the boundary may be at either end of it; a dark scene that still shows more of the picture is not listed. The black marks in `contact_sheet` apply the same rule to the scaled tile, so frames close to the limit can be marked differently there. Not every black stretch is a boundary and not every boundary has one; the server instructions ask the assistant to scan the recording with it and then check each candidate with `frames_around`.
+
+`audio_waveform` reads only the requested range of one audio track, as the desktop app reads the waveform under the navigation strip: tracks are numbered in the order `media_info` lists them (those of the video's programme), and a track that carries Dolby E is decoded as Dolby E with all its programmes together. The waveform uses the same dB scale as the desktop app, from -60 dBFS at the bottom to 0 dBFS at the top; columns without audio data are gray. The text lists the loudest moment, the stretches that stay below -50 dBFS (adjustable with `quiet_db`) for at least 0.2 s, and the gaps without audio data, with their start and end times on the video timeline. Cut points are decided from the frames, and the tool description says so: the waveform is only supporting evidence. The server instructions do not mention it yet; it is available to assistants that choose to use it.
+
+The clip points are the same as marking the same frames in the desktop app and exporting them, and the project is the same as saving those clips as a project in the desktop app; every clip is marked for review. Import the clip points with **File → Import cut points…** or open the project with **File → Open Project...**, check each clip, and then export. Boundaries chosen by an AI assistant are suggestions and should be checked before exporting.
+
+The `export` tool takes a clip point file or project and an output path whose extension sets the format, and has no other options: a clip point file is exported with the defaults of `cut --points`, and a project with the settings saved in it, so tracks, audio delay and other export settings can be set in the desktop app and saved with the project. Warnings, such as clips not yet reviewed, are returned with the result together with the JSON result of `cut` or `export`. When the client asks for progress, `contact_sheet`, `frames_around`, `black_frames` and the boundary check of `write_clip_points` and `write_project` report the share of frames decoded and `export` reports each stage and its percentage, the same progress that `cut` and `export` give with `--progress json`. Cancelling a call stops the export and removes the partial output. Existing files are not replaced unless the call asks for it.
+
 ## JSON output
 
 Each result is a single object beginning with `schema_version` (integer 1) and `command` (the command name). It uses two-space indentation, UTF-8 without a BOM and a trailing newline. Keys use snake_case. Program names and titles retain their original values. Structured fields are language-independent.
 
-Results go to stdout. Diagnostics and progress go to stderr. A failure before a result leaves stdout empty. `check` still writes a report when it finds errors and returns 4. If a queue item fails after execution starts, the result lists the completed, failed and skipped items. Repair may report completed analysis even when no output file is published.
+Results go to stdout. Diagnostics and progress go to stderr, or progress to the file given by `--progress-output`. A failure before a result leaves stdout empty. `check` still writes a report when it finds errors and returns 4. If a queue item fails after execution starts, the result lists the completed, failed and skipped items. Repair may report completed analysis even when no output file is published.
+
+### Progress lines
+
+With `--progress json`, each progress update is one line holding a compact JSON object, unlike results, which are indented:
+
+```json
+{"type":"progress","stage":"export","label":"[1/2] part1.ts","state":"running","percent":42.5,"elapsed_seconds":3.1,"remaining_seconds":4.2}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | str | `progress` |
+| `stage` | str | Language-independent stage id, such as `export`, `audio_analysis`, `remux`, `copy` or `write` |
+| `label` | str | The localized text shown on the progress bar |
+| `state` | str | `running`, or `end` when the stage has finished, failed or been followed by another stage |
+| `percent` | num | 0–100 |
+| `elapsed_seconds` | num | Time spent in this stage |
+| `remaining_seconds` | num? | Estimated time left; null at the start of a stage, at 100% and at the end |
+
+A command can run several stages in turn, and a stage id can repeat, for example once per output file with a different `label`. When progress goes to stderr, diagnostics are written as `{"type":"error"|"warning"|"notice","message":"…"}` lines. Readers should skip lines and fields they do not recognize.
 
 Each table lists fields across the command’s result modes. `int` means integer, `num` number, `str` string, `bool` boolean and `obj` object. `[]` denotes an array and `?` means a value can be null. Fields unrelated to the current mode may be omitted.
 
@@ -720,7 +787,7 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | Delay in seconds and the program receiving it |
 | `output_processing` | `str[]` | TS output processing applied: zero_start_time, remove_null_packets, remove_stuffing_packets |
 | `requested`, `removed`, `kept` | `obj[]` | Requested, removed and retained ranges |
-| `requested[] / removed[] / kept[].start`, `.end` | `num`, `num?` | Range in seconds, null end at EOF |
+| `requested[] / removed[] / kept[].start`, `.end` | `num`, `num?` | Range in seconds, null end at EOF; a `kept` end is the last frame in the output |
 | `requested[] / removed[] / kept[].start_pts`, `.end_pts` | `int?` | Original PTS ticks when the cut plan has them |
 | `segments` | `int` | Number of written segments |
 | `output_flac` | `str[]` | Absolute paths of published sidecar FLAC files |

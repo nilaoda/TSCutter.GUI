@@ -158,7 +158,7 @@ internal static partial class Commands
             FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var analyzer = new TsStreamAnalyzer();
         IProgress<TsCheckProgress>? progress = status.Enabled
-            ? new ImmediateProgress<TsCheckProgress>(value => status.Report(text.String_Check_Progress, value.Percent))
+            ? new ImmediateProgress<TsCheckProgress>(value => status.Report("check", text.String_Check_Progress, value.Percent))
             : null;
         TsCheckResult result;
         try

@@ -44,7 +44,7 @@ public sealed class CutCommandTests : IDisposable
         { false, false, ".ts", Frames((60, 120), (210, 270)).ToArray() },
         // 关键帧删除：删去 [60, 120) 与 [210, 270)，从终点关键帧恢复。
         { true, false, ".ts", Frames((0, 59), (120, 209), (270, 359)).ToArray() },
-        // 帧精确保留：显示时间位于 [2.5, 4.5) 与 [7.2, 9.3) 的帧。
+        // 帧精确保留：显示时间位于 [2.5, 4.5] 与 [7.2, 9.3] 的帧。
         { false, true, ".ts", Frames((75, 134), (216, 278)).ToArray() },
         // 帧精确删除：恰在起点的帧删除、恰在终点的帧保留。
         { true, true, ".ts", Frames((0, 74), (135, 215), (279, 359)).ToArray() },
@@ -74,9 +74,33 @@ public sealed class CutCommandTests : IDisposable
         AssertNoTemporaryFiles();
     }
 
+    /// <summary>
+    /// 帧精确剪辑的终点恰为某帧的显示时间（第 120 帧 4.004 秒、第 150 帧 5.005 秒）：保留时与桌面端的出点相同，终点画面保留；
+    /// 删除时恰在起点的帧删除、恰在终点的帧保留。第 151 帧实际在 5.0383667 秒，桌面端截断显示为 5.038，照显示的时间填写终点
+    /// 同样保留这一帧。结果中 kept 的终点是成品中的最后一帧。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("4.004:5.005", false, 120, 150)]
+    [InlineData("4.004:5.038", false, 120, 151)]
+    [InlineData("4.004:5.005", true, 120, 150)]
+    public async Task FrameAccurateRangeEndingExactlyOnAFrameKeepsThatFrame(string range, bool remove, int first, int last)
+    {
+        var output = Path.Combine(_directory, "exact.ts");
+        string[] args = ["cut", Fixture("h264.ts"), "-o", output, "--range", range, "--frame-accurate"];
+        var result = await RunAsync(remove ? [.. args, "--remove"] : args);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(remove ? Frames((0, first - 1), (last, 359)) : Frames((first, last)), FrameAccurateExportTests.DecodeNumbers(output));
+        if (!remove)
+        {
+            var kept = Assert.Single(JsonSerializer.Deserialize<JsonElement>(result.Output).GetProperty("kept").EnumerateArray());
+            Assert.Equal(last * 1001 / 30000.0, kept.GetProperty("end").GetDouble(), 6);
+        }
+        AssertNoTemporaryFiles();
+    }
+
     // 单个成品内的保留片段按在素材中的位置排序，重叠或相接的实际区间合并；真正分开的区间仍是两段。
     // 三条路径：TS 关键帧（ts）、帧精确（ts-exact）、MKV 来源的普通重封装（mkv）。帧 i 的显示时间为 i × 1001/30000 秒，
-    // 关键帧为第 0、30、60……帧；关键帧剪辑的终点关键帧本身保留，帧精确按显示时间 [起点, 终点) 取舍。
+    // 关键帧为第 0、30、60……帧；关键帧剪辑的终点关键帧本身保留，帧精确按显示时间 [起点, 终点] 取舍。
     public static TheoryData<string, string[], int[], int> KeptOrders => new()
     {
         // 乱序：B、A 与 A、B 相同，先播放 A。

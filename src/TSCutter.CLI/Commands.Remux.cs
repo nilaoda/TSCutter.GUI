@@ -137,7 +137,7 @@ internal static partial class Commands
         }
 
         IProgress<MediaMuxProgress>? progress = status.Enabled
-            ? new ImmediateProgress<MediaMuxProgress>(value => status.Report(text.String_Remux_Progress, value.Percent))
+            ? new ImmediateProgress<MediaMuxProgress>(value => status.Report("remux", text.String_Remux_Progress, value.Percent))
             : null;
         MediaMuxResult result;
         try

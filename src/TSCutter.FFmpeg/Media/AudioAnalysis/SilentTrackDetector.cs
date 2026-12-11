@@ -145,7 +145,7 @@ internal static class SilentTrackDetector
                 {
                     foreach (var decoded in track.Decoder.DecodePacket(packet, frame, preserveRemainingOutput: true))
                     {
-                        track.Peak = Math.Max(track.Peak, Peak(decoded));
+                        track.Peak = Math.Max(track.Peak, AudioSamplePeak.Of(decoded));
                         track.Decoded = true;
                     }
                 }
@@ -157,86 +157,6 @@ internal static class SilentTrackDetector
             }
             progress?.Report((window + 1) / (double)Windows);
         }
-    }
-
-    /// <summary>一个解码画面中各声道采样绝对值的最大值（满刻度为 1）。</summary>
-    private static unsafe double Peak(Frame decoded)
-    {
-        AVFrame* frame = decoded;
-        var channels = frame->ch_layout.nb_channels;
-        var samples = frame->nb_samples;
-        if (channels <= 0 || samples <= 0)
-            return 0;
-        var format = (AVSampleFormat)frame->format;
-        var planar = FF.av_sample_fmt_is_planar(format) != 0;
-        var planes = planar ? channels : 1;
-        var count = planar ? samples : samples * channels;
-        double peak = 0;
-        for (var plane = 0; plane < planes; plane++)
-        {
-            var data = frame->extended_data[plane];
-            if (data == null)
-                continue;
-            peak = Math.Max(peak, format switch
-            {
-                AVSampleFormat.AV_SAMPLE_FMT_U8 or AVSampleFormat.AV_SAMPLE_FMT_U8P => PeakU8(data, count),
-                AVSampleFormat.AV_SAMPLE_FMT_S16 or AVSampleFormat.AV_SAMPLE_FMT_S16P => PeakS16((short*)data, count),
-                AVSampleFormat.AV_SAMPLE_FMT_S32 or AVSampleFormat.AV_SAMPLE_FMT_S32P => PeakS32((int*)data, count),
-                AVSampleFormat.AV_SAMPLE_FMT_FLT or AVSampleFormat.AV_SAMPLE_FMT_FLTP => PeakFloat((float*)data, count),
-                AVSampleFormat.AV_SAMPLE_FMT_DBL or AVSampleFormat.AV_SAMPLE_FMT_DBLP => PeakDouble((double*)data, count),
-                AVSampleFormat.AV_SAMPLE_FMT_S64 or AVSampleFormat.AV_SAMPLE_FMT_S64P => PeakS64((long*)data, count),
-                _ => 0
-            });
-        }
-        return Math.Min(peak, 1);
-    }
-
-    private static unsafe double PeakU8(byte* data, int count)
-    {
-        var peak = 0;
-        for (var i = 0; i < count; i++)
-            peak = Math.Max(peak, Math.Abs(data[i] - 128));
-        return peak / 128.0;
-    }
-
-    private static unsafe double PeakS16(short* data, int count)
-    {
-        var peak = 0;
-        for (var i = 0; i < count; i++)
-            peak = Math.Max(peak, Math.Abs((int)data[i]));
-        return peak / 32768.0;
-    }
-
-    private static unsafe double PeakS32(int* data, int count)
-    {
-        long peak = 0;
-        for (var i = 0; i < count; i++)
-            peak = Math.Max(peak, Math.Abs((long)data[i]));
-        return peak / 2147483648.0;
-    }
-
-    private static unsafe double PeakS64(long* data, int count)
-    {
-        double peak = 0;
-        for (var i = 0; i < count; i++)
-            peak = Math.Max(peak, Math.Abs((double)data[i]));
-        return peak / 9223372036854775808.0;
-    }
-
-    private static unsafe double PeakFloat(float* data, int count)
-    {
-        float peak = 0;
-        for (var i = 0; i < count; i++)
-            peak = Math.Max(peak, Math.Abs(data[i]));
-        return float.IsFinite(peak) ? peak : 0;
-    }
-
-    private static unsafe double PeakDouble(double* data, int count)
-    {
-        double peak = 0;
-        for (var i = 0; i < count; i++)
-            peak = Math.Max(peak, Math.Abs(data[i]));
-        return double.IsFinite(peak) ? peak : 0;
     }
 
     private sealed class Track(MediaStream stream, CodecContext? decoder, DolbyEDecoder? dolbyE) : IDisposable
@@ -265,7 +185,7 @@ internal static class SilentTrackDetector
                 {
                     var index = DolbyEConfiguration.DecoderIndex(header.ProgramConfig, channel);
                     if (index < raw->ch_layout.nb_channels && raw->extended_data[index] != null)
-                        peak = Math.Max(peak, PeakFloat((float*)raw->extended_data[index], raw->nb_samples));
+                        peak = Math.Max(peak, AudioSamplePeak.Float((float*)raw->extended_data[index], raw->nb_samples));
                 }
                 var previous = Programs.TryGetValue(program.Number, out var known) ? known.Peak : 0;
                 Programs[program.Number] = (program.LayoutName, Math.Max(previous, Math.Min(peak, 1)));

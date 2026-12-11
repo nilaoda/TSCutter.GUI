@@ -25,7 +25,7 @@ internal static partial class Commands
         MediaFileAccessHost.Current = fileAccess ?? OutputAccess(overwrite);
         var status = new ProgressLine(text);
         var progress = status.Enabled ? new ImmediateProgress<TsBinaryMergeProgress>(value =>
-            status.Report(text.String_Concat_Progress, value.Percent)) : null;
+            status.Report("concat", text.String_Concat_Progress, value.Percent)) : null;
         try
         {
             var service = new TsBinaryMergeService();

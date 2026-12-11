@@ -80,27 +80,57 @@ public sealed unsafe class FrameSnapshotReader : IDisposable
     /// <summary>截取 <paramref name="target"/>（须是索引中的画面）并编码。</summary>
     public SnapshotImage Capture(ClipFrame target, SnapshotImageOptions options)
     {
-        using var frame = Decode(target.Pts);
-        AVFrame* raw = frame;
-        if (raw->crop_top != 0 || raw->crop_bottom != 0 || raw->crop_left != 0 || raw->crop_right != 0)
-            FFmpegException.Check(FF.av_frame_apply_cropping(raw, 1));
-
-        var (displayWidth, displayHeight, requiresCorrection) = VideoDisplayGeometry.Resolve(frame, stream);
-        using var bgra = Frame.CreateVideo(frame.Width, frame.Height, AVPixelFormat.AV_PIX_FMT_BGRA);
-        converter.ConvertFrame(frame, bgra);
-        var squareWidth = DisplayGeometry.CorrectedWidth(frame.Width, frame.Height, displayWidth, displayHeight,
-            requiresCorrection);
-        var (width, height) = OutputSize(squareWidth, frame.Height, options.Width, options.Height);
-        using var scaled = width == bgra.Width && height == bgra.Height ? null : Scale(bgra, width, height);
-        var image = scaled ?? bgra;
-
+        using var image = CaptureBgra(target, (width, height) => OutputSize(width, height, options.Width, options.Height));
         var output = new MemoryStream();
         if (options.Format == SnapshotImageFormat.Png)
             PngWriter.WriteBgra(output, new ReadOnlySpan<byte>(image.Data[0], image.Linesize[0] * image.Height),
                 image.Width, image.Height, image.Linesize[0]);
         else
             JpegFrameEncoder.Encode(image, options.Quality, output);
-        return new SnapshotImage(target.Pts, target.KeyFrame, width, height, output.ToArray());
+        return new SnapshotImage(target.Pts, target.KeyFrame, image.Width, image.Height, output.ToArray());
+    }
+
+    /// <summary>截取 <paramref name="target"/>，按比例缩小到不超过 <paramref name="maxWidth"/>×<paramref name="maxHeight"/>（不放大），返回 BGRA 画面。</summary>
+    public Frame CaptureFitted(ClipFrame target, int maxWidth, int maxHeight) =>
+        CaptureBgra(target, (width, height) => FitSize(width, height, maxWidth, maxHeight));
+
+    /// <summary>截取 <paramref name="target"/> 并按 <paramref name="size"/> 缩放：参数为方形像素的宽高，返回输出尺寸。</summary>
+    public Frame CaptureScaled(ClipFrame target, Func<int, int, (int Width, int Height)> size) => CaptureBgra(target, size);
+
+    /// <summary>保持比例放进 <paramref name="maxWidth"/>×<paramref name="maxHeight"/> 的尺寸，不放大，四舍五入且至少为 1。</summary>
+    public static (int Width, int Height) FitSize(int width, int height, int maxWidth, int maxHeight)
+    {
+        var scale = Math.Min(1, Math.Min(maxWidth / (double)width, maxHeight / (double)height));
+        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+    }
+
+    /// <summary>解码目标画面并转换为方形像素的 BGRA，再按 <paramref name="size"/>（参数为方形像素的宽高）缩放。</summary>
+    private Frame CaptureBgra(ClipFrame target, Func<int, int, (int Width, int Height)> size)
+    {
+        using var frame = Decode(target.Pts);
+        AVFrame* raw = frame;
+        if (raw->crop_top != 0 || raw->crop_bottom != 0 || raw->crop_left != 0 || raw->crop_right != 0)
+            FFmpegException.Check(FF.av_frame_apply_cropping(raw, 1));
+
+        var (displayWidth, displayHeight, requiresCorrection) = VideoDisplayGeometry.Resolve(frame, stream);
+        var bgra = Frame.CreateVideo(frame.Width, frame.Height, AVPixelFormat.AV_PIX_FMT_BGRA);
+        try
+        {
+            converter.ConvertFrame(frame, bgra);
+            var squareWidth = DisplayGeometry.CorrectedWidth(frame.Width, frame.Height, displayWidth, displayHeight,
+                requiresCorrection);
+            var (width, height) = size(squareWidth, frame.Height);
+            if (width == bgra.Width && height == bgra.Height)
+                return bgra;
+            var scaled = Scale(bgra, width, height);
+            bgra.Dispose();
+            return scaled;
+        }
+        catch
+        {
+            bgra.Dispose();
+            throw;
+        }
     }
 
     /// <summary>宽高只给一个时另一边按方形像素尺寸的比例计算，四舍五入且至少为 1。</summary>

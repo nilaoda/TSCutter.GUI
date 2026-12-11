@@ -178,6 +178,12 @@ def main():
     late_audio(ffmpeg, root, "late-audio-hevc.ts", 0.76, 0.56,
                ["-c:v", "libx265", "-preset", "ultrafast", "-crf", 4, "-x265-params",
                 "keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=2:repeat-headers=1:log-level=error"])
+    # 节目与插播之间的黑场：1.6 秒起淡出，2–3 秒全黑，3 秒起淡入；右上角始终有一个小白块，模拟黑场上仍叠着的台标。
+    # 淡出只作用于 3 秒前、淡入只作用于 2 秒后，两段之外的画面不变。不加帧号：顶部的帧号亮块会让黑场不再接近全黑。
+    ffmpeg(*inputs(25, 6), "-vf", "format=yuv420p,fade=t=out:st=1.6:d=0.4:enable='lt(t,3)',"
+           "fade=t=in:st=3:d=0.6:enable='gte(t,2)',drawbox=x=iw-24:y=8:w=16:h=10:color=white:t=fill",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", 23, "-g", 25, "-c:a", "aac", "-b:a", "96k",
+           root / "black-break.ts")
 
     for path in sorted(root.iterdir()):
         print(f"{path.name}: {path.stat().st_size} bytes")
