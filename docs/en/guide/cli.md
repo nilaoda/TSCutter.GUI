@@ -52,6 +52,17 @@ tscutter check recording.ts
 - `audio` analyzes silent tracks, Dolby E and stereo tracks that may carry a split surround mix.
 - `check` checks the transport stream. It returns exit code `4` when errors are found, so scripts can act on the result.
 
+## Capture frames
+
+```sh
+tscutter snapshot recording.ts -o cover.png
+tscutter snapshot recording.ts -o frame.jpg --at 00:12:30.500
+tscutter snapshot recording.ts -o shots --count 12 --width 640
+tscutter snapshot recording.ts -o shots --every 60 --keyframe
+```
+
+`snapshot` saves frames as PNG or JPG the way the desktop app captures a frame: HDR and Dolby Vision frames are tone mapped to SDR, and non-square pixels are corrected to square pixels. Times work as in `cut --range`; `--at` also accepts `HH:MM:SS.mmm` and can be repeated. Without it, the first frame is captured. `--count` captures evenly spread frames, `--every` captures one frame every few seconds, and `--keyframe` picks keyframes only. With several images, `-o` is a folder and the images are named after the source and the frame time.
+
 ## Cut and export
 
 ### Cut by time
@@ -83,6 +94,10 @@ tscutter export editing.tscut --queue --output-dir exports
 ```
 
 `cut --points` uses a clip point file, `export -o` joins the selected clips in a project, and `export --queue` runs its saved export queue in order. Clip points and projects use the cut mode saved in the file; each queue item uses its own saved mode. `--frame-accurate` applies only to manual `cut --range` input, is not an export option, and cannot be combined with `--points`. Export leaves the project and clip point files unchanged.
+
+### Clips without program tables at the start
+
+When writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the clip starts with complete program tables (PAT/PMT). If not, the packets are written unchanged by default, with a note on standard error about the available fixes. `--missing-tables supplement` adds the tables found near the cut to the start, `current-program` exports only the current program with rebuilt tables, and `stop` writes nothing (exit code `3`). None of these re-encode anything.
 
 ## Common TS processing and muxing
 

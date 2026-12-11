@@ -57,7 +57,7 @@ features:
     linkText: 远程剪辑
   - icon: ⌨️
     title: 命令行工具
-    details: 用独立的 tscutter 在脚本中检查、剪辑、混流和修复媒体，也可导出桌面端工程，输出 JSON 供程序读取。
+    details: 用独立的 tscutter 在脚本中检查、截图、剪辑、混流和修复媒体，也可导出桌面端工程，输出 JSON 供程序读取。
     link: /guide/cli
     linkText: 命令行快速上手
 ---

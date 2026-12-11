@@ -24,7 +24,7 @@ xattr -dr com.apple.quarantine TSCutter.GUI.app
 
 ## 命令行与批处理
 
-需要在脚本中检查、剪辑、混流或修复媒体时，可使用独立的 `tscutter` 命令行工具，也可以导出桌面端保存的工程。CLI 使用单独的 `TSCutter.CLI_*` 包，下载方式与示例见 [命令行工具](./cli)。
+需要在脚本中检查、截图、剪辑、混流或修复媒体时，可使用独立的 `tscutter` 命令行工具，也可以导出桌面端保存的工程。CLI 使用单独的 `TSCutter.CLI_*` 包，下载方式与示例见 [命令行工具](./cli)。
 
 ## 四步上手
 

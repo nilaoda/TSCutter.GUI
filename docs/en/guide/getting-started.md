@@ -24,7 +24,7 @@ xattr -dr com.apple.quarantine TSCutter.GUI.app
 
 ## Command line and batch processing
 
-Use the standalone `tscutter` tool to inspect, cut, mux or repair media in scripts, or export projects saved by the desktop app. The CLI is distributed in separate `TSCutter.CLI_*` packages; see [Command-line tool](./cli) for downloads and examples.
+Use the standalone `tscutter` tool to inspect, capture frames from, cut, mux or repair media in scripts, or export projects saved by the desktop app. The CLI is distributed in separate `TSCutter.CLI_*` packages; see [Command-line tool](./cli) for downloads and examples.
 
 ## Four steps
 

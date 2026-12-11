@@ -24,7 +24,7 @@ xattr -dr com.apple.quarantine TSCutter.GUI.app
 
 ## 命令列與批次處理
 
-需要在指令碼中檢查、剪輯、混流或修復媒體時，可使用獨立的 `tscutter` 命令列工具，也可以匯出桌面端儲存的專案。CLI 使用單獨的 `TSCutter.CLI_*` 包，下載方式與範例見 [命令列工具](./cli)。
+需要在指令碼中檢查、截圖、剪輯、混流或修復媒體時，可使用獨立的 `tscutter` 命令列工具，也可以匯出桌面端儲存的專案。CLI 使用單獨的 `TSCutter.CLI_*` 包，下載方式與範例見 [命令列工具](./cli)。
 
 ## 四步上手
 

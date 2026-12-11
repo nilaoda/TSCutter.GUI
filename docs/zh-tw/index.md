@@ -57,7 +57,7 @@ features:
     linkText: 遠端剪輯
   - icon: ⌨️
     title: 命令列工具
-    details: 用獨立的 tscutter 在指令碼中檢查、剪輯、混流和修復媒體，也可匯出桌面端專案，輸出 JSON 供程式讀取。
+    details: 用獨立的 tscutter 在指令碼中檢查、截圖、剪輯、混流和修復媒體，也可匯出桌面端專案，輸出 JSON 供程式讀取。
     link: /zh-tw/guide/cli
     linkText: 命令列快速上手
 ---

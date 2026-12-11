@@ -57,7 +57,7 @@ features:
     linkText: Remote editing
   - icon: ⌨️
     title: Command-line tool
-    details: Use the standalone tscutter in scripts to inspect, cut, mux and repair media, export desktop projects, and read structured JSON results.
+    details: Use the standalone tscutter in scripts to inspect, capture frames, cut, mux and repair media, export desktop projects, and read structured JSON results.
     link: /en/guide/cli
     linkText: Get started with the CLI
 ---

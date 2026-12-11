@@ -52,6 +52,17 @@ tscutter check recording.ts
 - `audio` 分析靜音軌、Dolby E 和可合併的立體聲音軌。
 - `check` 檢查傳輸流；發現錯誤時結束代碼為 `4`，可供指令碼判斷。
 
+## 擷取畫面
+
+```sh
+tscutter snapshot recording.ts -o cover.png
+tscutter snapshot recording.ts -o frame.jpg --at 00:12:30.500
+tscutter snapshot recording.ts -o shots --count 12 --width 640
+tscutter snapshot recording.ts -o shots --every 60 --keyframe
+```
+
+`snapshot` 將畫面儲存為 PNG 或 JPG，與桌面端截圖相同：HDR 和杜比視界畫面對映為 SDR，非方形像素校正為方形像素。時間與 `cut --range` 相同，`--at` 也可寫成 `時:分:秒.毫秒`，可重複給出；不給時擷取第一個影格。`--count` 平均擷取若干張，`--every` 每隔若干秒擷取一張，`--keyframe` 只取關鍵影格。擷取多張時 `-o` 是資料夾，圖片依「來源名_時.分.秒.毫秒」命名。
+
 ## 剪輯與匯出
 
 ### 按時間剪輯
@@ -83,6 +94,10 @@ tscutter export editing.tscut --queue --output-dir exports
 ```
 
 `cut --points` 使用剪輯點檔案，`export -o` 合併匯出專案中選取的片段，`export --queue` 依序執行已儲存的匯出佇列。剪輯點和專案直接採用檔案儲存的剪輯模式，佇列中每項使用各自儲存的模式。`--frame-accurate` 只用於手動指定的 `cut --range`，不能用於 `export`，也不能與 `--points` 同用。匯出不會修改專案或剪輯點檔案。
+
+### 片段開頭缺少節目表
+
+寫出 TS 或 M2TS 時，`cut` 和 `export` 與桌面端匯出一樣，檢查片段開頭有沒有完整的節目表（PAT/PMT）。缺少時預設原樣寫出，並在標準錯誤中提示可用的處理方式。`--missing-tables supplement` 將切點附近的節目表補到開頭，`current-program` 只匯出目前節目並重建節目表，`stop` 不寫出檔案（結束代碼 `3`）。這些處理都不重新編碼。
 
 ## 常用 TS 處理與混流
 
