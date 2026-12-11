@@ -571,7 +571,8 @@ internal sealed unsafe class FrameAccurateExportService
             }
             WriteAttachedPictures(output, input, settings, map);
 
-            var writer = new SpliceWriter(output, map, isTsOutput, context)
+            var discTimeline = disc is { Kind: DiscKind.BluRay } ? disc.CreateTimeline() : null;
+            var writer = new SpliceWriter(output, map, isTsOutput, context, discTimeline)
             {
                 Ts = tsOutput
             };
@@ -2027,8 +2028,8 @@ internal sealed unsafe class FrameAccurateExportService
         AVCodecID.AV_CODEC_ID_TEXT or AVCodecID.AV_CODEC_ID_WEBVTT;
 
     /// <summary>负责时间戳映射、拼接点 DTS 单调与写包；所有片段共用一个实例。</summary>
-    private sealed class SpliceWriter(AVFormatContext* output, StreamMap map, bool annexBParameterSets, SpliceContext context)
-        : IDisposable
+    private sealed class SpliceWriter(AVFormatContext* output, StreamMap map, bool annexBParameterSets, SpliceContext context,
+        DiscTimeline? discTimeline) : IDisposable
     {
         private readonly long[] lastDts = Enumerable.Repeat(FF.AV_NOPTS_VALUE, (int)output->nb_streams).ToArray();
         private readonly bool[] segmentTrackStarted = new bool[output->nb_streams];
@@ -2049,6 +2050,7 @@ internal sealed unsafe class FrameAccurateExportService
         private long spliceFirstDts = FF.AV_NOPTS_VALUE;
         private long splicePreviousDts = FF.AV_NOPTS_VALUE;
         private bool lastVideoWasCopy;
+        private DiscSegment? lastVideoPlayItem;
         private bool splicePrerollFinished;
         // H.264 复制区从普通 I 帧开始时的改写状态（改为 IDR、frame_num 重编号），每个片段重新开始。
         private H264Splice.CopyRewriter? h264Rewriter;
@@ -2068,6 +2070,7 @@ internal sealed unsafe class FrameAccurateExportService
             spliceFirstDts = Rescale(firstSourceDts - sourceStart + offset, context.Video->time_base, timeBase);
             splicePreviousDts = lastDts[map.VideoOutput];
             lastVideoWasCopy = false;
+            lastVideoPlayItem = null;
             splicePrerollFinished = false;
             h264Rewriter = null;
             h264Renumberer = null;
@@ -2107,7 +2110,14 @@ internal sealed unsafe class FrameAccurateExportService
                     throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "splice");
             }
             var copied = kind != TsVideoPiece.Encoded;
-            var repairCopy = Ts is null && copied && lastVideoWasCopy;
+            var playItemChanged = false;
+            if (copied && discTimeline?.FindByByte(sourcePosition) is { } playItem)
+            {
+                playItemChanged = lastVideoPlayItem is not null && !ReferenceEquals(lastVideoPlayItem, playItem);
+                lastVideoPlayItem = playItem;
+            }
+            // 蓝光播放项交界不是连续复制；倒退可能来自重叠的预滚画面，只顺推 DTS 不会去掉重复画面。
+            var repairCopy = Ts is null && copied && lastVideoWasCopy && !playItemChanged;
             if (context.DtsCorrection > 0 && packet->dts > packet->pts && !repairCopy)
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "video DTS correction");
             // 原包 TS 的连续复制区保留源 DTS，包括相等和倒退；经复用器时告警并校正。
