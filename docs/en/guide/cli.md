@@ -1,6 +1,6 @@
 # Command-line tool
 
-`tscutter` is a standalone command-line program that shares the desktop app's media processing engines. Use it in a terminal, scripts or batch jobs to inspect media, check and repair TS files, cut video and mux tracks. It also reads `.tscut` projects and `.tscutpoints` clip point files saved by the desktop app.
+`tscutter` is a standalone command-line program that shares the desktop app's media processing engines. Use it in a terminal, scripts or batch jobs to inspect media, check and repair TS files, cut video and mux tracks. It also reads `.tscut` projects and `.tscutpoints` clip point files saved by the desktop app, and can run as an MCP server for AI assistants.
 
 ## Download and run
 
@@ -48,7 +48,7 @@ tscutter check recording.ts
 ```
 
 - `probe` lists track summaries; `--programs` lists TS program numbers and PIDs.
-- `mediainfo` generates the detailed report shared with the desktop Media Info window.
+- `mediainfo` generates the detailed report shared with the desktop Media Info window, including HDR, color and interlacing details such as scan type and field order; `--format json` returns them as structured fields.
 - `audio` analyzes silent tracks, Dolby E and stereo tracks that may carry a split surround mix.
 - `check` checks the transport stream. It returns exit code `4` when errors are found, so scripts can act on the result.
 
@@ -73,9 +73,9 @@ tscutter cut recording.ts -o no-ads.ts --range 10:20 --range 35:40 --remove
 tscutter cut recording.ts -o clip.mkv --range 10.5:20.5 --frame-accurate
 ```
 
-`--range start:end` uses seconds from the start of the selected video and accepts decimals; `35:` runs to the end. Repeat it for several ranges, which are exported in source order. Add `--remove` to discard those ranges and keep the rest.
+`--range start:end` uses seconds from the start of the selected video and accepts decimals; `35:` runs to the end. A kept range includes the frame shown at its end time, like a desktop out point, so entering the time the desktop app shows for a frame selects that frame. Repeat it for several ranges, which are exported in source order. Add `--remove` to discard those ranges and keep the rest; the frame at the end of a removed range is kept.
 
-By default, cuts align to keyframes without re-encoding audio or video. Keyframe mode keeps the end frame, so the actual range can extend beyond the requested times. With `--frame-accurate`, frames are selected in `[start, end)` and only video near the cuts is re-encoded. These correspond to desktop [keyframe cutting](./editing) and [Smart cut](./smart-cut).
+By default, cuts align to keyframes without re-encoding audio or video, so the actual range can extend beyond the requested times. With `--frame-accurate`, frames are selected precisely by display time and only video near the cuts is re-encoded. These correspond to desktop [keyframe cutting](./editing) and [Smart cut](./smart-cut).
 
 For TS sources, you can select a program, exclude tracks or adjust audio delay:
 
@@ -144,6 +144,8 @@ tscutter --lang en-US cut --help
 
 Output defaults to localized text. `--format json` returns structured results whose keys do not change with the language. The supported languages are `en-US`, `zh-CN` and `zh-TW`. Diagnostics and progress go to standard error, so standard output can be saved separately. `--color never` disables color; progress bars are hidden when standard error is redirected.
 
+When another program runs the CLI, `--progress plain` or `--progress json` writes progress as text lines or JSON lines, `--progress-output` sends it to a file or named pipe, and `--progress never` turns it off. The `TSCUTTER_PROGRESS` environment variable sets the default.
+
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Success |
@@ -154,7 +156,31 @@ Output defaults to localized text. `--format json` returns structured results wh
 | `5` | FFmpeg runtime unavailable |
 | `130` | Cancelled |
 
+Ctrl+C, SIGTERM and SIGHUP (terminal closed) all cancel the running command, which cleans up and exits with `130`; sending it again ends the process immediately.
+
 Source media stays unchanged and results are written to new files. Existing targets are rejected by default. Add `--overwrite` to replace one; the old file may already be gone if the operation fails. On failure or cancellation, output that cannot be safely identified and removed is retained, with its path reported.
+
+## Use with AI assistants (MCP)
+
+`tscutter mcp` runs as an MCP (Model Context Protocol) server, so AI assistants that support MCP can view frames of a recording, find where programs and commercials meet, write clip point files or projects, and export them. The client starts the server as a child process. For example, in Claude Code:
+
+```sh
+claude mcp add tscutter -- tscutter mcp
+```
+
+In other clients, set the command to `tscutter` (or its full path) and the argument to `mcp`.
+
+| Tool | Purpose |
+| --- | --- |
+| `media_info` | Duration, video format, cut precision and whether each track can be decoded; for TS recordings, also the channel name and EPG schedule |
+| `contact_sheet` | A grid image of frames sampled over a time span, labeled with times and marking nearly black frames |
+| `frames_around` | Consecutive frames or keyframes around a moment, for choosing cut points |
+| `black_frames` | Black frames in a time span, decoded frame by frame, as candidate boundaries |
+| `audio_waveform` | A level waveform of one audio track, with quiet passages |
+| `write_clip_points`, `write_project` | Write the clips to keep as a clip point file or project, with check images of the frames on both sides of each boundary |
+| `export` | Export a video from a clip point file or project, like `cut --points` and `export` |
+
+Boundaries from an AI are suggestions, and every clip it writes is marked as not yet checked. Open the project in the desktop app, or import the clip points with **File → Import cut points…**, check each clip, then export. Files that cannot use Smart cut are cut only at keyframes. The tools do not overwrite existing files unless the call asks to, and cancelling an export deletes the partial file.
 
 ## Full reference
 

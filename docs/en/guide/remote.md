@@ -39,7 +39,9 @@ The same browser can reconnect from a bookmark while the host stays open, the ac
 
 Use **Open** to select media. Mark cuts and save clips as in the desktop app; results default to the account's default save folder, and the save dialog can select either assigned folder.
 
-The floating controls panel has **Picture**, **Input** and **Connection** tabs. It opens from the bottom on phones and floats at the bottom-right on desktop; closing it leaves a small button. Clicking outside or pressing Esc closes the panel without clicking the editor underneath. Enable sound or show the phone keyboard in **Input**; audio is transmitted only while sound is on.
+The floating controls panel has **Picture**, **Input** and **Connection** tabs. It opens from the bottom on phones and floats at the bottom-right on desktop; closing it leaves a small button on the right edge, which can be dragged up or down so it does not cover content; the browser remembers its position. Clicking outside or pressing Esc closes the panel without clicking the editor underneath. Enable sound or show the phone keyboard in **Input**; audio is transmitted only while sound is on.
+
+Text copied in the editor is written to this device's clipboard. When the browser does not allow that automatically, a prompt appears at the top of the page; click **Copy to this device** to finish. Copied images are shown in the prompt, where they can be copied with a right-click or long-press, or downloaded; for large images the prompt shows preparation and transfer progress, and the transfer can be cancelled at any time. Pressing <kbd>Ctrl</kbd>+<kbd>V</kbd> or using the browser's paste menu in an editor text box pastes text from this device's clipboard. All of this also works over plain HTTP on a local network. Editor shortcuts accept both <kbd>Ctrl</kbd> and <kbd>⌘</kbd>, so they also work on a Mac with the two keys swapped.
 
 **Quality** defaults to **Sharp** and **Resolution** to automatic, which follows the device's pixel density within the quality preset's size limit. If text looks blurred, try Sharp or choose a higher resolution.
 

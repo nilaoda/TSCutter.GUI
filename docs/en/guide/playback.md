@@ -68,4 +68,4 @@ In **Tools → Settings → Preview**, choose the wheel step unit (keyframes, fr
 
 ### Shortcuts
 
-**Tools → Settings → Shortcuts** lists every keyboard and mouse action for the current platform and can be searched by action or key; key bindings cannot be changed yet.
+**Tools → Settings → Shortcuts** lists every keyboard and mouse action for the current platform and can be searched by action or key; key bindings cannot be changed yet. While a text box has focus, single-key shortcuts such as <kbd>I</kbd>, <kbd>O</kbd> and <kbd>+</kbd> go to the text box, so typing does not mark cut points or move the picture.
