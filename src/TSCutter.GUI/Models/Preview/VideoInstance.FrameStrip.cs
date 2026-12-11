@@ -17,9 +17,13 @@ public partial class VideoInstance
     private long? frameCursorPts;
     private bool frameDecoderDrained;
 
-    /// <summary>精确解码指定 PTS 的画面（导航条点击任意帧时使用）。</summary>
+    /// <summary>
+    /// 精确解码指定 PTS 的画面（导航条点击任意帧、帧精确模式跳到剪辑点时使用）。
+    /// 主预览可能在用硬解：硬解失败时与逐帧导航相同地改用软解重试。
+    /// </summary>
     internal Task<DecodeResult?> DecodeFrameAtPtsAsync(long pts, CancellationToken cancellationToken = default) =>
-        Task.Run(() => RunReadOperation(() => DecodeMatchingFrame(pts, value => value == pts, pts, cancellationToken),
+        Task.Run(() => RunReadOperation(() => WithSoftwareFallback(
+            () => DecodeMatchingFrame(pts, value => value == pts, pts, cancellationToken), cancellationToken),
             cancellationToken), cancellationToken);
 
     internal long SecondsToPts(double seconds) =>

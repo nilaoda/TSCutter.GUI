@@ -260,6 +260,11 @@ public partial class VideoInstance
             SetKeyFramesOnly(false);
             stepCaching = cache;
             DecodeResult? matched = null;
+            // TS 按时间定位可能落在 GOP 中间：与播放相同地先等关键包，再从它开始送入解码器。
+            // 开放 GOP 的关键帧之后还跟着显示在它之前的前导画面，它们引用定位点之前的帧，同样不送入。
+            // 这两类画面都缺参考：硬解会拒绝解码，软解只能输出残缺画面。逐行刷新的预滚有意从关键包之前解码，不等待。
+            var waitingForKeyPacket = prerollUntilPts == long.MinValue;
+            (long From, long Until)? leading = null;
             try
             {
                 foreach (var packet in inFc.ReadPackets())
@@ -267,6 +272,18 @@ public partial class VideoInstance
                     token.ThrowIfCancellationRequested();
                     activeReadDeadline?.ThrowIfInterrupted();
                     if (packet.StreamIndex != videoStreamIndex)
+                        continue;
+                    if (waitingForKeyPacket)
+                    {
+                        if ((packet.Flags & AV_PKT_FLAG_KEY_FRAME) == 0)
+                            continue;
+                        waitingForKeyPacket = false;
+                        // 前导画面显示在关键帧之前一个 GOP 以内；更早的时间戳属于跳变或回绕，照常解码。
+                        // 目标若是前导画面，先出现的画面会晚于目标，下面按“晚于目标”从更早处重试。
+                        if (packet.Pts != FF.AV_NOPTS_VALUE)
+                            leading = (packet.Pts - Math.Max(1, keyFrameGap) * 2, packet.Pts);
+                    }
+                    else if (leading is { } window && packet.Pts >= window.From && packet.Pts < window.Until)
                         continue;
                     var result = DecodePacket(packet, token, 0, 0, preserveRemainingOutput: cache);
                     if (result is not null)
