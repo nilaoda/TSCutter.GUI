@@ -1,4 +1,3 @@
-using TSCutter.GUI.FFmpeg;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 using Xunit;

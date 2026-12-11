@@ -4,7 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="String.App.Description" xml:space="preserve"><value>Inspect media, print detailed reports, copy, merge, concatenate, cut, export, filter, extract, remux and repair transport streams.</value></data>
+  <data name="String.App.Description" xml:space="preserve"><value>Inspect media, print detailed reports, capture frames, copy, merge, concatenate, cut, export, filter, extract, remux and repair transport streams.</value></data>
   <data name="String.App.ExitCodes" xml:space="preserve"><value>Exit codes: 0 success, 1 arguments, 2 file error, 3 invalid input or range, or nothing a repair can improve, 4 check found errors, 5 FFmpeg runtime unavailable, 130 cancelled.</value></data>
   <data name="String.Common.Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>File error: {0}</value></data>
@@ -284,7 +284,6 @@ Examples:
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>Keyframe cuts keep the source format: write .{0}. Use --frame-accurate for .mkv or .mp4, or remux the result with tscutter remux.</value></data>
   <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>This source can only be cut to .mkv or .mp4.</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).</value></data>
-  <data name="String.Cut.Indexing" xml:space="preserve"><value>Reading video frames</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>The video track cannot be used: {0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>The range starting at {0} begins after the end of the video ({1}).</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>The range {0}–{1} contains no frames.</value></data>
@@ -723,4 +722,42 @@ Examples:
   <data name="String.Repair.CoverageLimit" xml:space="preserve"><value>The PES index limit was reached.</value></data>
   <data name="String.Repair.CoverageUnaligned" xml:space="preserve"><value>No unique content overlap was verified.</value></data>
   <data name="String.Repair.CoverageGap" xml:space="preserve"><value>Uncovered interval in {0}, PID {1}: {2}. Original timestamps are preserved.</value></data>
+  <data name="String.Help.OptionsFrames" xml:space="preserve"><value>Frames:</value></data>
+  <data name="String.Help.OptionsImage" xml:space="preserve"><value>Image:</value></data>
+  <data name="String.Snapshot.Summary" xml:space="preserve"><value>Save video frames as PNG or JPG images.</value></data>
+  <data name="String.Snapshot.Description" xml:space="preserve"><value>Save frames of a video as PNG or JPG images, as the desktop app's frame capture does: HDR and Dolby Vision frames are tone mapped to SDR, non-square pixels are scaled to square pixels, and frames are not deinterlaced.
+Times are seconds from the start of the selected video, or HH:MM:SS.mmm, as in tscutter cut. Each time captures the first frame shown at or after it, like the start of a frame-accurate cut; --keyframe captures the last keyframe at or before it instead. Without --at, --count or --every, the first frame is captured.
+For one image, -o is the image file (.png or .jpg) or an existing folder; with --count, --every or several --at, -o is a folder and is created if missing. Images in a folder are named &lt;source&gt;_&lt;HH.MM.SS.mmm&gt;.&lt;png|jpg&gt; after the frame time.
+Examples:
+  tscutter snapshot recording.ts -o cover.png
+  tscutter snapshot recording.ts -o frame.jpg --at 00:12:30.500
+  tscutter snapshot recording.ts -o shots --at 10 --at 95.5 --at 01:02:03
+  tscutter snapshot recording.ts -o shots --count 12 --width 640
+  tscutter snapshot recording.ts -o shots --every 60 --keyframe --image-format jpg</value></data>
+  <data name="String.Snapshot.Input" xml:space="preserve"><value>Source video file.</value></data>
+  <data name="String.Snapshot.OutputOption" xml:space="preserve"><value>Image file (.png or .jpg) for one image, or a folder.</value></data>
+  <data name="String.Snapshot.AtOption" xml:space="preserve"><value>Capture the frame at this time, in seconds from the start of the selected video or HH:MM:SS.mmm; repeat for several images.</value></data>
+  <data name="String.Snapshot.CountOption" xml:space="preserve"><value>Capture N frames spread over the video: the video is split into N equal parts and the middle of each part is captured, as in the desktop app's thumbnail sheet.</value></data>
+  <data name="String.Snapshot.EveryOption" xml:space="preserve"><value>Capture a frame every given number of seconds, starting at 0.</value></data>
+  <data name="String.Snapshot.KeyFrameOption" xml:space="preserve"><value>Capture the last keyframe at or before each time instead of the exact frame.</value></data>
+  <data name="String.Snapshot.ImageFormatOption" xml:space="preserve"><value>Image format; defaults to the extension of -o, or png for a folder.</value></data>
+  <data name="String.Snapshot.QualityOption" xml:space="preserve"><value>JPG quality from 1 to 100; defaults to 90, as in the desktop app.</value></data>
+  <data name="String.Snapshot.WidthOption" xml:space="preserve"><value>Scale the images to this width; the height keeps the display aspect ratio.</value></data>
+  <data name="String.Snapshot.HeightOption" xml:space="preserve"><value>Scale the images to this height; the width keeps the display aspect ratio.</value></data>
+  <data name="String.Snapshot.ProgramOption" xml:space="preserve"><value>Capture the first video stream of this program.</value></data>
+  <data name="String.Snapshot.VideoPidOption" xml:space="preserve"><value>Video stream to capture, by PID (TS) or stream ID; defaults to the first video stream.</value></data>
+  <data name="String.Snapshot.InvalidTime" xml:space="preserve"><value>Invalid time "{0}". Use seconds (for example 95.5) or HH:MM:SS.mmm.</value></data>
+  <data name="String.Snapshot.InvalidCount" xml:space="preserve"><value>Invalid count "{0}". Use a whole number from 1 to 10000.</value></data>
+  <data name="String.Snapshot.InvalidEvery" xml:space="preserve"><value>Invalid interval "{0}". Use a number of seconds greater than 0.</value></data>
+  <data name="String.Snapshot.InvalidQuality" xml:space="preserve"><value>Invalid quality "{0}". Use a whole number from 1 to 100.</value></data>
+  <data name="String.Snapshot.InvalidSize" xml:space="preserve"><value>Invalid value "{1}" for {0}. Use a whole number of pixels from 1 to 16384.</value></data>
+  <data name="String.Snapshot.TimeSource" xml:space="preserve"><value>Use only one of --at, --count and --every.</value></data>
+  <data name="String.Snapshot.WidthAndHeight" xml:space="preserve"><value>Use --width or --height, not both; the other side keeps the display aspect ratio.</value></data>
+  <data name="String.Snapshot.QualityNeedsJpg" xml:space="preserve"><value>--quality only applies to JPG images.</value></data>
+  <data name="String.Snapshot.FormatMismatch" xml:space="preserve"><value>The output extension {0} does not match --image-format {1}.</value></data>
+  <data name="String.Snapshot.UnsupportedOutput" xml:space="preserve"><value>The output must be a .png or .jpg file, or an existing folder: {0}</value></data>
+  <data name="String.Snapshot.FolderRequired" xml:space="preserve"><value>Several images are written to a folder; -o must not be an image file: {0}</value></data>
+  <data name="String.Snapshot.TimeBeyondEnd" xml:space="preserve"><value>The time {0} is after the end of the video ({1}).</value></data>
+  <data name="String.Snapshot.Capturing" xml:space="preserve"><value>Capturing frames</value></data>
+  <data name="String.Snapshot.Failed" xml:space="preserve"><value>The frame at {0} cannot be captured: {1}</value></data>
 </root>

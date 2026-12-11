@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.GUI.Rendering.Colors;
+namespace TSCutter.FFmpeg.Media.Colors;
 
 internal sealed unsafe class DolbyVisionMetadata
 {

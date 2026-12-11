@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace TSCutter.GUI.Rendering.Colors;
+namespace TSCutter.FFmpeg.Media.Colors;
 
 internal readonly record struct ColorMatrix(float M00, float M01, float M02,
     float M10, float M11, float M12, float M20, float M21, float M22)

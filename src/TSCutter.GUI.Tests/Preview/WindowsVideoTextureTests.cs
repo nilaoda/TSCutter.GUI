@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using Avalonia;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Rendering.Gpu;
 using TSCutter.GUI.Tests.FFmpeg;

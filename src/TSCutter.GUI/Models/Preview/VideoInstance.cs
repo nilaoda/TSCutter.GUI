@@ -1,4 +1,3 @@
-using TSCutter.GUI.FFmpeg;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -1335,27 +1334,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         long streamDuration,
         int timeBaseNumerator,
         int timeBaseDenominator,
-        long containerDuration)
-    {
-        if (timeBaseNumerator <= 0 || timeBaseDenominator <= 0)
-            return default;
-
-        if (streamDuration > 0)
-        {
-            var seconds = streamDuration * timeBaseNumerator / (double)timeBaseDenominator;
-            return (seconds, streamDuration);
-        }
-
-        if (containerDuration <= 0)
-            return default;
-
-        // 部分异常 TS 缺少视频流时长，此时使用 FFmpeg 已估算出的容器时长作为回退。
-        var fallbackSeconds = containerDuration / (double)FF.AV_TIME_BASE;
-        var fallbackPts = (long)Math.Round(
-            fallbackSeconds * timeBaseDenominator / timeBaseNumerator,
-            MidpointRounding.AwayFromZero);
-        return (fallbackSeconds, fallbackPts);
-    }
+        long containerDuration) =>
+        TimelineDuration.Resolve(streamDuration, timeBaseNumerator, timeBaseDenominator, containerDuration);
 
     /// <summary>
     /// 仅读取 packet 级别的 PTS 来计算关键帧间隔，不执行真正的帧解码。
@@ -1967,30 +1947,14 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
     private (Avalonia.PixelSize PixelSize, bool RequiresCorrection) GetDisplayGeometry(Frame frame)
     {
-        var sampleAspectRatio = frame.SampleAspectRatio;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = inVideoStream.Codecpar!.SampleAspectRatio;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = inVideoStream.SampleAspectRatio;
-
-        var requiresCorrection = RequiresSampleAspectRatioCorrection(
-            sampleAspectRatio.num,
-            sampleAspectRatio.den);
-        return (
-            CalculateDisplayPixelSize(
-                frame.Width,
-                frame.Height,
-                sampleAspectRatio.num,
-                sampleAspectRatio.den),
-            requiresCorrection);
+        var (width, height, requiresCorrection) = VideoDisplayGeometry.Resolve(frame, inVideoStream);
+        return (new Avalonia.PixelSize(width, height), requiresCorrection);
     }
 
     internal static bool RequiresSampleAspectRatioCorrection(
         int sampleAspectRatioNumerator,
         int sampleAspectRatioDenominator) =>
-        sampleAspectRatioNumerator > 0
-        && sampleAspectRatioDenominator > 0
-        && sampleAspectRatioNumerator != sampleAspectRatioDenominator;
+        DisplayGeometry.RequiresSampleAspectRatioCorrection(sampleAspectRatioNumerator, sampleAspectRatioDenominator);
 
     internal static Avalonia.PixelSize CalculateDisplayPixelSize(
         int codedWidth,
@@ -1998,21 +1962,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         int sampleAspectRatioNumerator,
         int sampleAspectRatioDenominator)
     {
-        if (codedWidth <= 0 || codedHeight <= 0)
-            return default;
-        if (!RequiresSampleAspectRatioCorrection(
-                sampleAspectRatioNumerator,
-                sampleAspectRatioDenominator))
-            return new Avalonia.PixelSize(codedWidth, codedHeight);
-
-        var displayWidth = codedWidth * (double)sampleAspectRatioNumerator /
-                           sampleAspectRatioDenominator;
-        if (!double.IsFinite(displayWidth) || displayWidth <= 0 || displayWidth > int.MaxValue)
-            return new Avalonia.PixelSize(codedWidth, codedHeight);
-
-        return new Avalonia.PixelSize(
-            Math.Max(1, (int)Math.Round(displayWidth)),
-            codedHeight);
+        var (width, height) = DisplayGeometry.CalculateDisplayPixelSize(
+            codedWidth, codedHeight, sampleAspectRatioNumerator, sampleAspectRatioDenominator);
+        return new Avalonia.PixelSize(width, height);
     }
 
     private unsafe string GetKeyFrameType(Frame frame, long pts)

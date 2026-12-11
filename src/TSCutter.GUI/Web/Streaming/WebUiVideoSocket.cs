@@ -8,7 +8,6 @@ using System.Threading;
 using System.Text.Json;
 using System.Threading.Channels;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Web;

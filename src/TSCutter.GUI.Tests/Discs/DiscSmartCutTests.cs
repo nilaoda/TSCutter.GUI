@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Discs;

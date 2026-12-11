@@ -2,7 +2,7 @@ using System;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.GUI.Rendering.Colors;
+namespace TSCutter.FFmpeg.Media.Colors;
 
 internal enum HdrTransfer { Pq, Hlg }
 

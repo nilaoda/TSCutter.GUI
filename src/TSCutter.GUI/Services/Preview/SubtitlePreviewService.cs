@@ -12,7 +12,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Utils.Application;

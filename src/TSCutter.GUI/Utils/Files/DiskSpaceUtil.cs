@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Services.Application;
 
 namespace TSCutter.GUI.Utils.Files;

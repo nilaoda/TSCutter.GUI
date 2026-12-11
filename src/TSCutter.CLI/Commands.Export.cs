@@ -129,7 +129,7 @@ internal static partial class Commands
 
         if (frameAccurate)
         {
-            var index = BuildIndex(text, inputPath, project.PreviewSelection, null, null, token);
+            using var index = OpenIndex(text, inputPath, project.PreviewSelection, null, null, token);
             var settings = FrameAccurateSettings(inputPath, index, cutContainer, sourceTs, null, excluded);
             if (project.RemuxSettings is { } remuxSaved && sourceTs is null)
                 settings.StreamIndices = settings.StreamIndices.Where(remuxSaved.StreamIndices.Contains).ToList();

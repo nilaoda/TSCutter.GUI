@@ -2,7 +2,7 @@
 
 [English](CLI.md) | **简体中文** · [返回首页](../README_CN.md)
 
-`tscutter` 用于在脚本和批处理中使用 TSCutter 的 TS 工具：`probe` 列出媒体轨道，`mediainfo` 输出桌面版详细报告，`audio` 检测静音轨、杜比 E 与拆分的 5.1，`check` 检查 TS，`copy-range` 复制一段字节区间，`merge` 合并同一源内的多个区间，`concat` 拼接多个完整 TS 文件，`extract` 提取原始 ES 轨道，`filter` 从整份录制中写出一个节目或选定的 PID，`edit` 编辑 TS 的节目与轨道，`repair` 用同一节目的其他录制修复受损的录制，`timeline` 修复单份录制的时间轴，`cut` 和 `export` 按时间剪辑或导出桌面端工程，`remux` 把一个或多个来源的轨道混流成新文件。`tscutter --help` 按用途分组列出简明命令索引，`tscutter help <命令>` 显示某个命令的参数和示例。
+`tscutter` 用于在脚本和批处理中使用 TSCutter 的 TS 工具：`probe` 列出媒体轨道，`mediainfo` 输出桌面版详细报告，`audio` 检测静音轨、杜比 E 与拆分的 5.1，`check` 检查 TS，`snapshot` 把视频画面保存为 PNG 或 JPG 图片，`copy-range` 复制一段字节区间，`merge` 合并同一源内的多个区间，`concat` 拼接多个完整 TS 文件，`extract` 提取原始 ES 轨道，`filter` 从整份录制中写出一个节目或选定的 PID，`edit` 编辑 TS 的节目与轨道，`repair` 用同一节目的其他录制修复受损的录制，`timeline` 修复单份录制的时间轴，`cut` 和 `export` 按时间剪辑或导出桌面端工程，`remux` 把一个或多个来源的轨道混流成新文件。`tscutter --help` 按用途分组列出简明命令索引，`tscutter help <命令>` 显示某个命令的参数和示例。
 
 ## 命令语法简表
 
@@ -12,6 +12,7 @@
 | `mediainfo` | 一个文件，位置参数 | 完整的分节报告 | 只输出报告 |
 | `audio` | 一个文件，位置参数 | 静音轨、杜比 E 与拆分 5.1 的分析 | 只输出报告 |
 | `check` | 一个 TS，位置参数 | 完整的 TS 检查 | 只输出报告 |
+| `snapshot` | 一个视频文件，位置参数 | 参数错误：`-o` 必填 | `-o`；用 `--at`、`--count` 或 `--every` 选择画面，都不给时取第一帧 |
 | `copy-range` | 一个文件，位置参数 | 文件大小和可复制的字节范围 | `--start-byte`、`--end-byte`、`-o` |
 | `merge` | 一个 TS，位置参数 | 包结构和节目 | `--segment`，`-o` |
 | `concat` | 全部位置参数，按顺序 | 按顺序列出各输入及其大小和包长 | `-o` |
@@ -50,7 +51,7 @@ CLI 构件由 GitHub Actions 的 `Build and Release` workflow 生成。试用时
 
 ## FFmpeg 运行库
 
-`probe` 的轨道详情、`mediainfo`、`audio` 和 `remux` 需要 FFmpeg 9；`cut` 与 `export` 在帧精确剪辑、输出 MKV 或 MP4、读取 TS 以外的来源或重建音轨（`--dolby-e`、`--merge-stereo`）时也需要。流水线构件静态链接了 FFmpeg，不需要其他文件，帮助中也不列出 `--ffmpeg-root`。未内置 FFmpeg 的开发构建按以下顺序查找运行库：
+`probe` 的轨道详情、`mediainfo`、`audio`、`remux` 和 `snapshot` 需要 FFmpeg 9；`cut` 与 `export` 在帧精确剪辑、输出 MKV 或 MP4、读取 TS 以外的来源或重建音轨（`--dolby-e`、`--merge-stereo`）时也需要。流水线构件静态链接了 FFmpeg，不需要其他文件，帮助中也不列出 `--ffmpeg-root`。未内置 FFmpeg 的开发构建按以下顺序查找运行库：
 
 1. `--ffmpeg-root <目录>`：只使用这个目录，运行库可以在目录本身或其 `lib` 子目录中。
 2. `tscutter` 可执行文件所在的目录。
@@ -63,7 +64,7 @@ CLI 构件由 GitHub Actions 的 `Build and Release` workflow 生成。试用时
 
 每个命令只有一种指定输入的写法。只有一个主输入的命令用位置参数；`concat` 的全部位置参数都是输入，按顺序拼接；`repair` 的位置参数是要修复的录制，每个辅助源用 `--donor` 给出；`remux` 的每个来源都用 `-i`/`--input` 给出，按给出的顺序从 0 编号，不接受裸路径。单文件输出一律用 `-o`/`--output`，没有位置输出。`extract` 用 `--pid PID=路径` 为每条轨道指定输出，`export --queue` 写到队列保存的目标，或写进 `--output-dir`。
 
-只给输入时，命令显示有助于补全参数的信息（见上表），不写任何文件。这些查看复用命令本身的读取逻辑，只读文件开头：TS 的节目不需要 FFmpeg，只有其他媒体的轨道需要。给了 `cut --range`、`merge --segment`、`copy-range --start-byte`、`filter --keep-pid`、`concat --overlap` 等作业参数却没有 `-o` 时，命令在读取任何文件之前以参数错误（退出码 1）停止。`-o` 所在的目录不存在时，同样在读取之前按文件错误（退出码 2）报告。`remux` 不给 `-o` 是预览，`extract --pid PID=路径` 和 `export --queue` 按给定的目标写出，`repair` 和 `timeline` 可用 `--analyze-only` 查看深入分析报告。
+只给输入时，命令显示有助于补全参数的信息（见上表），不写任何文件。这些查看复用命令本身的读取逻辑，只读文件开头：TS 的节目不需要 FFmpeg，只有其他媒体的轨道需要。给了 `cut --range`、`merge --segment`、`copy-range --start-byte`、`filter --keep-pid`、`concat --overlap` 等作业参数却没有 `-o` 时，命令在读取任何文件之前以参数错误（退出码 1）停止。`-o` 所在的目录不存在时，同样在读取之前按文件错误（退出码 2）报告。`snapshot` 总要写出图片，`-o` 必填。`remux` 不给 `-o` 是预览，`extract --pid PID=路径` 和 `export --queue` 按给定的目标写出，`repair` 和 `timeline` 可用 `--analyze-only` 查看深入分析报告。
 
 目标已存在时默认拒绝（退出码 2），提示可加 `--overwrite`。所有写文件的命令都接受 `--overwrite`，替换方式与桌面端确认替换后相同：检查通过后，在开始写出时删除旧文件（删除目录项后新建，其他硬链接的数据不受影响），或在完成的临时文件发布时直接替换。之后命令失败时旧文件不会恢复。输出与任一输入是同一文件，或目标是文件夹时，仍然拒绝。`--overwrite` 作用于命令写出的全部文件，包括 `extract` 的各条轨道、`export --queue` 的目标和单独的 FLAC 文件；没有给出输出（`-o`、`--pid` 或 `--queue`）时按参数错误报告。
 
@@ -123,6 +124,26 @@ tscutter audio recording.ts --format json
 建议的映射按 `--merge-stereo` 的写法给出：依次为前置（L/R）、中置与低音（C/LFE）、环绕（Ls/Rs），左右需要互换的 PID 后加 `s`。分析只供判断；与桌面端一样，是否合并由用户决定。
 
 `audio` 需要 FFmpeg。`--format json` 的键名和取值不随 `--lang` 变化。
+
+## 截取画面
+
+`tscutter snapshot` 把视频画面保存为 PNG 或 JPG 图片，与桌面端截图相同：HDR 与杜比视界画面按预览所用的映射转为 SDR，非方形像素校正为方形像素（采样宽高比 64:45 的 720×576 画面输出 1024×576），不做去隔行。
+
+```
+tscutter snapshot recording.ts -o cover.png
+tscutter snapshot recording.ts -o frame.jpg --at 00:12:30.500 --quality 85
+tscutter snapshot recording.ts -o shots --at 10 --at 95.5 --at 01:02:03
+tscutter snapshot recording.ts -o shots --count 12 --width 640
+tscutter snapshot recording.ts -o shots --every 60 --keyframe --image-format jpg
+```
+
+- 时间与 `cut --range` 相同，是相对所选视频播放起点的秒数；`--at` 也可写成 `HH:MM:SS.mmm`（或 `MM:SS`）。每个时间截取在该时刻或之后显示的第一帧，即帧精确剪辑从该时刻开始时的第一帧；`--keyframe` 改为截取不晚于该时刻的最后一个关键帧。不给 `--at`、`--count` 和 `--every` 时截取第一帧。
+- `--count N` 把视频等分为 N 份，取每份的中点，与桌面端缩略图相同。`--every S` 在视频结尾之前的 0、S、2S…… 秒各截一张。落在同一画面上的时间只输出一张，图片按显示顺序列出。晚于视频结尾的时间按错误处理（退出码 3），不写任何文件。
+- 只截一张时，`-o` 是图片文件（`.png`、`.jpg` 或 `.jpeg`）或已有的文件夹。使用 `--count`、`--every` 或多个 `--at` 时，`-o` 是文件夹，不存在时自动创建。文件夹中的图片按画面时间命名为 `<来源>_<HH.MM.SS.mmm>.<png|jpg>`，与桌面端的默认文件名相同。
+- 格式取 `--image-format`，其次取 `-o` 的扩展名，都没有时为 PNG。JPG 质量为 1–100（`--quality`，默认 90，与桌面端相同）。`--width` 或 `--height` 缩放图片并保持显示宽高比，两者只能给一个。
+- `--program` 和 `--video-pid` 与 `cut` 相同地选择视频。已有图片只在给了 `--overwrite` 时替换。图片先写入临时文件，全部画面截取成功后才发布。
+
+`snapshot` 需要 FFmpeg。与桌面端相同，不会完整读取文件：只读视频开头确定时间轴起点，之后只在每个截图时刻附近读取并解码。`cut` 和 `export` 也按同样的方式定位剪辑点。
 
 ## 节目与合并
 
@@ -634,6 +655,36 @@ tscutter remux -i main.mkv -i commentary.m4a -i captions.srt --track 0:0 --track
       "source_time": null,
       "time_estimated": true,
       "occurrences": 1
+    }
+  ]
+}
+```
+
+### snapshot
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `format` | `str` | `png` 或 `jpg` |
+| `images` | `obj[]` | 写出的图片，按显示顺序 |
+| `images[].time` | `num` | 画面时间，相对所选视频播放起点的秒数 |
+| `images[].pts` | `int` | 画面的显示时间戳，单位为视频流的时间基 |
+| `images[].keyframe` | `bool` | 是否关键帧 |
+| `images[].width`, `.height` | `int` | 图片尺寸（像素） |
+| `images[].output` | `str` | 图片的完整路径 |
+
+```json
+{
+  "schema_version": 1,
+  "command": "snapshot",
+  "format": "png",
+  "images": [
+    {
+      "time": 1.5015,
+      "pts": 135135,
+      "keyframe": false,
+      "width": 1920,
+      "height": 1080,
+      "output": "D:\Shots\recording_00.00.01.501.png"
     }
   ]
 }

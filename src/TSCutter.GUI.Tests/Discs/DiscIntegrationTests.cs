@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Headless;
-using TSCutter.GUI.FFmpeg;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Models.Editing;

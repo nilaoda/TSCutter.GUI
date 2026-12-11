@@ -72,11 +72,13 @@ internal sealed partial class CLICommands
         var filter = AddFilterCommand(text);
         var (cut, export) = AddCutCommands(text);
         var edit = AddEditCommand();
+        var snapshot = AddSnapshotCommand(text);
 
         _helpGroups =
         [
             (text.String_Help_GroupInspect, [(probe, text.String_Probe_Summary), (info, text.String_MediaInfo_Summary),
-                (audio, text.String_Audio_Summary), (check, text.String_Check_Summary)]),
+                (audio, text.String_Audio_Summary), (check, text.String_Check_Summary),
+                (snapshot, text.String_Snapshot_Summary)]),
             (text.String_Help_GroupEdit, [(cut, text.String_Cut_Summary), (export, text.String_Export_Summary),
                 (concat, text.String_Concat_Summary), (remux, text.String_Remux_Summary)]),
             (text.String_Help_GroupTransport, [(filter, text.String_Filter_Summary), (extract, text.String_Extract_Summary),

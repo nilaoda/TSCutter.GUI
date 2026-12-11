@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.GUI.Rendering.Colors;
+namespace TSCutter.FFmpeg.Media.Colors;
 
 internal sealed unsafe partial class HdrToneMapper
 {

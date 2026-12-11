@@ -1,7 +1,6 @@
 using System;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
-using TSCutter.GUI.FFmpeg;
 
 namespace TSCutter.GUI.Rendering.Gpu;
 

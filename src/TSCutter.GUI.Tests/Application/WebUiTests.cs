@@ -6,7 +6,6 @@ using System.Text;
 using System.Text.Json;
 using SkiaSharp;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;

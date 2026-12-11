@@ -16,17 +16,24 @@ public sealed class MediaClipIndexTests
         try
         {
             WriteFieldPairs(path);
-            var index = MediaClipIndex.Build(path);
+            using var index = MediaClipIndex.Open(path);
             Assert.Equal(Origin, index.OriginPts);
-            Assert.Equal(new long[] { 90_000, 93_600, 97_200, 100_800 }, index.Frames.Select(frame => frame.Pts));
-            Assert.Equal(new long[] { 2 * 188, 10 * 188, 18 * 188, 26 * 188 }, index.Frames.Select(frame => frame.Position));
-            Assert.Equal(index.Frames, index.KeyFrames);
+            // 每个场对是一帧，取第一场的时间戳与位置；两场都是关键包。
+            long[] pts = [90_000, 93_600, 97_200, 100_800];
+            long[] positions = [2 * 188, 10 * 188, 18 * 188, 26 * 188];
+            var frames = pts.Select(value => index.FrameAtOrAfter(value)!.Value).ToArray();
+            Assert.Equal(pts, frames.Select(frame => frame.Pts));
+            Assert.Equal(positions, frames.Select(frame => frame.Position));
+            Assert.All(frames, frame => Assert.True(frame.KeyFrame));
+            Assert.Equal(frames[1], index.KeyFrameAtOrBefore(95_400));
+            Assert.Equal(frames[2], index.KeyFrameAfter(93_600));
             // 按时间选帧与逐帧编码的视频相同：取不早于该时刻的第一帧，第二场的时刻取下一帧。
-            Assert.Equal(index.Frames[1], index.FrameAtOrAfter(index.ToPts(0.04)));
-            Assert.Equal(index.Frames[2], index.FrameAtOrAfter(index.ToPts(0.05)));
-            Assert.Equal(index.Frames[2], index.FrameAtOrAfter(index.ToPts(0.06)));
-            Assert.Equal(index.Frames[2], index.FrameAtOrAfter(index.ToPts(0.08)));
+            Assert.Equal(frames[1], index.FrameAtOrAfter(index.ToPts(0.04)));
+            Assert.Equal(frames[2], index.FrameAtOrAfter(index.ToPts(0.05)));
+            Assert.Equal(frames[2], index.FrameAtOrAfter(index.ToPts(0.06)));
+            Assert.Equal(frames[2], index.FrameAtOrAfter(index.ToPts(0.08)));
             Assert.Null(index.FrameAtOrAfter(index.ToPts(0.14)));
+            Assert.Equal(frames[3], index.FrameAtOrBefore(index.ToPts(0.14)));
             // 第二场或两场之间的时间戳归入所在的帧。
             Assert.Equal(93_600, index.ResolveFramePts(93_600));
             Assert.Equal(93_600, index.ResolveFramePts(95_400));

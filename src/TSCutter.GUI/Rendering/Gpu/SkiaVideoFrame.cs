@@ -5,7 +5,6 @@ using Avalonia.Media;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using SkiaSharp;
-using TSCutter.GUI.FFmpeg;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Models.Preview;
 
