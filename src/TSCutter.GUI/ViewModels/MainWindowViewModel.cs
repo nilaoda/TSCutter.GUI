@@ -654,7 +654,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             // 帧精确导出按 PTS 定位，不需要关键帧模式的 TS 字节终点。
             var endPosition = video is { CanRemuxClip: true } || frameAccurate ? Math.Max(1, position) :
                 await TsClipBoundaryResolver.ResolveEndAsync(path, position, pts90k,
-                    signature, cancellation.Token);
+                    signature, cancellation.Token, video?.EndFieldContinuation);
             if (cancellation.IsCancellationRequested || !ReferenceEquals(_clipEndCancellation, cancellation)
                 || !ReferenceEquals(video, _videoInstance) || clip is not null && !Clips.Contains(clip))
                 return;

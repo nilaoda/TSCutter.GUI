@@ -20,18 +20,31 @@ public static class TsClipBoundaryResolver
     private const long TimestampWrap = 1L << 33;
     private static readonly TimeSpan MaximumScanTime = TimeSpan.FromSeconds(1);
 
+    /// <summary>每个 PES 开头最多读取的字节数，用于判断第二场：足以容纳参数集、SEI 和切片头。</summary>
+    internal const int FieldHeadBytes = 4096;
+
+    /// <summary>
+    /// 判断 <paramref name="next"/> 是否为 <paramref name="frame"/> 所在画面的第二场。两者都是 PES 负载开头
+    /// （最多 <see cref="FieldHeadBytes"/> 字节，可能截断在 NAL 中间）。
+    /// </summary>
+    public delegate bool FieldContinuation(ReadOnlySpan<byte> frame, ReadOnlySpan<byte> next);
+
     /// <summary>
     /// 关键帧剪辑的保留终点：从预览帧所在 PES 的起点（<paramref name="framePosition"/>）向后扫描，找到该帧压缩包结束后的
     /// 第一个包，返回不含它的排他字节位置；<paramref name="signature"/> 是该帧压缩包的内容签名。
+    /// 场编码的画面分两个 PES 存放，第二场的显示时间晚于第一场；给出 <paramref name="fieldContinuation"/> 时，
+    /// 紧接的 PES 若是同一画面的第二场，就一并保留，否则终点只含第一场，成品最后一帧无法解码。
     /// </summary>
     public static Task<long> ResolveEndAsync(string path, long framePosition, long framePts90k,
-        PacketEndSignature signature, CancellationToken cancellationToken = default) =>
+        PacketEndSignature signature, CancellationToken cancellationToken = default,
+        FieldContinuation? fieldContinuation = null) =>
         // 即使缓存命中使 ReadAsync 同步完成，逐包扫描也不能占用界面线程。
-        Task.Run(() => ResolveEndCoreAsync(path, framePosition, framePts90k, cancellationToken, signature),
+        Task.Run(() => ResolveEndCoreAsync(path, framePosition, framePts90k, cancellationToken, signature, fieldContinuation),
             cancellationToken);
 
     private static async Task<long> ResolveEndCoreAsync(string path, long framePosition,
-        long framePts90k, CancellationToken cancellationToken, PacketEndSignature signature)
+        long framePts90k, CancellationToken cancellationToken, PacketEndSignature signature,
+        FieldContinuation? fieldContinuation)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!signature.IsValid)
@@ -40,8 +53,122 @@ public static class TsClipBoundaryResolver
             FileOptions.Asynchronous | FileOptions.SequentialScan, allowConcurrentWrite: true);
         var layout = TsPacketLayout.Detect(stream, cancellationToken, framePosition);
         layout.RequireSupported();
-        return await ResolveEndCoreAsync(stream, framePosition, framePts90k, signature,
+        var keepThroughPts90k = framePts90k;
+        if (fieldContinuation is not null &&
+            await SecondFieldPtsAsync(stream, framePosition, framePts90k, layout, fieldContinuation, cancellationToken)
+                .ConfigureAwait(false) is { } secondField)
+            keepThroughPts90k = secondField;
+        return await ResolveEndCoreAsync(stream, framePosition, keepThroughPts90k, signature,
             cancellationToken, TimeProvider.System, layout).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 读取所选画面所在 PES 与同一 PID 下一个 PES 的开头；下一个 PES 是同一画面的第二场时返回它的 PTS（90 kHz），
+    /// 否则（或无法判断时）返回 null，终点照旧只按所选画面确定。
+    /// </summary>
+    internal static async Task<long?> SecondFieldPtsAsync(Stream stream, long framePosition, long framePts90k,
+        TsPacketLayout layout, FieldContinuation fieldContinuation, CancellationToken token)
+    {
+        var stride = layout.PacketSize;
+        var length = stream.Length;
+        if (framePosition < 0 || framePosition > length - stride)
+            return null;
+        var buffer = ArrayPool<byte>.Shared.Rent(stride * 512 + FieldHeadBytes * 2);
+        try
+        {
+            var frameHead = buffer.AsMemory(stride * 512, FieldHeadBytes);
+            var nextHead = buffer.AsMemory(stride * 512 + FieldHeadBytes, FieldHeadBytes);
+            int frameBytes = 0, nextBytes = 0, pesCount = 0, pid = -1, lastContinuity = -1;
+            long? nextPts = null;
+            stream.Position = framePosition;
+            var position = framePosition;
+            var scanEnd = framePosition + Math.Min(length - framePosition, MaximumScanBytes);
+            while (position <= scanEnd - stride)
+            {
+                token.ThrowIfCancellationRequested();
+                var count = (int)Math.Min(stride * 512, scanEnd - position);
+                count -= count % stride;
+                await stream.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                for (var offset = 0; offset < count; offset += stride)
+                {
+                    var packet = layout.GetPacketBody(buffer.AsSpan(0, count), offset);
+                    if (packet[0] != TsUtil.TsSyncByte)
+                        return null;
+                    var packetPid = ((packet[1] & 0x1F) << 8) | packet[2];
+                    var startsPes = (packet[1] & 0x40) != 0;
+                    if (pid < 0)
+                    {
+                        if (!startsPes)
+                            return null;
+                        pid = packetPid;
+                    }
+                    var control = (packet[3] >> 4) & 3;
+                    if (packetPid != pid || (control & 1) == 0)
+                        continue;
+                    // 损坏或加扰的包无法判断；重复包（连续计数不变）不算新的 PES。
+                    if ((packet[1] & 0x80) != 0 || (packet[3] & 0xC0) != 0)
+                        return null;
+                    var continuity = packet[3] & 15;
+                    if (continuity == lastContinuity)
+                        continue;
+                    lastContinuity = continuity;
+                    var payloadOffset = (control & 2) != 0 ? 5 + packet[4] : 4;
+                    if (payloadOffset >= TsPacket.Size)
+                        continue;
+                    var payload = packet[payloadOffset..];
+                    if (startsPes)
+                    {
+                        pesCount++;
+                        if (pesCount == 3)
+                            return Decide();
+                        // PES 头：起始码、流 ID、长度、两个标志字节、头长度，之后是可选的时间戳。
+                        if (payload.Length < 9 || payload[0] != 0 || payload[1] != 0 || payload[2] != 1)
+                            return null;
+                        var bodyOffset = 9 + payload[8];
+                        if (bodyOffset > payload.Length)
+                            return null;
+                        if (pesCount == 2)
+                        {
+                            if ((payload[7] & 0x80) == 0 || payload.Length < 14)
+                                return null;
+                            nextPts = TsTimestampFieldCodec.ReadPesTimestamp(payload[9..14]);
+                        }
+                        payload = payload[bodyOffset..];
+                    }
+                    if (pesCount == 1)
+                        Append(payload, frameHead.Span, ref frameBytes);
+                    else if (Append(payload, nextHead.Span, ref nextBytes))
+                        return Decide();
+                }
+                position += count;
+            }
+            return pesCount == 2 ? Decide() : null;
+
+            long? Decide()
+            {
+                if (nextPts is not { } pts)
+                    return null;
+                // 第二场紧跟第一场，显示时间晚不到一秒；PTS 为 33 位，按回绕计算差值。
+                var delta = (pts - (framePts90k & (TimestampWrap - 1)) + TimestampWrap / 2) & (TimestampWrap - 1);
+                delta -= TimestampWrap / 2;
+                if (delta <= 0 || delta >= 90_000)
+                    return null;
+                return fieldContinuation(frameHead.Span[..frameBytes], nextHead.Span[..nextBytes]) ? framePts90k + delta : null;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        // 追加到开头缓冲；缓冲已满时返回 true。
+        static bool Append(ReadOnlySpan<byte> payload, Span<byte> head, ref int used)
+        {
+            var copied = Math.Min(payload.Length, head.Length - used);
+            payload[..copied].CopyTo(head[used..]);
+            used += copied;
+            return used == head.Length;
+        }
     }
 
     // 输入流由调用方持有；测试可模拟慢速读取，验证读取等待不会消耗扫描预算。
