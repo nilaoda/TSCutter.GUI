@@ -43,7 +43,7 @@ internal static partial class Commands
 
         var status = new ProgressLine(text);
         var progress = status.Enabled
-            ? new ImmediateProgress<TsFilterProgress>(value => status.Report(text.String_Repair_Progress_Write, value.Percent))
+            ? new ImmediateProgress<TsFilterProgress>(value => status.Report("write", text.String_Repair_Progress_Write, value.Percent))
             : null;
         var temporary = Path.Combine(Path.GetDirectoryName(outputPath)!, $".tscutter-filter-{Guid.NewGuid():N}.tmp");
         try
@@ -178,7 +178,7 @@ internal static partial class Commands
         using var analyzer = new TsStreamAnalyzer();
         return await analyzer.AnalyzeAsync(inputPath,
             status.Enabled
-                ? new ImmediateProgress<TsCheckProgress>(value => status.Report(text.String_Filter_Progress_Search, value.Percent))
+                ? new ImmediateProgress<TsCheckProgress>(value => status.Report("search", text.String_Filter_Progress_Search, value.Percent))
                 : null,
             token, new TsStreamAnalyzeOptions
             {

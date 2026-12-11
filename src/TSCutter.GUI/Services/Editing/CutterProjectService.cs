@@ -19,34 +19,8 @@ internal static class CutterProjectService
 {
     internal const int MaximumProjectBytes = CutterProjectFile.MaximumProjectBytes;
     internal const int MaximumItems = CutterProjectFile.MaximumItems;
-    private const int MaximumCapturedAnchorsPerSource = 32;
 
-    public static void PopulateSources(CutterProject project)
-    {
-        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var groups = project.Queue.GroupBy(item => Path.GetFullPath(item.Source.Path), comparer)
-            .ToDictionary(group => group.Key, group => group.ToList(), comparer);
-        if (project.Source is not null && !groups.ContainsKey(Path.GetFullPath(project.Source.Path)))
-            groups.Add(Path.GetFullPath(project.Source.Path), []);
-
-        foreach (var (path, items) in groups)
-        {
-            var boundaries = items.SelectMany(item => new[] { item.StartPosition, item.EndPosition });
-            if (project.Source is not null && comparer.Equals(path, Path.GetFullPath(project.Source.Path)))
-                boundaries = boundaries.Concat(project.Clips.SelectMany(clip =>
-                    new[] { clip.StartPosition, clip.EndPosition }));
-            var anchors = boundaries.Where(offset => offset >= 0).Distinct().Order().ToArray();
-            if (anchors.Length > MaximumCapturedAnchorsPerSource)
-                anchors = Enumerable.Range(0, MaximumCapturedAnchorsPerSource)
-                    .Select(index => anchors[(int)((long)index * (anchors.Length - 1) /
-                                                   (MaximumCapturedAnchorsPerSource - 1))]).ToArray();
-            var source = Snapshot(path, anchors);
-            if (project.Source is not null && comparer.Equals(path, Path.GetFullPath(project.Source.Path)))
-                project.Source = source;
-            foreach (var item in items)
-                item.Source = source;
-        }
-    }
+    public static void PopulateSources(CutterProject project) => CutterProjectFile.PopulateSources(project);
 
     public static bool IsSavedExportCurrent(ProjectClip clip, long savedSourceLength,
         long currentSourceLength) =>

@@ -90,7 +90,7 @@ internal static partial class Commands
                 {
                     token.ThrowIfCancellationRequested();
                     if (status.Enabled)
-                        status.Report(text.String_Snapshot_Capturing, i * 100.0 / frames.Count);
+                        status.Report("capture", text.String_Snapshot_Capturing, i * 100.0 / frames.Count);
                     SnapshotImage image;
                     try
                     {

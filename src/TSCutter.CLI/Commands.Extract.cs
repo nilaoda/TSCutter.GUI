@@ -43,7 +43,7 @@ internal static partial class Commands
         {
             var result = await new TsEsExtractorService().ExtractAsync(inputPath, temporary,
                 progress: status.Enabled ? new ImmediateProgress<TsEsExtractionProgress>(value =>
-                    status.Report(text.String_Extract_Progress, value.Percent)) : null,
+                    status.Report("extract", text.String_Extract_Progress, value.Percent)) : null,
                 cancellationToken: token).ConfigureAwait(false);
             status.End();
             token.ThrowIfCancellationRequested();

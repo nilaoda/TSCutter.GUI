@@ -46,7 +46,7 @@ internal static partial class Commands
         }
 
         Action<double, long>? progress = status.Enabled
-            ? (percent, _) => status.Report(text.String_CopyRange_Progress, percent)
+            ? (percent, _) => status.Report("copy", text.String_CopyRange_Progress, percent)
             : null;
         await WriteNewOutputAsync(text, outputPath, status,
             destination => ByteRangeCopy.CopyAsync(source, destination, first, last, progress, token), token, overwrite);
@@ -129,7 +129,7 @@ internal static partial class Commands
         }, token);
 
         IProgress<TsClipMergeProgress>? progress = status.Enabled
-            ? new ImmediateProgress<TsClipMergeProgress>(value => status.Report(text.String_Merge_Progress, value.Percent))
+            ? new ImmediateProgress<TsClipMergeProgress>(value => status.Report("merge", text.String_Merge_Progress, value.Percent))
             : null;
         TsClipMergeStatistics? statistics = null;
         long outputBytes = 0;

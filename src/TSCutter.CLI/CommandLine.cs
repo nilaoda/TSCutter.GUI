@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.CommandLine;
 using System.CommandLine.Help;
 using System.CommandLine.Invocation;
+using System.CommandLine.Parsing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.Core.Editing;
@@ -60,8 +62,15 @@ internal sealed partial class CLICommands
                 ? null
                 : text.String_Arguments_InvalidValue(value, "--color", "auto, always, never"));
         Color.Recursive = true;
+        Progress = AddValueOption(Root, "--progress", text.String_Parameters_Progress, "auto|plain|json|never",
+            value => CLIProgress.Parse(value) is null
+                ? text.String_Arguments_InvalidValue(value, "--progress", "auto, plain, json, never")
+                : null);
+        Progress.Recursive = true;
+        ProgressOutput = AddValueOption(Root, "--progress-output", text.String_Parameters_ProgressOutput, "file", _ => null);
+        ProgressOutput.Recursive = true;
         Root.Options.Add(Version);
-        GroupOptions(OptionGroup.General, Language, Format, Color, Version, Help);
+        GroupOptions(OptionGroup.General, Language, Format, Color, Progress, ProgressOutput, Version, Help);
         // 未指定命令时显示帮助并按参数错误退出。
         Root.SetAction(result => ShowUsageError(result, []));
 
@@ -73,6 +82,7 @@ internal sealed partial class CLICommands
         var (cut, export) = AddCutCommands(text);
         var edit = AddEditCommand();
         var snapshot = AddSnapshotCommand(text);
+        var mcp = AddMcpCommand(text);
 
         _helpGroups =
         [
@@ -80,7 +90,7 @@ internal sealed partial class CLICommands
                 (audio, text.String_Audio_Summary), (check, text.String_Check_Summary),
                 (snapshot, text.String_Snapshot_Summary)]),
             (text.String_Help_GroupEdit, [(cut, text.String_Cut_Summary), (export, text.String_Export_Summary),
-                (concat, text.String_Concat_Summary), (remux, text.String_Remux_Summary)]),
+                (concat, text.String_Concat_Summary), (remux, text.String_Remux_Summary), (mcp, text.String_Mcp_Summary)]),
             (text.String_Help_GroupTransport, [(filter, text.String_Filter_Summary), (extract, text.String_Extract_Summary),
                 (copy, text.String_CopyRange_Summary), (merge, text.String_Merge_Summary), (edit, text.String_Edit_Summary)]),
             (text.String_Help_GroupRepair, [(repair, text.String_Repair_Summary), (timeline, text.String_Timeline_Summary)])
@@ -98,6 +108,62 @@ internal sealed partial class CLICommands
     internal Option<string> Language { get; }
     internal Option<string> Format { get; }
     internal Option<string> Color { get; }
+    internal Option<string> Progress { get; }
+    internal Option<string> ProgressOutput { get; }
+
+    /// <summary>
+    /// 进度的输出方式：--progress 优先，其次是环境变量 TSCUTTER_PROGRESS（无法识别的取值不予理会），都没有时为 auto。
+    /// 指定了 --progress-output 时，auto 按 json 处理；环境变量的 never 也按 json 处理，命令行上写明的 --progress-output 优先。
+    /// </summary>
+    internal ProgressMode ReadProgressMode(ParseResult result)
+    {
+        var toFile = ReadProgressOutput(result) is not null;
+        if ((result.GetResult(Progress)?.Tokens is [var token] ? CLIProgress.Parse(token.Value) : null) is { } chosen)
+            return chosen == ProgressMode.Auto && toFile ? ProgressMode.Json : chosen;
+        var environment = CLIProgress.Parse(Environment.GetEnvironmentVariable(CLIProgress.EnvironmentVariable));
+        if (toFile)
+            return environment == ProgressMode.Plain ? ProgressMode.Plain : ProgressMode.Json;
+        return environment ?? ProgressMode.Auto;
+    }
+
+    internal string? ReadProgressOutput(ParseResult result) =>
+        result.GetResult(ProgressOutput)?.Tokens is [var token] ? token.Value : null;
+
+    /// <summary>
+    /// 命令行上的其他取值中与进度输出是同一文件的那个，例如误把输入视频或 -o 的目标写成了 --progress-output；没有时为 null。
+    /// 进度输出会先清空，因此不能是命令读写的文件。
+    /// </summary>
+    internal string? ProgressOutputConflict(ParseResult result, string progressPath)
+    {
+        // Windows 的命名管道等设备路径不是命令读写的文件；查询它的属性会占用管道实例，使随后的打开失败，因此不检查。
+        if (OperatingSystem.IsWindows() && IsWindowsDevicePath(progressPath))
+            return null;
+        var own = result.GetResult(ProgressOutput)?.Tokens is [var mine] ? mine : null;
+        foreach (var token in result.Tokens)
+        {
+            if (token.Type != TokenType.Argument || ReferenceEquals(token, own) || token.Value.Length == 0)
+                continue;
+            try
+            {
+                if (MediaFileUtil.PathsEqual(Path.GetFullPath(progressPath), Path.GetFullPath(token.Value)))
+                    return token.Value;
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or IOException
+                                                  or UnauthorizedAccessException)
+            {
+                // 不是路径的取值（例如时间范围）不可能与进度输出相同。
+            }
+        }
+        return null;
+    }
+
+    /// <summary>\\.\ 开头的设备路径（例如 \\.\pipe\名称），或 \\?\pipe\ 形式的命名管道。</summary>
+    private static bool IsWindowsDevicePath(string path)
+    {
+        var normalized = path.Replace('/', '\\');
+        return normalized.StartsWith(@"\\.\", StringComparison.Ordinal) ||
+               normalized.StartsWith(@"\\?\pipe\", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>--color 的取值；未给出或取值无效时按 auto 处理，无效取值另由参数检查报告。</summary>
     internal ColorMode ReadColorMode(ParseResult result) => result.GetResult(Color)?.Tokens is [var token]
@@ -273,6 +339,18 @@ internal sealed partial class CLICommands
     {
         var output = Console.Error;
         var command = result.CommandResult.Command;
+        var hint = _text.String_Help_UsageHint(command == Root ? "tscutter --help" : $"tscutter {command.Name} --help");
+        // json 进度写到标准错误时，标准错误只写 JSON 行：不显示帮助，用法提示作为说明。
+        if (CLIProgress.JsonDiagnostics)
+        {
+            if (errors.Count == 0)
+                CLIConsole.Error(hint);
+            foreach (var error in errors)
+                CLIConsole.Error(error);
+            if (errors.Count > 0)
+                CLIConsole.Notice(hint);
+            return ExitCodes.InvalidArguments;
+        }
         if (errors.Count == 0)
         {
             WriteHelp(output, command, HelpWidth(Console.IsErrorRedirected), CLIStyle.Enabled(error: true));
@@ -280,9 +358,7 @@ internal sealed partial class CLICommands
         }
         foreach (var error in errors)
             CLIConsole.Error(error);
-        output.WriteLine(CLIStyle.Paint(
-            _text.String_Help_UsageHint(command == Root ? "tscutter --help" : $"tscutter {command.Name} --help"),
-            Tone.Muted, error: true));
+        output.WriteLine(CLIStyle.Paint(hint, Tone.Muted, error: true));
         return ExitCodes.InvalidArguments;
     }
 
@@ -346,7 +422,13 @@ internal static class CommandLine
         var commands = new CLICommands(text);
         var parsed = commands.Root.Parse(args, parser);
         CLIStyle.Configure(commands.ReadColorMode(parsed));
+        // 进度写到标准错误且为 json 时，从参数检查起诊断就写成 JSON 行；--progress-output 的文件在检查通过后打开。
+        var progressMode = commands.ReadProgressMode(parsed);
+        var progressPath = commands.ReadProgressOutput(parsed);
+        var jsonDiagnostics = progressMode == ProgressMode.Json && progressPath is null;
+        CLIProgress.Configure(progressMode, null, jsonDiagnostics);
         var settings = new InvocationConfiguration { EnableDefaultExceptionHandler = false, ProcessTerminationTimeout = null };
+        TextWriter? progressOutput = null;
         try
         {
             if (parsed.Action?.ClearsParseErrors != true)
@@ -358,6 +440,17 @@ internal static class CommandLine
                 {
                     CLIConsole.Error(text.String_Common_OutputDirectoryMissing(missing));
                     return ExitCodes.FileError;
+                }
+                if (progressPath is not null)
+                {
+                    if (progressMode == ProgressMode.Never)
+                        return commands.ShowUsageError(parsed, [text.String_Progress_OutputNeedsProgress]);
+                    if (commands.ProgressOutputConflict(parsed, progressPath) is { } conflict)
+                        return commands.ShowUsageError(parsed, [text.String_Progress_OutputIsCommandFile(conflict)]);
+                    if (OpenProgressOutput(progressPath, text) is not { } opened)
+                        return ExitCodes.FileError;
+                    progressOutput = opened;
+                    CLIProgress.Configure(progressMode, progressOutput, jsonDiagnostics);
                 }
             }
             commands.PrepareJson(parsed);
@@ -464,6 +557,28 @@ internal static class CommandLine
         finally
         {
             commands.JsonOutput?.Write();
+            progressOutput?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 打开 --progress-output 指定的文件或管道：普通文件清空后写入，命名管道等不能定位的目标直接写入；
+    /// 其他程序可以同时读取。打不开时报告原因并返回 null。
+    /// </summary>
+    private static TextWriter? OpenProgressOutput(string path, CLIText text)
+    {
+        try
+        {
+            var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.CanSeek)
+                stream.SetLength(0);
+            return TextWriter.Synchronized(new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" });
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
+                                              or NotSupportedException)
+        {
+            CLIConsole.Error(text.String_Progress_OutputFailed(path, exception.Message));
+            return null;
         }
     }
 }

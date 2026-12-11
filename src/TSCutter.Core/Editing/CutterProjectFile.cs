@@ -79,6 +79,16 @@ public static class CutterProjectFile
         return json;
     }
 
+    /// <summary>校验并序列化工程（会读取源文件核对快照），检查保存为 UTF-8 后的大小。</summary>
+    public static string Serialize(CutterProject project)
+    {
+        Validate(project);
+        var json = JsonSerializer.Serialize(project, CutterJsonContext.Default.CutterProject);
+        if (Encoding.UTF8.GetByteCount(json) > MaximumProjectBytes)
+            throw new InvalidDataException("The project file is too large.");
+        return json;
+    }
+
     private static ClipPointFile DeserializeClipPoints(string json)
     {
         var file = JsonSerializer.Deserialize(json, CutterJsonContext.Default.ClipPointFile)
@@ -128,6 +138,40 @@ public static class CutterProjectFile
         MediaFileAccessHost.Current.DemandReadable(path);
         if (new FileInfo(path).Length > MaximumProjectBytes)
             throw new InvalidDataException(tooLargeMessage);
+    }
+
+    /// <summary>每个来源最多记录的采样位置数；片段边界更多时均匀抽取。</summary>
+    private const int MaximumCapturedAnchorsPerSource = 32;
+
+    /// <summary>
+    /// 为工程（或剪辑点文件）中的每个来源生成快照：以该来源的片段与队列项边界作为采样位置，
+    /// 当前素材与队列中同一路径的项共用一份快照。
+    /// </summary>
+    public static void PopulateSources(CutterProject project)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var groups = project.Queue.GroupBy(item => Path.GetFullPath(item.Source.Path), comparer)
+            .ToDictionary(group => group.Key, group => group.ToList(), comparer);
+        if (project.Source is not null && !groups.ContainsKey(Path.GetFullPath(project.Source.Path)))
+            groups.Add(Path.GetFullPath(project.Source.Path), []);
+
+        foreach (var (path, items) in groups)
+        {
+            var boundaries = items.SelectMany(item => new[] { item.StartPosition, item.EndPosition });
+            if (project.Source is not null && comparer.Equals(path, Path.GetFullPath(project.Source.Path)))
+                boundaries = boundaries.Concat(project.Clips.SelectMany(clip =>
+                    new[] { clip.StartPosition, clip.EndPosition }));
+            var anchors = boundaries.Where(offset => offset >= 0).Distinct().Order().ToArray();
+            if (anchors.Length > MaximumCapturedAnchorsPerSource)
+                anchors = Enumerable.Range(0, MaximumCapturedAnchorsPerSource)
+                    .Select(index => anchors[(int)((long)index * (anchors.Length - 1) /
+                                                   (MaximumCapturedAnchorsPerSource - 1))]).ToArray();
+            var source = Snapshot(path, anchors);
+            if (project.Source is not null && comparer.Equals(path, Path.GetFullPath(project.Source.Path)))
+                project.Source = source;
+            foreach (var item in items)
+                item.Source = source;
+        }
     }
 
     /// <summary>以当前内容生成源文件快照：长度、按需选取的采样位置与前缀指纹。</summary>

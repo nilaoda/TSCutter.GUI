@@ -1,8 +1,11 @@
 using System;
+using System.Buffers;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Threading;
 
 namespace TSCutter.CLI;
@@ -116,15 +119,72 @@ internal static partial class CLIStyle
     private static partial bool SetConsoleMode(IntPtr handle, uint mode);
 }
 
-/// <summary>按用途写出诊断和报告行：错误、警告写到标准错误，报告写到标准输出。</summary>
+/// <summary>--progress 的取值。</summary>
+internal enum ProgressMode
+{
+    Auto,
+    Plain,
+    Json,
+    Never
+}
+
+/// <summary>
+/// 进度的输出方式与去处。auto 只在标准错误接到终端时画进度条；plain 每次更新写一行文字；json 每次更新写一行 JSON；
+/// never 不输出。进度默认写到标准错误，指定 --progress-output 时写到该文件或管道。json 进度写到标准错误时，
+/// 本程序的错误、警告和说明（包括参数错误）也写成 JSON 行。设置随异步调用链传递。
+/// </summary>
+internal static class CLIProgress
+{
+    internal const string EnvironmentVariable = "TSCUTTER_PROGRESS";
+
+    private static readonly AsyncLocal<(ProgressMode Mode, TextWriter? Output, bool JsonDiagnostics)> Current = new();
+
+    /// <summary>设置本次调用的进度方式；<paramref name="jsonDiagnostics"/> 表示错误、警告和说明写成 JSON 行。</summary>
+    internal static void Configure(ProgressMode mode, TextWriter? output, bool jsonDiagnostics) =>
+        Current.Value = (mode, output, jsonDiagnostics);
+
+    internal static ProgressMode Mode => Current.Value.Mode;
+
+    /// <summary>--progress-output 打开的写入器；未指定时为 null，进度写到标准错误。</summary>
+    internal static TextWriter? Output => Current.Value.Output;
+
+    internal static bool JsonDiagnostics => Current.Value.JsonDiagnostics;
+
+    internal static ProgressMode? Parse(string? value) => value switch
+    {
+        "auto" => ProgressMode.Auto,
+        "plain" => ProgressMode.Plain,
+        "json" => ProgressMode.Json,
+        "never" => ProgressMode.Never,
+        _ => null
+    };
+
+    /// <summary>一行紧凑的 JSON 对象，中文等字符原样写出。</summary>
+    internal static string JsonLine(Action<Utf8JsonWriter> write)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            writer.WriteStartObject();
+            write(writer);
+            writer.WriteEndObject();
+        }
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+}
+
+/// <summary>
+/// 按用途写出诊断和报告行：错误、警告写到标准错误，报告写到标准输出。json 进度写到标准错误时，
+/// 诊断写成 {"type":"error|warning|notice","message":…} 一行。
+/// </summary>
 internal static class CLIConsole
 {
-    internal static void Error(string message) => Console.Error.WriteLine(CLIStyle.Paint(message, Tone.Error, error: true));
+    internal static void Error(string message) => Diagnostic("error", message, Tone.Error);
 
-    internal static void Warning(string message) => Console.Error.WriteLine(CLIStyle.Paint(message, Tone.Warning, error: true));
+    internal static void Warning(string message) => Diagnostic("warning", message, Tone.Warning);
 
     /// <summary>不影响结果的说明，例如保留了中间文件或来源已改到新位置。</summary>
-    internal static void Notice(string message) => Console.Error.WriteLine(CLIStyle.Paint(message, Tone.Accent, error: true));
+    internal static void Notice(string message) => Diagnostic("notice", message, Tone.Accent);
 
     internal static void Heading(string text) => Console.WriteLine(CLIStyle.Paint(text, Tone.Heading));
 
@@ -137,93 +197,202 @@ internal static class CLIConsole
         var indent = label[..(label.Length - name.Length)];
         Console.WriteLine($"{indent}{CLIStyle.Paint(name + ":", Tone.Muted)} {(tone is { } t ? CLIStyle.Paint(value, t) : value)}");
     }
+
+    private static void Diagnostic(string type, string message, Tone tone) => Console.Error.WriteLine(
+        CLIProgress.JsonDiagnostics
+            ? CLIProgress.JsonLine(writer =>
+            {
+                writer.WriteString("type", type);
+                writer.WriteString("message", message);
+            })
+            : CLIStyle.Paint(message, tone, error: true));
 }
 
 /// <summary>
-/// 标准错误上的单行进度条：标签、进度条、百分比、已用时间和预计剩余时间，同一阶段原地刷新。
+/// 进度报告，按 --progress 输出。进度条：标准错误上的单行，含标签、进度条、百分比、已用时间和预计剩余时间，同一阶段原地刷新，
 /// 每秒最多刷新约十次，按终端宽度截断，覆盖上一次留下的字符；阶段结束或出错时换行，未显示过进度时不输出空行。
+/// 逐行文字：每次更新一行“标签 百分比 已用时间 剩余时间”，同一阶段每秒最多一行，阶段的第一次和到达 100% 时照常写出，
+/// 阶段结束时补写最后一次没有写出的进度。JSON：每次更新一行，同一阶段每秒最多四行，阶段结束（换阶段、结束或出错）时
+/// 写一行 state 为 end 的记录。
 /// </summary>
 internal sealed class ProgressLine
 {
     private const long RefreshMs = 100;
+    private const long PlainIntervalMs = 1000;
+    private const long JsonIntervalMs = 250;
     private const int MaxBarWidth = 30;
     private const int MinBarWidth = 10;
     private static readonly string[] Partial = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
 
+    private enum Style
+    {
+        None,
+        Bar,
+        Plain,
+        Json
+    }
+
     private readonly Lock _gate = new();
     private readonly CLIText _text;
     private readonly TextWriter _writer;
+    private readonly Style _style;
     private readonly Func<int?> _width;
     private readonly Func<long> _clock;
     private readonly bool _color;
+    private string? _stage;
     private string? _label;
     private double _percent;
+    private double _writtenPercent;
     private long _started;
     private long _lastDraw;
     private int _drawnWidth;
     private bool _written;
 
     internal ProgressLine(CLIText text)
-        : this(text, Console.Error, !Console.IsErrorRedirected, TerminalWidth, () => Environment.TickCount64,
-            CLIStyle.Enabled(error: true))
+        : this(text, CLIProgress.Output ?? Console.Error, CLIProgress.Mode switch
+        {
+            ProgressMode.Plain => Style.Plain,
+            ProgressMode.Json => Style.Json,
+            ProgressMode.Never => Style.None,
+            _ => Console.IsErrorRedirected ? Style.None : Style.Bar
+        }, TerminalWidth, () => Environment.TickCount64, CLIStyle.Enabled(error: true))
     {
     }
 
+    /// <summary>进度条；<paramref name="enabled"/> 为 false 时不输出。</summary>
     internal ProgressLine(CLIText text, TextWriter writer, bool enabled, Func<int?> width, Func<long> clock, bool color)
+        : this(text, writer, enabled ? Style.Bar : Style.None, width, clock, color)
+    {
+    }
+
+    /// <summary>逐行文字或 JSON 的进度。</summary>
+    internal ProgressLine(CLIText text, TextWriter writer, ProgressMode mode, Func<long> clock)
+        : this(text, writer, mode switch
+        {
+            ProgressMode.Plain => Style.Plain,
+            ProgressMode.Json => Style.Json,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        }, () => null, clock, false)
+    {
+    }
+
+    private ProgressLine(CLIText text, TextWriter writer, Style style, Func<int?> width, Func<long> clock, bool color)
     {
         _text = text;
         _writer = writer;
-        Enabled = enabled;
+        _style = style;
         _width = width;
         _clock = clock;
         _color = color;
     }
 
-    public bool Enabled { get; }
+    public bool Enabled => _style != Style.None;
 
-    /// <summary>报告进度百分比（0–100）。标签变化时重新计时并立即刷新。</summary>
-    public void Report(string label, double percent)
+    /// <summary>
+    /// 报告进度百分比（0–100）。<paramref name="stage"/> 是与语言无关的阶段标识，<paramref name="label"/> 是显示给用户的说明；
+    /// 两者之一变化即为新阶段，重新计时并立即输出。
+    /// </summary>
+    public void Report(string stage, string label, double percent)
     {
-        if (!Enabled)
+        if (_style == Style.None)
             return;
         lock (_gate)
         {
             var now = _clock();
-            var changed = !string.Equals(label, _label, StringComparison.Ordinal);
+            var changed = !string.Equals(label, _label, StringComparison.Ordinal) ||
+                          !string.Equals(stage, _stage, StringComparison.Ordinal);
             if (changed)
             {
+                if (_style != Style.Bar && _label is not null)
+                    Finish(now);
+                _stage = stage;
                 _label = label;
                 _started = now;
             }
             _percent = double.IsFinite(percent) ? Math.Clamp(percent, 0, 100) : 0;
-            if (!changed && _written && _percent < 100 && now - _lastDraw < RefreshMs)
+            if (_style == Style.Bar)
+            {
+                if (!changed && _written && _percent < 100 && now - _lastDraw < RefreshMs)
+                    return;
+                Draw(now);
                 return;
-            Draw(now);
+            }
+            var interval = _style == Style.Plain ? PlainIntervalMs : JsonIntervalMs;
+            if (!changed && _written && (_percent < 100 ? now - _lastDraw < interval : _writtenPercent >= 100))
+                return;
+            WriteLine(now, ended: false);
         }
     }
 
-    /// <summary>写出最后一次的进度并换行。</summary>
+    /// <summary>结束当前阶段：进度条写出最后一次的进度并换行；逐行输出补写最后的进度，JSON 写出结束记录。</summary>
     public void End()
     {
         lock (_gate)
         {
-            if (!_written)
+            if (_style == Style.Bar)
+            {
+                if (!_written)
+                    return;
+                Draw(_clock());
+                _writer.WriteLine();
+                _written = false;
+                _label = null;
+                _drawnWidth = 0;
                 return;
-            Draw(_clock());
-            _writer.WriteLine();
-            _written = false;
-            _label = null;
-            _drawnWidth = 0;
+            }
+            if (_label is not null)
+                Finish(_clock());
         }
     }
+
+    private void Finish(long now)
+    {
+        if (_style == Style.Json)
+            WriteLine(now, ended: true);
+        else if (!_written || _writtenPercent != _percent)
+            WriteLine(now, ended: false);
+        _stage = null;
+        _label = null;
+        _written = false;
+    }
+
+    private void WriteLine(long now, bool ended)
+    {
+        var elapsed = Math.Max(0, now - _started);
+        var remaining = Remaining(elapsed);
+        _writer.WriteLine(_style == Style.Plain
+            ? (_label ?? "") + Tail(elapsed, remaining)
+            : CLIProgress.JsonLine(writer =>
+            {
+                writer.WriteString("type", "progress");
+                writer.WriteString("stage", _stage);
+                writer.WriteString("label", _label);
+                writer.WriteString("state", ended ? "end" : "running");
+                writer.WriteNumber("percent", Math.Round(_percent, 1));
+                writer.WriteNumber("elapsed_seconds", Math.Round(elapsed / 1000.0, 1));
+                if (remaining is { } left && !ended)
+                    writer.WriteNumber("remaining_seconds", Math.Round(left / 1000.0, 1));
+                else
+                    writer.WriteNull("remaining_seconds");
+            }));
+        _writer.Flush();
+        _lastDraw = now;
+        _written = true;
+        _writtenPercent = _percent;
+    }
+
+    /// <summary>预计剩余的毫秒数；进度太少或刚开始时估算误差大，不给出。</summary>
+    private long? Remaining(long elapsed) =>
+        _percent is >= 0.5 and < 100 && elapsed >= 1000 ? (long)(elapsed * (100 - _percent) / _percent) : null;
+
+    private string Tail(long elapsed, long? remaining) =>
+        string.Create(CultureInfo.InvariantCulture, $" {_percent,5:0.0}%  ") + Duration(elapsed) +
+        (remaining is { } left ? "  " + _text.String_Progress_Remaining(Duration(left)) : "");
 
     private void Draw(long now)
     {
         var elapsed = Math.Max(0, now - _started);
-        var tail = string.Create(CultureInfo.InvariantCulture, $" {_percent,5:0.0}%  ") + Duration(elapsed);
-        // 进度太少或刚开始时估算误差大，不显示剩余时间。
-        if (_percent is >= 0.5 and < 100 && elapsed >= 1000)
-            tail += "  " + _text.String_Progress_Remaining(Duration((long)(elapsed * (100 - _percent) / _percent)));
+        var tail = Tail(elapsed, Remaining(elapsed));
         var total = _width() ?? 80;
         var label = _label ?? "";
         var tailWidth = CLICommands.DisplayWidth(tail);

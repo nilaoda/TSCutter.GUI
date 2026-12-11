@@ -396,6 +396,41 @@ public sealed class StripWaveformTests
         }, CancellationToken.None);
     }
 
+    /// <summary>
+    /// 音频很晚才开始、探测后音轨没有采样率时，一个包里有多帧音频且只有第一帧带时间戳；
+    /// 后面的帧接着上一帧计时，波形从音频开始处连续画出。
+    /// </summary>
+    [NativeMediaFact("frameaccurate")]
+    public void WaveformCoversAudioFramesWithoutTimestamps()
+    {
+        var path = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "late-audio-h264.ts");
+        double origin;
+        PreviewStreamSelection selection;
+        PreviewStreamSelection audio;
+        using (var input = FormatContext.OpenInputUrl(path))
+        {
+            input.LoadStreamInfo();
+            var video = input.GetVideoStream();
+            origin = video.StartTime * video.TimeBase.num / (double)video.TimeBase.den;
+            selection = PreviewStreamUtil.GetSelection(input, video, null);
+            audio = Assert.Single(PreviewStreamUtil.CreateAudioOptions(input, selection)).Selection;
+        }
+        using var reader = AudioWaveformReader.TryOpen(new AudioWaveformSource(path, null, -1, selection, audio, origin));
+        Assert.NotNull(reader);
+        var seconds = new Dictionary<int, float[]>();
+        reader.Read(0, 3, (second, peaks) => seconds[second] = peaks, CancellationToken.None);
+        // 正弦波从 0.64 秒开始（振幅 1/8，单声道转立体声后峰值约 0.088），之前约 20 毫秒是编码器开头的静音帧。
+        var peaks = seconds.OrderBy(pair => pair.Key).SelectMany(pair => pair.Value).ToArray();
+        var heard = Array.FindIndex(peaks, peak => !float.IsNaN(peak));
+        var loud = Array.FindIndex(peaks, peak => peak > 0.05);
+        Assert.InRange(heard, 600, 640);
+        Assert.InRange(loud, 635, 645);
+        Assert.DoesNotContain(peaks[heard..], float.IsNaN);
+        Assert.All(peaks[loud..], peak => Assert.True(peak > 0.05, $"{peak}"));
+        // 起音处编码有少许过冲，之后峰值稳定。
+        Assert.All(peaks[(loud + 50)..], peak => Assert.InRange(peak, 0.05f, 0.1f));
+    }
+
     private sealed class MemoryConfiguration : IConfigurationService
     {
         public AppConfig CurrentConfig { get; } = new();

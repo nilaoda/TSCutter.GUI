@@ -55,7 +55,8 @@ internal static partial class Commands
     /// 按时间保留或删除片段，或按桌面端保存的剪辑点文件导出，输出一个文件。
     /// 关键帧剪辑与桌面端相同：起点取不晚于该时刻的关键帧；保留模式的终点画面本身保留，TS 输出止于该画面压缩包结束处；
     /// 删除模式的范围是 [起点, 终点)，输出从终点关键帧所在的包恢复。帧精确剪辑按显示时间选择画面：
-    /// 保留 [起点, 终点) 内的画面，删除时去掉这些画面，边界处重新编码、中间直接复制。
+    /// 保留模式与桌面端的入点、出点相同，保留 [起点, 终点] 内的画面；删除模式去掉 [起点, 终点) 内的画面，终点画面保留。
+    /// 边界处重新编码、中间直接复制。
     /// <paramref name="excludedPids"/> 中的 TS 轨道不输出，<paramref name="audioDelayMs"/> 推后或提前音频，与桌面端导出设置相同。
     /// <paramref name="dolbyE"/> 中的杜比 E 轨转码，<paramref name="merge"/> 把三条立体声音轨合并为 5.1；
     /// 两者都先经过与 tscutter audio 相同的探测，确认后才写出。输出的编码、声道布局、码率、语言与是否保留原轨可以指定，
@@ -487,7 +488,7 @@ internal static partial class Commands
         try
         {
             return AnalyzeMerge(inputPath, tsSyncOffset, program, requested,
-                status.Enabled ? new ImmediateProgress<double>(value => status.Report(text.String_Audio_Progress, value * 100)) : null,
+                status.Enabled ? new ImmediateProgress<double>(value => status.Report("audio_analysis", text.String_Audio_Progress, value * 100)) : null,
                 token);
         }
         finally
@@ -519,8 +520,20 @@ internal static partial class Commands
             {
                 var start = interval.Start <= 0 ? index.FrameAtOrAfter(index.OriginPts)
                     : index.FrameAtOrAfter(index.ToPts(interval.Start));
-                var end = interval.End is { } endTime ? index.FrameAtOrAfter(index.ToPts(endTime)) : null;
-                if (start is not { } first || end is { } last && last.Pts <= first.Pts)
+                // 片段终点是第一个不输出的画面。保留模式与桌面端的出点相同，终点时刻显示的画面保留，片段止于其后一帧；
+                // 删除模式取反得到的保留段止于删除起点，该画面属于删除范围。
+                ClipFrame? end = null;
+                var empty = false;
+                if (interval.End is { } endTime)
+                {
+                    if (remove)
+                        end = index.FrameAtOrAfter(index.ToPts(endTime));
+                    else if (index.FrameAtOrBefore(ShownByPts(index, endTime)) is { } lastKept && start is { } opening && lastKept.Pts >= opening.Pts)
+                        end = index.FrameAtOrAfter(lastKept.Pts + 1);
+                    else
+                        empty = true;
+                }
+                if (start is not { } first || empty || end is { } last && last.Pts <= first.Pts)
                 {
                     if (remove)
                         continue;
@@ -544,10 +557,10 @@ internal static partial class Commands
         // 关键帧剪辑：起点取不晚于该时刻的关键帧；终点同样对齐到关键帧，起止落在同一关键帧时终点延到下一个关键帧（没有则到结尾）。
         (ClipFrame Start, ClipFrame? End) Align(ManualRange range)
         {
-            var start = index.KeyFrameAtOrBefore(index.ToPts(range.Start));
+            var start = index.KeyFrameAtOrBefore(ShownByPts(index, range.Start));
             if (range.End is not { } endTime)
                 return (start, null);
-            var end = index.KeyFrameAtOrBefore(index.ToPts(endTime));
+            var end = index.KeyFrameAtOrBefore(ShownByPts(index, endTime));
             return end.Pts > start.Pts ? (start, end) : (start, index.KeyFrameAfter(start.Pts));
         }
 
@@ -776,9 +789,14 @@ internal static partial class Commands
     private static ClipSpan[] RemuxSpans(IEnumerable<RemuxExportSegment> segments) =>
         segments.Select(segment => new ClipSpan(segment.StartSeconds, segment.EndSeconds)).ToArray();
 
+    /// <summary>成品中的保留段：终点是保留的最后一帧，与关键帧剪辑和桌面端的出点相同；片段终点排除时取它的前一帧。</summary>
     private static ClipSpan[] FrameAccurateSpans(MediaClipIndex index, IEnumerable<FrameAccurateExportSegment> segments) =>
-        segments.Select(segment => new ClipSpan(index.Seconds(segment.StartPts),
-            segment.EndPts is { } end ? index.Seconds(end) : null, segment.StartPts, segment.EndPts)).ToArray();
+        segments.Select(segment =>
+        {
+            long? last = segment.EndPts is not { } end ? null
+                : segment.EndExclusive ? index.FrameAtOrBefore(end - 1)?.Pts ?? end : end;
+            return new ClipSpan(index.Seconds(segment.StartPts), last is { } pts ? index.Seconds(pts) : null, segment.StartPts, last);
+        }).ToArray();
 
     /// <summary>删除范围按时间排序并合并重叠或相接的部分；开放到结尾的范围吸收其后的全部范围。</summary>
     private static List<ManualRange> MergeRemoved(IEnumerable<ManualRange> ranges)
@@ -820,6 +838,12 @@ internal static partial class Commands
             .Select(range => new ClipSpan(range.Start, range.End)).ToList();
 
     private static string TsTime(double seconds) => Core.TransportStream.Analysis.TsCheckEvent.FormatTime(seconds);
+
+    /// <summary>
+    /// 显示时间截断到毫秒后不晚于 <paramref name="seconds"/> 的最后一个 PTS，用于“不晚于该时刻”的取帧。桌面端和网格图把时间
+    /// 截断到毫秒显示，帧的实际时间常比显示的稍晚；照显示的时间给出终点或关键帧时，选中的就是显示该时间的那一帧。
+    /// </summary>
+    internal static long ShownByPts(MediaClipIndex index, double seconds) => index.ToPts(seconds + 0.001) - 1;
 
     /// <summary>
     /// 剪辑摘要：模式、精度、请求的区间、实际删除的区间与输出中的保留段（时间轴秒数）；

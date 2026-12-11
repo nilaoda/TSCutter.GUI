@@ -43,7 +43,7 @@ internal static partial class Commands
                 analysis = await service.AnalyzeAsync(inputPath, null,
                     status.Enabled
                         ? new ImmediateProgress<TsTimelineRepairProgress>(value =>
-                            status.Report(text.String_Timeline_Progress_Analyze, value.Percent))
+                            status.Report("analyze", text.String_Timeline_Progress_Analyze, value.Percent))
                         : null,
                     token);
             }
@@ -75,7 +75,7 @@ internal static partial class Commands
                         return await service.RepairAsync(analysis, outputPath, openOutput, synchronizePtsDts: !pcrOnly,
                             status.Enabled
                                 ? new ImmediateProgress<TsTimelineRepairProgress>(value =>
-                                    status.Report(text.String_Repair_Progress_Write, value.Percent))
+                                    status.Report("write", text.String_Repair_Progress_Write, value.Percent))
                                 : null,
                             token);
                     }

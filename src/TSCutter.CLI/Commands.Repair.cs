@@ -50,7 +50,7 @@ internal static partial class Commands
         {
             analysis = await service.AnalyzeAsync(inputs, referencePath, normalizeTimeline: true,
                 status.Enabled
-                    ? new ImmediateProgress<TsMultiSourceProgress>(value => status.Report(
+                    ? new ImmediateProgress<TsMultiSourceProgress>(value => status.Report("analyze",
                         text.String_Repair_Progress_Analyze(value.SourceIndex + 1, value.SourceCount), value.Percent))
                     : null,
                 cancellationToken: token, analyzeCoverage: extendCoverage);
@@ -59,7 +59,7 @@ internal static partial class Commands
                 status.End();
                 await service.MatchLargeGapsAsync(analysis,
                     status.Enabled
-                        ? new ImmediateProgress<TsMultiSourceProgress>(value => status.Report(
+                        ? new ImmediateProgress<TsMultiSourceProgress>(value => status.Report("match_gaps",
                             text.String_Repair_Progress_LargeGaps(value.SourceIndex + 1, value.SourceCount), value.Percent))
                         : null,
                     token);
@@ -105,7 +105,7 @@ internal static partial class Commands
                     return await service.OutputAsync(plan, outputPath, openOutput,
                         status.Enabled
                             ? new ImmediateProgress<TsFilterProgress>(value =>
-                                status.Report(text.String_Repair_Progress_Write, value.Percent))
+                                status.Report("write", text.String_Repair_Progress_Write, value.Percent))
                             : null,
                         token);
                 }

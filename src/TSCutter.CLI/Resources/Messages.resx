@@ -48,7 +48,12 @@
   <data name="String.Parameters.Lang" xml:space="preserve"><value>Display language (defaults to the system language).</value></data>
   <data name="String.Parameters.Format" xml:space="preserve"><value>Result format: localized text (default) or JSON.</value></data>
   <data name="String.Parameters.Color" xml:space="preserve"><value>Colored output: auto (default; only on a terminal, off when NO_COLOR is set), always or never.</value></data>
+  <data name="String.Parameters.Progress" xml:space="preserve"><value>Progress output: auto (default; a progress bar only when stderr is a terminal), plain (one line of text per update), json (one JSON object per line) or never. TSCUTTER_PROGRESS sets the default.</value></data>
+  <data name="String.Parameters.ProgressOutput" xml:space="preserve"><value>Write progress to this file or pipe instead of stderr; uses json unless --progress plain is given.</value></data>
   <data name="String.Progress.Remaining" xml:space="preserve"><value>{0} left</value></data>
+  <data name="String.Progress.OutputNeedsProgress" xml:space="preserve"><value>--progress-output cannot be used with --progress never.</value></data>
+  <data name="String.Progress.OutputFailed" xml:space="preserve"><value>Cannot open the progress output {0}: {1}</value></data>
+  <data name="String.Progress.OutputIsCommandFile" xml:space="preserve"><value>--progress-output cannot be a file that the command reads or writes: {0}</value></data>
   <data name="String.Arguments.UnknownToken" xml:space="preserve"><value>Unrecognized command or argument: {0}</value></data>
   <data name="String.Arguments.UnknownTokenSuggestion" xml:space="preserve"><value>Unrecognized command or argument: {0}. Did you mean {1}?</value></data>
   <data name="String.Arguments.MissingArgument" xml:space="preserve"><value>Missing argument {0}.</value></data>
@@ -260,7 +265,7 @@ Examples:
   <data name="String.Repair.SourceChanged" xml:space="preserve"><value>A donor changed after it was analyzed.</value></data>
   <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>The reference changed or no longer matches the analysis.</value></data>
   <data name="String.Cut.Description" xml:space="preserve"><value>Keep or remove ranges of a video and write them to a new file (.ts or .m2ts for a TS source, or .mkv or .mp4).
-Each --range is start:end in seconds from the start of the selected video and covers [start, end); start: (for example 35:) runs to the end. Ranges are kept and joined in source order; --remove removes them and keeps the rest; --points uses a clip point file saved by the desktop app instead.
+Each --range is start:end in seconds from the start of the selected video and keeps the frame shown at end, like the out mark in the desktop app; with --remove it removes [start, end) and the frame at end is kept; start: (for example 35:) runs to the end. Ranges are kept and joined in source order; --remove removes them and keeps the rest; --points uses a clip point file saved by the desktop app instead.
 Cuts snap to keyframes by default, as in the desktop app, and nothing is re-encoded; --frame-accurate cuts at the exact display times and re-encodes only the frames near the cuts.
 Without -o, shows the material: the programs of a TS source, or the tracks of other sources. To export a saved desktop project (.tscut), use tscutter export.
 Examples:
@@ -269,7 +274,7 @@ Examples:
   tscutter cut recording.ts -o highlights.mkv --range 10:20 --range 35:40 --frame-accurate
   tscutter cut recording.ts -o no-ads.ts --points remove-ads.tscutpoints
   tscutter cut recording.ts -o clip.ts --range 10:20 --dolby-e 0x0100</value></data>
-  <data name="String.Cut.RangeOption" xml:space="preserve"><value>A range start:end in seconds, [start, end); start: runs to the end; repeat for several ranges; ranges are joined in source order and overlapping or touching ranges count once.</value></data>
+  <data name="String.Cut.RangeOption" xml:space="preserve"><value>A range start:end in seconds; the frame at end is kept, with or without --remove; start: runs to the end; repeat for several ranges; ranges are joined in source order and overlapping or touching ranges count once.</value></data>
   <data name="String.Cut.InvalidRange" xml:space="preserve"><value>Invalid range "{0}". Use start:end in seconds with end greater than start, or start: for the rest of the file.</value></data>
   <data name="String.Cut.RemoveOption" xml:space="preserve"><value>Remove the given ranges and keep the rest (only with --range).</value></data>
   <data name="String.Cut.PointsOption" xml:space="preserve"><value>A clip point file (.tscutpoints) saved by the desktop app for this video.</value></data>
@@ -734,6 +739,8 @@ Examples:
   <data name="String.Repair.CoverageGap" xml:space="preserve"><value>Uncovered interval in {0}, PID {1}: {2}. Original timestamps are preserved.</value></data>
   <data name="String.Help.OptionsFrames" xml:space="preserve"><value>Frames:</value></data>
   <data name="String.Help.OptionsImage" xml:space="preserve"><value>Image:</value></data>
+  <data name="String.Mcp.Summary" xml:space="preserve"><value>Run an MCP server that lets AI assistants view frames and write clip points.</value></data>
+  <data name="String.Mcp.Description" xml:space="preserve"><value>Run a Model Context Protocol (MCP) server over standard input and output. AI assistants that support MCP start this command and use its tools to read video information, view frames as grid images, and write clip point files that the desktop app imports for review. The server keeps running until the client closes it.</value></data>
   <data name="String.Snapshot.Summary" xml:space="preserve"><value>Save video frames as PNG or JPG images.</value></data>
   <data name="String.Snapshot.Description" xml:space="preserve"><value>Save frames of a video as PNG or JPG images, as the desktop app's frame capture does: HDR and Dolby Vision frames are tone mapped to SDR, non-square pixels are scaled to square pixels, and frames are not deinterlaced.
 Times are seconds from the start of the selected video, or HH:MM:SS.mmm, as in tscutter cut. Each time captures the first frame shown at or after it, like the start of a frame-accurate cut; --keyframe captures the last keyframe at or before it instead. Without --at, --count or --every, the first frame is captured.
