@@ -189,16 +189,16 @@
         <KeyBinding Gesture="{OnPlatform Ctrl+S, macOS=⌘+S}" Command="{Binding SaveVideoClickCommand}"/>
         <KeyBinding Gesture="{OnPlatform Ctrl+Z, macOS=⌘+Z}" Command="{Binding UndoCommand}"/>
         <KeyBinding Gesture="{OnPlatform Ctrl+Y, macOS=⌘+Shift+Z}" Command="{Binding RedoCommand}"/>
-        <KeyBinding Gesture="Left" Command="{Binding PrevGopClickCommand}"/>
-        <KeyBinding Gesture="Shift+Left" Command="{Binding Prev10GopClickCommand}"/>
-        <KeyBinding Gesture="Right" Command="{Binding NextGopClickCommand}"/>
-        <KeyBinding Gesture="Shift+Right" Command="{Binding Next10GopClickCommand}"/>
-        <KeyBinding Gesture="OemComma" Command="{Binding PreviousFrameCommand}"/>
-        <KeyBinding Gesture="OemPeriod" Command="{Binding NextFrameCommand}"/>
-        <KeyBinding Gesture="I" Command="{Binding MarkClipStartShortcutCommand}"/>
-        <KeyBinding Gesture="O" Command="{Binding MarkClipEndShortcutCommand}"/>
-        <!-- 美式键盘上 + 要按 Shift+=，两种都绑定；小键盘的 + 由 Avalonia 按 OemPlus 匹配。
-             窗口快捷键先于焦点控件处理按键，在输入框中输入 + 时由命令自身让出。 -->
+        <!-- 窗口快捷键先于焦点控件处理按键。不带 Ctrl 的单键快捷键经窗口命令转发，焦点在输入框中时让给输入。 -->
+        <KeyBinding Gesture="Left" Command="{Binding #CutterMainWindow.PreviousKeyFrameShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+Left" Command="{Binding #CutterMainWindow.Back10KeyFramesShortcutCommand}"/>
+        <KeyBinding Gesture="Right" Command="{Binding #CutterMainWindow.NextKeyFrameShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+Right" Command="{Binding #CutterMainWindow.Forward10KeyFramesShortcutCommand}"/>
+        <KeyBinding Gesture="OemComma" Command="{Binding #CutterMainWindow.PreviousFrameShortcutCommand}"/>
+        <KeyBinding Gesture="OemPeriod" Command="{Binding #CutterMainWindow.NextFrameShortcutCommand}"/>
+        <KeyBinding Gesture="I" Command="{Binding #CutterMainWindow.MarkStartShortcutCommand}"/>
+        <KeyBinding Gesture="O" Command="{Binding #CutterMainWindow.MarkEndShortcutCommand}"/>
+        <!-- 美式键盘上 + 要按 Shift+=，两种都绑定；小键盘的 + 由 Avalonia 按 OemPlus 匹配。 -->
         <KeyBinding Gesture="OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
         <KeyBinding Gesture="Shift+OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
     </Window.KeyBindings>

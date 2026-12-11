@@ -234,7 +234,8 @@ public sealed class FrameAccurateWorkflowTests
                     window.KeyPressQwerty(key, modifiers);
                     window.KeyReleaseQwerty(key, modifiers);
                     for (var attempt = 0; attempt < 500 && (vm.MarkClipStartShortcutCommand.IsRunning
-                             || vm.AddClipCommand.IsRunning); attempt++)
+                             || vm.AddClipCommand.IsRunning || vm.NextFrameCommand.IsRunning
+                             || vm.PreviousFrameCommand.IsRunning); attempt++)
                         await Settle();
                     await Settle();
                 }
@@ -289,17 +290,36 @@ public sealed class FrameAccurateWorkflowTests
                 Assert.Equal(5, vm.Clips.Count);
                 Assert.Same(vm.Clips[4], vm.SelectedClip);
 
-                // 焦点在输入框中时，+ 交给输入框，不添加片段。
+                // 焦点在输入框中时，单键快捷键都交给输入框：不添加、不标记、不移动画面。
                 var panel = window.GetVisualDescendants().OfType<StackPanel>().First(item => item.IsVisible);
                 var input = new TextBox();
                 panel.Children.Add(input);
                 await Settle();
                 Assert.True(input.Focus());
-                await PressAsync(PhysicalKey.Equal, RawInputModifiers.Shift);
-                await PressAsync(PhysicalKey.Equal);
+                var pts = CurrentPts(vm);
+                var last = vm.Clips[4];
+                var (lastStart, lastEnd) = (last.StartPts, last.EndPts);
+                foreach (var (key, modifiers) in new[]
+                         {
+                             (PhysicalKey.Equal, RawInputModifiers.Shift), (PhysicalKey.Equal, RawInputModifiers.None),
+                             (PhysicalKey.I, RawInputModifiers.None), (PhysicalKey.O, RawInputModifiers.None),
+                             (PhysicalKey.ArrowLeft, RawInputModifiers.None), (PhysicalKey.ArrowRight, RawInputModifiers.None),
+                             (PhysicalKey.ArrowLeft, RawInputModifiers.Shift), (PhysicalKey.ArrowRight, RawInputModifiers.Shift),
+                             (PhysicalKey.Comma, RawInputModifiers.None), (PhysicalKey.Period, RawInputModifiers.None)
+                         })
+                    await PressAsync(key, modifiers);
                 Assert.Equal(5, vm.Clips.Count);
+                Assert.Equal(pts, CurrentPts(vm));
+                Assert.Equal(lastStart, last.StartPts);
+                Assert.Equal(lastEnd, last.EndPts);
                 panel.Children.Remove(input);
                 await Settle();
+
+                // 输入框不再有焦点后，快捷键照常生效。
+                await PressAsync(PhysicalKey.Period);
+                Assert.Equal(frames[161], CurrentPts(vm));
+                await PressAsync(PhysicalKey.Comma);
+                Assert.Equal(frames[160], CurrentPts(vm));
 
                 vm.UndoCommand.Execute(null);
                 vm.UndoCommand.Execute(null);

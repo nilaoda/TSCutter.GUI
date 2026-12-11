@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Collections.Specialized;
 using System.Threading.Tasks;
+using System.Windows.Input;
 using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
@@ -59,8 +60,15 @@ public partial class MainWindow : ClassicWindow
     
     public MainWindow()
     {
-        AddClipShortcutCommand = new(() => ViewModel.AddClipCommand.Execute(null),
-            () => !IsTextEntryFocused() && DataContext is MainWindowViewModel vm && vm.AddClipCommand.CanExecute(null));
+        AddClipShortcutCommand = YieldToTextEntry(vm => vm.AddClipCommand);
+        MarkStartShortcutCommand = YieldToTextEntry(vm => vm.MarkClipStartShortcutCommand);
+        MarkEndShortcutCommand = YieldToTextEntry(vm => vm.MarkClipEndShortcutCommand);
+        PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.PrevGopClickCommand);
+        Back10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Prev10GopClickCommand);
+        NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.NextGopClickCommand);
+        Forward10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Next10GopClickCommand);
+        PreviousFrameShortcutCommand = YieldToTextEntry(vm => vm.PreviousFrameCommand);
+        NextFrameShortcutCommand = YieldToTextEntry(vm => vm.NextFrameCommand);
         ToggleVideoFullScreenCommand = new(ToggleVideoFullScreen,
             () => IsVideoFullScreen || !IsLocalEditorLocked && DataContext is MainWindowViewModel { IsVideoInitialized: true });
         InitializeComponent();
@@ -290,8 +298,25 @@ public partial class MainWindow : ClassicWindow
         e.Handled = true;
     }
 
-    /// <summary>添加片段的 + 键。不可执行时按键交给焦点控件，例如在音频延迟框中输入正号。</summary>
+    // 不带 Ctrl 的单键快捷键。不可执行时按键交给焦点控件，例如在音频延迟框中输入正号或移动光标。
     public RelayCommand AddClipShortcutCommand { get; }
+    public RelayCommand MarkStartShortcutCommand { get; }
+    public RelayCommand MarkEndShortcutCommand { get; }
+    public RelayCommand PreviousKeyFrameShortcutCommand { get; }
+    public RelayCommand Back10KeyFramesShortcutCommand { get; }
+    public RelayCommand NextKeyFrameShortcutCommand { get; }
+    public RelayCommand Forward10KeyFramesShortcutCommand { get; }
+    public RelayCommand PreviousFrameShortcutCommand { get; }
+    public RelayCommand NextFrameShortcutCommand { get; }
+
+    // 转发到视图模型的命令；焦点在输入框中时不可执行，KeyBinding 不处理该按键。
+    private RelayCommand YieldToTextEntry(Func<MainWindowViewModel, ICommand> command) =>
+        new(() =>
+            {
+                if (DataContext is MainWindowViewModel vm)
+                    command(vm).Execute(null);
+            },
+            () => !IsTextEntryFocused() && DataContext is MainWindowViewModel vm && command(vm).CanExecute(null));
 
     // 聚焦链上有可输入文字的控件时，字符快捷键让给输入。
     private bool IsTextEntryFocused()
