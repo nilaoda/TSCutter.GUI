@@ -146,6 +146,18 @@
                     <footer id="controls-footer"><span id="connection-indicator" aria-hidden="true"></span><p id="transport-status" role="status"></p></footer>
                 </div>
             </div>
+            <div id="clipboard-card" role="dialog" aria-labelledby="clipboard-title" hidden>
+                <p id="clipboard-title"></p>
+                <textarea id="clipboard-text" rows="3" readonly hidden></textarea>
+                <img id="clipboard-image" alt="" hidden>
+                <progress id="clipboard-progress" aria-labelledby="clipboard-hint" hidden></progress>
+                <p id="clipboard-hint" hidden></p>
+                <div id="clipboard-actions">
+                    <button id="clipboard-copy" type="button" hidden></button>
+                    <a id="clipboard-download" hidden></a>
+                    <button id="clipboard-close" type="button"></button>
+                </div>
+            </div>
             <textarea id="keyboard" tabindex="-1" aria-label="Remote keyboard" autocapitalize="off" spellcheck="false" inputmode="none" autocomplete="off"></textarea>
         </section>
     </main>
