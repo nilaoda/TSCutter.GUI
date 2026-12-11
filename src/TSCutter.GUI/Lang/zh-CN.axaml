@@ -157,7 +157,7 @@
     <x:String x:Key="String.Table.Status">状态</x:String>
     <x:String x:Key="String.Navigate.MarkStart">标记起点（I）</x:String>
     <x:String x:Key="String.Navigate.MarkEnd">标记终点（O）</x:String>
-    <x:String x:Key="String.Navigate.AddClip">添加片段</x:String>
+    <x:String x:Key="String.Navigate.AddClip">添加片段（+）</x:String>
     <x:String x:Key="String.Navigate.RemoveClip">移除片段</x:String>
     <x:String x:Key="String.Navigate.Previous20">前 20</x:String>
     <x:String x:Key="String.Navigate.Previous10">前 10</x:String>
@@ -1711,7 +1711,8 @@
     <x:String x:Key="String.Shortcuts.SaveClip">保存片段</x:String>
     <x:String x:Key="String.Shortcuts.Undo">撤销</x:String>
     <x:String x:Key="String.Shortcuts.Redo">重做</x:String>
-    <x:String x:Key="String.Shortcuts.MarkStart">标记片段起点</x:String>
+    <x:String x:Key="String.Shortcuts.AddClip">添加片段</x:String>
+    <x:String x:Key="String.Shortcuts.MarkStart">标记片段起点；在选中片段终点之后时新建片段</x:String>
     <x:String x:Key="String.Shortcuts.MarkEnd">标记片段终点</x:String>
     <x:String x:Key="String.Shortcuts.PreviousKeyFrame">上一个关键帧</x:String>
     <x:String x:Key="String.Shortcuts.NextKeyFrame">下一个关键帧</x:String>

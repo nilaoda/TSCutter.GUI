@@ -2,6 +2,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -196,6 +197,127 @@ public sealed class FrameAccurateWorkflowTests
             return true;
         }, CancellationToken.None);
     }
+
+    /// <summary>
+    /// 主窗口快捷键：当前画面在选中片段终点处或之后时，I 新建一段而不改动选中片段，终点之前仍改起点；
+    /// = 键与 Shift+=（即 +）都添加片段；撤销逐步恢复。
+    /// </summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task ClipShortcutsStartNewClips()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        var frames = FrameAccurateExportTests.DecodeFrames(source);
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var localization = new LocalizationService();
+            localization.SwitchLanguage("en-US");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+            var configuration = new MemoryConfiguration();
+            var vm = new MainWindowViewModel(new HanumanInstitute.MvvmDialogs.Avalonia.DialogService(
+                System.Reflection.DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), configuration);
+            var window = new MainWindow { DataContext = vm, Width = 1280, Height = 800 };
+            window.Show();
+            try
+            {
+                vm.IsFrameAccurateMode = true;
+                await Settle();
+                vm.VideoPath = source;
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
+                    .Invoke(vm, [null])!);
+                Assert.True(vm.UsesFrameAccurateCut);
+
+                async Task PressAsync(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+                {
+                    window.KeyPressQwerty(key, modifiers);
+                    window.KeyReleaseQwerty(key, modifiers);
+                    for (var attempt = 0; attempt < 500 && (vm.MarkClipStartShortcutCommand.IsRunning
+                             || vm.AddClipCommand.IsRunning); attempt++)
+                        await Settle();
+                    await Settle();
+                }
+
+                await StepToAsync(vm, frames, 1.0, 40);
+                await PressAsync(PhysicalKey.I);
+                await StepToAsync(vm, frames, 3.0, 80);
+                await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
+                await Settle();
+                var first = Assert.Single(vm.Clips);
+                Assert.Equal(frames[40], first.StartPts);
+                Assert.Equal(frames[80], first.EndPts);
+
+                // 终点之后按 I：新建一段，第一段不变。
+                await StepToAsync(vm, frames, 5.0, 120);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[40], first.StartPts);
+                Assert.Equal(frames[80], first.EndPts);
+                var second = vm.Clips[1];
+                Assert.Same(second, vm.SelectedClip);
+                Assert.Equal(frames[120], second.StartPts);
+
+                // 选中片段没有终点时，I 仍只改起点。
+                await StepToAsync(vm, frames, 5.5, 130);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[130], second.StartPts);
+
+                await StepToAsync(vm, frames, 6.5, 160);
+                await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
+                await Settle();
+                Assert.Equal(frames[160], second.EndPts);
+
+                // 终点之前按 I：改起点，不新建。
+                await StepToAsync(vm, frames, 6.0, 150);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[150], second.StartPts);
+
+                // 正好停在终点帧上按 I：新建一段。
+                await StepToAsync(vm, frames, 6.5, 160);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(3, vm.Clips.Count);
+                Assert.Equal(frames[160], vm.Clips[2].StartPts);
+                Assert.Equal(frames[160], second.EndPts);
+
+                // = 键与 Shift+= 都添加片段。
+                await PressAsync(PhysicalKey.Equal);
+                Assert.Equal(4, vm.Clips.Count);
+                await PressAsync(PhysicalKey.Equal, RawInputModifiers.Shift);
+                Assert.Equal(5, vm.Clips.Count);
+                Assert.Same(vm.Clips[4], vm.SelectedClip);
+
+                // 焦点在输入框中时，+ 交给输入框，不添加片段。
+                var panel = window.GetVisualDescendants().OfType<StackPanel>().First(item => item.IsVisible);
+                var input = new TextBox();
+                panel.Children.Add(input);
+                await Settle();
+                Assert.True(input.Focus());
+                await PressAsync(PhysicalKey.Equal, RawInputModifiers.Shift);
+                await PressAsync(PhysicalKey.Equal);
+                Assert.Equal(5, vm.Clips.Count);
+                panel.Children.Remove(input);
+                await Settle();
+
+                vm.UndoCommand.Execute(null);
+                vm.UndoCommand.Execute(null);
+                vm.UndoCommand.Execute(null);
+                await Settle();
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[150], vm.Clips[1].StartPts);
+                Assert.Equal(frames[160], vm.Clips[1].EndPts);
+            }
+            finally
+            {
+                window.Close();
+                typeof(MainWindowViewModel).GetMethod("Close")?.Invoke(vm, null);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
 
     /// <summary>
     /// 从文件开头开始的片段（只标记终点）：起点记为时间轴原点画面的 PTS，而不是 PTS 0——源时间戳常常不从 0 开始
