@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 
 namespace TSCutter.GUI.Models.Preview;
 

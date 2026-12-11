@@ -2,7 +2,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace TSCutter.GUI.Rendering.Colors;
+namespace TSCutter.FFmpeg.Media.Colors;
 
 internal sealed unsafe partial class HdrToneMapper
 {

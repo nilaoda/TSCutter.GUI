@@ -1,7 +1,6 @@
 using System.Reflection;
 using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Tests.FFmpeg;

@@ -1,11 +1,11 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
-using TSCutter.GUI.Utils.Files;
+using TSCutter.Core.IO;
 
-namespace TSCutter.GUI.Utils.Media;
+namespace TSCutter.Core.Media;
 
-internal static class FlvTimestampUtil
+public static class FlvTimestampUtil
 {
     private const int MiB = 1024 * 1024;
     private const int MaximumTailBytes = 64 * MiB;
@@ -149,7 +149,7 @@ internal static class FlvTimestampUtil
     private static bool IsTagHeader(ReadOnlySpan<byte> header, uint size) =>
         ReadUInt24(header[1..]) + 11 == size && header[0] is 8 or 9 or 18 && ReadUInt24(header[8..]) == 0;
 
-    private static long ReadTimestamp(ReadOnlySpan<byte> header) => ReadUInt24(header[4..]) | ((long)header[7] << 24);
+    private static long ReadTimestamp(ReadOnlySpan<byte> header) => (uint)ReadUInt24(header[4..]) | ((long)header[7] << 24);
 
     private static int ReadUInt24(ReadOnlySpan<byte> bytes) => bytes[0] << 16 | bytes[1] << 8 | bytes[2];
 }

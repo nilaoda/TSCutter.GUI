@@ -4,7 +4,6 @@ using System.Diagnostics.Metrics;
 using Avalonia;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
-using TSCutter.GUI.FFmpeg;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Web;

@@ -1,7 +1,6 @@
 using System;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Player.Audio;
 using TSCutter.GUI.Tests.FFmpeg;
 using Xunit;

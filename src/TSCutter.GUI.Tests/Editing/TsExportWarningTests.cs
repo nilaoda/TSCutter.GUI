@@ -2,7 +2,6 @@ using System.Reflection;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using HanumanInstitute.MvvmDialogs.FileSystem;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using Avalonia.Controls;
 using Avalonia.Headless;

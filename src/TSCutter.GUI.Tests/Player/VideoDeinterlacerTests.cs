@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Player.Video;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;

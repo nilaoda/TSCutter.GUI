@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading.Channels;
 using System.Threading;
 using System.Threading.Tasks;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using System.Diagnostics;
 using TSCutter.GUI.Utils.Media;
@@ -218,17 +217,8 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
     /// <summary>帧的方形显示像素尺寸与是否需要采样宽高比校正。</summary>
     public (Avalonia.PixelSize PixelSize, bool RequiresCorrection) GetDisplayGeometry(Frame frame)
     {
-        var sampleAspectRatio = frame.SampleAspectRatio;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = videoStream.Codecpar?.SampleAspectRatio ?? default;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = videoStream.SampleAspectRatio;
-        var requiresCorrection = VideoInstance.RequiresSampleAspectRatioCorrection(
-            sampleAspectRatio.num, sampleAspectRatio.den);
-        return (
-            VideoInstance.CalculateDisplayPixelSize(frame.Width, frame.Height,
-                sampleAspectRatio.num, sampleAspectRatio.den),
-            requiresCorrection);
+        var (width, height, requiresCorrection) = VideoDisplayGeometry.Resolve(frame, videoStream);
+        return (new Avalonia.PixelSize(width, height), requiresCorrection);
     }
 
     // 部分解码器只在流参数中报告色彩信息，补齐帧上缺失的字段再传递给映射器。

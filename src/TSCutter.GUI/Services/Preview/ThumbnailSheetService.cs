@@ -80,35 +80,14 @@ internal sealed class ThumbnailSheetService : IAsyncDisposable
             case ThumbnailSheetSampling.Interval:
             {
                 var step = intervalSeconds > 0 ? intervalSeconds : 10;
-                var points = new List<TimeSpan>();
-                for (var i = 0; i < count; i++)
-                {
-                    var seconds = i * step;
-                    if (seconds >= totalSeconds)
-                        break;
-                    points.Add(TimeSpan.FromSeconds(seconds));
-                }
-
+                var points = SamplingPoints.Interval(totalSeconds, step, count).ConvertAll(TimeSpan.FromSeconds);
                 if (points.Count == 0)
                     points.Add(TimeSpan.Zero);
                 return points;
             }
 
             default:
-            {
-                // 均匀分帧：把整段时长等分为 count 份，取每份中点，
-                // 避免首点固定落在 0 秒导致开头重复。
-                var points = new List<TimeSpan>(count);
-                var step = totalSeconds / count;
-                for (var i = 0; i < count; i++)
-                {
-                    var seconds = step * (i + 0.5);
-                    if (seconds > totalSeconds)
-                        seconds = totalSeconds;
-                    points.Add(TimeSpan.FromSeconds(seconds));
-                }
-                return points;
-            }
+                return SamplingPoints.Uniform(totalSeconds, count).ConvertAll(TimeSpan.FromSeconds);
         }
     }
 
@@ -121,11 +100,7 @@ internal sealed class ThumbnailSheetService : IAsyncDisposable
         if (index.Count == 0)
         {
             // 音频模式或时长缺失时退回均匀分帧。
-            var fallback = new List<TimeSpan>(count);
-            var step = totalSeconds / count;
-            for (var i = 0; i < count; i++)
-                fallback.Add(TimeSpan.FromSeconds(step * (i + 0.5)));
-            return fallback;
+            return SamplingPoints.Uniform(totalSeconds, count).ConvertAll(TimeSpan.FromSeconds);
         }
 
         if (index.Count <= count)

@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;

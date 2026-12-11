@@ -1,4 +1,3 @@
-using TSCutter.GUI.FFmpeg;
 using Avalonia;
 using Avalonia.Media;
 using System.Linq;

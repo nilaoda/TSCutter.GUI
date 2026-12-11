@@ -95,7 +95,7 @@ On macOS, if quarantine blocks the app, run `xattr -dr com.apple.quarantine TSCu
 Choose from Windows Classic, XP, 7, 8, 10 and 11 themes, with separate light and dark palettes. macOS also offers a native macOS appearance. The interface supports English, Simplified Chinese and Traditional Chinese.
 
 - [User guide](docs/USAGE.md) — editing, playback, muxing and format limitations.
-- [Command-line tool](docs/CLI.md) — `tscutter` for scripts: `probe` track summaries, `mediainfo` detailed reports, TS concatenation and ES extraction, cutting, project export, repair and multi-source `remux` with per-track settings (`-o` output).
+- [Command-line tool](docs/CLI.md) — `tscutter` for scripts: `probe` track summaries, `mediainfo` detailed reports, `snapshot` frame images, TS concatenation and ES extraction, cutting, project export, repair and multi-source `remux` with per-track settings (`-o` output).
 - [Theme gallery](docs/THEMES.md).
 - [Documentation index](docs/README.md) — design documents, building, testing and tools.
 

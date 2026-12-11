@@ -1,6 +1,5 @@
 using System.Text;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using Xunit;
 using Xunit.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;

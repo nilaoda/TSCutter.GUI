@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;
 using Xunit;

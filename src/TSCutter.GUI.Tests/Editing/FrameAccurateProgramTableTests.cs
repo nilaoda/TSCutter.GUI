@@ -1,5 +1,4 @@
 using Avalonia.Headless;
-using TSCutter.GUI.FFmpeg;
 using Splat;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.UI;

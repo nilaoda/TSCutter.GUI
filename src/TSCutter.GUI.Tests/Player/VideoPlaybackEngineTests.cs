@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Player;
 using TSCutter.GUI.Player.Video;
 using TSCutter.GUI.Tests.FFmpeg;

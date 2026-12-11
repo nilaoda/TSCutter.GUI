@@ -94,6 +94,7 @@ internal static partial class Commands
             return ExitCodes.InvalidArguments;
         }
         var ffmpegLoaded = false;
+        MediaClipIndex? index = null;
         try
         {
             ClipPointFile? points = null;
@@ -135,7 +136,6 @@ internal static partial class Commands
 
             // 已保存字节位置的 TS 关键帧剪辑直接按位置导出，不需要 FFmpeg；其他情况（包括探测、转码与合并音轨）都需要读取实际媒体。
             var bytePoints = points is { TimeBasedSource: false } && !frameAccurate && sourceTs is not null;
-            MediaClipIndex? index = null;
             RebuildPreparation? prepared = null;
             if (!bytePoints || remuxAfter || rebuildRequested)
             {
@@ -147,7 +147,7 @@ internal static partial class Commands
                     prepared = PrepareRebuild(text, inputPath, layout.PacketOffset, catalog!, excludedPids, dolbyE, merge,
                         programId, token);
                 if (!bytePoints)
-                    index = BuildIndex(text, inputPath, points?.PreviewSelection, videoPid, programId, token);
+                    index = OpenIndex(text, inputPath, points?.PreviewSelection, videoPid, programId, token);
                 if (index is not null && points is not null && (index.OriginPts != points.FirstFramePts ||
                                            index.TimeBase.num != points.TimeBaseNumerator ||
                                            index.TimeBase.den != points.TimeBaseDenominator))
@@ -178,6 +178,8 @@ internal static partial class Commands
                     frameAccurate, index!, programId, options, catalog, token);
             if (remuxAfter)
                 plan = plan with { Task = RemuxedTask(text, plan.Task, outputPath, container) };
+            index?.Dispose();
+            index = null;
 
             var modifiers = ExportModifiers.None;
             IReadOnlyList<string> flacFiles = [];
@@ -200,25 +202,26 @@ internal static partial class Commands
                 CLIConsole.Error(failure.Message);
             return failure.ExitCode;
         }
+        finally
+        {
+            index?.Dispose();
+        }
     }
 
-    private static MediaClipIndex BuildIndex(CLIText text, string inputPath, PreviewStreamSelection? selection, int? videoPid,
+    /// <summary>
+    /// 打开所选视频流以按时间定位剪辑点。与桌面端相同，不读取整个文件：只读开头的关键包确定时间轴原点，
+    /// 之后每个剪辑点只读取其附近的包。
+    /// </summary>
+    private static MediaClipIndex OpenIndex(CLIText text, string inputPath, PreviewStreamSelection? selection, int? videoPid,
         int? programId, CancellationToken token)
     {
-        var status = new ProgressLine(text);
         try
         {
-            return MediaClipIndex.Build(inputPath, selection, videoPid, programId,
-                status.Enabled ? new ImmediateProgress<double>(percent => status.Report(text.String_Cut_Indexing, percent)) : null,
-                token);
+            return MediaClipIndex.Open(inputPath, selection, videoPid, programId, token);
         }
         catch (InvalidDataException exception) when (!token.IsCancellationRequested)
         {
             throw new ClipPlanException(text.String_Cut_VideoUnavailable(exception.Message), ExitCodes.InvalidInput);
-        }
-        finally
-        {
-            status.End();
         }
     }
 

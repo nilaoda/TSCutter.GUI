@@ -2,7 +2,7 @@
 
 **English** | [简体中文](CLI_CN.md) · [Back to README](../README.md)
 
-`tscutter` runs TSCutter's TS tools from scripts and batch jobs: `probe` lists media tracks, `mediainfo` prints the desktop detailed report, `audio` detects silent tracks, Dolby E and split 5.1, `check` inspects TS, `copy-range` copies a byte range and `merge` joins several ranges within one source and `concat` joins complete TS files, `extract` exports raw ES tracks, `filter` writes one program or chosen PIDs of a whole recording, `edit` changes TS programs and tracks, `repair` repairs a recording from other recordings of the same broadcast, `timeline` repairs the clock of one recording, `cut` and `export` cut by time or export desktop projects, and `remux` muxes tracks from one or more sources. `tscutter --help` shows a grouped command index, and `tscutter help <command>` shows the options and examples of one command.
+`tscutter` runs TSCutter's TS tools from scripts and batch jobs: `probe` lists media tracks, `mediainfo` prints the desktop detailed report, `audio` detects silent tracks, Dolby E and split 5.1, `check` inspects TS, `snapshot` saves video frames as PNG or JPG images, `copy-range` copies a byte range and `merge` joins several ranges within one source and `concat` joins complete TS files, `extract` exports raw ES tracks, `filter` writes one program or chosen PIDs of a whole recording, `edit` changes TS programs and tracks, `repair` repairs a recording from other recordings of the same broadcast, `timeline` repairs the clock of one recording, `cut` and `export` cut by time or export desktop projects, and `remux` muxes tracks from one or more sources. `tscutter --help` shows a grouped command index, and `tscutter help <command>` shows the options and examples of one command.
 
 ## Command syntax at a glance
 
@@ -12,6 +12,7 @@
 | `mediainfo` | one file, positional | the full sectioned report | report only |
 | `audio` | one file, positional | silent tracks, Dolby E and split 5.1 analysis | report only |
 | `check` | one TS, positional | the full TS check | report only |
+| `snapshot` | one video file, positional | argument error: `-o` is required | `-o`; `--at`, `--count` or `--every` pick the frames, otherwise the first frame |
 | `copy-range` | one file, positional | file size and the byte range that can be copied | `--start-byte`, `--end-byte`, `-o` |
 | `merge` | one TS, positional | packet layout and programs | `--segment`, `-o` |
 | `concat` | every positional argument, in order | the inputs in order with size and packet size | `-o` |
@@ -50,7 +51,7 @@ On a terminal, long operations show a progress bar on stderr with the current st
 
 ## FFmpeg runtime
 
-Track details in `probe`, `mediainfo`, `audio` and `remux` need FFmpeg 9, and so do `cut` and `export` when they cut frame-accurately, write MKV or MP4, read a source other than TS, or rebuild audio (`--dolby-e`, `--merge-stereo`). CI builds link FFmpeg statically and need no other files; their help does not list `--ffmpeg-root`. A development build without built-in FFmpeg looks for the runtime in this order:
+Track details in `probe`, `mediainfo`, `audio` and `remux` need FFmpeg 9, as does `snapshot`, and so do `cut` and `export` when they cut frame-accurately, write MKV or MP4, read a source other than TS, or rebuild audio (`--dolby-e`, `--merge-stereo`). CI builds link FFmpeg statically and need no other files; their help does not list `--ffmpeg-root`. A development build without built-in FFmpeg looks for the runtime in this order:
 
 1. `--ffmpeg-root <dir>`: only this directory is used; the libraries may be in it or in its `lib` folder.
 2. The directory of the `tscutter` executable.
@@ -63,7 +64,7 @@ When no runtime is found, the command stops with exit code 5 and names the missi
 
 Each command takes its input in one way only. Commands with one main input take it as a positional argument; `concat` takes every positional argument as an input, in order; `repair` takes the recording to repair as the positional argument and each donor with `--donor`; `remux` takes every source with `-i`/`--input`, numbered from 0 in the order given, and accepts no bare paths. Every single-file output uses `-o`/`--output`; there is no positional output. `extract` names one output per track with `--pid PID=path`, and `export --queue` writes to the targets saved in the queue, or into `--output-dir`.
 
-A command given only its input shows what helps to complete it (see the table above) and writes nothing. These views reuse the readers of the commands themselves and read only the start of the file: TS programs need no FFmpeg, only the tracks of other media do. When job options such as `cut --range`, `merge --segment`, `copy-range --start-byte`, `filter --keep-pid` or `concat --overlap` are given without `-o`, the command stops with an argument error (exit 1) before reading anything. An `-o` in a folder that does not exist is reported as a file error (exit 2), also before reading. `remux` without `-o` is a preview, `extract --pid PID=path` and `export --queue` write as given, and `repair` and `timeline` offer a detailed report with `--analyze-only`.
+A command given only its input shows what helps to complete it (see the table above) and writes nothing. These views reuse the readers of the commands themselves and read only the start of the file: TS programs need no FFmpeg, only the tracks of other media do. When job options such as `cut --range`, `merge --segment`, `copy-range --start-byte`, `filter --keep-pid` or `concat --overlap` are given without `-o`, the command stops with an argument error (exit 1) before reading anything. An `-o` in a folder that does not exist is reported as a file error (exit 2), also before reading. `snapshot` always writes images, so it requires `-o`. `remux` without `-o` is a preview, `extract --pid PID=path` and `export --queue` write as given, and `repair` and `timeline` offer a detailed report with `--analyze-only`.
 
 An existing target is refused by default (exit 2), and the message suggests `--overwrite`. Every command that writes files accepts `--overwrite`, which replaces existing targets the way the desktop app does after you confirm a replacement: once the checks pass, the old file is deleted when writing starts (its directory entry is removed and a new file is created, so other hard links keep their data) or replaced when the finished temporary file is published. The old file is not restored if the command then fails. An output that is the same file as an input, or a folder, is still refused. `--overwrite` covers every file the command writes, including `extract` tracks, `export --queue` targets and separate FLAC files; without an output (`-o`, `--pid` or `--queue`) it is an argument error.
 
@@ -114,6 +115,26 @@ For each audio track it lists:
 For each program with at least three merge candidates it reports a merge analysis, like the desktop channel merge window. A program with exactly three candidates is checked as is. With more candidates, every group of three is tried, and a mapping is suggested only when exactly one group fits. `--merge` checks three given tracks instead. The verdict is `suggested`, `ambiguous` (several groups fit), `none`, `not-surround` (silent, mono or duplicate tracks), `tone-only`, `undetermined` (no low-frequency-only channel, for example because the LFE is silent in the samples) or `too-many`. The suggestion is written as a `--merge-stereo` value: front (L/R), center and LFE (C/LFE), surround (Ls/Rs), with `s` after a PID whose left and right channels are swapped. The analysis is a guide; the desktop app likewise leaves the decision to the user.
 
 `audio` needs FFmpeg. The `--format json` keys and values do not depend on `--lang`.
+
+## Frame snapshots
+
+`tscutter snapshot` saves frames of a video as PNG or JPG images, the way the desktop app captures a frame: HDR and Dolby Vision frames are tone mapped to SDR with the same mapping as the preview, non-square pixels are scaled to square pixels (a 720×576 frame with a 64:45 sample aspect ratio becomes 1024×576), and frames are not deinterlaced.
+
+```
+tscutter snapshot recording.ts -o cover.png
+tscutter snapshot recording.ts -o frame.jpg --at 00:12:30.500 --quality 85
+tscutter snapshot recording.ts -o shots --at 10 --at 95.5 --at 01:02:03
+tscutter snapshot recording.ts -o shots --count 12 --width 640
+tscutter snapshot recording.ts -o shots --every 60 --keyframe --image-format jpg
+```
+
+- Times use the same axis as `cut --range`: seconds from the start of the selected video. `--at` also accepts `HH:MM:SS.mmm` (or `MM:SS`). Each time captures the first frame shown at or after it, the same frame a frame-accurate cut would start with; `--keyframe` captures the last keyframe at or before it instead. Without `--at`, `--count` or `--every`, the first frame is captured.
+- `--count N` splits the video into N equal parts and captures the middle of each part, as the desktop thumbnail sheet does. `--every S` captures a frame at 0, S, 2S, … seconds before the end of the video. Times that resolve to the same frame produce one image, and images are listed in display order. A time after the end of the video is an error (exit 3) and nothing is written.
+- With one image, `-o` is the image file (`.png`, `.jpg` or `.jpeg`) or an existing folder. With `--count`, `--every` or several `--at`, `-o` is a folder and is created if it does not exist. Images in a folder are named `<source>_<HH.MM.SS.mmm>.<png|jpg>` after the frame time, like the desktop default file name.
+- The format comes from `--image-format`, otherwise from the `-o` extension, otherwise PNG. JPG quality is 1–100 (`--quality`, default 90, as in the desktop app). `--width` or `--height` scales the image and keeps the display aspect ratio; give only one of them.
+- `--program` and `--video-pid` choose the video as in `cut`. Existing images are replaced only with `--overwrite`. Images are written to temporary files and published only after every frame has been captured.
+
+`snapshot` needs FFmpeg. Like the desktop app, it does not read the whole file: it reads the start of the video to find the timeline origin, then reads and decodes only around each requested time. `cut` and `export` locate their cut points the same way.
 
 ## Programs and merging
 
@@ -625,6 +646,36 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
       "source_time": null,
       "time_estimated": true,
       "occurrences": 1
+    }
+  ]
+}
+```
+
+### snapshot
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | `str` | `png` or `jpg` |
+| `images` | `obj[]` | Written images in display order |
+| `images[].time` | `num` | Frame time in seconds from the start of the selected video |
+| `images[].pts` | `int` | Frame presentation timestamp in the video stream's time base |
+| `images[].keyframe` | `bool` | The frame is a keyframe |
+| `images[].width`, `.height` | `int` | Image size in pixels |
+| `images[].output` | `str` | Full image path |
+
+```json
+{
+  "schema_version": 1,
+  "command": "snapshot",
+  "format": "png",
+  "images": [
+    {
+      "time": 1.5015,
+      "pts": 135135,
+      "keyframe": false,
+      "width": 1920,
+      "height": 1080,
+      "output": "D:\Shots\recording_00.00.01.501.png"
     }
   ]
 }

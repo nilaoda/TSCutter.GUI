@@ -2,7 +2,7 @@
 
 English | [简体中文](README_CN.md)
 
-`TSCutter.GUI` is the desktop application, `TSCutter.Core` holds shared transport stream algorithms with no UI or FFmpeg dependency, `TSCutter.FFmpeg` holds the FFmpeg bindings, runtime loading, media reports and mux engine shared by the desktop app and the CLI, `TSCutter.CLI` is the `tscutter` command-line tool (`probe`, `mediainfo`, `audio`, `check`, `copy-range`, `merge`, `concat`, `extract`, `filter`, `remux`, `repair`, `timeline`, `cut`, `export`) using `TSCutter.Core`, `TSCutter.FFmpeg` and System.CommandLine, `TSCutter.GUI.Generators` contains the source generators for the desktop language dictionaries and the CLI resources, `TSCutter.GUI.Tests` contains the tests, and `TSCutter.CLI.Tests` covers CLI language selection, translations and commands run in process.
+`TSCutter.GUI` is the desktop application, `TSCutter.Core` holds shared transport stream algorithms with no UI or FFmpeg dependency, `TSCutter.FFmpeg` holds the FFmpeg bindings, runtime loading, media reports, frame conversion with HDR tone mapping and mux engine shared by the desktop app and the CLI, `TSCutter.CLI` is the `tscutter` command-line tool (`probe`, `mediainfo`, `audio`, `check`, `snapshot`, `copy-range`, `merge`, `concat`, `extract`, `filter`, `remux`, `repair`, `timeline`, `cut`, `export`) using `TSCutter.Core`, `TSCutter.FFmpeg` and System.CommandLine, `TSCutter.GUI.Generators` contains the source generators for the desktop language dictionaries and the CLI resources, `TSCutter.GUI.Tests` contains the tests, and `TSCutter.CLI.Tests` covers CLI language selection, translations and commands run in process.
 
 How to use `tscutter` is described in the [command-line guide](../docs/CLI.md).
 

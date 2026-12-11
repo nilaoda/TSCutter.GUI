@@ -3,10 +3,10 @@
 using System;
 using System.Runtime.InteropServices;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Rendering.Colors;
+using TSCutter.FFmpeg.Media.Colors;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.GUI.FFmpeg;
+namespace TSCutter.FFmpeg.Media;
 
 public sealed unsafe class VideoFrameConverter() : SafeHandle(IntPtr.Zero, true)
 {

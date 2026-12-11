@@ -4,7 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="String.App.Description" xml:space="preserve"><value>探測媒體、輸出詳細報告、複製、合併、拼接、剪輯、匯出、篩選、擷取、重封裝及修復傳輸串流。</value></data>
+  <data name="String.App.Description" xml:space="preserve"><value>探測媒體、輸出詳細報告、截取畫面、複製、合併、拼接、剪輯、匯出、篩選、擷取、重封裝及修復傳輸串流。</value></data>
   <data name="String.App.ExitCodes" xml:space="preserve"><value>結束碼：0 成功，1 參數錯誤，2 檔案錯誤，3 輸入或範圍無效或無法透過修復改善，4 檢測到錯誤，5 FFmpeg 執行庫無法使用，130 已取消。</value></data>
   <data name="String.Common.Cancelled" xml:space="preserve"><value>已取消。</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>檔案錯誤：{0}</value></data>
@@ -284,7 +284,6 @@
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>關鍵影格剪輯保持來源格式：請輸出 .{0}。需要 .mkv 或 .mp4 時加 --frame-accurate，或對結果使用 tscutter remux。</value></data>
   <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>該來源只能剪輯輸出為 .mkv 或 .mp4。</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>輸出 TS 需要封包格式相同的 TS 來源（188 位元組封包輸出 .ts，192 位元組封包輸出 .m2ts）。</value></data>
-  <data name="String.Cut.Indexing" xml:space="preserve"><value>正在讀取視訊影格</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>無法使用該視訊軌道：{0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起點為 {0} 的區間晚於視訊結尾（{1}）。</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>區間 {0}–{1} 內沒有畫面。</value></data>
@@ -723,4 +722,42 @@
   <data name="String.Repair.CoverageLimit" xml:space="preserve"><value>已達到 PES 索引上限。</value></data>
   <data name="String.Repair.CoverageUnaligned" xml:space="preserve"><value>未確認唯一的內容重疊。</value></data>
   <data name="String.Repair.CoverageGap" xml:space="preserve"><value>{0} 的 PID {1} 仍有 {2} 的未覆蓋區間，保留原始時間戳。</value></data>
+  <data name="String.Help.OptionsFrames" xml:space="preserve"><value>畫面：</value></data>
+  <data name="String.Help.OptionsImage" xml:space="preserve"><value>圖片：</value></data>
+  <data name="String.Snapshot.Summary" xml:space="preserve"><value>將視訊畫面儲存為 PNG 或 JPG 圖片。</value></data>
+  <data name="String.Snapshot.Description" xml:space="preserve"><value>將視訊畫面儲存為 PNG 或 JPG 圖片，與桌面端截圖相同：HDR 與杜比視界畫面對應為 SDR，非方形像素校正為方形像素，不做去交錯。
+時間是相對所選視訊播放起點的秒數，也可寫成 HH:MM:SS.mmm，與 tscutter cut 相同。每個時間截取在該時刻或之後顯示的第一個影格，與影格精確剪輯的起點相同；--keyframe 改為截取不晚於該時刻的最後一個關鍵影格。不提供 --at、--count 與 --every 時截取第一個影格。
+只截取一張時，-o 是圖片檔案（.png 或 .jpg）或已有的資料夾；使用 --count、--every 或多個 --at 時，-o 是資料夾，不存在時自動建立。資料夾中的圖片依畫面時間命名為 &lt;來源&gt;_&lt;HH.MM.SS.mmm&gt;.&lt;png|jpg&gt;。
+範例：
+  tscutter snapshot recording.ts -o cover.png
+  tscutter snapshot recording.ts -o frame.jpg --at 00:12:30.500
+  tscutter snapshot recording.ts -o shots --at 10 --at 95.5 --at 01:02:03
+  tscutter snapshot recording.ts -o shots --count 12 --width 640
+  tscutter snapshot recording.ts -o shots --every 60 --keyframe --image-format jpg</value></data>
+  <data name="String.Snapshot.Input" xml:space="preserve"><value>來源視訊檔案。</value></data>
+  <data name="String.Snapshot.OutputOption" xml:space="preserve"><value>只截取一張時為圖片檔案（.png 或 .jpg），也可以是資料夾。</value></data>
+  <data name="String.Snapshot.AtOption" xml:space="preserve"><value>截取這一時刻的畫面，單位為相對所選視訊播放起點的秒數，也可寫成 HH:MM:SS.mmm；可重複指定多張。</value></data>
+  <data name="String.Snapshot.CountOption" xml:space="preserve"><value>在整段視訊中截取 N 張：將視訊等分為 N 份，取每份的中點，與桌面端縮圖相同。</value></data>
+  <data name="String.Snapshot.EveryOption" xml:space="preserve"><value>從 0 秒起每隔指定秒數截取一張。</value></data>
+  <data name="String.Snapshot.KeyFrameOption" xml:space="preserve"><value>截取不晚於每個時刻的最後一個關鍵影格，而不是精確的畫面。</value></data>
+  <data name="String.Snapshot.ImageFormatOption" xml:space="preserve"><value>圖片格式；預設取 -o 的副檔名，輸出到資料夾時為 png。</value></data>
+  <data name="String.Snapshot.QualityOption" xml:space="preserve"><value>JPG 品質，1 到 100；預設 90，與桌面端相同。</value></data>
+  <data name="String.Snapshot.WidthOption" xml:space="preserve"><value>將圖片縮放到這一寬度，高度依顯示長寬比計算。</value></data>
+  <data name="String.Snapshot.HeightOption" xml:space="preserve"><value>將圖片縮放到這一高度，寬度依顯示長寬比計算。</value></data>
+  <data name="String.Snapshot.ProgramOption" xml:space="preserve"><value>截取該節目的第一個視訊串流。</value></data>
+  <data name="String.Snapshot.VideoPidOption" xml:space="preserve"><value>要截取的視訊串流，依 PID（TS）或串流 ID 指定；預設為第一個視訊串流。</value></data>
+  <data name="String.Snapshot.InvalidTime" xml:space="preserve"><value>時間「{0}」無效。請寫成秒數（例如 95.5）或 HH:MM:SS.mmm。</value></data>
+  <data name="String.Snapshot.InvalidCount" xml:space="preserve"><value>張數「{0}」無效。請寫成 1 到 10000 的整數。</value></data>
+  <data name="String.Snapshot.InvalidEvery" xml:space="preserve"><value>間隔「{0}」無效。請寫成大於 0 的秒數。</value></data>
+  <data name="String.Snapshot.InvalidQuality" xml:space="preserve"><value>品質「{0}」無效。請寫成 1 到 100 的整數。</value></data>
+  <data name="String.Snapshot.InvalidSize" xml:space="preserve"><value>{0} 的值「{1}」無效。請寫成 1 到 16384 的整數像素。</value></data>
+  <data name="String.Snapshot.TimeSource" xml:space="preserve"><value>--at、--count 與 --every 只能使用其中一個。</value></data>
+  <data name="String.Snapshot.WidthAndHeight" xml:space="preserve"><value>--width 與 --height 只能使用一個，另一邊依顯示長寬比計算。</value></data>
+  <data name="String.Snapshot.QualityNeedsJpg" xml:space="preserve"><value>--quality 只用於 JPG 圖片。</value></data>
+  <data name="String.Snapshot.FormatMismatch" xml:space="preserve"><value>輸出的副檔名 {0} 與 --image-format {1} 不符。</value></data>
+  <data name="String.Snapshot.UnsupportedOutput" xml:space="preserve"><value>輸出須是 .png 或 .jpg 檔案，或已有的資料夾：{0}</value></data>
+  <data name="String.Snapshot.FolderRequired" xml:space="preserve"><value>多張圖片寫入資料夾，-o 不能是圖片檔案：{0}</value></data>
+  <data name="String.Snapshot.TimeBeyondEnd" xml:space="preserve"><value>時間 {0} 晚於視訊結尾（{1}）。</value></data>
+  <data name="String.Snapshot.Capturing" xml:space="preserve"><value>正在截取畫面</value></data>
+  <data name="String.Snapshot.Failed" xml:space="preserve"><value>無法截取 {0} 的畫面：{1}</value></data>
 </root>

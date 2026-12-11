@@ -13,7 +13,7 @@ public sealed class CLIHelpTests
     public async Task RootIsAnIndexAndBothChildHelpEntrypointsRemainComplete(string language,
         string inspect, string edit, string transport, string repair, string examples, string segment)
     {
-        string[] names = ["probe", "mediainfo", "audio", "check", "cut", "export", "concat", "remux",
+        string[] names = ["probe", "mediainfo", "audio", "check", "snapshot", "cut", "export", "concat", "remux",
             "filter", "extract", "copy-range", "merge", "edit", "repair", "timeline"];
         var root = await RunAsync(0, "--help", "--lang", language);
         var previous = -1;

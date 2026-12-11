@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
-using TSCutter.GUI.FFmpeg;
 using FF = TSCutter.FFmpeg.NativeMethods;
 using static TSCutter.GUI.Rendering.Gpu.WindowsAngle;
 

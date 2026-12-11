@@ -6,7 +6,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Files;
 
