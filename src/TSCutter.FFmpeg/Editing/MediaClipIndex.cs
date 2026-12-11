@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.Editing;
 using TSCutter.Core.Media;
 using TSCutter.FFmpeg.Media;
 
@@ -94,6 +95,8 @@ public sealed class MediaClipIndex : IDisposable
     /// <summary>时间轴时长（秒），与桌面端相同。</summary>
     public double Duration { get; }
     public bool IsTransportStream => FormatName == "mpegts";
+    /// <summary>H.264 时判断关键帧剪辑终点画面是否还有第二场，交给 TS 终点定位；其他编码为 null。</summary>
+    public TsClipBoundaryResolver.FieldContinuation? FieldContinuation { get; private set; }
 
     public double Seconds(long pts) => (pts - OriginPts) * TimeBase.num / (double)TimeBase.den;
 
@@ -219,6 +222,7 @@ public sealed class MediaClipIndex : IDisposable
         lengthSize = VideoBitstream.ReadParameterSets(new ReadOnlySpan<byte>(codec->extradata, codec->extradata_size),
             hevc: false, nals);
         sets.AddAll(nals);
+        FieldContinuation = H264Splice.FieldContinuation(new ReadOnlySpan<byte>(codec->extradata, codec->extradata_size));
     }
 
     /// <summary>

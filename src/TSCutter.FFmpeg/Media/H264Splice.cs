@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using TSCutter.Core.Editing;
 
 namespace TSCutter.FFmpeg.Media;
 
@@ -110,6 +111,26 @@ internal static class H264Splice
                           first.Bottom != picture.Bottom;
         firstField = picture.Field && !secondField ? picture : null;
         return secondField;
+    }
+
+    /// <summary>
+    /// 关键帧剪辑 TS 时判断终点画面的下一个 PES 是否为它的第二场：两段都是 Annex B 负载开头，
+    /// 先用 <paramref name="extradata"/> 中的参数集，再用画面开头的带内参数集解析切片头。无法解析时返回 false。
+    /// </summary>
+    public static TsClipBoundaryResolver.FieldContinuation FieldContinuation(ReadOnlySpan<byte> extradata)
+    {
+        var nals = new List<byte[]>();
+        VideoBitstream.ReadParameterSets(extradata, hevc: false, nals);
+        return (frame, next) =>
+        {
+            var sets = new ParameterSets();
+            sets.AddAll(nals);
+            List<Mmco> scratch = [];
+            if (ReadPicture(frame, 0, sets, scratch) is not { Field: true } first)
+                return false;
+            PictureInfo? firstField = first;
+            return ReadPicture(next, 0, sets, scratch) is { } second && IsSecondField(second, ref firstField);
+        };
     }
 
     /// <summary>访问单元的首个切片是否为 I/SI 切片（只读 first_mb_in_slice 与 slice_type，不需要参数集）。</summary>

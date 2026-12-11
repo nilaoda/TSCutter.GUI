@@ -17,6 +17,8 @@ using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.TransportStream.Packets;
+using TSCutter.Core.Editing;
+using TSCutter.FFmpeg.Media;
 
 namespace TSCutter.GUI.Models.Preview;
 
@@ -105,6 +107,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     internal IReadOnlyList<TsExportTrack> TsExportTracks { get; private set; } = [];
     /// <summary>预览视频的 PID（TS 中为流 ID）；导出时这条轨道不能取消。</summary>
     internal int VideoPid => inVideoStream.Id;
+
+    /// <summary>H.264 时判断关键帧剪辑终点画面是否还有第二场，交给 TS 终点定位；其他编码为 null。</summary>
+    internal unsafe TsClipBoundaryResolver.FieldContinuation? EndFieldContinuation
+    {
+        get
+        {
+            if (inVideoStream.Codecpar is not { CodecId: AVCodecID.AV_CODEC_ID_H264 } codec)
+                return null;
+            AVCodecParameters* raw = codec;
+            return H264Splice.FieldContinuation(new ReadOnlySpan<byte>(raw->extradata, raw->extradata_size));
+        }
+    }
     internal RemuxExportSettings CreateExportSettings() =>
         ClipExportSettings.CreateRemux(inFc, videoStreamIndex, firstFrameTimestamp, timeBase, ClipExtension, Disc);
     public bool IsHardwareDecoding { get; private set; }

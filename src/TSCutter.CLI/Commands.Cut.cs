@@ -567,7 +567,7 @@ internal static partial class Commands
                 {
                     var endPosition = end is { } frame
                         ? await TsClipBoundaryResolver.ResolveEndAsync(inputPath, frame.Position, index.Pts90k(frame.Pts),
-                            frame.Signature, token)
+                            frame.Signature, token, index.FieldContinuation)
                         : -1;
                     mergeRanges.Add(new TsClipMergeRange(start.Position, endPosition, startTime, endTime ?? index.Duration));
                 }

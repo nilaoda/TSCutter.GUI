@@ -173,7 +173,7 @@ internal static class ClipPointService
                         clip.EndFramePosition = frame.FramePosition;
                         clip.EndPosition = video.CanRemuxClip || clip.FrameAccurate ? Math.Max(1, frame.FramePosition) :
                             await TsClipBoundaryResolver.ResolveEndAsync(targetPath, frame.FramePosition, frame.FramePts90k,
-                                frame.FrameEndSignature, token).ConfigureAwait(false);
+                                frame.FrameEndSignature, token, video.EndFieldContinuation).ConfigureAwait(false);
                         clip.EndThumbnailJpeg = thumbnail;
                     }
                 }
