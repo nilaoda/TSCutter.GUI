@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.TransportStream.Packets;
 using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
@@ -12,7 +13,8 @@ namespace TSCutter.CLI.Tests;
 
 /// <summary>
 /// 按需定位剪辑点：每次只读取目标附近的包，结果须与顺序读完整个文件得到的帧列表一致。
-/// 素材由 tools/prepare-test-media.py 生成，覆盖 TS、MP4、MKV、开放 GOP、隔行场对与 B 帧。
+/// 素材由 tools/prepare-test-media.py 生成，覆盖 TS、MP4、MKV、开放 GOP、隔行场对与 B 帧；
+/// 33 位 PTS 回绕的副本在测试中由 TS 素材平移时间戳生成（回绕前的画面由 FFmpeg 展开为负时间戳，也在时间轴上）。
 /// </summary>
 public sealed class ClipLocatorTests
 {
@@ -32,17 +34,68 @@ public sealed class ClipLocatorTests
             if (FullRead.TryCreate(path) is not { } reference)
                 continue;
             checkedSamples++;
-            var second = Math.Max(1, reference.TimeBase.den / Math.Max(1, reference.TimeBase.num));
-            using (var index = MediaClipIndex.Open(path))
-                Compare(path, reference, index);
-            // 很小的余量让每次定位都先落在目标之后，检验加倍余量后重读；中等余量检验落在 GOP 中间的情况。
-            foreach (var margin in new[] { 1L, second * 3 / 10 })
-            {
-                using var index = MediaClipIndex.Open(path, margin);
-                Compare(path, reference, index);
-            }
+            CompareOnDemand(path, reference);
         }
         Assert.True(checkedSamples >= 10, $"Only {checkedSamples} samples were checked.");
+    }
+
+    [FFmpegMediaFact]
+    public void OnDemandLookupsMatchAFullReadAcrossTheTimestampWrap()
+    {
+        // 在测试中由 TS 素材生成回绕副本：全部时间戳平移，使 33 位回绕落在片中，回绕前的画面时间戳为负。
+        // 整读的帧（相对原点的时间戳、字节位置、关键帧与签名）与原素材相同，按需定位与整读一致。
+        LoadFFmpeg();
+        var folder = Path.GetDirectoryName(FFmpegMediaFactAttribute.Sample)!;
+        var directory = Path.Combine(Path.GetTempPath(), $"tscutter-wrap-locator-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            // B 帧、隔行场对、开放 GOP、HEVC CRA 与 MPEG-2。
+            foreach (var name in new[] { "h264.ts", "interlaced.ts", "open-gop.ts", "hevc-cra.ts", "mpeg2.ts" })
+            {
+                var source = Path.Combine(folder, name);
+                var original = FullRead.TryCreate(source) ?? throw new InvalidDataException($"{name} has no keyframes.");
+                var wrapped = Path.Combine(directory, name);
+                var beforeWrap = (original.Frames[^1].Pts - original.Origin) / 2 + 1_500;
+                WriteWrappedCopy(source, wrapped, (1L << 33) - beforeWrap - original.Origin);
+                var reference = FullRead.TryCreate(wrapped) ?? throw new InvalidDataException($"{name} has no keyframes.");
+                Assert.Equal(-beforeWrap, reference.Origin);
+                Assert.Equal(original.Frames.Select(frame => frame with { Pts = frame.Pts - original.Origin }),
+                    reference.Frames.Select(frame => frame with { Pts = frame.Pts - reference.Origin }));
+                CompareOnDemand(wrapped, reference);
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>默认余量以及两种较小的余量打开，各查询结果都须与整读一致。</summary>
+    private static void CompareOnDemand(string path, FullRead reference)
+    {
+        var second = Math.Max(1, reference.TimeBase.den / Math.Max(1, reference.TimeBase.num));
+        using (var index = MediaClipIndex.Open(path))
+            Compare(path, reference, index);
+        // 很小的余量让每次定位都先落在目标之后，检验加倍余量后重读；中等余量检验落在 GOP 中间的情况。
+        foreach (var margin in new[] { 1L, second * 3 / 10 })
+        {
+            using var index = MediaClipIndex.Open(path, margin);
+            Compare(path, reference, index);
+        }
+    }
+
+    /// <summary>复制 TS 素材，把全部 PTS、DTS 与 PCR 平移 <paramref name="shift"/>（按 33 位取模），字节位置不变。</summary>
+    private static void WriteWrappedCopy(string source, string output, long shift)
+    {
+        var data = File.ReadAllBytes(source);
+        for (var position = 0; position + TsPacket.Size <= data.Length; position += TsPacket.Size)
+        {
+            var packet = data.AsSpan(position, TsPacket.Size);
+            TsTimestampFieldCodec.RewritePcr(packet, shift);
+            TsTimestampFieldCodec.RewritePesTimestamps(packet, shift);
+        }
+        File.WriteAllBytes(output, data);
     }
 
     private static void Compare(string path, FullRead reference, MediaClipIndex index)
@@ -116,10 +169,11 @@ public sealed class ClipLocatorTests
                     hevc: false, nals);
                 sets.AddAll(nals);
             }
-            long origin = -1;
+            long? origin = null;
+            var transportStream = input.InputFormat?.Name == "mpegts";
             foreach (var packet in input.ReadPackets())
             {
-                if (packet.StreamIndex != video.Index || packet.Pts < 0)
+                if (packet.StreamIndex != video.Index || !TimelinePts.IsUsable(packet.Pts, transportStream))
                     continue;
                 var secondField = false;
                 if (sets is not null)
@@ -140,17 +194,17 @@ public sealed class ClipLocatorTests
                 if (secondField)
                     continue;
                 var key = (packet.Flags & 1) != 0;
-                if (key && origin < 0)
+                if (key && origin is null)
                     origin = packet.Pts;
                 list.Add(new ClipFrame(packet.Pts, packet.Position, key, key ? packet.EndSignature : default));
             }
-            if (origin < 0)
+            if (origin is not { } first)
                 return null;
             var ordered = list.OrderBy(frame => frame.Pts).ToArray();
             return new FullRead
             {
                 frames = ordered, keyFrames = ordered.Where(frame => frame.KeyFrame).ToArray(),
-                fieldPairs = fields.OrderBy(pair => pair.Item1).ToArray(), Origin = origin, TimeBase = video.TimeBase
+                fieldPairs = fields.OrderBy(pair => pair.Item1).ToArray(), Origin = first, TimeBase = video.TimeBase
             };
         }
 

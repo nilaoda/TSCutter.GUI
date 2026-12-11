@@ -154,10 +154,11 @@ internal static partial class Commands
                         programId, token);
                 if (!bytePoints)
                     index = OpenIndex(text, inputPath, points?.PreviewSelection, videoPid, programId, token);
+                // 来源的大小与内容已在上面核对；这里不一致说明同一文件的时间轴起点或时间基与保存时不同。
                 if (index is not null && points is not null && (index.OriginPts != points.FirstFramePts ||
                                            index.TimeBase.num != points.TimeBaseNumerator ||
                                            index.TimeBase.den != points.TimeBaseDenominator))
-                    throw new ClipPlanException(text.String_Merge_PointsOtherSource, ExitCodes.InvalidInput);
+                    throw new ClipPlanException(text.String_Cut_PointsOtherTimeline, ExitCodes.InvalidInput);
             }
 
             // 确定所剪视频之后，检查它没有被排除并确定改写音频的节目；需要时探测并确认要转码或合并的音轨。

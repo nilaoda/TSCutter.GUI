@@ -296,6 +296,149 @@ public sealed class CutCommandTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(other));
     }
 
+    // 时间戳跨过 33 位回绕的素材（第 69、70 帧之间）：画面与相对时间不变，剪辑结果与原素材相同。
+    [NativeMediaTheory("frameaccurate")]
+    [MemberData(nameof(Combinations))]
+    public async Task TimestampWrapDoesNotChangeTheCutFrames(bool remove, bool frameAccurate, string extension, int[] expected)
+    {
+        var source = WrappedSource();
+        var output = Out("out" + extension);
+        string[] args = ["cut", source, "-o", output, "--range", "2.5:4.5", "--range", "7.2:9.3"];
+        if (remove)
+            args = [.. args, "--remove"];
+        if (frameAccurate)
+            args = [.. args, "--frame-accurate"];
+        Assert.Equal(0, (await RunAsync(args)).ExitCode);
+        Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(output));
+        if (!frameAccurate && extension == ".ts")
+            AssertCopiedVideo(source, output);
+    }
+
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(false, ".ts")]
+    [InlineData(false, ".mkv")]
+    [InlineData(true, ".ts")]
+    [InlineData(true, ".mkv")]
+    public async Task RangesBeforeAndAcrossTheTimestampWrapKeepTheirFrames(bool frameAccurate, string extension)
+    {
+        // 0–1 秒全在回绕之前；1.5–3 秒跨过回绕。关键帧剪辑为 [0, 30] 与 [30, 60]，相接合并为一段。
+        var output = Out("out" + extension);
+        string[] args = ["cut", WrappedSource(), "-o", output, "--range", "0:1", "--range", "1.5:3"];
+        if (frameAccurate)
+            args = [.. args, "--frame-accurate"];
+        var result = await RunAsync(args);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(frameAccurate ? Frames((0, 29), (45, 89)) : Frames((0, 60)), FrameAccurateExportTests.DecodeNumbers(output));
+        var kept = JsonSerializer.Deserialize<JsonElement>(result.Output).GetProperty("kept").EnumerateArray()
+            .Select(span => span.GetProperty("start").GetDouble()).ToArray();
+        Assert.Equal(0, kept[0]);
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task SnapshotsOfAWrappedSourceShowTheFramesAtTheirTimes()
+    {
+        // 第 69 帧（2.302 秒）是回绕前的最后一帧，第 70 帧（2.336 秒）是回绕后的第一帧；--keyframe 取第 60 帧。
+        var source = WrappedSource();
+        var folder = Out("shots");
+        var result = await RunAsync(["snapshot", source, "-o", folder, "--image-format", "jpg",
+            "--at", "0", "--at", "1", "--at", "2.3", "--at", "2.33", "--at", "5"]);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { 0, 30, 69, 70, 150 }, SnapshotNumbers(result.Output));
+        result = await RunAsync(["snapshot", source, "-o", Out("key.jpg"), "--at", "2.9", "--keyframe"]);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(new[] { 60 }, SnapshotNumbers(result.Output));
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task DesktopTimelineOfAWrappedSourceMatchesTheCommandLine()
+    {
+        var source = WrappedSource();
+        long origin;
+        using (var index = MediaClipIndex.Open(source))
+            origin = index.OriginPts;
+        // 时间轴从文件第一帧（回绕前，时间戳为负）开始；按时间定位取不早于该时刻的关键帧，回绕前后都能取到。
+        Assert.Equal(-(69 * 3003 + 1500), origin);
+        var located = await OnUiAsync(async () =>
+        {
+            using var video = new VideoInstance(source, false, null);
+            await video.InitVideoAsync();
+            var frames = new[] { 0, 0.5, 2.5 }.Select(seconds =>
+                Release(VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(seconds)))).ToList();
+            // 逐帧定位取不早于目标的帧；步进跨过回绕点时上一帧、下一帧都相邻。
+            foreach (var target in new[] { origin + 1, origin + 69 * 3003 - 1, origin + 70 * 3003 - 1 })
+                frames.Add(Release(await video.DecodeFrameFromPtsAsync(target)));
+            frames.Add(Release(await video.DecodeAdjacentFrameAsync(origin + 70 * 3003, -1)));
+            frames.Add(Release(await video.DecodeAdjacentFrameAsync(origin + 69 * 3003, 1)));
+            return (video.FirstFramePts, frames);
+        });
+        Assert.Equal(origin, located.FirstFramePts);
+        Assert.Equal(new[] { 0, 30, 90, 1, 69, 70, 69, 70 }.Select(frame => origin + frame * 3003L), located.frames);
+
+        // 桌面端在同一素材上保存的剪辑点与队列，命令行按相同的时间轴剪辑。
+        var keep = await SavePointsAsync(source, ClipCutMode.KeyFrame, ClipListMode.Keep, "keep");
+        var keepExact = await SavePointsAsync(source, ClipCutMode.FrameAccurate, ClipListMode.Keep, "keep-exact");
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("a.ts"), "--points", keep])).ExitCode);
+        Assert.Equal(Frames((60, 120), (210, 270)), FrameAccurateExportTests.DecodeNumbers(Out("a.ts")));
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("b.mkv"), "--points", keepExact])).ExitCode);
+        Assert.Equal(Frames((74, 134), (215, 278)), FrameAccurateExportTests.DecodeNumbers(Out("b.mkv")));
+
+        // 同一文件、时间轴原点记为回绕后第一个关键帧（第 90 帧）的剪辑点：关键帧 TS 剪辑点按字节位置导出，不比对时间轴；
+        // 帧精确剪辑点按时间定位，提示时间轴起点不同，而不是来自其他文件。
+        async Task<string> ShiftedAsync(string path, string name)
+        {
+            var node = JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+            node["FirstFramePts"] = origin + 90 * 3003;
+            var shiftedPath = Path.Combine(_directory, name + "." + ClipPointService.Extension);
+            await File.WriteAllTextAsync(shiftedPath, node.ToJsonString());
+            return shiftedPath;
+        }
+        Assert.Equal(0, (await RunAsync(["cut", source, "-o", Out("c.ts"), "--points", await ShiftedAsync(keep, "shifted")])).ExitCode);
+        Assert.Equal(Frames((60, 120), (210, 270)), FrameAccurateExportTests.DecodeNumbers(Out("c.ts")));
+        var rejected = await RunAsync(["cut", source, "-o", Out("d.mkv"), "--points", await ShiftedAsync(keepExact, "shifted-exact")]);
+        Assert.Equal(3, rejected.ExitCode);
+        Assert.Contains("its timeline now starts at a different frame", rejected.Error);
+        Assert.False(File.Exists(Out("d.mkv")));
+
+        var project = new CutterProject
+        {
+            Version = 6,
+            Queue = [await QueueItemAsync(source, ClipCutMode.KeyFrame, Out("first.ts")),
+                await QueueItemAsync(source, ClipCutMode.FrameAccurate, Out("second.ts"))]
+        };
+        CutterProjectService.PopulateSources(project);
+        var path = Path.Combine(_directory, "queue.tscut");
+        await CutterProjectService.SaveAsync(path, project);
+        Assert.Equal(0, (await RunAsync(["export", path, "--queue"])).ExitCode);
+        Assert.Equal(Frames((60, 120)), FrameAccurateExportTests.DecodeNumbers(Out("first.ts")));
+        Assert.Equal(Frames((74, 134)), FrameAccurateExportTests.DecodeNumbers(Out("second.ts")));
+    }
+
+    /// <summary>h264.ts 的回绕副本：第 69 帧在回绕前 1500、第 70 帧在回绕后 1503（约 2.3 秒处）。</summary>
+    private string WrappedSource()
+    {
+        var path = Out("wrapped.ts");
+        WrappedTimestampSample.Write(Fixture("h264.ts"), path, 69 * 3003 + 1500);
+        return path;
+    }
+
+    /// <summary>释放预览解码结果的画面，返回其时间戳；没有结果时为 long.MinValue。</summary>
+    private static long Release(DecodeResult? result)
+    {
+        if (result is null)
+            return long.MinValue;
+        result.BitmapLease?.Dispose();
+        if (result.BitmapLease is null)
+            result.Bitmap?.Dispose();
+        result.GpuFrame?.Dispose();
+        return result.FramePts;
+    }
+
+    /// <summary>snapshot 写出的 JPG 按顺序读出顶部编码的帧号。</summary>
+    private static int[] SnapshotNumbers(string output) =>
+        JsonSerializer.Deserialize<JsonElement>(output).GetProperty("images").EnumerateArray()
+            .Select(image => Assert.Single(FrameAccurateExportTests.DecodeNumbers(image.GetProperty("output").GetString()!)))
+            .ToArray();
+
     private string Out(string name) => Path.Combine(_directory, name);
 
     private void AssertOnlyFiles(params string[] names) =>

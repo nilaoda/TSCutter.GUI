@@ -290,6 +290,7 @@
   <data name="String.Cut.NothingLeft" xml:space="preserve"><value>删除这些区间后没有剩余内容，未写出文件。</value></data>
   <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>删除范围的终点没有记录恢复播放的包位置（旧版本保存）。请在桌面端重新标记终点并保存，或启用智能剪辑后重新保存剪辑点。</value></data>
   <data name="String.Cut.PointsTrackMissing" xml:space="preserve"><value>输入中没有保存的视频轨道 {0}（或它不在所选节目中）。</value></data>
+  <data name="String.Cut.PointsOtherTimeline" xml:space="preserve"><value>这些剪辑点是为此文件保存的，但它的时间轴现在从另一帧开始（来自较早的版本或另一条视频轨道）。请在桌面端打开此文件重新定位。</value></data>
   <data name="String.Cut.AudioRebuildWithDtsCorrection" xml:space="preserve"><value>此素材需要修正视频 DTS，帧精确导出无法同时重建音轨。</value></data>
   <data name="String.Cut.AudioRebuildRequiresNativeTs" xml:space="preserve"><value>当前选用的 TS 写出器无法在帧精确导出时重建音轨。</value></data>
   <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>该视频不能帧精确剪辑：{0}</value></data>

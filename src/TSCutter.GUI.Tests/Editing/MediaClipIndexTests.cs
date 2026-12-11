@@ -48,7 +48,55 @@ public sealed class MediaClipIndexTests
         }
     }
 
-    private static void WriteFieldPairs(string path)
+    [NativeMediaFact]
+    public async Task TimestampsAcrossThe33BitWrapStayOnOneContinuousTimeline()
+    {
+        // 前两个场对在 33 位回绕之前：FFmpeg 把它们展开为负时间戳，时间轴从文件第一帧开始，跨过回绕单调连续。
+        const long wrap = 1L << 33;
+        var path = Path.Combine(Path.GetTempPath(), $"tscutter-wrap-{Guid.NewGuid():N}.ts");
+        var reference = Path.Combine(Path.GetTempPath(), $"tscutter-wrap-reference-{Guid.NewGuid():N}.ts");
+        try
+        {
+            WriteFieldPairs(path, wrap - 7_200);
+            WriteFieldPairs(reference, Origin);
+            long[] pts = [-7_200, -3_600, 0, 3_600];
+            long[] positions = [2 * 188, 10 * 188, 18 * 188, 26 * 188];
+            using var unwrapped = MediaClipIndex.Open(reference);
+            // 默认余量从文件开头读取；很小的余量让开头之后的查询都走定位读取。
+            foreach (var margin in new long?[] { null, 1 })
+            {
+                using var index = margin is { } value ? MediaClipIndex.Open(path, value) : MediaClipIndex.Open(path);
+                Assert.Equal(-7_200, index.OriginPts);
+                Assert.Equal(0.12, index.Seconds(3_600), 6);
+                Assert.Equal(0, index.ToPts(0.08));
+                var frames = pts.Select(value => index.FrameAtOrAfter(value)!.Value).ToArray();
+                Assert.Equal(pts, frames.Select(frame => frame.Pts));
+                Assert.Equal(positions, frames.Select(frame => frame.Position));
+                Assert.Equal(frames[1], index.KeyFrameAtOrBefore(-1));
+                Assert.Equal(frames[2], index.KeyFrameAfter(-1));
+                Assert.Equal(frames[1], index.FrameAtOrBefore(index.ToPts(0.05)));
+                Assert.Equal(frames[3], index.FrameAtOrAfter(index.ToPts(0.1)));
+                Assert.Equal(-3_600, index.ResolveFramePts(-1_800));
+                // TS 关键帧剪辑的终点按 33 位原始时间戳在文件中匹配，与未回绕的同一码流得到相同的字节位置。
+                for (var i = 0; i < frames.Length; i++)
+                {
+                    var expected = unwrapped.FrameAtOrAfter(Origin + i * 3_600)!.Value;
+                    Assert.Equal(
+                        await TsClipBoundaryResolver.ResolveEndAsync(reference, expected.Position,
+                            unwrapped.Pts90k(expected.Pts), expected.Signature),
+                        await TsClipBoundaryResolver.ResolveEndAsync(path, frames[i].Position,
+                            index.Pts90k(frames[i].Pts), frames[i].Signature));
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(reference);
+        }
+    }
+
+    private static void WriteFieldPairs(string path, long origin = Origin)
     {
         // 16×32 的 H.264 Main SPS/PPS。首场和底场各有一个 I_PCM 宏块，像素值恒为 128。
         var top = Convert.FromHexString("0000010910000001674D000ADA648000000168CE388000000165B8521A");
@@ -62,8 +110,8 @@ public sealed class MediaClipIndexTests
         for (var pair = 0; pair < 4; pair++)
         {
             output.Write(TsProgramTablePacketizer.Create([(0, pat), (0x100, pmt)], layout, 0, tableContinuities));
-            WriteField(output, top, Origin + pair * 3600, ref videoContinuity);
-            WriteField(output, bottom, Origin + pair * 3600 + 1800, ref videoContinuity);
+            WriteField(output, top, origin + pair * 3600, ref videoContinuity);
+            WriteField(output, bottom, origin + pair * 3600 + 1800, ref videoContinuity);
         }
     }
 
