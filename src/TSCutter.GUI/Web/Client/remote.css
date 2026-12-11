@@ -37,7 +37,7 @@ button { cursor: pointer; }
 }
 
 #control-symbols { position: absolute; pointer-events: none; }
-#controls {
+#controls, #clipboard-card {
     --controls-bg: light-dark(#fff, #242830);
     --controls-text: light-dark(#252b34, #edf0f5);
     --controls-muted: light-dark(#66717f, #acb6c3);
@@ -46,6 +46,8 @@ button { cursor: pointer; }
     --controls-accent: light-dark(#0876c9, #70bbff);
     --controls-selected: light-dark(#e8f3ff, #223f58);
     --controls-shadow: light-dark(#1a293726, #0007);
+}
+#controls {
     position: absolute;
     z-index: 2;
     right: max(1rem, env(safe-area-inset-right));
@@ -136,7 +138,7 @@ button { cursor: pointer; }
     #controls-footer { padding-bottom: max(0.8rem, env(safe-area-inset-bottom)); }
 }
 @media (forced-colors: active) {
-    #controls { --controls-bg: Canvas; --controls-text: CanvasText; --controls-muted: CanvasText; --controls-line: ButtonBorder; --controls-soft: Canvas; --controls-accent: Highlight; --controls-selected: Canvas; }
+    #controls, #clipboard-card { --controls-bg: Canvas; --controls-text: CanvasText; --controls-muted: CanvasText; --controls-line: ButtonBorder; --controls-soft: Canvas; --controls-accent: Highlight; --controls-selected: Canvas; }
     #controls-panel, #controls-toggle { box-shadow: none; }
     #controls-tabs button[aria-selected="true"] { border: 1px solid Highlight; }
     .control-switch { border: 1px solid ButtonBorder; }
@@ -144,6 +146,38 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .control-switch::after { transition: none; } }
 
 #stage video { object-fit: contain; }
+/* 浏览器没能自动写入本机剪贴板时的提示卡片，放在顶部中间，避开右侧控制入口和底部播放控制。 */
+#clipboard-card {
+    position: absolute;
+    z-index: 3;
+    top: max(0.75rem, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    display: grid;
+    gap: 0.6rem;
+    box-sizing: border-box;
+    width: min(24rem, calc(100% - 2rem));
+    max-height: calc(100% - 1.5rem);
+    padding: 0.9rem 1rem;
+    overflow: auto;
+    border: 1px solid var(--controls-line);
+    border-radius: 0.9rem;
+    background: var(--controls-bg);
+    color: var(--controls-text);
+    font-size: 0.875rem;
+    box-shadow: 0 14px 42px var(--controls-shadow);
+}
+#clipboard-card[hidden], #clipboard-card [hidden] { display: none; }
+#clipboard-card p { margin: 0; }
+#clipboard-title { font-weight: 500; }
+#clipboard-hint { color: var(--controls-muted); font-size: 0.8125rem; line-height: 1.5; }
+#clipboard-text { box-sizing: border-box; width: 100%; padding: 0.4rem 0.5rem; resize: none; border: 1px solid var(--controls-line); border-radius: 0.5rem; background: var(--controls-soft); color: inherit; font: inherit; }
+#clipboard-image { justify-self: center; max-width: 100%; max-height: 50vh; border-radius: 0.4rem; }
+#clipboard-progress { width: 100%; height: 0.5rem; accent-color: var(--controls-accent); }
+#clipboard-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+#clipboard-actions :is(button, a) { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.45rem 0.9rem; border: 1px solid var(--controls-line); border-radius: 0.6rem; background: var(--controls-soft); color: inherit; font: inherit; text-decoration: none; cursor: pointer; }
+#clipboard-actions :is(#clipboard-copy, #clipboard-download) { border-color: transparent; background: var(--controls-accent); color: var(--controls-bg); }
+#clipboard-actions :is(button, a):focus-visible { outline: 2px solid var(--controls-accent); outline-offset: 2px; }
 #stage video[data-pending] { opacity: 0; pointer-events: none; }
 
 #touchpad-cursor {

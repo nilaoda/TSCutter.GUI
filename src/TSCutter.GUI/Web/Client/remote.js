@@ -26,6 +26,19 @@ const controlsPanel = document.querySelector("#controls-panel");
 const controlsStatus = document.querySelector("#controls-status");
 const controlsTabs = [...document.querySelectorAll("[data-controls-tab]")];
 const controlsClose = document.querySelector("#controls-close");
+const clipboardCard = document.querySelector("#clipboard-card");
+const clipboardTitle = document.querySelector("#clipboard-title");
+const clipboardText = document.querySelector("#clipboard-text");
+const clipboardImage = document.querySelector("#clipboard-image");
+const clipboardHint = document.querySelector("#clipboard-hint");
+const clipboardProgress = document.querySelector("#clipboard-progress");
+const clipboardCopy = document.querySelector("#clipboard-copy");
+const clipboardDownload = document.querySelector("#clipboard-download");
+const clipboardClose = document.querySelector("#clipboard-close");
+const clipboardPrefix = "clipboard:";
+const clipboardImageStartPrefix = "clipboard-image-start:";
+const clipboardImagePartPrefix = "clipboard-image-part:";
+const clipboardImageFailedPrefix = "clipboard-image-failed:";
 const sound = document.querySelector("#sound");
 const fullscreen = document.querySelector("#fullscreen");
 const videoMode = document.querySelector("#video-mode");
@@ -527,6 +540,14 @@ function connect(credential) {
             }[reason] ?? "videoReasonHost";
         } else if (data === "video-fallback:" + streamId) {
             disableVideo(false, videoFailureReason);
+        } else if (ready && typeof data === "string" && data.startsWith(clipboardPrefix)) {
+            void receiveClipboardText(data.slice(clipboardPrefix.length));
+        } else if (ready && typeof data === "string" && data.startsWith(clipboardImageStartPrefix)) {
+            startClipboardImage(data.slice(clipboardImageStartPrefix.length));
+        } else if (ready && typeof data === "string" && data.startsWith(clipboardImagePartPrefix)) {
+            receiveClipboardImagePart(data.slice(clipboardImagePartPrefix.length));
+        } else if (ready && typeof data === "string" && data.startsWith(clipboardImageFailedPrefix)) {
+            failClipboardImage(Number(data.slice(clipboardImageFailedPrefix.length)));
         } else if (ready && typeof data === "string" && data.startsWith("cursor:")) {
             updateCursor(data.slice(7));
         } else if (ready && typeof data === "string" && data.startsWith(titlePrefix)) {
@@ -556,6 +577,7 @@ function connect(credential) {
         if (socket !== connection)
             return;
         ready = false;
+        hideClipboardCard();
         updateCursor("default");
         document.title = initialTitle;
         closeVideo();
@@ -663,6 +685,9 @@ setInterval(() => {
 
 window.addEventListener("blur", resetRemoteInput);
 keyboard.addEventListener("blur", () => {
+    // 写入剪贴板时焦点短暂移走又立即恢复，不算离开远程输入。
+    if (copyingClipboard)
+        return;
     keyboard.inputMode = "none";
     resetRemoteInput();
 });
@@ -794,7 +819,24 @@ for (const [name, type] of [["keydown", "keyDown"], ["keyup", "keyUp"]]) {
     workspace.addEventListener(name, event => {
         if (event.target !== keyboard && event.target !== stage || event.isComposing && name === "keydown")
             return;
+        if (name === "keydown")
+            heldKeyNames.set(event.code, event.key);
+        // 输入框里的粘贴键先交给浏览器触发粘贴事件，取到本机剪贴板的文字后再转发。
+        if (event.target === keyboard && isPasteKey(event)) {
+            if (name === "keydown") {
+                holdPasteKey(event);
+                return;
+            }
+            flushPasteKey();
+        }
         send({ type, ...modifiers(event), key: event.key, code: event.code });
+        // macOS 按住 ⌘ 时松开其他键不会触发 keyup；⌘ 松开时一并释放，免得远程以为这些键还按着。
+        if (name === "keyup" && event.key === "Meta") {
+            for (const code of [...heldKeys]) {
+                if (!modifierCodes.has(code))
+                    send({ type: "keyUp", ...modifiers(event), key: heldKeyNames.get(code) ?? "", code });
+            }
+        }
         // 非编辑焦点仍接收外接键盘；文本框的输入与中文组词继续走 input/composition。
         if (event.target === stage && name === "keydown" && !event.ctrlKey && !event.metaKey && !event.altKey && [...event.key].length === 1)
             sendKeyboardText(event.key);
@@ -802,6 +844,10 @@ for (const [name, type] of [["keydown", "keyDown"], ["keyup", "keyUp"]]) {
             event.preventDefault();
     });
 }
+const modifierCodes = new Set(["ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight",
+    "MetaLeft", "MetaRight", "CapsLock"]);
+const heldKeyNames = new Map();
+
 function sendKeyboardText(text) {
     keyboard.value = "";
     // 用 Unicode 码点分段，长文本也能传输，且不会切开代理对。
@@ -816,6 +862,248 @@ function sendKeyboardText(text) {
     if (chunk)
         send({ type: "text", text: chunk });
 }
+
+// 局域网 HTTP 页面没有异步剪贴板接口。用户点击或按键后的几秒内复制命令仍可写入，
+// 远程复制的内容通常在这段时间内回传；超时或浏览器不允许时，改由用户点一下提示卡片再写。
+let copyingClipboard = false;
+let clipboardImageUrl;
+// 正在接收的图片：远程先通知开始，再分段发来字节。
+let clipboardImageTransfer;
+// 每次远程复制加一；写入剪贴板的等待结束时若已有新的复制，就不再改动卡片。
+let clipboardSerial = 0;
+let pendingPasteKey;
+
+function copyWithCommand(text) {
+    const active = document.activeElement;
+    const area = document.createElement("textarea");
+    area.value = text;
+    // 只读避免手机弹出软键盘。
+    area.readOnly = true;
+    area.setAttribute("aria-hidden", "true");
+    area.style.cssText = "position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none;";
+    (document.fullscreenElement ?? document.body).append(area);
+    copyingClipboard = true;
+    let copied = false;
+    try {
+        area.focus({ preventScroll: true });
+        area.select();
+        area.setSelectionRange(0, text.length);
+        copied = document.execCommand("copy");
+    } catch {
+        copied = false;
+    } finally {
+        area.remove();
+        if (active instanceof HTMLElement && active !== document.body)
+            active.focus({ preventScroll: true });
+        copyingClipboard = false;
+    }
+    return copied;
+}
+
+async function writeClipboardText(text) {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // 页面没有焦点或权限被拒时改用复制命令。
+        }
+    }
+    return copyWithCommand(text);
+}
+
+async function receiveClipboardText(text) {
+    // 新的复制替换了远程尚未发完的图片。
+    clipboardImageTransfer = undefined;
+    const serial = ++clipboardSerial;
+    const written = await writeClipboardText(text);
+    if (serial !== clipboardSerial)
+        return;
+    if (written)
+        hideClipboardCard();
+    else
+        showClipboardCard(text);
+}
+
+function startClipboardImage(header) {
+    const separator = header.indexOf(":");
+    ++clipboardSerial;
+    hideClipboardCard();
+    clipboardImageTransfer = { id: Number(header.slice(0, separator)), type: header.slice(separator + 1), bytes: undefined };
+    clipboardTitle.textContent = strings.clipboardImageTitle;
+    clipboardText.hidden = clipboardCopy.hidden = clipboardImage.hidden = clipboardDownload.hidden = true;
+    clipboardProgress.removeAttribute("value");
+    clipboardProgress.hidden = clipboardHint.hidden = false;
+    clipboardHint.textContent = strings.clipboardImagePreparing;
+    clipboardClose.textContent = strings.clipboardCancel;
+    clipboardCard.hidden = false;
+}
+
+function formatMegabytes(bytes) {
+    return (bytes / 1048576).toFixed(1);
+}
+
+function receiveClipboardImagePart(message) {
+    const first = message.indexOf(":");
+    const second = message.indexOf(":", first + 1);
+    const third = message.indexOf(":", second + 1);
+    const transfer = clipboardImageTransfer;
+    if (!transfer || Number(message.slice(0, first)) !== transfer.id)
+        return;
+    const offset = Number(message.slice(first + 1, second));
+    const total = Number(message.slice(second + 1, third));
+    transfer.bytes ??= new Uint8Array(total);
+    const binary = atob(message.slice(third + 1));
+    for (let index = 0; index < binary.length; ++index)
+        transfer.bytes[offset + index] = binary.charCodeAt(index);
+    const received = offset + binary.length;
+    clipboardProgress.max = total;
+    clipboardProgress.value = received;
+    clipboardHint.textContent = strings.clipboardImageProgress
+        .replace("{0}", formatMegabytes(received)).replace("{1}", formatMegabytes(total));
+    if (received < total)
+        return;
+    clipboardImageTransfer = undefined;
+    void receiveClipboardImage(new Blob([transfer.bytes], { type: transfer.type }));
+}
+
+function failClipboardImage(id) {
+    if (clipboardImageTransfer?.id !== id)
+        return;
+    clipboardImageTransfer = undefined;
+    clipboardProgress.hidden = true;
+    clipboardHint.textContent = strings.clipboardImageFailed;
+    clipboardClose.textContent = strings.clipboardClose;
+}
+
+async function receiveClipboardImage(image) {
+    const serial = clipboardSerial;
+    // 剪贴板接口只普遍支持 PNG；其他情况显示图片，由用户复制或下载。
+    if (window.isSecureContext && image.type === "image/png" && navigator.clipboard?.write && window.ClipboardItem) {
+        try {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
+            if (serial === clipboardSerial)
+                hideClipboardCard();
+            return;
+        } catch {
+            // 写入失败时显示图片。
+        }
+    }
+    if (serial === clipboardSerial)
+        showClipboardCard(undefined, image);
+}
+
+function showClipboardCard(text, image) {
+    hideClipboardCard();
+    clipboardTitle.textContent = strings[image ? "clipboardImageTitle" : "clipboardTitle"];
+    clipboardText.hidden = clipboardCopy.hidden = image !== undefined;
+    clipboardImage.hidden = clipboardDownload.hidden = clipboardHint.hidden = image === undefined;
+    if (image) {
+        clipboardImageUrl = URL.createObjectURL(image);
+        clipboardImage.src = clipboardDownload.href = clipboardImageUrl;
+        const now = new Date();
+        const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
+            .map(part => String(part).padStart(2, "0")).join("");
+        clipboardDownload.download = `TSCutter-${stamp}.${image.type === "image/jpeg" ? "jpg" : "png"}`;
+        clipboardHint.textContent = strings.clipboardImageHint;
+    } else
+        clipboardText.value = text;
+    // 卡片不抢远程输入的焦点，用户可以先继续编辑再回来复制。
+    clipboardCard.hidden = false;
+}
+
+function hideClipboardCard() {
+    clipboardImageTransfer = undefined;
+    clipboardCard.hidden = true;
+    clipboardProgress.hidden = true;
+    clipboardClose.textContent = strings.clipboardClose;
+    clipboardText.value = "";
+    clipboardImage.removeAttribute("src");
+    clipboardDownload.removeAttribute("href");
+    if (clipboardImageUrl) {
+        URL.revokeObjectURL(clipboardImageUrl);
+        clipboardImageUrl = undefined;
+    }
+}
+
+clipboardCopy.addEventListener("click", () => {
+    // 点击本身就是用户操作，复制命令在这里总能执行；仍被拒时选中文字供手动复制。
+    if (copyWithCommand(clipboardText.value)) {
+        hideClipboardCard();
+        if (ready)
+            focusRemoteInput();
+        return;
+    }
+    clipboardHint.textContent = strings.clipboardManual;
+    clipboardHint.hidden = false;
+    clipboardText.focus({ preventScroll: true });
+    clipboardText.select();
+});
+// 关闭卡片；图片还在传输时同时通知远程停止发送。
+function dismissClipboardCard() {
+    if (clipboardImageTransfer && ready)
+        send({ type: "clipboardCancel", id: clipboardImageTransfer.id });
+    hideClipboardCard();
+    if (ready)
+        focusRemoteInput();
+}
+clipboardClose.addEventListener("click", dismissClipboardCard);
+clipboardCard.addEventListener("keydown", event => {
+    if (event.key !== "Escape")
+        return;
+    event.preventDefault();
+    dismissClipboardCard();
+});
+
+function isPasteKey(event) {
+    return (event.ctrlKey || event.metaKey) && !event.altKey && event.code === "KeyV";
+}
+
+function holdPasteKey(event) {
+    flushPasteKey();
+    pendingPasteKey = { message: { type: "keyDown", ...modifiers(event), key: event.key, code: event.code } };
+    // 浏览器不触发粘贴事件时，稍后照常转发这次按键。
+    pendingPasteKey.timer = setTimeout(flushPasteKey, 300);
+}
+
+function flushPasteKey() {
+    if (!pendingPasteKey)
+        return;
+    clearTimeout(pendingPasteKey.timer);
+    const { message } = pendingPasteKey;
+    pendingPasteKey = undefined;
+    send(message);
+}
+
+function sendClipboardText(text) {
+    // 单条消息有大小上限；按码点分段，最后一段带结束标记。
+    let chunk = "";
+    for (const character of text) {
+        if (chunk.length + character.length > 1024) {
+            send({ type: "clipboard", text: chunk });
+            chunk = "";
+        }
+        chunk += character;
+    }
+    send({ type: "clipboard", text: chunk, final: true });
+}
+
+keyboard.addEventListener("paste", event => {
+    event.preventDefault();
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (text)
+        sendClipboardText(text);
+    if (pendingPasteKey)
+        flushPasteKey();
+    else if (text) {
+        // 菜单或长按粘贴没有按键，补发一次 Ctrl+V 交给远程界面粘贴。
+        const control = { shift: false, control: true, alt: false, meta: false };
+        send({ type: "keyDown", ...control, key: "Control", code: "ControlLeft" });
+        send({ type: "keyDown", ...control, key: "v", code: "KeyV" });
+        send({ type: "keyUp", ...control, key: "v", code: "KeyV" });
+        send({ type: "keyUp", ...control, control: false, key: "Control", code: "ControlLeft" });
+    }
+});
 
 keyboard.addEventListener("input", event => {
     if (!event.isComposing)
@@ -963,6 +1251,10 @@ async function initialize() {
     document.querySelector("#controls-title").textContent = strings.controlsTitle;
     document.querySelector("#controls-toggle-label").textContent = strings.controlsButton;
     controlsClose.setAttribute("aria-label", strings.hideControls);
+    clipboardText.setAttribute("aria-label", strings.clipboardTitle);
+    clipboardCopy.textContent = strings.clipboardCopy;
+    clipboardDownload.textContent = strings.clipboardDownload;
+    clipboardClose.textContent = strings.clipboardClose;
     for (const tab of controlsTabs)
         tab.textContent = strings["controls" + tab.dataset.controlsTab[0].toUpperCase() + tab.dataset.controlsTab.slice(1)];
     showControls(false);

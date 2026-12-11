@@ -41,6 +41,7 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
     private static readonly Histogram<double> BrowserBufferDuration = FrameMeter.CreateHistogram<double>("webui.video.browser.buffered.duration", "ms");
     private static readonly Histogram<double> BrowserPendingFragments = FrameMeter.CreateHistogram<double>("webui.video.browser.pending.fragments");
     private const int MaxMessageSize = 8192;
+    private const int MaxPastedText = 1 << 20;
     private static readonly TimeSpan AudioInterval = TimeSpan.FromMilliseconds(20);
     private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(40);
     // 采集略快于常见的 30 fps 素材，减少两边时钟错开时漏掉新画面的机会。
@@ -281,11 +282,23 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                 SingleWriter = true,
                 FullMode = BoundedChannelFullMode.DropOldest
             });
-            var sending = SendMediaAsync(socket, frames.Reader, cursors.Reader, videoSocket, token);
-            var receiving = ReceiveInputAsync(socket, buffer, desktop, cursors.Writer, videoSocket, token);
-            await Task.WhenAny(capturing, sending, receiving);
-            await connection.CancelAsync();
-            await Task.WhenAll(capturing, sending, receiving);
+            var clipboard = new WebUiClipboardOutbox();
+            var webClipboard = WebUiClipboard.Current;
+            if (webClipboard is not null)
+                webClipboard.Copied += clipboard.Post;
+            try
+            {
+                var sending = SendMediaAsync(socket, frames.Reader, cursors.Reader, clipboard, videoSocket, token);
+                var receiving = ReceiveInputAsync(socket, buffer, desktop, cursors.Writer, clipboard, videoSocket, token);
+                await Task.WhenAny(capturing, sending, receiving);
+                await connection.CancelAsync();
+                await Task.WhenAll(capturing, sending, receiving);
+            }
+            finally
+            {
+                if (webClipboard is not null)
+                    webClipboard.Copied -= clipboard.Post;
+            }
         }
         catch (Exception error) when (error is OperationCanceledException or WebSocketException or JsonException)
         {
@@ -336,9 +349,10 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
     }
 
     private async Task ReceiveInputAsync(WebSocket socket, byte[] buffer, WebUiDesktop desktop,
-        ChannelWriter<string> cursors, WebUiVideoSocket videoSocket, CancellationToken token)
+        ChannelWriter<string> cursors, WebUiClipboardOutbox clipboard, WebUiVideoSocket videoSocket, CancellationToken token)
     {
         var cursorEnabled = false;
+        StringBuilder? pastedText = null;
         void SendCursor(string style)
         {
             if (cursorEnabled)
@@ -368,6 +382,27 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                                 if (cursorEnabled)
                                     cursors.TryWrite(desktop.CursorStyle);
                             }, DispatcherPriority.Input, token);
+                            continue;
+                        case "clipboard":
+                            // 浏览器分段发来粘贴的文字，收齐后写入远程剪贴板，随后转发的粘贴按键读到的就是它。
+                            if (input.TryGetProperty("text", out var part) && part.ValueKind == JsonValueKind.String)
+                            {
+                                pastedText ??= new StringBuilder();
+                                if (pastedText.Length <= MaxPastedText)
+                                    pastedText.Append(part.GetString());
+                            }
+                            if (input.TryGetProperty("final", out var final) && final.ValueKind == JsonValueKind.True)
+                            {
+                                // 超出上限的文字整段丢弃，远程剪贴板保持原样。
+                                var text = pastedText is { Length: > 0 and <= MaxPastedText } ? pastedText.ToString() : null;
+                                pastedText = null;
+                                if (text is not null && WebUiClipboard.Current is { } target)
+                                    await Dispatcher.UIThread.InvokeAsync(() => target.SetFromBrowserAsync(text), DispatcherPriority.Input);
+                            }
+                            continue;
+                        case "clipboardCancel":
+                            if (input.TryGetProperty("id", out var cancelled) && cancelled.TryGetInt32(out var cancelledId))
+                                clipboard.Cancel(cancelledId);
                             continue;
                         case "audio":
                             if (input.TryGetProperty("enabled", out var audio) && audio.ValueKind is JsonValueKind.True or JsonValueKind.False)
@@ -617,7 +652,7 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
     }
 
     private async Task SendMediaAsync(WebSocket socket, ChannelReader<DesktopUpdate> updates,
-        ChannelReader<string> cursors, WebUiVideoSocket videoSocket, CancellationToken token)
+        ChannelReader<string> cursors, WebUiClipboardOutbox clipboard, WebUiVideoSocket videoSocket, CancellationToken token)
     {
         string? sentTitle = null;
         byte[]? sentFrame = null;
@@ -627,6 +662,7 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
         var nextAudio = timer.WaitForNextTickAsync(token).AsTask();
         var nextUpdate = updates.WaitToReadAsync(token).AsTask();
         var nextCursor = cursors.WaitToReadAsync(token).AsTask();
+        var nextClipboard = clipboard.WaitAsync(token);
         var socketFrames = videoSocket.Frames.Reader;
         var nextVideo = socketFrames.WaitToReadAsync(token).AsTask();
         async ValueTask NotifyVideoFallbackAsync()
@@ -642,7 +678,15 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
 
         while (!token.IsCancellationRequested)
         {
-            await Task.WhenAny(nextAudio, nextUpdate, nextVideo, nextCursor);
+            await Task.WhenAny(nextAudio, nextUpdate, nextVideo, nextCursor, nextClipboard);
+            if (nextClipboard.IsCompleted)
+            {
+                await nextClipboard;
+                // 每轮最多发一段图片，其余分支在同一轮里照常处理。
+                if (clipboard.TakeMessage() is { } message)
+                    await SendTextAsync(socket, message, token);
+                nextClipboard = clipboard.WaitAsync(token);
+            }
             if (nextCursor.IsCompleted)
             {
                 if (!await nextCursor)
