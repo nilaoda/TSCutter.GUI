@@ -590,8 +590,21 @@ Each table lists fields across the command’s result modes. `int` means integer
 | `streams[].language`, `.title` | `str?` | Original language and title metadata |
 | `streams[].duration`, `.frame_rate` | `num?` | Seconds and frames per second |
 | `streams[].bit_rate`, `.width`, `.height`, `.sample_rate`, `.channels` | `int?` | Bit/s, video size in pixels, Hz and audio channel count |
+| `streams[].channel_layout`, `.objects` | `str?`, `int?` | Audio channel layout, and the object count of Audio Vivid (AV3A) |
+| `streams[].programs` | `int[]` | Numbers of the programs that contain the stream |
+| `streams[].stream_types`, `.languages` | `int[]`, `str[]` | TS stream type IDs and ISO 639 language codes from the PMT |
+| `streams[].format_info`, `.commercial_name`, `.codec_id` | `str?` | Codec long name, commercial name (such as Dolby Digital) and the container's codec ID or TS stream type |
+| `streams[].profiles` | `str[]` | Format profiles; H.264 includes the level, such as `High@L4.1` |
+| `streams[].hdr_format` | `str?` | HDR format description, such as HDR10 or the Dolby Vision configuration |
+| `streams[].display_aspect_ratio` | `str?` | Display aspect ratio, such as `16:9` |
+| `streams[].color_space`, `.chroma_subsampling`, `.bit_depth` | `str?`, `str?`, `int?` | Pixel color model (`yuv`, `rgb`, `gray`), chroma subsampling such as `4:2:0`, and bits per sample |
+| `streams[].scan_type`, `.scan_store_method`, `.scan_order`, `.picture_structure` | `str?` | Video scan type (`progressive`, `interlaced`, `mbaff`), how fields are stored (`interleaved_fields`, `separated_fields`), field order (`tff`, `bff`, `pulldown_2_3`) and picture structure (`frame`, `field`) |
+| `streams[].color_range` | `str?` | `limited` or `full` |
+| `streams[].color_primaries`, `.transfer_characteristics`, `.matrix_coefficients` | `str?` | FFmpeg color identifiers in lower case, such as `bt2020`, `smpte2084` and `bt2020_ncl` |
+| `streams[].delay_relative_to_video` | `num?` | Seconds the audio starts after the first video track |
+| `streams[].stream_size` | `int?` | Bytes, estimated from the bit rate and duration |
+| `streams[].metadata` | `obj` | Other container metadata, as strings |
 | `streams[].encrypted` | `bool` | Whether this TS PID carries encrypted payload |
-| `streams[].stream_types`, `.programs`, `.languages` | `int[]`, `int[]`, `str[]` | TS table stream type IDs, program numbers and language codes for encrypted input |
 | `programs` | `obj[]` | Program or service table |
 | `programs[].program`, `.pmt_pid`, `.duration` | `int`, `int?`, `num?` | Program number, PMT PID and duration in seconds |
 | `programs[].service_names`, `.service_providers` | `str[]` | Original names and providers |
@@ -627,6 +640,31 @@ Each table lists fields across the command’s result modes. `int` means integer
       "frame_rate": null,
       "sample_rate": 48000,
       "channels": 1,
+      "channel_layout": "1 channels",
+      "objects": null,
+      "programs": [],
+      "stream_types": [],
+      "languages": [],
+      "format_info": "PCM_S16LE",
+      "commercial_name": null,
+      "profiles": [],
+      "codec_id": "65536",
+      "hdr_format": null,
+      "display_aspect_ratio": null,
+      "color_space": null,
+      "chroma_subsampling": null,
+      "bit_depth": null,
+      "scan_type": null,
+      "scan_store_method": null,
+      "scan_order": null,
+      "picture_structure": null,
+      "color_range": null,
+      "color_primaries": null,
+      "transfer_characteristics": null,
+      "matrix_coefficients": null,
+      "delay_relative_to_video": null,
+      "stream_size": 19200,
+      "metadata": {},
       "encrypted": false
     }
   ],

@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace TSCutter.FFmpeg.Media;
 
-public static partial class MediaInfoBuilder
+internal static partial class MediaInfoText
 {
     // Neutral-culture English names keep the invariant CLI report consistent without ICU.
     private static readonly FrozenDictionary<string, string> EnglishLanguageNames =

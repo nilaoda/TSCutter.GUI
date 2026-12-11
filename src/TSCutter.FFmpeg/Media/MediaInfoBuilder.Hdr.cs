@@ -8,7 +8,9 @@ namespace TSCutter.FFmpeg.Media;
 
 public static partial class MediaInfoBuilder
 {
-    private static unsafe IReadOnlyDictionary<int, HdrMetadataProbe> ReadHdrMetadata(FormatContext input)
+    /// <summary>抽样视频轨开头的编码包，读取 HDR 元数据，并把扫描方式探测结果放入 <paramref name="scanTypes"/>。</summary>
+    private static unsafe IReadOnlyDictionary<int, HdrMetadataProbe> ReadHdrMetadata(FormatContext input,
+        Dictionary<int, ScanTypeProbe> scanTypes)
     {
         const int packetsPerStream = 128;
         var probes = new Dictionary<int, HdrMetadataProbe>();
@@ -16,10 +18,22 @@ public static partial class MediaInfoBuilder
         foreach (var stream in input.Streams)
         {
             if (stream.IsAttachedPicture || stream.Codecpar is not { } parameters
-                || parameters.CodecType != AVMediaType.AVMEDIA_TYPE_VIDEO || !HdrMetadataProbe.Supports(parameters.CodecId))
+                || parameters.CodecType != AVMediaType.AVMEDIA_TYPE_VIDEO)
                 continue;
-            probes[stream.Index] = ReadHdrConfiguration(parameters);
-            remaining[stream.Index] = packetsPerStream;
+            if (HdrMetadataProbe.Supports(parameters.CodecId))
+            {
+                probes[stream.Index] = ReadHdrConfiguration(parameters);
+                remaining[stream.Index] = packetsPerStream;
+            }
+            if (ScanTypeProbe.Supports(parameters.CodecId))
+            {
+                var scan = new ScanTypeProbe(parameters.CodecId);
+                AVCodecParameters* raw = parameters;
+                if (raw->extradata != null && raw->extradata_size > 0)
+                    scan.ReadConfiguration(new ReadOnlySpan<byte>(raw->extradata, raw->extradata_size));
+                scanTypes[stream.Index] = scan;
+                remaining[stream.Index] = packetsPerStream;
+            }
         }
         if (remaining.Count == 0)
             return probes;
@@ -38,7 +52,11 @@ public static partial class MediaInfoBuilder
                 if (!remaining.TryGetValue(packet.StreamIndex, out var packets))
                     continue;
                 if (raw->data != null && raw->size > 0)
-                    probes[packet.StreamIndex].ReadPacket(new ReadOnlySpan<byte>(raw->data, raw->size));
+                {
+                    var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+                    probes.GetValueOrDefault(packet.StreamIndex)?.ReadPacket(data);
+                    scanTypes.GetValueOrDefault(packet.StreamIndex)?.ReadPacket(data);
+                }
                 if (packets > 1)
                     remaining[packet.StreamIndex] = packets - 1;
                 else
@@ -53,6 +71,10 @@ public static partial class MediaInfoBuilder
         }
         return probes;
     }
+
+    // 没有抽样码流时（光盘标题）按 FFmpeg 给出的场序描述。
+    private static ScanDescription DescribeScan(ScanTypeProbe? probe, CodecParameters parameters) =>
+        probe?.Describe(parameters.FieldOrder) ?? ScanTypeProbe.FromFieldOrder(parameters.FieldOrder, parameters.CodecId);
 
     private static unsafe HdrMetadataProbe ReadHdrConfiguration(CodecParameters parameters)
     {

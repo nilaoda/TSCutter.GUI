@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Text;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg;
 using FF = TSCutter.FFmpeg.NativeMethods;
@@ -11,45 +10,27 @@ namespace TSCutter.FFmpeg.Media;
 
 public static partial class MediaInfoBuilder
 {
-    internal static unsafe string BuildDisc(FormatContext fc, DiscInput disc, DiscTitleInfo? title)
-    {
-        var sb = new StringBuilder();
-        var chapters = ReadDiscChapters(fc, disc, title);
-        AppendSection(sb, "General");
-        AppendField(sb, "Complete name", disc.SourcePath);
-        AppendField(sb, "Format", disc.Kind == DiscKind.Dvd ? "DVD-Video" : "Blu-ray");
-        var directory = Directory.Exists(disc.SourcePath);
-        AppendField(sb, "Source type", directory ? "Disc folder" : "ISO image");
-        // 镜像包含整张光盘，不能当作当前标题的文件大小或用于估算标题码率。
-        if (!directory && File.Exists(disc.SourcePath))
-            AppendField(sb, "Image size", ToSize(new FileInfo(disc.SourcePath).Length));
-        if (disc.Kind == DiscKind.BluRay)
-            AppendField(sb, "Playlist", disc.TitleNumber.ToString("D5", CultureInfo.InvariantCulture) + ".mpls");
-        else
-            AppendField(sb, "Title", disc.TitleNumber.ToString(CultureInfo.InvariantCulture));
-        var angle = disc.Kind == DiscKind.BluRay ? disc.Angle + 1 : disc.Angle;
-        AppendField(sb, "Angle", title is { AngleCount: > 0 }
-            ? $"{angle} / {title.AngleCount}" : angle.ToString(CultureInfo.InvariantCulture));
-        AppendField(sb, "Duration", FormatDuration((long)Math.Round(disc.Duration.TotalSeconds * FF.AV_TIME_BASE)));
-        AppendField(sb, "Chapter count", (title?.ChapterCount ?? chapters.Count).ToString(CultureInfo.InvariantCulture));
-        if (disc.Kind == DiscKind.BluRay)
-            AppendField(sb, "PlayItem count", disc.Segments.Count.ToString(CultureInfo.InvariantCulture));
-        sb.AppendLine();
+    internal static string BuildDisc(FormatContext fc, DiscInput disc, DiscTitleInfo? title) =>
+        MediaInfoText.Render(ReadDisc(fc, disc, title));
 
-        // 普通文件与光盘复用轨道排版。光盘轨道使用标题时长，不显示基于底层文件的大小占比。
-        WriteStreams(sb, fc, fi: null, titleDuration: disc.Duration);
-        if (chapters.Count > 0)
-        {
-            AppendSection(sb, "Chapters");
-            for (var i = 0; i < chapters.Count; i++)
-            {
-                var chapter = chapters[i];
-                var timestamp = string.Format(CultureInfo.InvariantCulture, "{0:D2}:{1:mm\\:ss\\.fff}",
-                    (int)chapter.Start.TotalHours, chapter.Start);
-                AppendField(sb, timestamp, string.IsNullOrWhiteSpace(chapter.Name) ? $"Chapter {i + 1}" : chapter.Name);
-            }
-        }
-        return sb.ToString().TrimEnd();
+    /// <summary>光盘标题：轨道使用标题时长；镜像包含整张光盘，不用它估算轨道大小。</summary>
+    internal static MediaInfo ReadDisc(FormatContext fc, DiscInput disc, DiscTitleInfo? title)
+    {
+        var chapters = ReadDiscChapters(fc, disc, title);
+        var folder = Directory.Exists(disc.SourcePath);
+        var info = new MediaInfoDisc(
+            disc.Kind,
+            folder,
+            !folder && File.Exists(disc.SourcePath) ? new FileInfo(disc.SourcePath).Length : null,
+            disc.TitleNumber,
+            disc.Kind == DiscKind.BluRay ? disc.Angle + 1 : disc.Angle,
+            title is { AngleCount: > 0 } ? title.AngleCount : null,
+            Math.Round(disc.Duration.TotalSeconds * FF.AV_TIME_BASE) / FF.AV_TIME_BASE,
+            title?.ChapterCount ?? chapters.Count,
+            disc.Kind == DiscKind.BluRay ? disc.Segments.Count : null,
+            chapters);
+        var streams = ReadStreams(fc, fileSize: null, ts: null, titleDuration: disc.Duration);
+        return new MediaInfo(new MediaInfoGeneral { Path = disc.SourcePath }, streams, [], info);
     }
 
     private static unsafe IReadOnlyList<DiscChapter> ReadDiscChapters(FormatContext fc, DiscInput disc, DiscTitleInfo? title)

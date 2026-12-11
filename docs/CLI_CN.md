@@ -599,8 +599,21 @@ claude mcp add tscutter -- tscutter mcp
 | `streams[].language`, `.title` | `str?` | 原始语言和标题元数据 |
 | `streams[].duration`, `.frame_rate` | `num?` | 秒数和每秒帧数 |
 | `streams[].bit_rate`, `.width`, `.height`, `.sample_rate`, `.channels` | `int?` | bit/s、视频像素宽高、采样率（Hz）、音频声道数 |
+| `streams[].channel_layout`, `.objects` | `str?`, `int?` | 音频声道布局，以及菁彩声（AV3A）的对象数 |
+| `streams[].programs` | `int[]` | 包含该轨道的节目号 |
+| `streams[].stream_types`, `.languages` | `int[]`, `str[]` | PMT 里的 TS 流类型和 ISO 639 语言代码 |
+| `streams[].format_info`, `.commercial_name`, `.codec_id` | `str?` | 编码全称、商业名称（如 Dolby Digital）、容器里的编码 ID 或 TS 流类型 |
+| `streams[].profiles` | `str[]` | 格式档次；H.264 带级别，如 `High@L4.1` |
+| `streams[].hdr_format` | `str?` | HDR 格式说明，如 HDR10 或杜比视界的配置 |
+| `streams[].display_aspect_ratio` | `str?` | 显示宽高比，如 `16:9` |
+| `streams[].color_space`, `.chroma_subsampling`, `.bit_depth` | `str?`, `str?`, `int?` | 像素的色彩模型（`yuv`、`rgb`、`gray`）、色度抽样（如 `4:2:0`）和位深 |
+| `streams[].scan_type`, `.scan_store_method`, `.scan_order`, `.picture_structure` | `str?` | 视频扫描方式（`progressive`、`interlaced`、`mbaff`）、场的存储方式（`interleaved_fields`、`separated_fields`）、场序（`tff`、`bff`、`pulldown_2_3`）、画面结构（`frame`、`field`） |
+| `streams[].color_range` | `str?` | `limited` 或 `full` |
+| `streams[].color_primaries`, `.transfer_characteristics`, `.matrix_coefficients` | `str?` | 小写的 FFmpeg 色彩标识，如 `bt2020`、`smpte2084`、`bt2020_ncl` |
+| `streams[].delay_relative_to_video` | `num?` | 音频比第一条视频晚开始的秒数 |
+| `streams[].stream_size` | `int?` | 按码率和时长估算的字节数 |
+| `streams[].metadata` | `obj` | 容器里的其他元数据，值为字符串 |
 | `streams[].encrypted` | `bool` | 该 TS PID 是否承载加扰负载 |
-| `streams[].stream_types`, `.programs`, `.languages` | `int[]`, `int[]`, `str[]` | 加扰源的节目表流类型、节目号、语言码列表 |
 | `programs` | `obj[]` | 节目表或服务表 |
 | `programs[].program`, `.pmt_pid`, `.duration` | `int`, `int?`, `num?` | 节目号、PMT PID、时长（秒） |
 | `programs[].service_names`, `.service_providers` | `str[]` | 原始节目名、提供者 |
@@ -636,6 +649,31 @@ claude mcp add tscutter -- tscutter mcp
       "frame_rate": null,
       "sample_rate": 48000,
       "channels": 1,
+      "channel_layout": "1 channels",
+      "objects": null,
+      "programs": [],
+      "stream_types": [],
+      "languages": [],
+      "format_info": "PCM_S16LE",
+      "commercial_name": null,
+      "profiles": [],
+      "codec_id": "65536",
+      "hdr_format": null,
+      "display_aspect_ratio": null,
+      "color_space": null,
+      "chroma_subsampling": null,
+      "bit_depth": null,
+      "scan_type": null,
+      "scan_store_method": null,
+      "scan_order": null,
+      "picture_structure": null,
+      "color_range": null,
+      "color_primaries": null,
+      "transfer_characteristics": null,
+      "matrix_coefficients": null,
+      "delay_relative_to_video": null,
+      "stream_size": 19200,
+      "metadata": {},
       "encrypted": false
     }
   ],
