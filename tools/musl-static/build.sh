@@ -44,7 +44,7 @@ done
 sdk_root=$(mkdir -p "$sdk_root" && CDPATH= cd "$sdk_root" && pwd)
 ffmpeg_root=$sdk_root/ffmpeg-static
 graphics_root=$sdk_root/graphics-static
-ffmpeg_url=${FFMPEG_RUNTIME_URL:-https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261206/$ffmpeg_archive}
+ffmpeg_url=${FFMPEG_RUNTIME_URL:-https://github.com/nilaoda/FFmpegSharedLibraries/releases/download/20261210/$ffmpeg_archive}
 graphics_url=${GRAPHICS_SDK_URL:-https://github.com/nilaoda/AvaloniaNativeLibraries/releases/download/avalonia-11.3.23-20261128/$graphics_archive}
 
 cat /etc/tscutter-musl-toolchain.txt
