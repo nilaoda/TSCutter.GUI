@@ -169,8 +169,8 @@ function showControls(open, tab) {
     controls.dataset.open = String(open);
     controlsToggle.hidden = open;
     controlsToggle.setAttribute("aria-expanded", String(open));
-    controlsToggle.title = strings[open ? "hideControls" : "showControls"];
-    controlsToggle.setAttribute("aria-label", controlsToggle.title);
+    controlsToggle.title = open ? strings.hideControls : `${strings.showControls}\n${strings.moveControls}`;
+    controlsToggle.setAttribute("aria-label", strings[open ? "hideControls" : "showControls"]);
     controlsStatus.hidden = true;
     if (open) {
         resetRemoteInput();
@@ -192,11 +192,65 @@ function showControlError(message) {
 }
 
 controlsToggle.addEventListener("click", () => {
+    // 拖动收起入口结束时浏览器仍会补发一次点击，不打开面板。
+    if (controlsDragged) {
+        controlsDragged = false;
+        return;
+    }
     if (controlsPanel.hidden)
         showControls(true);
     else
         finishControlAction();
 });
+
+// 收起入口可沿右边缘上下拖动，避开被挡住的内容；位置按距工作区底部的比例记在本浏览器。
+const controlsEdgeKey = "tscutter.controlsEdge";
+let controlsDrag;
+let controlsDragged = false;
+try {
+    const saved = Number.parseFloat(localStorage.getItem(controlsEdgeKey) ?? "");
+    if (saved >= 0 && saved <= 100)
+        controls.style.setProperty("--controls-edge", `${saved}%`);
+} catch {
+    // 浏览器禁用本地存储时使用默认位置。
+}
+controlsToggle.addEventListener("pointerdown", event => {
+    controlsDragged = false;
+    if (!controlsPanel.hidden || !event.isPrimary || event.button !== 0)
+        return;
+    controlsDrag = { id: event.pointerId, y: event.clientY, moved: false };
+    controlsToggle.setPointerCapture(event.pointerId);
+});
+controlsToggle.addEventListener("pointermove", event => {
+    if (controlsDrag?.id !== event.pointerId)
+        return;
+    // 移动不足几个像素仍按点击处理。
+    if (!controlsDrag.moved && Math.abs(event.clientY - controlsDrag.y) < 6)
+        return;
+    controlsDrag.moved = true;
+    controls.dataset.dragging = "true";
+    const area = (controls.offsetParent ?? workspace).getBoundingClientRect();
+    const bottom = area.bottom - event.clientY - controlsToggle.offsetHeight / 2;
+    const percent = Math.min(Math.max(bottom / area.height * 100, 0), 100);
+    controls.style.setProperty("--controls-edge", `${percent.toFixed(2)}%`);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+    controlsToggle.addEventListener(type, event => {
+        if (controlsDrag?.id !== event.pointerId)
+            return;
+        if (controlsDrag.moved) {
+            controlsDragged = type === "pointerup";
+            delete controls.dataset.dragging;
+            try {
+                localStorage.setItem(controlsEdgeKey,
+                    String(Number.parseFloat(controls.style.getPropertyValue("--controls-edge"))));
+            } catch {
+                // 存不下时只在本次页面中保留位置。
+            }
+        }
+        controlsDrag = undefined;
+    });
+}
 
 controlsClose.addEventListener("click", finishControlAction);
 for (const tab of controlsTabs) {

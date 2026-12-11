@@ -1,5 +1,6 @@
 {
   "showControls": "顯示控制面板",
+  "moveControls": "收合時可上下拖動調整位置",
   "hideControls": "收合控制面板",
   "controlsTitle": "遠端控制",
   "controlsButton": "控制",
