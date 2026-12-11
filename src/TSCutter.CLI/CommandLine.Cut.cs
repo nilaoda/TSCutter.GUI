@@ -95,6 +95,7 @@ internal sealed partial class CLICommands
         };
         cut.Options.Add(cutMergeKeep);
         var cutProcessing = AddProcessingOptions(cut, text);
+        var cutMissingTables = AddMissingTablesOption(cut, text);
         _sectionedHelp.Add(cut);
         GroupOptions(OptionGroup.Output, cutOutput, cutOverwrite);
         GroupOptions(OptionGroup.Range, cutRanges, cutRemove, cutPoints, cutFrameAccurate);
@@ -102,14 +103,14 @@ internal sealed partial class CLICommands
         GroupOptions(OptionGroup.AudioDelay, cutAudioDelay);
         GroupOptions(OptionGroup.DolbyE, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep);
         GroupOptions(OptionGroup.StereoMerge, cutMerge, cutMergeUnverified, cutMergeOutput, cutMergeKeep);
-        GroupOptions(OptionGroup.Processing, cutProcessing);
+        GroupOptions(OptionGroup.Processing, [.. cutProcessing, cutMissingTables]);
         var cutFFmpegRoot = AddValueOption(cut, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
         GroupOptions(OptionGroup.General, cutFFmpegRoot);
         _commandChecks.Add(cut, result =>
         {
             if (OutputRequiredFor(result, cutOutput, [cutRanges, cutPoints, cutRemove, cutFrameAccurate, cutProgram, cutVideoPid,
                     cutExcludedPids, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
-                    cutMergeOutput, cutMergeKeep, ..cutProcessing, cutOverwrite]) is { } missing)
+                    cutMergeOutput, cutMergeKeep, ..cutProcessing, cutMissingTables, cutOverwrite]) is { } missing)
                 return missing;
             if (!Given(result, cutOutput))
                 return null;
@@ -151,7 +152,7 @@ internal sealed partial class CLICommands
                         result.GetValue(cutMergeKeep))
                 },
                 ReadProcessing(result, cutProcessing), result.GetValue(cutFFmpegRoot), JsonResult, token,
-                result.GetValue(cutOverwrite))
+                result.GetValue(cutOverwrite), ReadMissingTables(result, cutMissingTables))
             : Commands.DescribeInputAsync(text, result.GetValue(cutInput)!, InputView.Material, result.GetValue(cutFFmpegRoot),
                 JsonResult, token));
 
@@ -169,9 +170,10 @@ internal sealed partial class CLICommands
         var exportDirectory = AddValueOption(export, "--output-dir", text.String_Export_OutputDirOption, "dir", _ => null);
         var exportOverwrite = AddOverwrite(export);
         var exportProcessing = AddProcessingOptions(export, text);
+        var exportMissingTables = AddMissingTablesOption(export, text);
         _sectionedHelp.Add(export);
         GroupOptions(OptionGroup.Output, exportOutput, exportQueue, exportDirectory, exportOverwrite);
-        GroupOptions(OptionGroup.Processing, exportProcessing);
+        GroupOptions(OptionGroup.Processing, [.. exportProcessing, exportMissingTables]);
         var exportFFmpegRoot = AddValueOption(export, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
         GroupOptions(OptionGroup.General, exportFFmpegRoot);
         _commandChecks.Add(export, result =>
@@ -181,7 +183,7 @@ internal sealed partial class CLICommands
                 return text.String_Export_Mode;
             // 只给工程时显示工程摘要；导出用的参数须配合 -o 或 --queue。
             if (!queue && !Given(result, exportOutput) && new Option[] { exportDirectory }
-                    .Concat(exportProcessing).Append(exportOverwrite).FirstOrDefault(option => Given(result, option)) is { } exportOption)
+                    .Concat(exportProcessing).Append(exportMissingTables).Append(exportOverwrite).FirstOrDefault(option => Given(result, option)) is { } exportOption)
                 return text.String_Export_ModeRequiredFor(exportOption.Name);
             return !queue && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
         });
@@ -189,10 +191,30 @@ internal sealed partial class CLICommands
             ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
                 result.GetValue(exportQueue), result.GetValue(exportDirectory),
                 ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
-                result.GetValue(exportOverwrite))
+                result.GetValue(exportOverwrite), ReadMissingTables(result, exportMissingTables))
             : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));
         return (cut, export);
     }
+
+    /// <summary>缺少节目表时的处理方式在命令行中的写法，与 <see cref="MissingTablesMode"/> 一一对应。</summary>
+    private static readonly (string Name, MissingTablesMode Mode)[] MissingTablesModes =
+    [
+        ("keep", MissingTablesMode.Keep), ("supplement", MissingTablesMode.Supplement),
+        ("current-program", MissingTablesMode.CurrentProgram), ("stop", MissingTablesMode.Stop)
+    ];
+
+    /// <summary>添加 --missing-tables：TS 剪辑起点附近缺少节目表时的处理，对应桌面端导出前的选择。</summary>
+    private Option<string> AddMissingTablesOption(Command command, CLIText text)
+    {
+        var names = string.Join(", ", MissingTablesModes.Select(entry => entry.Name));
+        return AddValueOption(command, "--missing-tables", text.String_Cut_MissingTablesOption,
+            string.Join('|', MissingTablesModes.Select(entry => entry.Name)),
+            value => MissingTablesModes.Any(entry => entry.Name == value) ? null
+                : text.String_Arguments_InvalidValue(value, "--missing-tables", names));
+    }
+
+    private static MissingTablesMode ReadMissingTables(ParseResult result, Option<string> option) =>
+        MissingTablesModes.FirstOrDefault(entry => entry.Name == result.GetValue(option), MissingTablesModes[0]).Mode;
 
     /// <summary>添加 TS 输出处理的开关，顺序与 <see cref="Commands.ProcessingOptions"/> 相同。</summary>
     private static Option<bool>[] AddProcessingOptions(Command command, CLIText text) =>

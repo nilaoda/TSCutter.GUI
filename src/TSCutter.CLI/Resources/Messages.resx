@@ -301,7 +301,15 @@ Examples:
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>the output container cannot hold these tracks</value></data>
   <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>the video uses gradual refresh without full keyframes</value></data>
   <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>The source timestamps jump. This export requires timestamp normalization.</value></data>
-  <data name="String.Cut.TablesMissing" xml:space="preserve"><value>No program tables (PAT/PMT) were found near the start of the first range; the output keeps the source packets unchanged.</value></data>
+  <data name="String.Cut.TablesMissing" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip; the output keeps the source packets unchanged.</value></data>
+  <data name="String.Cut.TablesMissingStopped" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip, and --missing-tables stop was given; nothing was written.</value></data>
+  <data name="String.Cut.TablesCannotSupplement" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip, and complete tables for every program were not found near the cut either, so they cannot be supplemented; nothing was written.</value></data>
+  <data name="String.Cut.TablesCannotUseProgram" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip, and the complete mapping of the video's program was not found near the cut either; nothing was written.</value></data>
+  <data name="String.Cut.TablesSupplementHint" xml:space="preserve"><value>Use --missing-tables supplement to add the PAT/PMT found near the cut to the start of the output; nothing is re-encoded.</value></data>
+  <data name="String.Cut.TablesCurrentProgramHint" xml:space="preserve"><value>The source's program directory lists {0} programs, but complete information was found for only {1}. Use --missing-tables current-program to export only program {2} with rebuilt tables; other programs are dropped and nothing is re-encoded.</value></data>
+  <data name="String.Cut.TablesUnrecoverableHint" xml:space="preserve"><value>Complete tables could not be recovered near the cut; players or media information tools may not recognize every track.</value></data>
+  <data name="String.Cut.MissingTablesOption" xml:space="preserve"><value>What to do when the start of a TS or M2TS clip lacks complete program tables (PAT/PMT), with the same choices as the desktop export warning: keep (default) writes the packets unchanged and warns; supplement adds the tables found near the cut to the start of the output; current-program writes only the program of the cut video with rebuilt tables; stop writes nothing (exit code 3). Neither supplement nor current-program re-encodes anything. Exports limited to one program already write its tables and are not checked.</value></data>
+  <data name="String.Cut.MissingTablesNeedsTs" xml:space="preserve"><value>--missing-tables only applies to TS or M2TS output.</value></data>
   <data name="String.Cut.FileEnd" xml:space="preserve"><value>end of file</value></data>
   <data name="String.Cut.Mode" xml:space="preserve"><value>Mode</value></data>
   <data name="String.Cut.ModeKeep" xml:space="preserve"><value>keep ranges</value></data>
@@ -336,6 +344,7 @@ Examples:
   <data name="String.Export.Mode" xml:space="preserve"><value>Use either -o/--output or --queue, not both.</value></data>
   <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir only applies to --queue.</value></data>
   <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>No item in the queue writes output that {0} applies to.</value></data>
+  <data name="String.Export.TablesCheckSkipped" xml:space="preserve"><value>{0}: the program table check was skipped ({1}); any problem with this item is reported when it is exported.</value></data>
   <data name="String.Export.DuplicateOutput" xml:space="preserve"><value>Two items would write the same file: {0}</value></data>
   <data name="String.Export.Progress" xml:space="preserve"><value>[{0}/{1}] {2}</value></data>
   <data name="String.Export.StateDone" xml:space="preserve"><value>done</value></data>

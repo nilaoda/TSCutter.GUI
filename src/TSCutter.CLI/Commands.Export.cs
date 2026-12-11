@@ -27,7 +27,7 @@ internal static partial class Commands
     /// </summary>
     internal static async Task<int> ExportAsync(CLIText text, string projectPath, string? outputPath, bool queue,
         string? outputDirectory, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
-        CancellationToken token, bool overwrite = false)
+        CancellationToken token, bool overwrite = false, MissingTablesMode missingTables = MissingTablesMode.Keep)
     {
         projectPath = Path.GetFullPath(projectPath);
         CutterProject project;
@@ -58,9 +58,9 @@ internal static partial class Commands
         {
             return queue
                 ? await ExportQueueAsync(text, projectPath, project, outputDirectory, processing, ffmpegRoot, json,
-                    token, overwrite)
+                    token, overwrite, missingTables)
                 : await ExportTimelineAsync(text, projectPath, project, Path.GetFullPath(outputPath!), processing,
-                    ffmpegRoot, json, token, overwrite);
+                    ffmpegRoot, json, token, overwrite, missingTables);
         }
         catch (Exception exception) when (DescribeClipFailure(text, exception,
                                               outputPath is null ? "" : ContainerOf(outputPath)) is { } failure)
@@ -73,7 +73,7 @@ internal static partial class Commands
 
     private static async Task<int> ExportTimelineAsync(CLIText text, string projectPath, CutterProject project,
         string outputPath, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
-        CancellationToken token, bool overwrite)
+        CancellationToken token, bool overwrite, MissingTablesMode missingTables)
     {
         if (project.Source is not { } source)
             throw new ClipPlanException(text.String_Export_NoTimeline, ExitCodes.InvalidArguments);
@@ -100,6 +100,8 @@ internal static partial class Commands
                 string.Join(", ", allowed.Select(value => "." + value))), ExitCodes.InvalidArguments);
         if (OutputProcessingError(text, processing, container) is { } processingError)
             throw new ClipPlanException(processingError, ExitCodes.InvalidArguments);
+        if (missingTables != MissingTablesMode.Keep && container is not ("ts" or "m2ts"))
+            throw new ClipPlanException(text.String_Cut_MissingTablesNeedsTs, ExitCodes.InvalidArguments);
         var remuxAfter = sourceTs is not null && project.RemuxSettings is null && container is "mkv" or "mp4";
         var finalOutput = outputPath;
         if (remuxAfter)
@@ -202,13 +204,14 @@ internal static partial class Commands
                     AudioPids = AudioPids(catalog, programId), Ranges = ranges,
                     AudioOffset90k = AudioDelay.To90k(delayMs), AudioDelayProgramId = project.PreviewSelection?.ProgramId
                 };
-                await WarnMissingTablesAsync(text, request, token);
                 task = TsMergeTask(label, request, rebuild, excluded, processing);
             }
         }
 
         if (remuxAfter)
             task = RemuxedTask(text, task, finalOutput, container);
+        else
+            task = await ApplyMissingTablesAsync(text, task, missingTables, project.PreviewSelection?.ProgramId, token);
         IReadOnlyList<string> flacFiles = [];
         await RunClipTasksAsync(text, [task], [projectPath], ffmpegRoot, ffmpegLoaded, json, token,
             (_, published) => flacFiles = published, overwrite);
@@ -227,7 +230,7 @@ internal static partial class Commands
     /// </summary>
     private static async Task<int> ExportQueueAsync(CLIText text, string projectPath, CutterProject project,
         string? outputDirectory, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
-        CancellationToken token, bool overwrite)
+        CancellationToken token, bool overwrite, MissingTablesMode missingTables)
     {
         if (project.Queue.Count == 0)
             throw new ClipPlanException(text.String_Export_QueueEmpty, ExitCodes.InvalidInput);
@@ -285,6 +288,11 @@ internal static partial class Commands
         foreach (var (flag, option, _) in ProcessingOptions)
             if (processing.HasFlag(flag) && !tasks.Any(task => task.Plan?.OutputProcessing.HasFlag(flag) == true))
                 throw new ClipPlanException(text.String_Export_QueueProcessingUnused(option), ExitCodes.InvalidArguments);
+        if (missingTables != MissingTablesMode.Keep && !tasks.Any(task => task.Plan?.ProducesTs == true))
+            throw new ClipPlanException(text.String_Cut_MissingTablesNeedsTs, ExitCodes.InvalidArguments);
+        // 与桌面端批量导出相同，一种处理方式用于全部缺少节目表的项目；任何一项不能这样处理时一项都不写。
+        for (var index = 0; index < tasks.Count; index++)
+            tasks[index] = await ApplyMissingTablesAsync(text, tasks[index], missingTables, null, token, batch: true);
 
         await RunClipTasksAsync(text, tasks, [projectPath], ffmpegRoot, ffmpegLoaded, json, token, overwrite: overwrite);
         if (json is not null)

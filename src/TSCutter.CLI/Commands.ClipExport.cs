@@ -45,9 +45,18 @@ internal sealed record ClipTask(string Label, string SourcePath, string OutputPa
 
     internal ClipExportPlan? Plan { get; init; }
 
+    /// <summary>规划 <see cref="Plan"/> 时使用的设置；处理缺少的节目表时据此重新规划。</summary>
+    internal ClipExportOptions? Options { get; init; }
+
     /// <summary>暂存独立 FLAC 或重放所需的工作目录，首次写入时才创建。</summary>
     public string? IntermediateDirectory { get; init; }
 }
+
+/// <summary>
+/// TS 剪辑起点附近缺少完整节目表（PAT/PMT）时的处理，对应桌面端导出前的四个选择：
+/// 原样导出、补充节目表、仅导出当前节目、取消。
+/// </summary>
+internal enum MissingTablesMode { Keep, Supplement, CurrentProgram, Stop }
 
 /// <summary>剪辑点在输出中的一段：时间轴秒数与（帧精确时）起止画面的 PTS；终点为 null 表示到文件结尾。</summary>
 internal readonly record struct ClipSpan(double Start, double? End, long? StartPts = null, long? EndPts = null);
@@ -87,39 +96,48 @@ internal static partial class Commands
 
     private static ClipTask TsMergeTask(string label, TsClipMergeRequest request, AudioRebuildPlan? rebuild,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(request, new(excludedPids ?? [])
+        CreateClipTask(label, request, new ClipExportOptions(excludedPids ?? [])
         {
             CombineSegments = true, AudioRebuild = rebuild, OutputProcessing = processing
-        }));
+        });
 
     internal static ClipTask TsSingleTask(string label, string sourcePath, string outputPath, long start, long end,
         int? programId, int audioDelayMs, int? audioDelayProgramId, AudioRebuildPlan? rebuild, IReadOnlyList<int>? excludedPids,
         TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(new TsClipMergeRequest
+        CreateClipTask(label, new TsClipMergeRequest
         {
             SourcePath = sourcePath, OutputPath = outputPath, Ranges = [new(start, end, 0, 1)],
             ProgramId = programId, AudioOffset90k = AudioDelay.To90k(audioDelayMs),
             AudioDelayProgramId = audioDelayProgramId
-        }, new ClipExportOptions(excludedPids ?? []) { AudioRebuild = rebuild, OutputProcessing = processing }));
+        }, new ClipExportOptions(excludedPids ?? []) { AudioRebuild = rebuild, OutputProcessing = processing });
 
     private static ClipTask RemuxTask(string label, RemuxExportRequest request,
         TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(request, new([]) { OutputProcessing = processing }));
+        CreateClipTask(label, ClipExportPlanner.Plan(request, new([]) { OutputProcessing = processing }), null);
 
     internal static ClipTask FrameAccurateTask(string label, FrameAccurateExportRequest request, AudioRebuildPlan? rebuild,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(request, new(excludedPids ?? [])
+        CreateClipTask(label, request, new ClipExportOptions(excludedPids ?? [])
         {
             AudioRebuild = rebuild, OutputProcessing = processing
-        }));
+        });
 
-    private static ClipTask CreateClipTask(string label, ClipExportPlan plan) =>
+    private static ClipTask CreateClipTask(string label, TsClipMergeRequest request, ClipExportOptions options) =>
+        CreateClipTask(label, ClipExportPlanner.Plan(request, options), options);
+
+    private static ClipTask CreateClipTask(string label, FrameAccurateExportRequest request, ClipExportOptions options) =>
+        CreateClipTask(label, ClipExportPlanner.Plan(request, options), options);
+
+    /// <summary><paramref name="tables"/> 是补充节目表或仅导出当前节目时使用的、切点附近找到的节目表。</summary>
+    private static ClipTask CreateClipTask(string label, ClipExportPlan plan, ClipExportOptions? options,
+        TsProgramTableRecovery? tables = null) =>
         new(label, plan.SourcePath, plan.OutputPath,
             plan.Route is ClipExportRoute.FrameAccurate or ClipExportRoute.Remux || plan.AudioRebuild is { HasWork: true },
             (sideFiles, progress, token) =>
-                ClipExportExecutor.ExecuteAsync(plan, ExportProgress(progress), token, sideFiles: sideFiles))
+                ClipExportExecutor.ExecuteAsync(plan, ExportProgress(progress), token, tables: tables, sideFiles: sideFiles))
         {
             Plan = plan,
+            Options = options,
             WriteTransport = plan.CanWriteTransport
                 ? (transport, sideFiles, progress, token) =>
                     ClipExportExecutor.WriteTransportAsync(plan, transport, sideFiles, ExportProgress(progress), token)
@@ -602,12 +620,101 @@ internal static partial class Commands
         return request with { NormalizeTimestamps = true };
     }
 
-    /// <summary>TS 剪辑起点附近缺少 PAT/PMT 时保留原样（与桌面端选择“保持原样”相同），只在标准错误上提示。</summary>
-    private static async Task WarnMissingTablesAsync(CLIText text, TsClipMergeRequest request, CancellationToken token)
+    /// <summary>
+    /// 与桌面端导出前的检查相同：写出 TS 或 M2TS、且不是按节目导出时，检查剪辑起点附近有没有完整的节目表（PAT/PMT）。
+    /// 缺少时在切点前后查找可用的节目表，再按 <paramref name="mode"/> 处理：原样导出时在标准错误上说明可用的处理方式；
+    /// 补充节目表时把切点附近的 PAT/PMT 补到输出开头；仅导出当前节目时只写出该节目并重建节目表；
+    /// 选择停止，或所选方式在这份素材上不可用时，报告并且不写出任何文件。
+    /// <paramref name="currentProgram"/> 是剪辑视频所在的节目（帧精确剪辑由导出准备确定）。
+    /// 批量导出（<paramref name="batch"/>）与桌面端相同，单项读取出错时不中止整批：尚未确认缺表时跳过检查并提示，
+    /// 该项的错误留给导出时报告；已确认缺表但查找节目表出错时按找不回节目表处理。
+    /// </summary>
+    internal static async Task<ClipTask> ApplyMissingTablesAsync(CLIText text, ClipTask task, MissingTablesMode mode,
+        int? currentProgram, CancellationToken token, bool batch = false)
     {
-        if (request.ProgramId is null && !await TsExportProgramTableProbe.HasTablesAsync(request, token).ConfigureAwait(false))
-            CLIConsole.Warning(text.String_Cut_TablesMissing);
+        if (task.Plan is not { ProducesTs: true } plan || task.Options is not { } options)
+            return task;
+        var name = Path.GetFileName(plan.OutputPath);
+        var missing = false;
+        TsProgramTableRecovery? recovery;
+        try
+        {
+            if (await FindMissingTablesCutAsync(plan, currentProgram, token).ConfigureAwait(false) is not { } cut)
+                return task;
+            missing = true;
+            recovery = await TsExportProgramTableProbe.InspectNearCutAsync(plan.SourcePath, cut.Position, cut.Program, token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (batch && !token.IsCancellationRequested &&
+                                          exception is IOException or UnauthorizedAccessException or ArgumentException or
+                                              NotSupportedException or TsClipMergeException or FFmpegException or
+                                              FrameAccurateExportException)
+        {
+            if (!missing)
+            {
+                CLIConsole.Warning(text.String_Export_TablesCheckSkipped(name, exception.Message));
+                return task;
+            }
+            recovery = null;
+        }
+
+        switch (mode)
+        {
+            case MissingTablesMode.Keep:
+                CLIConsole.Warning($"{text.String_Cut_TablesMissing(name)} {MissingTablesHint(text, recovery)}");
+                return task;
+            case MissingTablesMode.Stop:
+                throw new ClipPlanException($"{text.String_Cut_TablesMissingStopped(name)} {MissingTablesHint(text, recovery)}",
+                    ExitCodes.InvalidInput);
+            case MissingTablesMode.Supplement when recovery is not { CanSupplement: true }:
+                throw new ClipPlanException($"{text.String_Cut_TablesCannotSupplement(name)} {MissingTablesHint(text, recovery)}",
+                    ExitCodes.InvalidInput);
+            case MissingTablesMode.CurrentProgram when recovery is not { CanExportCurrentProgram: true }:
+                throw new ClipPlanException($"{text.String_Cut_TablesCannotUseProgram(name)} {MissingTablesHint(text, recovery)}",
+                    ExitCodes.InvalidInput);
+        }
+        options = mode == MissingTablesMode.Supplement
+            ? options with { AddProgramTables = true }
+            : options with { RecoveredProgramId = recovery!.CurrentProgramId };
+        var replanned = plan.Route == ClipExportRoute.FrameAccurate
+            ? ClipExportPlanner.Plan(plan.FrameAccurate!, options)
+            : ClipExportPlanner.Plan(plan.Transport!, options);
+        return CreateClipTask(task.Label, replanned, options, recovery) with { IntermediateDirectory = task.IntermediateDirectory };
     }
+
+    /// <summary>剪辑起点附近缺少节目表时返回第一个片段的起点与当前节目；节目表完整或这类输出不检查时返回 null。</summary>
+    private static async Task<(long Position, int? Program)?> FindMissingTablesCutAsync(ClipExportPlan plan, int? currentProgram,
+        CancellationToken token)
+    {
+        if (plan.Route == ClipExportRoute.FrameAccurate)
+        {
+            var preparation = await new FrameAccurateExportService().PrepareAsync(plan.FrameAccurate!, token)
+                .ConfigureAwait(false);
+            return preparation.MissingProgramTablePosition is { } position ? (position, preparation.ProgramId) : null;
+        }
+        if (plan.Route is not (ClipExportRoute.Copy or ClipExportRoute.Merge) || plan.Transport is not { ProgramId: null } request ||
+            await TsExportProgramTableProbe.HasTablesAsync(request, token).ConfigureAwait(false))
+            return null;
+        // 与写出时相同的排序、合并与包对齐规则确定第一个片段的起点。
+        await using var input = OpenSource(request.SourcePath);
+        var start = request.Ranges.Count == 0 ? 0 : Math.Max(0, request.Ranges.Min(range => range.StartPosition));
+        var layout = TsPacketLayout.Detect(input, token, start);
+        var ranges = TsClipMerger.NormalizeRanges(request.Ranges, input.Length, layout);
+        if (ranges.Count == 0)
+            throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
+        return (ranges[0].StartPosition, request.AudioDelayProgramId ?? currentProgram);
+    }
+
+    /// <summary>
+    /// 缺少节目表时可用的处理方式，与桌面端提示中给出的选择相同：能补充时只提补充，否则提仅导出当前节目；
+    /// 没有查找结果时说明找不回节目表。
+    /// </summary>
+    private static string MissingTablesHint(CLIText text, TsProgramTableRecovery? recovery) =>
+        recovery is null ? text.String_Cut_TablesUnrecoverableHint
+        : recovery.CanSupplement ? text.String_Cut_TablesSupplementHint
+        : recovery.CanExportCurrentProgram ? text.String_Cut_TablesCurrentProgramHint(recovery.ProgramCount,
+            recovery.CompletePrograms.Count, recovery.CurrentProgramId!.Value)
+        : text.String_Cut_TablesUnrecoverableHint;
 
     /// <summary>读取 TS 节目清单（不需要 FFmpeg），用于确定视频与音频 PID。</summary>
     private static async Task<TsCheckResult> ReadTsCatalogAsync(string path, CancellationToken token)
