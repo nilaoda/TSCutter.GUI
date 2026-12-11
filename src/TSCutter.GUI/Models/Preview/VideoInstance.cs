@@ -164,6 +164,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private int videoStreamIndex = 0;
     private AVRational timeBase;
     private long firstFrameTimestamp = -1;
+    private bool firstFrameTimestampResolved;
     private long maxPts;
     private long currentKeyFramePts;
     private long keyFrameGap;
@@ -325,6 +326,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         var (firstPts, gap) = ReadKeyFramePacketPts(cancellationToken);
         firstFrameTimestamp = discTimeline is null ? firstPts : 0;
+        firstFrameTimestampResolved = true;
         FirstKeyFrameSeconds = discTimeline is null ? 0 : Math.Max(0, firstPts * timeBase.num / (double)timeBase.den);
         var isFlv = inFc.InputFormat?.Name is "flv" or "live_flv";
         if (isFlv && inVideoStream.Duration <= 0)
@@ -769,7 +771,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                         ThrowDecodeFailure();
 
                     // 从首次失败的关键包前预读，避免重新扫描已搜索过的长片段。
-                    Seek(Math.Max(0, (exception.ResumePts ?? lastSeekPts) - keyFrameGap * 2),
+                    Seek(Math.Max(SeekFloorPts, (exception.ResumePts ?? lastSeekPts) - keyFrameGap * 2),
                         AVSEEK_FLAG.Backward);
                     return DecodeNextSearchFrame(maxWidth, maxHeight, cancellationToken);
                 }
@@ -832,7 +834,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             cancellationToken.ThrowIfCancellationRequested();
             activeReadDeadline!.ThrowIfInterrupted();
             if (packet.StreamIndex != videoStreamIndex
-                || (!useFullPacketDecoding && packet.Pts < 0))
+                || (!useFullPacketDecoding && !IsTimelinePts(packet.Pts)))
                 continue;
 
             var isKeyPacket = (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0;
@@ -1082,7 +1084,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         {
             if (count == -1 && isNavigation)
                 return DecodePreviousKeyFrame(count, anchorPts, cancellationToken);
-            var prerollPts = Math.Max(0, targetPts - keyFrameGap * 2);
+            var prerollPts = Math.Max(SeekFloorPts, targetPts - keyFrameGap * 2);
             Seek(prerollPts, AVSEEK_FLAG.Backward);
             return DecodeNextFrame(
                 count,
@@ -1119,7 +1121,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var gap = Math.Abs(keyFrameGap);
         if (applyInitialSeek && count < 0)
         {
-            var targetPts = Math.Max(0, currentKeyFramePts - gap * Math.Abs(count) + gap / 2);
+            var targetPts = Math.Max(SeekFloorPts, currentKeyFramePts - gap * Math.Abs(count) + gap / 2);
             Seek(targetPts, AVSEEK_FLAG.Backward);
         }
 
@@ -1134,7 +1136,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             cancellationToken.ThrowIfCancellationRequested();
             activeReadDeadline?.ThrowIfInterrupted();
             if (packet.StreamIndex != videoStreamIndex
-                || (!useFullPacketDecoding && packet.Pts < 0))
+                || (!useFullPacketDecoding && !IsTimelinePts(packet.Pts)))
                 continue;
             var isKeyPacket = (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0;
             if (!useFullPacketDecoding && !isKeyPacket)
@@ -1194,7 +1196,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             delayedResult.GpuFrame?.Dispose();
         }
         // 没找到合适的关键帧，稍微向前 seek 后重试。
-        if (!AudioMode && lastSeekPts - 1000 < 0)
+        if (!AudioMode && lastSeekPts - 1000 < SeekFloorPts)
             throw new Exception("Decode Failed!");
 
         var retryStep = backward ? keyFrameGap : keyFrameGap / 2;
@@ -1357,7 +1359,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 foreach (var packet in inFc.ReadPackets())
                 {
                     activeReadDeadline!.ThrowIfInterrupted();
-                    if (packet.StreamIndex != videoStreamIndex || packet.Pts < 0)
+                    if (packet.StreamIndex != videoStreamIndex || !IsTimelinePts(packet.Pts))
                         continue;
                     if ((packet.Flags & AV_PKT_FLAG_KEY_FRAME) == 0)
                     {
@@ -1401,6 +1403,19 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         return ResolveKeyFrameTiming(keyFramePtsList, inVideoStream.StartTime, timeBase.num, timeBase.den);
     }
+
+    /// <summary>直接打开的 TS 中回绕前的画面带负时间戳，也在时间轴上；光盘与其他容器不是。</summary>
+    private bool NegativePtsOnTimeline => Disc is null && inFc.InputFormat?.Name == "mpegts";
+
+    /// <summary>包或画面的时间戳能否放上时间轴，与命令行的剪辑索引相同（<see cref="TimelinePts.IsUsable"/>）。</summary>
+    private bool IsTimelinePts(long pts) => TimelinePts.IsUsable(pts, NegativePtsOnTimeline);
+
+    /// <summary>
+    /// 向前定位与重试的下限：TS 时间轴原点为负（开头在回绕之前）时退到原点之前两个关键帧间隔，否则为 0。
+    /// </summary>
+    private long SeekFloorPts => NegativePtsOnTimeline
+        ? Math.Min(0, firstFrameTimestamp - Math.Max(1, keyFrameGap * 2))
+        : 0;
 
     internal static (long firstPts, long gap) ResolveKeyFrameTiming(
         IReadOnlyList<long> keyFramePts, long streamStartTime, int timeBaseNumerator, int timeBaseDenominator)
@@ -1689,14 +1704,15 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 if (useFullPacketDecoding && !AudioMode && exactFrameFilter is null
                     && (frame.Flags & FF.AV_FRAME_FLAG_KEY) == 0 && !IsMpeg2RefreshFrame(frame))
                     continue;
-                if (firstFrameTimestamp == -1)
+                if (!firstFrameTimestampResolved)
                 {
                     firstFrameTimestamp = frame.BestEffortTimestamp;
+                    firstFrameTimestampResolved = true;
                     maxPts = timelineDurationPts + firstFrameTimestamp;
                 }
 
                 var pts = frame.Pts;
-                if (!AudioMode && pts < 0)
+                if (!AudioMode && !IsTimelinePts(pts))
                     pts = frame.BestEffortTimestamp;
                 if (pts < prerollUntilPts)
                     continue;

@@ -227,25 +227,31 @@ public sealed class MediaClipIndex : IDisposable
     /// </summary>
     private (long Origin, long Gap) ProbeKeyFrames()
     {
-        long origin = -1;
+        long? origin = null;
         var probe = (long)Math.Ceiling(KeyFrameProbeSeconds * TimeBase.den / Math.Max(1, TimeBase.num));
         foreach (var packet in input.ReadPackets())
         {
             token.ThrowIfCancellationRequested();
-            if (packet.StreamIndex != VideoIndex || packet.Pts < 0)
+            if (packet.StreamIndex != VideoIndex || !IsTimelinePts(packet.Pts))
                 continue;
-            if (origin >= 0 && packet.Pts - origin > probe)
+            if (origin is { } first && packet.Pts - first > probe)
                 break;
             if ((packet.Flags & 1) == 0)
                 continue;
-            if (origin < 0)
+            if (origin is not { } start)
                 origin = packet.Pts;
-            else if (packet.Pts > origin)
-                return (origin, packet.Pts - origin);
+            else if (packet.Pts > start)
+                return (start, packet.Pts - start);
         }
         token.ThrowIfCancellationRequested();
-        return origin >= 0 ? (origin, 0) : throw new InvalidDataException("The video has no keyframes.");
+        return origin is { } value ? (value, 0) : throw new InvalidDataException("The video has no keyframes.");
     }
+
+    /// <summary>
+    /// 包时间戳能否放上时间轴，与桌面端相同（<see cref="TimelinePts.IsUsable"/>）：TS 中回绕前的负时间戳保留，
+    /// 其他容器跳过负时间戳（编辑列表裁掉的前置画面）。
+    /// </summary>
+    private bool IsTimelinePts(long pts) => TimelinePts.IsUsable(pts, IsTransportStream);
 
     /// <summary>
     /// 取覆盖 <paramref name="target"/> 的片段：先查最近读取的片段，否则定位到目标之前读取。
@@ -316,7 +322,7 @@ public sealed class MediaClipIndex : IDisposable
         foreach (var packet in input.ReadPackets())
         {
             token.ThrowIfCancellationRequested();
-            if (packet.StreamIndex != VideoIndex || packet.Pts < 0)
+            if (packet.StreamIndex != VideoIndex || !IsTimelinePts(packet.Pts))
                 continue;
             var secondField = false;
             if (sets is not null)

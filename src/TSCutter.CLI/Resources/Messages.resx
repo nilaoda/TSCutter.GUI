@@ -290,6 +290,7 @@ Examples:
   <data name="String.Cut.NothingLeft" xml:space="preserve"><value>Nothing is left after removing these ranges; no file was written.</value></data>
   <data name="String.Cut.PointsRemarkEnd" xml:space="preserve"><value>A removal end does not record the packet where playback resumes (saved by an older version). Mark the end again in the desktop app and save, or save new clip points with Smart cut enabled.</value></data>
   <data name="String.Cut.PointsTrackMissing" xml:space="preserve"><value>The saved video track {0} is not in the input (or not in the selected program).</value></data>
+  <data name="String.Cut.PointsOtherTimeline" xml:space="preserve"><value>These clip points were saved for this file, but its timeline now starts at a different frame (they come from an earlier version or another video track). Open this file in the desktop app to relocate them.</value></data>
   <data name="String.Cut.AudioRebuildWithDtsCorrection" xml:space="preserve"><value>This source requires video DTS correction. Frame-accurate export cannot rebuild audio tracks while correcting DTS.</value></data>
   <data name="String.Cut.AudioRebuildRequiresNativeTs" xml:space="preserve"><value>Frame-accurate audio rebuilding is unavailable with the selected TS writer.</value></data>
   <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>Frame-accurate cutting is not available for this video: {0}</value></data>
