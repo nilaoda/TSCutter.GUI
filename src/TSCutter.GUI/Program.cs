@@ -21,6 +21,21 @@ sealed class Program
 {
     private static string? StartupErrorMessage { get; set; }
 
+    // Flagged invocations must never open a desktop window: several are headless
+    // smoke tests or web/CLI commands driven by scripts that would otherwise hang
+    // on a modal dialog. Keep this in sync with the branches in Main.
+    private static bool IsCommandLineMode(string[] args)
+    {
+        if (args.Length == 0)
+            return false;
+
+        // --apply-update is normally handled before AppDataPaths.Initialize(), but
+        // is listed here too so this helper covers every non-GUI entry point.
+        return args[0] is "--web-ui" or "--web-user" or "--apply-update"
+            or "--verify-static-graphics" or "--verify-static-ffmpeg"
+            or "--verify-static-musl-runtime";
+    }
+
     // Initialization code. Don't use any Avalonia, third-party APIs or any
     // SynchronizationContext-reliant code before AppMain is called: things aren't initialized
     // yet and stuff might break.
@@ -43,6 +58,8 @@ sealed class Program
         {
             var message = AppDataPaths.StartupError;
             Console.Error.WriteLine(message);
+            if (IsCommandLineMode(args))
+                return 2;
             try
             {
                 StartupErrorMessage = message;
