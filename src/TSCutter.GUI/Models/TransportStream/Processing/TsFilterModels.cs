@@ -4,24 +4,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace TSCutter.GUI.Models.TransportStream.Processing;
 
-public enum TsFilterErrorCode
-{
-    SameFile,
-    SyncLost,
-    PatTooLarge,
-    PmtTooLarge,
-    SdtTooLarge,
-    DuplicateOutputPath,
-    MissingProgram,
-    OutputExists
-}
-
-public sealed class TsFilterException(TsFilterErrorCode code, params object[] arguments) : Exception
-{
-    public TsFilterErrorCode Code { get; } = code;
-    public object[] Arguments { get; } = arguments;
-}
-
 public sealed partial class TsFilterPidItem : ObservableObject
 {
     public required int Pid { get; init; }
@@ -50,36 +32,6 @@ public sealed partial class TsFilterPidItem : ObservableObject
     partial void OnIsSelectedChanged(bool value) => SelectionChanged?.Invoke();
 }
 
-public sealed class TsFilterPlan
-{
-    public HashSet<int> ExplicitPids { get; } = [];
-    public HashSet<int> EffectivePids { get; } = [];
-    public HashSet<int> SelectedPrograms { get; } = [];
-    public HashSet<int> PcrOnlyPids { get; } = [];
-    public HashSet<int> ServiceInformationPids { get; } = [];
-    public Dictionary<int, byte[]> PsiSections { get; } = [];
-    public long EstimatedPacketCount { get; set; }
-}
-
-public readonly record struct TsFilterProgress(
-    long BytesProcessed,
-    long FileSize,
-    long BytesWritten,
-    long PacketsWritten,
-    double BytesPerSecond,
-    TimeSpan Elapsed)
-{
-    public double Percent => FileSize > 0 ? BytesProcessed * 100.0 / FileSize : 0;
-}
-
-public sealed class TsFilterResult
-{
-    public required long BytesProcessed { get; init; }
-    public required long BytesWritten { get; init; }
-    public required long PacketsWritten { get; init; }
-    public required TimeSpan Elapsed { get; init; }
-}
-
 public sealed partial class TsServiceFilterItem : ObservableObject
 {
     public required int ServiceId { get; init; }
@@ -100,19 +52,4 @@ public sealed partial class TsServiceFilterItem : ObservableObject
     public event Action? SelectionChanged;
 
     partial void OnIsSelectedChanged(bool value) => SelectionChanged?.Invoke();
-}
-
-public sealed class TsServiceFilterOutput
-{
-    public required int ServiceId { get; init; }
-    public required string OutputPath { get; init; }
-}
-
-public sealed class TsServiceFilterBatchResult
-{
-    public required long BytesProcessed { get; init; }
-    public required long BytesWritten { get; init; }
-    public required long PacketsWritten { get; init; }
-    public required int OutputCount { get; init; }
-    public required TimeSpan Elapsed { get; init; }
 }

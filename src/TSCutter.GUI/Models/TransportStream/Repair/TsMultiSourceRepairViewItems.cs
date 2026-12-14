@@ -77,3 +77,10 @@ public sealed partial class TsRepairLargeGapItem : ObservableObject
 
     partial void OnIsSelectedChanged(bool value) => SelectionChanged?.Invoke();
 }
+
+public sealed class TsRepairCoverageItem
+{
+    public required string SourceText { get; init; }
+    public required string RangeText { get; init; }
+    public required string RoleText { get; init; }
+}

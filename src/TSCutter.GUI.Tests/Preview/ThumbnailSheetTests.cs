@@ -1,10 +1,9 @@
-using TSCutter.GUI.FFmpeg;
 using Avalonia;
 using Avalonia.Media;
 using System.Linq;
 using System.Text.Json;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Rendering;
 using Xunit;
 using TSCutter.GUI.Models.Application;

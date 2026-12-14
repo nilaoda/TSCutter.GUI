@@ -4,9 +4,11 @@ using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Editing;
+using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Tests.Editing;
 
+[Collection("Media file access")]
 public sealed class CutterProjectServiceTests
 {
     [Fact]
@@ -82,10 +84,12 @@ public sealed class CutterProjectServiceTests
         var source = files.CreateSource();
         var json = CutterProjectService.Serialize(CreateProject(source));
 
-        using (var stream = new FileStream(source.Path, FileMode.Open, FileAccess.Write))
+        using (var stream = new FileStream(source.Path, FileMode.Open, FileAccess.ReadWrite))
         {
             stream.Position = 30_000;
-            stream.WriteByte(255);
+            var original = stream.ReadByte();
+            stream.Position--;
+            stream.WriteByte((byte)(original ^ 0xFF));
         }
         Assert.Throws<ProjectSourceChangedException>(() => CutterProjectService.Deserialize(json));
 
@@ -185,6 +189,108 @@ public sealed class CutterProjectServiceTests
         Assert.All(project.Queue, item => Assert.Same(project.Source, item.Source));
         Assert.InRange(project.Source!.AnchorOffsets.Count, 2, 32);
         CutterProjectService.Validate(project);
+    }
+
+    [Fact]
+    public async Task JoinerOnlyProjectPreservesOriginalRangesAndRelocatesRepeatedSources()
+    {
+        using var files = new ProjectTestFiles();
+        var source = files.CreateSource();
+        var other = Path.Combine(files.DirectoryPath, "other.mp4");
+        File.WriteAllBytes(other, new byte[1024]);
+        var frame = new KeptBoundary(1, 90000, 188);
+        var first = new ProjectJoinerItem
+        {
+            Source = source, ProgramId = 12, VideoStreamIndex = 2, VideoPid = 256,
+            PreviewSelection = new(2, 256, 12), ExcludedStreamPids = [257],
+            Ranges = [new(frame, frame), new(new KeptBoundary(2, long.MinValue, -1), null)]
+        };
+        var second = new ProjectJoinerItem
+        {
+            Source = new ProjectSource { Path = other }, VideoStreamIndex = 0, StreamIndices = [0, 1],
+            Ranges = Enumerable.Range(0, 257).Select(i => new KeptRange(
+                new KeptBoundary(i, long.MinValue, -1), new KeptBoundary(i + 0.5, long.MinValue, -1))).ToList()
+        };
+        var last = new ProjectJoinerItem
+        {
+            Source = new ProjectSource { Path = source.Path },
+            Ranges = [new(frame, new KeptBoundary(3, 270000, 752))]
+        };
+        var project = new CutterProject
+        {
+            Version = 7,
+            Joiner = new ProjectJoiner { CutMode = ClipCutMode.FrameAccurate, PreferredContainer = "MKV", Entries = [first, second, last] }
+        };
+        CutterProjectService.PopulateSources(project);
+        Assert.Same(first.Source, last.Source);
+        Assert.Equal(new long[] { 188, 752 }, first.Source.AnchorOffsets);
+        var path = Path.Combine(files.DirectoryPath, "join.tscut");
+        await CutterProjectService.SaveAsync(path, project);
+        var moved = Path.Combine(files.DirectoryPath, "moved.ts");
+        File.Move(source.Path, moved);
+        var restored = await CutterProjectService.LoadAsync(path,
+            sourceLocations: new Dictionary<string, string> { [source.Path] = moved });
+
+        Assert.Null(restored.Source);
+        Assert.Empty(restored.Queue);
+        var joiner = Assert.IsType<ProjectJoiner>(restored.Joiner);
+        Assert.Equal(ClipCutMode.FrameAccurate, joiner.CutMode);
+        Assert.Equal("MKV", joiner.PreferredContainer);
+        Assert.Equal(new[] { moved, other, moved }, joiner.Entries.Select(item => item.Source.Path));
+        Assert.Equal(first.Ranges, joiner.Entries[0].Ranges);
+        Assert.Equal(first.PreviewSelection, joiner.Entries[0].PreviewSelection);
+        Assert.Equal(first.ExcludedStreamPids, joiner.Entries[0].ExcludedStreamPids);
+        Assert.Equal(second.StreamIndices, joiner.Entries[1].StreamIndices);
+        Assert.Equal(second.Ranges, joiner.Entries[1].Ranges);
+        Assert.Equal(last.Ranges, joiner.Entries[2].Ranges);
+    }
+
+    [Fact]
+    public void OnlyAnExplicitVersionSevenJoinerMayBeEmpty()
+    {
+        var project = new CutterProject { Version = 7 };
+        Assert.Throws<InvalidDataException>(() => CutterProjectService.Validate(project));
+        project.Joiner = new ProjectJoiner();
+        var restored = CutterProjectService.Deserialize(CutterProjectFile.Serialize(project));
+        Assert.Empty(restored.Joiner!.Entries);
+        project.Version = 6;
+        Assert.Throws<InvalidDataException>(() => CutterProjectService.Validate(project));
+        project.Version = 7;
+        project.Joiner.PreferredContainer = "TS";
+        Assert.Throws<InvalidDataException>(() => CutterProjectService.Validate(project));
+    }
+
+    [Fact]
+    public async Task JoinerSourcesAreProtectedFromProjectAndExportWritesAndCheckedAgainstWorkspace()
+    {
+        using var files = new ProjectTestFiles();
+        var project = CreateProject(files.CreateSource());
+        var path = Path.Combine(files.DirectoryPath, "media.tscut");
+        File.Copy(project.Source!.Path, path);
+        var entry = new ProjectJoinerItem
+        {
+            Source = CutterProjectService.Snapshot(path), Ranges = [new(new KeptBoundary(0, long.MinValue, -1), null)]
+        };
+        project.Version = 7;
+        project.Joiner = new ProjectJoiner { Entries = [entry] };
+        CutterProjectService.Validate(project);
+        await Assert.ThrowsAsync<InvalidDataException>(() => CutterProjectService.SaveAsync(path, project));
+        project.Queue[0].OutputFilePath = path;
+        Assert.Throws<InvalidDataException>(() => CutterProjectService.Validate(project));
+
+        using var outside = new ProjectTestFiles();
+        entry.Source = outside.CreateSource();
+        var joinerOnly = new CutterProject { Version = 7, Joiner = project.Joiner };
+        var directory = MediaFileUtil.CanonicalDirectory(files.DirectoryPath);
+        var workspace = new MediaWorkspace(directory, directory);
+        var previous = MediaFileAccess.Current;
+        MediaFileAccess.ConfigureForProcess(new MediaFileAccess(workspace, error => error.ToString()));
+        try
+        {
+            var error = Assert.Throws<InvalidDataException>(() => CutterProjectService.Prepare(joinerOnly));
+            Assert.Equal(nameof(MediaFileAccessError.ProjectOutsideWorkspace), error.Message);
+        }
+        finally { MediaFileAccess.ConfigureForProcess(previous); }
     }
 
     [Fact]

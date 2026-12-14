@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace TSCutter.FFmpeg.Editing.Export;
+
+internal sealed record ClipExportProgress
+{
+    public Action<double, long>? Copy { get; init; }
+    public IProgress<TsFilterProgress>? Program { get; init; }
+    public IProgress<TsClipMergeProgress>? Merge { get; init; }
+    public IProgress<RemuxExportProgress>? Remux { get; init; }
+    public IProgress<FrameAccurateExportProgress>? FrameAccurate { get; init; }
+}
+
+/// <summary>执行已确定的导出路由，按规划接入音轨重建、轨道删除与输出处理。</summary>
+internal static class ClipExportExecutor
+{
+    public static async Task<ExportModifiers> ExecuteAsync(ClipExportPlan plan, ClipExportProgress progress,
+        CancellationToken token, ExportTsCheckSession? check = null, TsProgramTableRecovery? tables = null,
+        AudioRebuildSideFiles? sideFiles = null)
+    {
+        var service = ExportModifiers.None;
+        var output = await AudioRebuildExport.RunAsync(plan.SourcePath, plan.OutputPath, plan.AudioRebuild,
+            plan.ExcludedPids, plan.OutputProcessing, check, async session =>
+            {
+                service = await WriteAsync(plan, progress, token, session, tables, null).ConfigureAwait(false);
+            }, sideFiles).ConfigureAwait(false);
+        return service | output;
+    }
+
+    public static async Task<ExportModifiers> WriteTransportAsync(ClipExportPlan plan, Stream transport,
+        AudioRebuildSideFiles sideFiles, ClipExportProgress progress, CancellationToken token)
+    {
+        if (!plan.CanWriteTransport)
+            throw new InvalidOperationException("This export does not produce a transport stream.");
+        // 仅选择轨道时由下游封装器按源 PID 排除；重建音轨时在重组流内排除。
+        if (plan.AudioRebuild is not { HasWork: true })
+        {
+            var service = await WriteAsync(plan, progress, token, null, null, transport).ConfigureAwait(false);
+            return service | (plan.Route == ClipExportRoute.FrameAccurate && plan.ExcludedPids.Count > 0
+                ? ExportModifiers.TracksSelected : ExportModifiers.None);
+        }
+
+        var modifiers = ExportModifiers.None;
+        var output = await AudioRebuildExport.RunToStreamAsync(plan.SourcePath, plan.AudioRebuild, plan.ExcludedPids,
+            sideFiles, transport, async stream =>
+            {
+                modifiers = await WriteAsync(plan, progress, token, null, null, stream).ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        return modifiers | output;
+    }
+
+    private static async Task<ExportModifiers> WriteAsync(ClipExportPlan plan, ClipExportProgress progress,
+        CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, Stream? transport)
+    {
+        switch (plan.Route)
+        {
+            case ClipExportRoute.FrameAccurate:
+                return await new FrameAccurateExportService().ExportAsync(plan.FrameAccurate!, progress.FrameAccurate,
+                    token, check, tables, plan.UseRecoveredProgram, transport).ConfigureAwait(false);
+            case ClipExportRoute.Remux:
+                return await new RemuxExportService().ExportAsync(plan.Remux!, progress.Remux, token, check).ConfigureAwait(false);
+            case ClipExportRoute.Merge:
+                await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
+                    plan.AddProgramTables, check, tables, transport), token).ConfigureAwait(false);
+                break;
+            default:
+                var range = plan.Transport!.Ranges[0];
+                var start = range.StartPosition;
+                var end = range.EndPosition;
+                var copy = plan.Route switch
+                {
+                    ClipExportRoute.Program => Task.Run(() => new TsProgramClipExportService().ExportAsync(plan.SourcePath,
+                        plan.OutputPath, start, end, plan.ProgramId!.Value, progress.Program, token, check, transport), token),
+                    ClipExportRoute.RawCopy => TsClipCopyService.CopyRangeAsync(Path.GetFullPath(plan.SourcePath), plan.OutputPath,
+                        start, end, progress.Copy, token, check),
+                    _ => transport is null
+                        ? TsClipCopyService.CopyAsync(plan.SourcePath, plan.OutputPath, start, end, progress.Copy, token, check)
+                        : TsClipCopyService.CopyToAsync(plan.SourcePath, transport, start, end, progress.Copy, token)
+                };
+                await copy.ConfigureAwait(false);
+                break;
+        }
+        return ExportModifiers.None;
+    }
+}

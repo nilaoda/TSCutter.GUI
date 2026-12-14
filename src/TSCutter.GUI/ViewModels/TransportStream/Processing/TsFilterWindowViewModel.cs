@@ -20,6 +20,7 @@ using TSCutter.GUI.Services.TransportStream.Processing;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.TransportStream.Analysis;
+using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels;
 
 namespace TSCutter.GUI.ViewModels.TransportStream.Processing;
@@ -167,7 +168,7 @@ public partial class TsFilterWindowViewModel : ViewModelBase, IModalDialogViewMo
         {
             systemProgress.Fail(exception);
             if (!_isClosing && generation == _generation)
-                StatusText = string.Format(LocalizationManager.Instance.String_TsFilter_Status_Failed, exception.Message);
+                StatusText = string.Format(LocalizationManager.Instance.String_TsFilter_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {
@@ -361,7 +362,7 @@ public partial class TsFilterWindowViewModel : ViewModelBase, IModalDialogViewMo
         {
             systemProgress.Fail(exception);
             if (!_isClosing)
-                StatusText = string.Format(LocalizationManager.Instance.String_TsFilter_Status_Failed, exception.Message);
+                StatusText = string.Format(LocalizationManager.Instance.String_TsFilter_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {

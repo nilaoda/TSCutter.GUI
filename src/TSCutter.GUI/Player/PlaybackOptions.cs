@@ -1,5 +1,4 @@
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Models.Discs;
 
 namespace TSCutter.GUI.Player;
 

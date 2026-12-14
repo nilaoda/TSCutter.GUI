@@ -68,6 +68,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
         var server = builder.Build();
         server.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(15), KeepAliveTimeout = TimeSpan.FromSeconds(15) });
         server.MapGet("/", (RequestDelegate)(context => WebUiHttp.ServeAsset(context, "index.html", "text/html; charset=utf-8").ExecuteAsync(context)));
+        server.MapGet("/favicon.ico", (RequestDelegate)(context => WebUiHttp.ServeAsset(context, "favicon.ico", "image/x-icon").ExecuteAsync(context)));
         foreach (var asset in new[] { "remote.js", "video-playback.js", "touchpad.js", "viewport.js", "remote.css" })
         {
             var contentType = asset.EndsWith(".css", StringComparison.Ordinal) ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";

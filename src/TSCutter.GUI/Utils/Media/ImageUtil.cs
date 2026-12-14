@@ -1,4 +1,3 @@
-using TSCutter.GUI.FFmpeg;
 using System;
 using System.Globalization;
 using System.IO;
@@ -10,7 +9,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using SkiaSharp;
 using TSCutter.GUI.Views.Editing;
 
@@ -183,17 +182,9 @@ public static class ImageUtil
         PixelSize displaySourceSize,
         bool requiresCorrection)
     {
-        if (!requiresCorrection
-            || source.PixelSize.Width <= 0
-            || source.PixelSize.Height <= 0
-            || displaySourceSize.Width <= 0
-            || displaySourceSize.Height <= 0)
-        {
-            return null;
-        }
-
-        var displayAspectRatio = displaySourceSize.Width / (double)displaySourceSize.Height;
-        var correctedWidth = (int)Math.Round(source.PixelSize.Height * displayAspectRatio);
+        var correctedWidth = DisplayGeometry.CorrectedWidth(
+            source.PixelSize.Width, source.PixelSize.Height,
+            displaySourceSize.Width, displaySourceSize.Height, requiresCorrection);
         if (correctedWidth <= 0 || correctedWidth == source.PixelSize.Width)
             return null;
 

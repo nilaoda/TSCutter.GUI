@@ -1,5 +1,6 @@
 using System;
 using Classic.Avalonia.Theme;
+using TSCutter.GUI.Themes;
 using TSCutter.GUI.ViewModels.TransportStream.Processing;
 
 namespace TSCutter.GUI.Views.TransportStream.Processing;
@@ -9,6 +10,8 @@ public partial class TsFilterWindow : ClassicWindow
     public TsFilterWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsFilterWindowViewModel { IsBusy: true });
         Loaded += OnLoaded;
         Closed += OnClosed;
     }

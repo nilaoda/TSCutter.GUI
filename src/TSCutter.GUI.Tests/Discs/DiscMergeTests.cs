@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using Avalonia;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Discs;
@@ -10,7 +9,7 @@ using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Tests.FFmpeg;
 using Xunit;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Discs;
 
@@ -44,7 +43,7 @@ public sealed class DiscMergeTests
         }
     }
 
-    private static async Task VerifyMerge(TSCutter.GUI.Models.Discs.DiscInput input, (double, double)[] ranges,
+    private static async Task VerifyMerge(DiscInput input, (double, double)[] ranges,
         string extension, string outputDirectory, string label)
     {
         await DiscIntegrationTests.RunUiAsync(async () =>
@@ -182,7 +181,7 @@ public sealed class DiscMergeTests
         }
     }
 
-    private static VideoInstance Open(string path, TSCutter.GUI.Models.Discs.DiscInput? disc = null)
+    private static VideoInstance Open(string path, DiscInput? disc = null)
     {
         var video = new VideoInstance(path, discInput: disc);
         try

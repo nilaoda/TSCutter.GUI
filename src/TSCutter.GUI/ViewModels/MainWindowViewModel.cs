@@ -26,7 +26,6 @@ using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
 using TSCutter.GUI.Rendering;
 using TSCutter.GUI.Rendering.Gpu;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Discs;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Models.TransportStream.Processing;
@@ -70,6 +69,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             var projectName = (_projectPath is null ? string.Empty :
                 $" [{Path.GetFileName(_projectPath)}]") +
                 (_recoveredUnsaved ? $" ({LocalizationManager.Instance.String_Recovery_TitleMarker})" : string.Empty);
+            if (IsEditingJoinerEntry)
+                return $"{TitleInfo} - {JoinerEditText}{projectName}";
             if (!string.IsNullOrEmpty(VideoPath))
                 return $"{TitleInfo} - {Path.GetFileName(VideoPath)}{projectName}";
             return TitleInfo + projectName;
@@ -111,6 +112,25 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         enableSdrToneMapping = configService.CurrentConfig.EnableSdrToneMapping;
         preferHardwareDecodingForPreview = configService.CurrentConfig.PreferHardwareDecoding;
         _exportCurrentProgramOnly = configService.CurrentConfig.ExportCurrentProgramOnly;
+        _joinerEntries.CollectionChanged += OnJoinerEntriesChanged;
+        _joinerEntries.SourceInfoChanged += () =>
+        {
+            OnPropertyChanged(nameof(JoinerQueueText));
+            if (IsEditingJoinerEntry)
+                OnPropertyChanged(nameof(SelectedClipsSummaryStr));
+        };
+        ((INotifyPropertyChanged)_joinerEntries).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(JoinerQueue.IsEditing))
+            {
+                AddToJoinerCommand.NotifyCanExecuteChanged();
+                OpenJoinerCommand.NotifyCanExecuteChanged();
+                SaveProjectCommand.NotifyCanExecuteChanged();
+                SaveProjectAsCommand.NotifyCanExecuteChanged();
+            }
+            else if (e.PropertyName == nameof(JoinerQueue.PreferredContainer))
+                OnPropertyChanged(nameof(HasUnsavedProjectChanges));
+        };
         ExportQueue.CollectionChanged += (_, e) =>
         {
             var processing = ConfiguredTsOutputProcessing;
@@ -177,6 +197,11 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         OnPropertyChanged(nameof(RemoveModeToolTip));
         OnPropertyChanged(nameof(FrameAccurateUnavailableText));
         OnPropertyChanged(nameof(FrameAccurateToolTip));
+        OnPropertyChanged(nameof(JoinerQueueText));
+        OnPropertyChanged(nameof(JoinerEditText));
+        OnPropertyChanged(nameof(JoinerEditHeading));
+        OnPropertyChanged(nameof(SaveClipMenuText));
+        OnPropertyChanged(nameof(AddToJoinerMenuText));
     }
 
     private long _displayedFramePosition = -1;
@@ -202,15 +227,23 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     private PickedClip? _clipSelectionAnchor;
     public int SelectedClipCount => Clips.Count(clip => clip.IsSelected);
 
-    // 按选中数量复用现有输出命令，让按钮的文案、可用状态和执行行为保持一致。
+    // 普通剪辑的保存快捷键只保存当前片段；编辑合并队列条目时，保存命令应用草稿中的全部范围。
+    public IRelayCommand SaveClipCommand => IsEditingJoinerEntry ? ApplyJoinerEditCommand : SaveVideoClickCommand;
+    public string SaveClipMenuText => IsEditingJoinerEntry ? LocalizationManager.Instance.String_Joiner_ApplyEdit
+        : LocalizationManager.Instance.String_Menu_SaveClip;
+
+    // 编辑合并队列条目时，输出按钮用于应用草稿；普通剪辑时，按选中数量切换单段保存和合并导出。
     // 删除模式下只有一种输出：删除选中的范围，其余部分合并为一个文件。
-    public IAsyncRelayCommand ClipOutputCommand => IsRemoveMode ? ExportRemovingSelectedRangesCommand
+    public IRelayCommand ClipOutputCommand => IsEditingJoinerEntry ? ApplyJoinerEditCommand
+        : IsRemoveMode ? ExportRemovingSelectedRangesCommand
         : SelectedClipCount > 1 ? MergeSelectedClipsCommand
         : SaveVideoClickCommand;
-    public string ClipOutputText => IsRemoveMode ? LocalizationManager.Instance.String_RemoveMode_Export
+    public string ClipOutputText => IsEditingJoinerEntry ? LocalizationManager.Instance.String_Joiner_ApplyEdit
+        : IsRemoveMode ? LocalizationManager.Instance.String_RemoveMode_Export
         : SelectedClipCount > 1 ? LocalizationManager.Instance.String_MergeClips_Button
         : LocalizationManager.Instance.String_SaveClip;
-    public string ClipOutputToolTip => IsRemoveMode
+    public string ClipOutputToolTip => IsEditingJoinerEntry ? LocalizationManager.Instance.String_Joiner_ApplyEditTip
+        : IsRemoveMode
         ? string.Format(LocalizationManager.Instance.String_RemoveMode_ExportTip, SelectedClipCount)
         : SelectedClipCount > 1
         ? string.Format(LocalizationManager.Instance.String_MergeClips_ButtonTip, SelectedClipCount)
@@ -223,7 +256,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             ReferenceEquals(clip, SelectedClip), clip.DisplayName, clip.Notes, clip.Color, Removed: IsRemoveMode))
         .ToArray();
 
-    public string SelectedClipEstimatedSizeStr => IsRemoveMode ? RemoveModeSizeStr
+    public string SelectedClipEstimatedSizeStr => IsEditingJoinerEntry ? string.Empty
+        : IsRemoveMode ? RemoveModeSizeStr
         : GetSelectedMergedOutputSize(removed: false) is { } mergedSize ? mergedSize
         : SelectedClipCount > 1
         ? IsProgramExportFiltered || IsRemuxExport || UsesFrameAccurateCut && !CanEstimateFrameAccurateSize ? FilteredClipSizeStr
@@ -257,6 +291,15 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     {
         get
         {
+            if (_joinerEdit is { } draft)
+            {
+                if (Clips.Count == 0)
+                    return LocalizationManager.Instance.String_Joiner_EditEmpty;
+                var ranges = JoinerExportService.NormalizeEntry(CaptureJoinerRanges(Clips, selectedOnly: false));
+                var seconds = JoinerQueueItem.EstimateDuration(ranges, draft.Item.Info);
+                return string.Format(LocalizationManager.Instance.String_Joiner_EditSummary,
+                    Clips.Count, JoinerQueueItem.FormatDuration(seconds));
+            }
             if (IsRemoveMode)
                 return RemoveModeSummaryStr;
             var aggregate = GetSelectedClipAggregate();
@@ -368,6 +411,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         ExportClipPointsCommand.NotifyCanExecuteChanged();
         PlaySelectedClipCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(SelectedClipCount));
+        OnPropertyChanged(nameof(AddToJoinerMenuText));
+        AddToJoinerCommand.NotifyCanExecuteChanged();
+        ApplyJoinerEditCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(ClipOutputCommand));
         OnPropertyChanged(nameof(ClipOutputText));
         OnPropertyChanged(nameof(ClipOutputToolTip));
@@ -539,11 +585,20 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
     }
 
+    // 暂停和定位关键帧期间可能切换视频或进入、退出条目编辑。写入标记前须核对视频和草稿。
+    private async Task<bool> PrepareClipMarkAsync()
+    {
+        var draft = _joinerEdit;
+        var video = _videoInstance;
+        await PausePlaybackForNavigationAsync();
+        return await SnapDisplayedFrameToKeyFrameAsync() && ReferenceEquals(draft, _joinerEdit) &&
+            ReferenceEquals(video, _videoInstance);
+    }
+
     [RelayCommand(CanExecute = nameof(CanMarkVideo))]
     private async Task AddClipAsync()
     {
-        await PausePlaybackForNavigationAsync();
-        if (!await SnapDisplayedFrameToKeyFrameAsync())
+        if (!await PrepareClipMarkAsync())
             return;
         RecordHistory();
         AddClipCore();
@@ -596,8 +651,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     [RelayCommand(CanExecute = nameof(CanMarkSelectedClip))]
     private async Task MarkClipStartAsync()
     {
-        await PausePlaybackForNavigationAsync();
-        if (!await SnapDisplayedFrameToKeyFrameAsync())
+        if (!await PrepareClipMarkAsync())
             return;
         RecordHistory();
         MarkClipStartCore();
@@ -631,8 +685,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     {
         if (!CanMarkVideo || (!ensureSelectedClip && SelectedClip is null))
             return;
-        await PausePlaybackForNavigationAsync();
-        if (!await SnapDisplayedFrameToKeyFrameAsync())
+        if (!await PrepareClipMarkAsync())
             return;
         // 先冻结当前显示帧。扫描期间允许导航，结果仍属于点击时的画面和片段。
         var video = _videoInstance;
@@ -655,7 +708,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             // 帧精确导出按 PTS 定位，不需要关键帧模式的 TS 字节终点。
             var endPosition = video is { CanRemuxClip: true } || frameAccurate ? Math.Max(1, position) :
                 await TsClipBoundaryResolver.ResolveEndAsync(path, position, pts90k,
-                    signature, cancellation.Token);
+                    signature, cancellation.Token, video?.EndFieldContinuation);
             if (cancellation.IsCancellationRequested || !ReferenceEquals(_clipEndCancellation, cancellation)
                 || !ReferenceEquals(video, _videoInstance) || clip is not null && !Clips.Contains(clip))
                 return;
@@ -720,10 +773,15 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     [RelayCommand(CanExecute = nameof(CanMarkVideo))]
     private async Task MarkClipStartShortcutAsync()
     {
-        await PausePlaybackForNavigationAsync();
-        if (!await SnapDisplayedFrameToKeyFrameAsync())
+        if (!await PrepareClipMarkAsync())
             return;
         RecordHistory();
+        // 当前画面在选中片段已标记的终点处或之后时，新建一段而不是改动选中片段，按 I、O 即可连续剪出多段。
+        if (SelectedClip is { } clip && clip.EndTime < DurationMax && _displayedFrameTime >= clip.EndTime)
+        {
+            AddClipCore();
+            return;
+        }
         EnsureSelectedClipCore();
         MarkClipStartCore();
     }
@@ -1293,7 +1351,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     }
 
     // 删除模式的片段是要删除的范围，不能单独保存或加入队列。
-    private bool CanOutputSelectedClip => CanEditSelectedClip && !IsRemoveMode;
+    private bool CanOutputSelectedClip => !IsEditingJoinerEntry && CanEditSelectedClip && !IsRemoveMode;
 
     [RelayCommand(CanExecute = nameof(CanOutputSelectedClip))]
     private async Task SaveVideoClickAsync() => await SaveVideoAsync();
@@ -1328,7 +1386,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             await CompleteMergedExportAsync(snapshot.Clips, outputPath, output);
     }
 
-    private bool CanMergeSelectedClips => !IsRemoveMode && CanEditVideo && SelectedClipCount >= 2 &&
+    private bool CanMergeSelectedClips => !IsEditingJoinerEntry && !IsRemoveMode && CanEditVideo && SelectedClipCount >= 2 &&
                                           Clips.Where(clip => clip.IsSelected).All(clip =>
                                               clip.EndTime > clip.StartTime &&
                                               (IsRemuxExport || UsesFrameAccurateCut || clip.StartPosition >= 0 &&
@@ -1370,6 +1428,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 LocalizationManager.Instance.String_MergeClips_NoSync,
             TsClipMergeErrorCode.InvalidRange =>
                 LocalizationManager.Instance.String_MergeClips_InvalidRange,
+            TsClipMergeErrorCode.AudioDelayTracksUnavailable =>
+                LocalizationManager.Instance.String_MergeClips_AudioDelayTracksUnavailable,
             _ => LocalizationManager.Instance.String_MergeClips_SourceChanged
         };
     }
@@ -1377,15 +1437,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     [RelayCommand(CanExecute = nameof(CanUseCurrentFile))]
     private async Task CloseVideoClickAsync()
     {
-        if (!await ConfirmProjectReplacementAsync()) return;
+        if (!await ConfirmProjectReplacementAsync(keepJoiner: true)) return;
         Close();
         ClearVars();
         SetProjectPath(null);
-        if (ExportQueue.Count == 0)
-        {
-            MarkProjectCheckpoint();
+        if (ExportQueue.Count == 0 && !HasJoinerEntries)
             DiscardRecovery();
-        }
     }
 
     [RelayCommand(CanExecute = nameof(CanUseCurrentFile))]
@@ -1742,16 +1799,58 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             return false;
         }
 
-        if (_isLoadingVideo) return false;
-        if (HasUnsavedProjectChanges)
+        if (_isLoadingVideo || _joinerWindow is { IsBusy: true }) return false;
+        var revision = _joinerEntries.Revision;
+        if (IsEditingJoinerEntry || HasUnsavedProjectChanges)
         {
             if (!await ConfirmProjectReplacementAsync()) return false;
         }
-        else if ((IsVideoInitialized || Clips.Count > 0 || ExportQueue.Count > 0) &&
+        else if ((IsVideoInitialized || Clips.Count > 0 || ExportQueue.Count > 0 || HasJoinerEntries) &&
                  !await ShowConfirmAsync(LocalizationManager.Instance.String_Project_ReplaceConfirm))
             return false;
 
-        if (_isLoadingVideo) return false;
+        // 确认期间仍可在拼接窗口修改队列。若队列未变，则锁定队列直至工程加载完成。
+        if (_isLoadingVideo || _joinerEntries.Revision != revision || _joinerEntries.IsEditing ||
+            _joinerWindow is { IsBusy: true })
+            return false;
+        _joinerEntries.IsEditing = true;
+        try
+        {
+            if (!await InstallProjectAsync(project, openFailed))
+                return false;
+        }
+        finally
+        {
+            _joinerEntries.IsEditing = false;
+        }
+        SetProjectPath(projectPath);
+        // 单独记录源文件的重新定位，保留用于比较的队列快照，才能在删掉最后一项时识别出改动。
+        _joinerSourcesRelocated = sourceLocations.Count > 0 && project.Joiner is { } joiner &&
+            joiner.Entries.Any(item => sourceLocations.Values.Contains(item.Source.Path, MediaFileUtil.PathComparer));
+        if (recoveryPath is not null)
+        {
+            // 从恢复文件载入的内容尚未保存。换源后，合并队列仍须按未保存的内容处理。
+            _savedProjectState = null;
+            _savedJoinerState = null;
+            SetRecoveredUnsaved(true);
+            if (projectPath is null && project.Source is not null)
+                RecordRecentItem(new RecentItem { Kind = RecentItemKind.Video, Path = project.Source.Path });
+            return true;
+        }
+        MarkProjectCheckpoint();
+        DiscardRecovery();
+        RecordRecentProject(projectPath!, project.Clips.Count);
+        DialogFolderMemory.Shared.RememberImport(projectPath);
+        if (sourceLocations.Count > 0)
+        {
+            _savedProjectState = null;
+            OnPropertyChanged(nameof(HasUnsavedProjectChanges));
+        }
+        return true;
+    }
+
+    private async Task<bool> InstallProjectAsync(CutterProject project, string openFailed)
+    {
         if (project.Source is not null)
         {
             VideoInstance? prepared = null;
@@ -1796,25 +1895,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
 
         await RestoreProjectAsync(project);
-        SetProjectPath(projectPath);
-        if (recoveryPath is not null)
-        {
-            // 恢复的内容与磁盘上的工程文件不同：标记为未保存，关闭或换源时提示保存。
-            // 工程文件本身没有变化，最近打开列表只在从视频开始时记录该视频。
-            _savedProjectState = null;
-            SetRecoveredUnsaved(true);
-            if (projectPath is null && project.Source is not null)
-                RecordRecentItem(new RecentItem { Kind = RecentItemKind.Video, Path = project.Source.Path });
-            return true;
-        }
-        MarkProjectCheckpoint();
-        RecordRecentProject(projectPath!, project.Clips.Count);
-        DialogFolderMemory.Shared.RememberImport(projectPath);
-        if (sourceLocations.Count > 0)
-        {
-            _savedProjectState = null;
-            OnPropertyChanged(nameof(HasUnsavedProjectChanges));
-        }
         return true;
     }
 
@@ -1904,12 +1984,16 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     private async Task SaveProjectAsAsync() => await SaveProjectCoreAsync(saveAs: true);
 
     // 首版不支持把 ISO 来源与所选标题写入工程文件，避免只存路径而丢失标题。
-    private bool CanSaveProject => !_isLoadingVideo && !HasDiscSources && (IsVideoInitialized || ExportQueue.Count > 0);
+    private bool CanSaveProject => !_isLoadingVideo && !_joinerEntries.IsEditing && !IsEditingJoinerEntry &&
+        !HasDiscSources && HasProjectContent;
+    private bool HasProjectContent => IsVideoInitialized || ExportQueue.Count > 0 || HasJoinerEntries || CanSaveClearedJoiner;
     private bool HasDiscSources => _discInput is not null || ExportQueue.Any(item =>
         item.RemuxSettings?.Disc is not null || item.FrameAccurate?.Disc is not null);
 
     private async Task<bool> SaveProjectCoreAsync(bool saveAs)
     {
+        if (IsEditingJoinerEntry)
+            return false;
         if (HasDiscSources)
         {
             await ShowMessageAsync(LocalizationManager.Instance.String_Disc_ProjectUnsupported,
@@ -1945,12 +2029,15 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             if (result?.Path is null)
                 return false;
             path = result.Path.LocalPath;
+            if (IsEditingJoinerEntry || HasDiscSources)
+                return false;
         }
 
         try
         {
             var project = CaptureProject(includeThumbnails: true);
-            var savedState = CutterProjectService.Serialize(CaptureProject(includeThumbnails: false));
+            var savedState = CutterProjectService.Serialize(CaptureMainProject(includeThumbnails: false));
+            var savedJoiner = CaptureJoinerState();
             var thumbnails = new Bitmap?[project.Clips.Count * 2];
             try
             {
@@ -1977,7 +2064,13 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             }
             SetProjectPath(path);
             _savedProjectState = savedState;
-            DiscardRecovery();
+            _savedJoinerState = savedJoiner;
+            _joinerSourcesRelocated = false;
+            SaveProjectCommand.NotifyCanExecuteChanged();
+            SaveProjectAsCommand.NotifyCanExecuteChanged();
+            OnPropertyChanged(nameof(HasUnsavedProjectChanges));
+            if (!HasUnsavedProjectChanges)
+                DiscardRecovery();
             RecordRecentProject(path, project.Clips.Count);
             return true;
         }
@@ -2001,15 +2094,32 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         return string.IsNullOrWhiteSpace(name) ? "TSCutter" : name;
     }
 
-    private CutterProject CaptureProject(bool includeThumbnails) => new()
+    private CutterProject CaptureProject(bool includeThumbnails)
+    {
+        var project = CaptureMainProject(includeThumbnails);
+        project.Joiner = _joinerEntries.Capture();
+        if (project.Joiner is null && CanSaveClearedJoiner)
+            project.Joiner = new ProjectJoiner();
+        if (project.Joiner is not null)
+            project.Version = 7;
+        return project;
+    }
+
+    // 编辑合并队列条目时，界面只显示草稿。判断工程是否改动和生成恢复快照时，仍使用原片段列表及其模式。
+    private CutterProject CaptureMainProject(bool includeThumbnails) => _joinerEdit is { } draft
+        ? BuildMainProject(includeThumbnails, draft.Clips, draft.Selected, draft.CutMode, draft.ListMode)
+        : BuildMainProject(includeThumbnails, Clips, SelectedClip, CutMode, ClipMode);
+
+    private CutterProject BuildMainProject(bool includeThumbnails, IList<PickedClip> clips, PickedClip? selected,
+        ClipCutMode cutMode, ClipListMode listMode) => new()
     {
         // 含帧精确内容的工程使用新版本号，旧版程序不会把它们误当作关键帧片段。
-        // 删除模式的片段表示要删除的范围，旧版程序会误当作保留片段，使用版本 6；含删除模式导出记录时同样如此。
-        Version = ClipMode == ClipListMode.Remove || Clips.Any(clip => clip.MergedOutput?.Removed == true) ? 6
-            : CutMode == ClipCutMode.FrameAccurate || Clips.Any(clip => clip.RequiresFrameAccurate) ||
+        // 删除模式的片段表示要删除的范围，旧版程序会误当作保留片段，至少使用版本 6；含删除模式导出记录时同样如此。
+        Version = listMode == ClipListMode.Remove || clips.Any(clip => clip.MergedOutput?.Removed == true) ? 6
+            : cutMode == ClipCutMode.FrameAccurate || clips.Any(clip => clip.RequiresFrameAccurate) ||
               ExportQueue.Any(item => item.FrameAccurate is not null) ? 5 : 4,
-        CutMode = CutMode,
-        ClipMode = ClipMode,
+        CutMode = cutMode,
+        ClipMode = listMode,
         Source = IsVideoInitialized ? new ProjectSource { Path = VideoPath } : null,
         PreviewSelection = IsVideoInitialized ? _activePreviewSelection : null,
         ExportCurrentProgramOnly = ExportCurrentProgramOnly,
@@ -2019,7 +2129,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         DolbyE = CaptureDolbyESettings(),
         ChannelMerge = CaptureChannelMergeSettings(),
         ExcludedTsPids = CaptureTsTrackSelection(),
-        Clips = Clips.Select(clip => new ProjectClip
+        Clips = clips.Select(clip => new ProjectClip
         {
             Name = clip.Name, Notes = clip.Notes, Color = clip.Color,
             StartTime = clip.StartTime,
@@ -2061,41 +2171,64 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             StartSignature = item.StartSignature,
             EndSignature = item.EndSignature
         }).ToList(),
-        SelectedClipIndex = SelectedClip is null ? -1 : Clips.IndexOf(SelectedClip),
+        SelectedClipIndex = selected is null ? -1 : clips.IndexOf(selected),
         CurrentTime = includeThumbnails ? CurrentTime : 0,
         TimelineZoomLevel = includeThumbnails ? TimelineViewport.ZoomLevel : 0,
         TimelineViewStart = includeThumbnails ? TimelineViewport.ViewStart : 0
     };
 
-    public bool HasUnsavedProjectChanges => _recoveredUnsaved || _projectPath is not null &&
-        (_savedProjectState is null ||
-         _savedProjectState != CutterProjectService.Serialize(CaptureProject(includeThumbnails: false)));
-
-    private void MarkProjectCheckpoint() =>
-        _savedProjectState = CutterProjectService.Serialize(CaptureProject(includeThumbnails: false));
-
-    public async Task<bool> ConfirmProjectReplacementAsync()
+    // 换源时保留合并队列，不因队列改动提示保存；替换整个工程或退出时才检查队列。
+    private bool HasUnsavedVideoChanges
     {
-        if (!HasUnsavedProjectChanges) return true;
+        get
+        {
+            if (_recoveredUnsaved || _projectPath is not null && _savedProjectState is null)
+                return IsVideoInitialized || ExportQueue.Count > 0;
+            return _projectPath is not null &&
+                _savedProjectState != CutterProjectService.Serialize(CaptureMainProject(includeThumbnails: false));
+        }
+    }
+
+    public bool HasUnsavedProjectChanges => _recoveredUnsaved || HasUnsavedVideoChanges || HasUnsavedJoinerChanges;
+
+    private void MarkProjectCheckpoint()
+    {
+        _savedProjectState = CutterProjectService.Serialize(CaptureMainProject(includeThumbnails: false));
+        _savedJoinerState = CaptureJoinerState();
+        OnPropertyChanged(nameof(HasUnsavedProjectChanges));
+    }
+
+    public async Task<bool> ConfirmProjectReplacementAsync(bool keepJoiner = false)
+    {
+        if (IsEditingJoinerEntry)
+        {
+            if (!await ConfirmDiscardJoinerEditAsync())
+                return false;
+            // 取消草稿后，等编辑命令在 finally 中解锁队列，再替换工程。
+            var editing = _joinerWindow?.EditRangesCommand.ExecutionTask;
+            CancelJoinerDraft();
+            if (editing is not null)
+                await editing;
+        }
+        var willLoseChanges = keepJoiner ? HasUnsavedVideoChanges : HasUnsavedProjectChanges;
+        if (!willLoseChanges) return true;
+        var revision = _joinerEntries.Revision;
         if (Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktopApp)
             return false;
         var result = await MessageBox.ShowDialog(desktopApp.MainWindow!,
             LocalizationManager.Instance.String_Project_UnsavedChanges,
             LocalizationManager.Instance.String_Project_Save,
             MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-        return result switch
+        if (result == MessageBoxResult.Yes)
         {
-            MessageBoxResult.Yes => await SaveProjectCoreAsync(saveAs: false),
-            MessageBoxResult.No => DiscardChangesForReplacement(),
-            _ => false
-        };
-    }
+            if (!await SaveProjectCoreAsync(saveAs: false))
+                return false;
+        }
+        else if (result != MessageBoxResult.No)
+            return false;
 
-    // 放弃修改时恢复文件随之删除；随后的换源或关闭会重新决定是否需要写入。
-    private bool DiscardChangesForReplacement()
-    {
-        DiscardRecovery();
-        return true;
+        // 确认只适用于提示时的队列。若替换工程会丢失确认期间新增的修改，则中止操作。
+        return keepJoiner || revision == _joinerEntries.Revision;
     }
 
     private async Task OpenVideoPathAsync(string path)
@@ -2115,14 +2248,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             await OpenDiscAsync(path);
             return;
         }
-        if (!await ConfirmProjectReplacementAsync() || _isLoadingVideo) return;
+        if (!await ConfirmProjectReplacementAsync(keepJoiner: true) || _isLoadingVideo) return;
         _discInput = null;
         _discTitleInfo = null;
         VideoPath = path;
         if (!await LoadVideoAsync())
             return;
-        if (ExportQueue.Count == 0)
-            MarkProjectCheckpoint();
         RecordRecentItem(new RecentItem { Kind = RecentItemKind.Video, Path = path });
         // 拖放、最近打开和命令行打开成功后同样记住导入目录。
         DialogFolderMemory.Shared.RememberImport(path);
@@ -2140,7 +2271,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
         if (_isLoadingVideo)
             return;
-        if (!await ConfirmProjectReplacementAsync() || _isLoadingVideo)
+        if (!await ConfirmProjectReplacementAsync(keepJoiner: true) || _isLoadingVideo)
             return;
         using var cancellation = new CancellationTokenSource();
         _discScanCancellation = cancellation;
@@ -2295,6 +2426,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             TimelineViewport.SetZoomLevel(project.TimelineZoomLevel, CurrentTime);
             TimelineViewport.ViewStart = project.TimelineViewStart;
         }
+        _joinerEntries.Restore(project.Joiner);
     }
 
     private void NotifyQueueChanged()
@@ -2760,6 +2892,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     private void ClearVars()
     {
+        CancelJoinerDraft();
         clipPointCancellation?.Cancel();
         StopPlaybackSession();
         timelineScrubActive = false;
@@ -2804,8 +2937,13 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         NotifyVideoCapabilityChanged();
     }
 
-    private async Task<bool> LoadVideoAsync(VideoInstance? prepared = null)
+    private Task<bool> LoadVideoAsync(VideoInstance? prepared = null) => LoadVideoCoreAsync(prepared, null);
+
+    private async Task<bool> LoadVideoCoreAsync(VideoInstance? prepared, DecodeResult? preparedFrame,
+        string? preparedSource = null, CancellationToken cancellationToken = default)
     {
+        var uninstalled = prepared;
+        var replacingSource = false;
         _isLoadingVideo = true;
         // 换源从等待预览任务时就禁用标记，避免用旧画面的位置扫描新路径。
         DecodingOpCount++;
@@ -2816,6 +2954,14 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             await CompleteScrubPreviewAsync();
             await toneMappingRefreshTask;
             await (decodeIdleCompletion?.Task ?? Task.CompletedTask);
+            cancellationToken.ThrowIfCancellationRequested();
+            replacingSource = true;
+            if (preparedSource is not null)
+            {
+                _discInput = null;
+                _discTitleInfo = null;
+                VideoPath = preparedSource;
+            }
             ClearVars();
             ResetPreviewDefaults();
             SetProjectPath(null);
@@ -2831,6 +2977,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                     HardwareDecodingDevice = _configService.CurrentConfig.HardwareDecodingDevice,
                     IsMainPreview = true
                 };
+                uninstalled = null;
                 if (prepared is null)
                     await _videoInstance.InitVideoAsync();
                 _remuxExportSettings = null;
@@ -2855,20 +3002,37 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 FrameSearchClickCommand.NotifyCanExecuteChanged();
                 NotifyVideoCapabilityChanged();
 
-                // decode
-                await DrawNextFrameCoreAsync(1, propagateFailure: true);
+                if (preparedFrame is { } frame)
+                {
+                    preparedFrame = null;
+                    ApplyDecodeResult(frame);
+                }
+                else
+                    await DrawNextFrameCoreAsync(1, propagateFailure: true);
                 StartTimelineSegmentLoad(_videoInstance);
                 RequestKeyFrameStrip(CurrentTime, immediate: true, currentPts: _displayedFramePts);
                 // 发送消息通知 View 执行 FitCommand
                 WeakReferenceMessenger.Default.Send(new FitMessage());
             });
+            cancellationToken.ThrowIfCancellationRequested();
             if (_videoInstance is { HasIncompleteMatroska: true })
                 await ShowMessageAsync(LocalizationManager.Instance.String_Matroska_IncompleteWarning,
                     LocalizationManager.Instance.String_Matroska_IncompleteTitle, MessageBoxIcon.Warning);
+            if (_videoInstance is { ScrambledTracks.Count: > 0 } video)
+                await ShowMessageAsync(string.Format(LocalizationManager.Instance.String_PartiallyScrambledTs,
+                        string.Join(Environment.NewLine, video.ScrambledTracks.Select(track => track.Description))),
+                    LocalizationManager.Instance.String_PartiallyScrambledTsTitle, MessageBoxIcon.Warning);
             return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
         }
         catch (Exception e)
         {
+            if (preparedSource is not null && !replacingSource)
+                throw;
+
             var failedPrograms = _videoInstance?.PreviewPrograms ?? [];
             var failedSelection = _videoInstance?.StreamSelection;
             ClearVars();
@@ -2885,6 +3049,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             VideoPath = string.Empty;
             _discInput = null;
             _discTitleInfo = null;
+            if (preparedSource is not null)
+                throw; // 由拼接窗口按当前语言显示错误，不再弹出常规的文件打开失败提示。
             await ShowMessageAsync(FormatPreviewFailure(e),
                 LocalizationManager.Instance.String_FailedToLoadVideo,
                 MessageBoxIcon.Error);
@@ -2892,6 +3058,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
         finally
         {
+            if (preparedFrame is not null)
+                DisposePreviewResult(preparedFrame);
+            uninstalled?.Dispose();
             _isLoadingVideo = false;
             DecodingOpCount = Math.Max(0, DecodingOpCount - 1);
             NotifyVideoCapabilityChanged();
@@ -2924,7 +3093,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
     }
 
-    private static string FormatDecodeFailure(Exception exception) => exception switch
+    private string FormatDecodeFailure(Exception exception) => IsEditingJoinerEntry ? JoinerText.FormatError(exception) : exception switch
     {
         IncompleteMatroskaSeekException => LocalizationManager.Instance.String_Matroska_SeekFailed,
         MediaReadTimeoutException => LocalizationManager.Instance.String_MediaReadTimeout,
@@ -3053,6 +3222,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     public void Close()
     {
+        CancelJoinerDraft();
         clipPointCancellation?.Cancel();
         timestampCheckCancellation?.Cancel();
         StopPlaybackSession();
@@ -3174,6 +3344,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         ShowMediaInfoClickCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(IsPreviewOnly));
         EditClipDetailsCommand.NotifyCanExecuteChanged();
+        AddToJoinerCommand.NotifyCanExecuteChanged();
+        ApplyJoinerEditCommand.NotifyCanExecuteChanged();
         ImportClipPointsCommand.NotifyCanExecuteChanged();
         ExportClipPointsCommand.NotifyCanExecuteChanged();
         RemuxExportOptionsCommand.NotifyCanExecuteChanged();
@@ -3207,7 +3379,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     }
 
     private bool HasSelectedClip => SelectedClip is not null;
-    private bool CanExportAll => !IsRemoveMode && CanEditVideo && Clips.Count > 0;
+    private bool CanExportAll => !IsEditingJoinerEntry && !IsRemoveMode && CanEditVideo && Clips.Count > 0;
     public bool IsVideoInitialized => _videoInstance is { Inited: true };
     
     private async Task SaveVideoAsync()
@@ -3298,7 +3470,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             var task = new BatchTask(clip.InFileInfo.FullName, destPath, clip.StartPosition, clip.EndPosition, SelectedOutputProgramId,
                 CurrentRemuxSettings?.Snapshot(), clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
                 StartSignature: clip.StartSignature, EndSignature: clip.EndPosition < 0 ? null : clip.EndSignature,
-                AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId, AudioRebuild: CurrentAudioRebuildPlan);
+                AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId,
+                AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids);
             if (UsesFrameAccurateCut)
             {
                 var (settings, startPts, endPts) = CreateFrameAccurateTask(clip);

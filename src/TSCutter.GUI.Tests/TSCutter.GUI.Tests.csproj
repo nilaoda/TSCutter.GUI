@@ -18,6 +18,28 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../TSCutter.GUI/TSCutter.GUI.csproj" />
+        <!-- 合并测试在进程内运行命令行，与桌面端服务逐字节比较输出。 -->
+        <ProjectReference Include="../TSCutter.CLI/TSCutter.CLI.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <Using Include="TSCutter.Core.TransportStream.Packets" />
+        <Using Include="TSCutter.Core.TransportStream.Psi" />
+        <Using Include="TSCutter.Core.TransportStream.Analysis" />
+        <Using Include="TSCutter.Core.Editing" />
+        <Using Include="TSCutter.Core.TransportStream.Processing" />
+        <Using Include="TSCutter.Core.TransportStream.Repair" />
+        <Using Include="TSCutter.Core.IO" />
+        <Using Include="TSCutter.Core.Media" />
+        <Using Include="TSCutter.Core.Discs" />
+        <Using Include="TSCutter.FFmpeg" />
+        <Using Include="TSCutter.FFmpeg.Media" />
+        <Using Include="TSCutter.FFmpeg.Muxing" />
+        <Using Include="TSCutter.FFmpeg.Editing" />
+        <Using Include="TSCutter.FFmpeg.Editing.AudioRebuild" />
+        <Using Include="TSCutter.FFmpeg.Editing.ChannelMerge" />
+        <Using Include="TSCutter.FFmpeg.Editing.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Media.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Discs" />
     </ItemGroup>
     <ItemGroup>
         <None Update="Application/Fixtures/WebUiClip.mp4" CopyToOutputDirectory="PreserveNewest" />

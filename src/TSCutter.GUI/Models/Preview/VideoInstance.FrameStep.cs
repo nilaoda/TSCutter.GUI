@@ -4,13 +4,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Extensions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Media;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Models.Preview;
 
@@ -112,32 +110,8 @@ public partial class VideoInstance
     /// 去掉 <paramref name="excludedPids"/> 中未选的轨道（预览视频除外）。
     /// </summary>
     internal FrameAccurateExportSettings CreateFrameAccurateSettings(RemuxExportSettings? remux,
-        IReadOnlyCollection<int>? excludedPids = null)
-    {
-        var container = remux?.Container ?? PacketLayout.Extension;
-        var owner = inFc.Programs.Where(program => program.ContainsStream(videoStreamIndex)).Take(1).ToArray();
-        IEnumerable<MediaStream> candidates = remux is not null
-            ? remux.StreamIndices.Where(index => index < inFc.Streams.Count).Select(index => inFc.Streams[index])
-            : owner.Length > 0 ? inFc.Streams.Where(stream => owner[0].ContainsStream(stream.Index)) : inFc.Streams;
-        var ts = container is "ts" or "m2ts";
-        // 数据轨道（如 SCTE-35）和容器无法表达的字幕不输出。
-        var indices = candidates.Where(stream => stream.Codecpar?.CodecType switch
-        {
-            AVMediaType.AVMEDIA_TYPE_VIDEO => stream.Index == videoStreamIndex || stream.IsAttachedPicture && !ts,
-            AVMediaType.AVMEDIA_TYPE_AUDIO => true,
-            AVMediaType.AVMEDIA_TYPE_SUBTITLE => FrameAccurateExportService.IsTextSubtitle(stream.Codecpar.CodecId) && !ts ||
-                ts && stream.Codecpar.CodecId is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-                FrameAccurateExportService.IsDiscSubtitle(Disc, container, stream.Codecpar.CodecId),
-            AVMediaType.AVMEDIA_TYPE_ATTACHMENT => container == "mkv",
-            _ => false
-        } && (remux is not null || excludedPids?.Contains(stream.Id) != true)).Select(stream => stream.Index).ToList();
-        if (!indices.Contains(videoStreamIndex))
-            indices.Insert(0, videoStreamIndex);
-        return new FrameAccurateExportSettings
-        {
-            Container = container, VideoIndex = videoStreamIndex, StreamIndices = indices, Disc = Disc
-        };
-    }
+        IReadOnlyCollection<int>? excludedPids = null) =>
+        ClipExportSettings.CreateFrameAccurate(inFc, videoStreamIndex, remux, PacketLayout.Extension, Disc, excludedPids);
 
     /// <summary>
     /// 解码与锚点相邻的上一帧或下一帧；片头没有上一帧时返回 null。
@@ -286,6 +260,11 @@ public partial class VideoInstance
             SetKeyFramesOnly(false);
             stepCaching = cache;
             DecodeResult? matched = null;
+            // TS 按时间定位可能落在 GOP 中间：与播放相同地先等关键包，再从它开始送入解码器。
+            // 开放 GOP 的关键帧之后还跟着显示在它之前的前导画面，它们引用定位点之前的帧，同样不送入。
+            // 这两类画面都缺参考：硬解会拒绝解码，软解只能输出残缺画面。逐行刷新的预滚有意从关键包之前解码，不等待。
+            var waitingForKeyPacket = prerollUntilPts == long.MinValue;
+            (long From, long Until)? leading = null;
             try
             {
                 foreach (var packet in inFc.ReadPackets())
@@ -293,6 +272,18 @@ public partial class VideoInstance
                     token.ThrowIfCancellationRequested();
                     activeReadDeadline?.ThrowIfInterrupted();
                     if (packet.StreamIndex != videoStreamIndex)
+                        continue;
+                    if (waitingForKeyPacket)
+                    {
+                        if ((packet.Flags & AV_PKT_FLAG_KEY_FRAME) == 0)
+                            continue;
+                        waitingForKeyPacket = false;
+                        // 前导画面显示在关键帧之前一个 GOP 以内；更早的时间戳属于跳变或回绕，照常解码。
+                        // 目标若是前导画面，先出现的画面会晚于目标，下面按“晚于目标”从更早处重试。
+                        if (packet.Pts != FF.AV_NOPTS_VALUE)
+                            leading = (packet.Pts - Math.Max(1, keyFrameGap) * 2, packet.Pts);
+                    }
+                    else if (leading is { } window && packet.Pts >= window.From && packet.Pts < window.Until)
                         continue;
                     var result = DecodePacket(packet, token, 0, 0, preserveRemainingOutput: cache);
                     if (result is not null)

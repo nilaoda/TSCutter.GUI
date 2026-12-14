@@ -5,7 +5,6 @@ using System.Threading.Channels;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
-using TSCutter.GUI.FFmpeg;
 
 namespace TSCutter.GUI.Rendering.Gpu;
 

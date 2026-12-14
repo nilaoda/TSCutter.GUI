@@ -18,9 +18,6 @@ public enum ClipExportStatus
     Cancelled
 }
 
-/// <summary>多个片段共享的一个导出文件；Removed 表示删除模式导出（文件是删除这些范围后的视频）。</summary>
-public sealed record MergedClipOutput(string GroupId, int ClipCount, bool Removed = false);
-
 public partial class PickedClip : ObservableObject, IDisposable
 {
     [ObservableProperty]
@@ -61,7 +58,7 @@ public partial class PickedClip : ObservableObject, IDisposable
     public string DisplayName => string.IsNullOrWhiteSpace(Name) ? $"#{DisplayNumber}" : $"#{DisplayNumber} · {Name}";
     public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
     public bool HasColor => !string.IsNullOrEmpty(Color);
-    public Avalonia.Media.IBrush LabelBrush => ClipLabels.Brush(Color);
+    public Avalonia.Media.IBrush LabelBrush => ClipLabelBrushes.Brush(Color);
 
     private static long _idCounter = 0;
     public long ClipID { get; }

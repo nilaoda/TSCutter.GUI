@@ -4,6 +4,7 @@
   <p><a href="README.md">English</a> | <strong>中文版</strong></p>
   <p>
     <a href="https://discord.gg/qG7kk9GQ44"><img src="https://img.shields.io/badge/Discord-Community-5865F2?logo=discord&amp;logoColor=white" alt="加入 Discord 社区"></a>
+    <a href="https://buymeacoffee.com/nilaoda"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&amp;logoColor=black" alt="请我喝杯咖啡，支持项目开发"></a>
   </p>
 </div>
 
@@ -94,8 +95,9 @@ macOS 若因隔离属性被拦截，可执行 `xattr -dr com.apple.quarantine TS
 提供 Windows Classic、XP、7、8、10、11 主题，可分别设置深浅配色；macOS 还提供带原生标题栏的主题。界面支持英文、简体中文和繁体中文。
 
 - [使用指南](docs/USAGE_CN.md)：剪辑、播放、混流及格式限制。
+- [命令行工具](docs/CLI_CN.md)：在脚本中用 `tscutter` 用 `probe` 查看轨道、`mediainfo` 输出完整报告、`snapshot` 截取画面，以及拼接 TS、提取 ES、剪辑、导出工程、修复和多来源逐轨设置的 `remux`（`-o` 指定输出）。
 - [主题图集](docs/THEMES_CN.md)。
-- [工具设计文档](docs/README.md) · [构建与源码结构](src/README_CN.md)。
+- [文档目录](docs/README_CN.md)：设计文档、构建、测试与工具说明。
 
 截图画面来源：NASA，[国际空间站地球影像（无配乐）](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views)。[素材来源与使用说明](img/SOURCES.md)。
 

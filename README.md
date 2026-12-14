@@ -4,6 +4,7 @@
   <p><strong>English</strong> | <a href="README_CN.md">中文版</a></p>
   <p>
     <a href="https://discord.gg/qG7kk9GQ44"><img src="https://img.shields.io/badge/Discord-Community-5865F2?logo=discord&amp;logoColor=white" alt="Join the Discord community"></a>
+    <a href="https://buymeacoffee.com/nilaoda"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?logo=buymeacoffee&amp;logoColor=black" alt="Support development on Buy Me a Coffee"></a>
   </p>
 </div>
 
@@ -94,8 +95,9 @@ On macOS, if quarantine blocks the app, run `xattr -dr com.apple.quarantine TSCu
 Choose from Windows Classic, XP, 7, 8, 10 and 11 themes, with separate light and dark palettes. macOS also offers a native macOS appearance. The interface supports English, Simplified Chinese and Traditional Chinese.
 
 - [User guide](docs/USAGE.md) — editing, playback, muxing and format limitations.
+- [Command-line tool](docs/CLI.md) — `tscutter` for scripts: `probe` track summaries, `mediainfo` detailed reports, `snapshot` frame images, TS concatenation and ES extraction, cutting, project export, repair and multi-source `remux` with per-track settings (`-o` output).
 - [Theme gallery](docs/THEMES.md).
-- [Tool design documents](docs/README.md) · [Building and source layout](src/README.md).
+- [Documentation index](docs/README.md) — design documents, building, testing and tools.
 
 Screenshot footage: NASA, [Earth Views from the ISS – No Music](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views). [Source and usage notes](img/SOURCES.md).
 

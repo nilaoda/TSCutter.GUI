@@ -2,7 +2,6 @@ using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;

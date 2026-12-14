@@ -7,7 +7,6 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Player;
 using TSCutter.GUI.Player.Audio;
@@ -80,7 +79,7 @@ public sealed class AudioPlaybackPipelineTests
     [NativeMediaFact("remux")]
     public unsafe void AudioChoicesKeepUnsupportedTracksWithoutReadingPackets()
     {
-        using var input = TSCutter.GUI.Utils.Media.InterruptibleInputFormatContext.Open(SamplePath("multi.mp4"), () => false);
+        using var input = InterruptibleInputFormatContext.Open(SamplePath("multi.mp4"), () => false);
         input.LoadStreamInfo();
         var audio = input.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO).ToArray();
         Assert.True(audio.Length >= 2);
@@ -99,7 +98,7 @@ public sealed class AudioPlaybackPipelineTests
     public async Task PipelineDecodesWritesAndDrainsToCompletion()
     {
         var path = SamplePath("long-audio.mp4");
-        using var formatContext = TSCutter.GUI.Utils.Media.InterruptibleInputFormatContext.Open(path, () => false);
+        using var formatContext = InterruptibleInputFormatContext.Open(path, () => false);
         formatContext.LoadStreamInfo();
         var audioStream = formatContext.Streams.First(stream =>
             stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);
@@ -137,7 +136,7 @@ public sealed class AudioPlaybackPipelineTests
     {
         async Task<float[]> Decode(double start, double? end, double gain)
         {
-            using var input = TSCutter.GUI.Utils.Media.InterruptibleInputFormatContext.Open(SamplePath("long-audio.mp4"), () => false);
+            using var input = InterruptibleInputFormatContext.Open(SamplePath("long-audio.mp4"), () => false);
             input.LoadStreamInfo();
             var stream = input.Streams.First(item => item.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);
             var output = new FakeAudioOutput();
@@ -212,7 +211,7 @@ public sealed class AudioPlaybackPipelineTests
     public async Task EndBoundaryStopsTheAudioTail()
     {
         var path = SamplePath("long-audio.mp4");
-        using var formatContext = TSCutter.GUI.Utils.Media.InterruptibleInputFormatContext.Open(path, () => false);
+        using var formatContext = InterruptibleInputFormatContext.Open(path, () => false);
         formatContext.LoadStreamInfo();
         var audioStream = formatContext.Streams.First(stream =>
             stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);

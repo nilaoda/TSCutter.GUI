@@ -1,3 +1,5 @@
+using TSCutter.GUI.Utils;
+using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
 
@@ -187,6 +189,50 @@ public sealed class H264SpliceTests
 
     private static void Skip(H264Splice.CopyRewriter rewriter, byte[] nal) =>
         rewriter.SkipLeading(new byte[] { 0, 0, 0, 1 }.Concat(nal).ToArray(), 0);
+
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 1)]
+    public async Task KeyFrameEndKeepsTheSecondFieldOfTheLastPicture(bool secondField, int keptPackets)
+    {
+        // 场编码的关键帧分两个 PES：顶场（含参数集）和底场，底场的 PTS 晚半帧；之后才是下一帧。
+        var first = FieldPes(0, 90_000, [Nal(0x67, Sps), Nal(0x68, Pps), Nal(0x65, Slice(7, 0, bottom: false, poc: 0, idr: true))]);
+        var next = FieldPes(1, 91_800, [secondField
+            ? Nal(0x41, Slice(5, 0, bottom: true, poc: 1))
+            : Nal(0x41, Slice(5, 1, bottom: false, poc: 4))]);
+        var later = FieldPes(2, 97_200, [Nal(0x41, Slice(5, 1, bottom: false, poc: 8))]);
+        var path = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllBytesAsync(path, [.. first, .. next, .. later]);
+            var signature = PacketEndSignature.Create(first.AsSpan(18));
+            Assert.Equal(keptPackets * 188L, await TsClipBoundaryResolver.ResolveEndAsync(path, 0, 90_000, signature,
+                fieldContinuation: H264Splice.FieldContinuation([])));
+            // 不判断场时只保留所选画面所在的 PES。
+            Assert.Equal(188L, await TsClipBoundaryResolver.ResolveEndAsync(path, 0, 90_000, signature));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    // 一个 TS 包装下一个 PES：PES 头带 PTS，负载是 Annex B 的 NAL，余下字节为 0xFF。
+    private static byte[] FieldPes(int continuity, long pts, byte[][] nals)
+    {
+        var packet = new byte[188];
+        Array.Fill(packet, (byte)0xFF);
+        new byte[] { 0x47, 0x41, 0x00, (byte)(0x10 | continuity), 0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5 }.CopyTo(packet, 0);
+        packet[13] = (byte)(0x21 | ((pts >> 29) & 0x0E));
+        packet[14] = (byte)(pts >> 22);
+        packet[15] = (byte)(((pts >> 14) & 0xFE) | 1);
+        packet[16] = (byte)(pts >> 7);
+        packet[17] = (byte)(((pts << 1) & 0xFE) | 1);
+        var body = nals.SelectMany(nal => new byte[] { 0, 0, 0, 1 }.Concat(nal)).ToArray();
+        Assert.True(body.Length <= 170);
+        body.CopyTo(packet, 18);
+        return packet;
+    }
 
     private static byte[] Rewrite(H264Splice.CopyRewriter rewriter, bool convert, byte[][] nals)
     {

@@ -80,6 +80,7 @@ public static class ShortcutCatalog
             [
                 new(text.String_Shortcuts_Undo, "Ctrl+Z", "⌘Z"),
                 new(text.String_Shortcuts_Redo, "Ctrl+Y", "⇧⌘Z"),
+                new(text.String_Shortcuts_AddClip, "+", "+"),
                 new(text.String_Shortcuts_MarkStart, "I", "I"),
                 new(text.String_Shortcuts_MarkEnd, "O", "O")
             ]),

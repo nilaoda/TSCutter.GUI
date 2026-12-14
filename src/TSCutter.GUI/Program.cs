@@ -135,6 +135,11 @@ sealed class Program
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .UseSkia()
             .UseWebUiRendering()
+            .AfterPlatformServicesSetup(_ =>
+            {
+                WebUiClipboard.Install();
+                WebUiShortcuts.Install();
+            })
             .WithInterFont()
             .With(CreateFontManagerOptions())
             .StartWithClassicDesktopLifetime([]);

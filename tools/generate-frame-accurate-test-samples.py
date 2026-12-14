@@ -38,9 +38,21 @@ def main():
     # 闭合 GOP、3 个 B 帧、分数帧率；TS 带很大的非零 PTS，MP4 带文字字幕；M2TS/MKV 为同一码流。
     closed = ["-g", 30, "-keyint_min", 30, "-sc_threshold", 0, "-bf", 3]
     ffmpeg(*inputs("30000/1001", 12), *encode(*closed), "-output_ts_offset", 41852, root / "h264.ts")
+    # 与 h264.ts 同画面规格和音轨，改变视频编码与 PID，验证双向原生修补。
+    ffmpeg(*inputs("30000/1001", 8), "-vf", f"format=yuv420p,{FRAME_NUMBER}", "-c:v", "mpeg2video",
+           "-g", 30, "-bf", 2, "-flags", "+cgop", "-sc_threshold", 1000000000, "-q:v", 4,
+           "-mpegts_start_pid", 512, "-c:a", "aac", "-b:a", "96k", root / "joiner-mpeg2.ts")
     ffmpeg("-i", root / "h264.ts", "-map", 0, "-c", "copy", "-mpegts_m2ts_mode", 1, root / "h264.m2ts")
     ffmpeg("-i", root / "h264.ts", "-map", 0, "-c", "copy", "-output_ts_offset", 0, root / "h264.mkv")
-    # 33 位 PTS 约在第 3.7 秒回绕。
+    # 两条音轨分别匹配，英语 AAC 全程直拷，日语音轨单独在 AC-3 5.1 和 AAC 双声道之间修补。
+    for name, codec, channels in [("main", "ac3", 6), ("patch", "aac", 2)]:
+        ffmpeg("-i", root / "h264.ts", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=8",
+               "-map", "0:v", "-map", "0:a", "-map", "1:a", "-t", 8, "-c", "copy", "-c:a:1", codec,
+               "-ac:a:1", channels, "-b:a:1", "384k" if channels == 6 else "128k",
+               "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", root / f"joiner-{name}.ts")
+        for container in ("mkv", "mp4"):
+            ffmpeg("-i", root / f"joiner-{name}.ts", "-map", 0, "-c", "copy", root / f"joiner-{name}.{container}")
+    # 将时间戳移到 33 位 PTS 回绕点附近，使回绕发生在这段 8 秒素材内。实际位置还受复用器初始延迟影响。
     ffmpeg(*inputs(25, 8), *encode("-g", 25, "-keyint_min", 25, "-sc_threshold", 0, "-bf", 2),
            "-output_ts_offset", 95440, root / "wrap.ts")
     subtitles = root / "cues.srt"
@@ -63,12 +75,24 @@ def main():
                                  "max-cll=1000,400",
                                  "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc",
                                  "-tag:v", "hvc1"), root / "hevc-hdr10.mp4")
+    # HDR10 主体只在 hvcC 中保存母版和亮度 SEI；补片使用上方带 RADL 的不同参数集。
+    ffmpeg(*inputs(25, 4), *x265("-x265-params", hevc.replace("bframes=3:radl=2", "bframes=0") +
+                                 ":colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:"
+                                 "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):"
+                                 "max-cll=1000,400", "-tag:v", "hvc1", "-bsf:v", "filter_units=remove_types=39|40"),
+           root / "joiner-hdr10-header.mp4")
     # HEVC 格式范围扩展（RExt）4:2:2：10 位 TS（带 RADL 前导画面）与 8 位 MP4（hvc1），均为 Main 4:2:2 10 档次。
     def x265_422(pix_fmt):
         return ["-vf", f"format=yuv420p,{FRAME_NUMBER},format={pix_fmt}", "-c:v", "libx265", "-preset", "ultrafast",
                 "-crf", 26, "-profile:v", "main422-10", "-x265-params", hevc, "-c:a", "aac", "-b:a", "96k"]
     ffmpeg(*inputs(25, 8), *x265_422("yuv422p10le"), "-output_ts_offset", 700, root / "hevc-422.ts")
     ffmpeg(*inputs(25, 8), *x265_422("yuv422p"), "-tag:v", "hvc1", root / "hevc-422-8bit.mp4")
+    # 拼接时的视频验证样本：IDR_N_LP 不带前导画面，像素格式为 10 位 4:2:2，可见区域小于编码尺寸。
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=318x178:rate=25:duration=5", "-an", "-c:v", "libx265",
+           "-preset", "ultrafast", "-pix_fmt", "yuv422p10le", "-profile:v", "main422-10",
+           "-x265-params", "keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=0:radl=0:repeat-headers=1:"
+           "pools=1:frame-threads=1:log-level=error", "-mpegts_service_id", 7, "-mpegts_start_pid", 768,
+           root / "hevc-idr.ts")
     # HEVC 开放 GOP（与常见 4K 广播一致）：除开头外没有 IDR，关键帧是 CRA，其后有参考上一 GOP 的 RASL 前导画面
     # （RASL_R 与 RASL_N）。medium 预设的自适应 B 帧才会把关键帧前的 B 帧放到关键帧之后解码；MP4 为同一码流（hvc1）。
     cra = ("keyint=25:min-keyint=25:scenecut=0:open-gop=1:bframes=3:b-adapt=2:radl=0:repeat-headers=1:"
@@ -137,6 +161,7 @@ def main():
            "-crf", 23, "-g", 25, "-keyint_min", 25, "-sc_threshold", 0, "-bf", 2, "-x264-params", "open-gop=1:b-pyramid=none",
            "-c:a", "aac", "-b:a", "96k", "-program", "title=First:st=0:st=1", "-program", "title=Second:st=2:st=3",
            "-output_ts_offset", 50, root / "two-programs.ts")
+    joiner_dvb_audio(ffmpeg, root)
 
     # AV1（与在线视频站常见格式一致）：每个关键帧带序列头、有隐藏帧（show_existing_frame），时间单元没有重排序。
     # 8 位 MP4（Opus 音频）与同一码流的 MKV；10 位 MKV 由 libaom 编码。
@@ -170,10 +195,88 @@ def main():
                     ["-flags", "+ildct+ilme"], ":tff=1:cabac=0:8x8dct=0")
     mpeg2_refresh(ffmpeg, root)
     mpeg2_refresh_numbered(ffmpeg, root)
+    # 高码率开头、音频较晚开始：首个音频包在文件约 6 MB 处，超出 FFmpeg 默认探测范围（5 MB），探测后音轨没有采样率。
+    # H.264 为 ultrafast 预设（Main、CAVLC、B 帧），HEVC 带 B 帧。
+    late_audio(ffmpeg, root, "late-audio-h264.ts", 0.84, 0.64,
+               ["-c:v", "libx264", "-preset", "ultrafast", "-crf", 8, "-g", 25, "-keyint_min", 25,
+                "-sc_threshold", 0, "-bf", 2])
+    late_audio(ffmpeg, root, "late-audio-hevc.ts", 0.76, 0.56,
+               ["-c:v", "libx265", "-preset", "ultrafast", "-crf", 4, "-x265-params",
+                "keyint=25:min-keyint=25:scenecut=0:open-gop=0:bframes=2:repeat-headers=1:log-level=error"])
+    # 节目与插播之间的黑场：1.6 秒起淡出，2–3 秒全黑，3 秒起淡入；右上角始终有一个小白块，模拟黑场上仍叠着的台标。
+    # 淡出只作用于 3 秒前、淡入只作用于 2 秒后，两段之外的画面不变。不加帧号：顶部的帧号亮块会让黑场不再接近全黑。
+    ffmpeg(*inputs(25, 6), "-vf", "format=yuv420p,fade=t=out:st=1.6:d=0.4:enable='lt(t,3)',"
+           "fade=t=in:st=3:d=0.6:enable='gte(t,2)',drawbox=x=iw-24:y=8:w=16:h=10:color=white:t=fill",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", 23, "-g", 25, "-c:a", "aac", "-b:a", "96k",
+           root / "black-break.ts")
 
     for path in sorted(root.iterdir()):
         print(f"{path.name}: {path.stat().st_size} bytes")
     manifest.write_text(json.dumps({"formatVersion": 1}, indent=2) + "\n", encoding="utf-8")
+
+
+def joiner_dvb_audio(ffmpeg, root):
+    # 两个 DVB CBR 节目各含 3 个闭合 GOP、AC-3（私有码流及 DVB 描述符）和 ADTS AAC。
+    # 拼接中间的 GOP 时，可利用节目 B 的 PCR 相位差，把节目 A 两条音轨的尾包移到 B 的空包位。
+    common = ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=4.8",
+              "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4.8",
+              "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=4.8",
+              "-map", "0:v", "-map", "1:a", "-map", "2:a",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", 23, "-pix_fmt", "yuv420p",
+              "-g", 40, "-keyint_min", 40, "-sc_threshold", 0, "-bf", 2, "-threads:v", 1,
+              "-ac", 2, "-c:a:0", "ac3", "-b:a:0", "192k", "-metadata:s:a:0", "language=eng",
+              "-c:a:1", "aac", "-b:a:1", "128k", "-metadata:s:a:1", "language=jpn",
+              "-muxrate", 3000000, "-pcr_period", 20, "-mpegts_flags", "+system_b"]
+    ffmpeg(*common, "-muxdelay", "0.70", "-mpegts_service_id", 1, "-mpegts_pmt_start_pid", 0x1000,
+           "-mpegts_start_pid", 0x100, root / "joiner-dvb-a.ts")
+    ffmpeg(*common, "-vf", "hue=h=90", "-muxdelay", "0.64", "-output_ts_offset", 18,
+           "-mpegts_service_id", 7, "-mpegts_pmt_start_pid", 0x1100, "-mpegts_start_pid", 0x300,
+           root / "joiner-dvb-b.ts")
+    split_ac3_frames(root / "joiner-dvb-a.ts", root / "joiner-split-ac3.ts")
+
+
+def split_ac3_frames(source, target):
+    """用末包的填充空间给 AC-3 帧尾加无 PTS 的 PES 头，不改变音频字节、包位置和时钟。"""
+    data = bytearray(source.read_bytes())
+    length_field = None
+    splits = 0
+    for start in range(0, len(data), 188):
+        packet = memoryview(data)[start:start + 188]
+        pid = (packet[1] & 0x1F) << 8 | packet[2]
+        if pid != 0x101 or not packet[3] & 0x10:
+            continue
+        offset = 5 + packet[4] if packet[3] & 0x20 else 4
+        if packet[1] & 0x40:
+            if length_field is not None:
+                raise RuntimeError("Missing AC-3 tail packet")
+            length_field = packet[offset + 4:offset + 6]
+            continue
+        if offset == 4:
+            continue
+        # 此素材每个音频 PES 的最后一个 TS 包都有填充，载荷只包含帧尾（192 kb/s、48 kHz，每个 AC-3 帧为 768 字节）。
+        tail = 188 - offset
+        header = bytes([0, 0, 1, 0xBD, 0, tail + 3, 0x80, 0, 0])
+        if length_field is None or offset < 6 + len(header) or tail <= 0:
+            raise RuntimeError("Unexpected AC-3 packet layout")
+        length_field[:] = (int.from_bytes(length_field, "big") - tail).to_bytes(2, "big")
+        length_field = None
+        packet[1] |= 0x40
+        packet[4] -= len(header)
+        packet[offset - len(header):offset] = header
+        splits += 1
+    if not splits or length_field is not None:
+        raise RuntimeError("Incomplete AC-3 split fixture")
+    target.write_bytes(data)
+
+
+def late_audio(ffmpeg, root, name, noise_seconds, audio_offset, video_options, duration=4):
+    """640x360、25 帧/秒：前 noise_seconds 秒叠加强噪点（码率很高），音频从 audio_offset 秒开始。"""
+    ffmpeg("-f", "lavfi", "-i", f"testsrc2=size=640x360:rate=25:duration={duration}",
+           "-itsoffset", audio_offset, "-f", "lavfi",
+           "-i", f"sine=frequency=440:sample_rate=48000:duration={duration - audio_offset}",
+           "-map", 0, "-map", 1,
+           "-vf", f"format=yuv420p,noise=alls=80:allf=t:enable='lt(t,{noise_seconds})',{FRAME_NUMBER}",
+           *video_options, "-c:a", "aac", "-b:a", "96k", root / name)
 
 
 class BitReader:

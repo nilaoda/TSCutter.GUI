@@ -2,6 +2,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -119,7 +120,7 @@ public sealed class FrameAccurateWorkflowTests
 
     /// <summary>
     /// 在导航条上滚动滚轮（真实窗口事件）：两种剪辑模式均按关键帧移动，向下滚前进、向上滚后退；
-    /// 与图片预览相同，每个滚轮事件移动一格而不按增量大小换算（macOS 普通滚轮每格的增量常小于 1 且随加速变化）；
+    /// 普通鼠标每格使用整数增量，精细滚动的手势合并由专项测试覆盖；
     /// 定位期间继续滚动的格数累计后一次移动。
     /// </summary>
     [NativeMediaFact("frameaccurate")]
@@ -150,8 +151,8 @@ public sealed class FrameAccurateWorkflowTests
                 await Settle();
                 var strip = window.GetVisualDescendants().OfType<TSCutter.GUI.Controls.KeyFrameStripControl>().Single();
                 var center = strip.TranslatePoint(new Point(strip.Bounds.Width / 2, strip.Bounds.Height / 2), window)!.Value;
-                // 逐格滚动，相邻两格间隔超过忽略连续事件流的时长。
-                async Task Wheel(params double[] deltas)
+                // 使用普通鼠标的整数刻度，相邻两格超过最小步进间隔。
+                async Task Wheel(params int[] deltas)
                 {
                     foreach (var delta in deltas)
                     {
@@ -175,17 +176,17 @@ public sealed class FrameAccurateWorkflowTests
                 await Settle();
                 Assert.True(vm.UsesFrameAccurateCut);
                 await StepToAsync(vm, frames, 1.0, 40);
-                await Wheel(-0.2, -0.4, -0.2);
+                await Wheel(-1, -1, -1);
                 await WaitForFrame(vm, frames[120]);
-                await Wheel(0.2);
+                await Wheel(1);
                 await WaitForFrame(vm, frames[90]);
                 await StepToAsync(vm, frames, 1.0, 40);
-                await Wheel(0.2);
+                await Wheel(1);
                 await WaitForFrame(vm, frames[30]);
                 // 片头之前与片尾之后分别停在第一帧和最后一个关键帧。
-                await Wheel(Enumerable.Repeat(0.2, 6).ToArray());
+                await Wheel(Enumerable.Repeat(1, 6).ToArray());
                 await WaitForFrame(vm, frames[0]);
-                await Wheel(Enumerable.Repeat(-0.2, 15).ToArray());
+                await Wheel(Enumerable.Repeat(-1, 15).ToArray());
                 await WaitForFrame(vm, frames[(frames.Count - 1) / 30 * 30]);
             }
             finally
@@ -196,6 +197,147 @@ public sealed class FrameAccurateWorkflowTests
             return true;
         }, CancellationToken.None);
     }
+
+    /// <summary>
+    /// 主窗口快捷键：当前画面在选中片段终点处或之后时，I 新建一段而不改动选中片段，终点之前仍改起点；
+    /// = 键与 Shift+=（即 +）都添加片段；撤销逐步恢复。
+    /// </summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task ClipShortcutsStartNewClips()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        var frames = FrameAccurateExportTests.DecodeFrames(source);
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var localization = new LocalizationService();
+            localization.SwitchLanguage("en-US");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+            var configuration = new MemoryConfiguration();
+            var vm = new MainWindowViewModel(new HanumanInstitute.MvvmDialogs.Avalonia.DialogService(
+                System.Reflection.DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), configuration);
+            var window = new MainWindow { DataContext = vm, Width = 1280, Height = 800 };
+            window.Show();
+            try
+            {
+                vm.IsFrameAccurateMode = true;
+                await Settle();
+                vm.VideoPath = source;
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
+                    .Invoke(vm, [null])!);
+                Assert.True(vm.UsesFrameAccurateCut);
+
+                async Task PressAsync(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+                {
+                    window.KeyPressQwerty(key, modifiers);
+                    window.KeyReleaseQwerty(key, modifiers);
+                    for (var attempt = 0; attempt < 500 && (vm.MarkClipStartShortcutCommand.IsRunning
+                             || vm.AddClipCommand.IsRunning || vm.NextFrameCommand.IsRunning
+                             || vm.PreviousFrameCommand.IsRunning); attempt++)
+                        await Settle();
+                    await Settle();
+                }
+
+                await StepToAsync(vm, frames, 1.0, 40);
+                await PressAsync(PhysicalKey.I);
+                await StepToAsync(vm, frames, 3.0, 80);
+                await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
+                await Settle();
+                var first = Assert.Single(vm.Clips);
+                Assert.Equal(frames[40], first.StartPts);
+                Assert.Equal(frames[80], first.EndPts);
+
+                // 终点之后按 I：新建一段，第一段不变。
+                await StepToAsync(vm, frames, 5.0, 120);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[40], first.StartPts);
+                Assert.Equal(frames[80], first.EndPts);
+                var second = vm.Clips[1];
+                Assert.Same(second, vm.SelectedClip);
+                Assert.Equal(frames[120], second.StartPts);
+
+                // 选中片段没有终点时，I 仍只改起点。
+                await StepToAsync(vm, frames, 5.5, 130);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[130], second.StartPts);
+
+                await StepToAsync(vm, frames, 6.5, 160);
+                await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
+                await Settle();
+                Assert.Equal(frames[160], second.EndPts);
+
+                // 终点之前按 I：改起点，不新建。
+                await StepToAsync(vm, frames, 6.0, 150);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[150], second.StartPts);
+
+                // 正好停在终点帧上按 I：新建一段。
+                await StepToAsync(vm, frames, 6.5, 160);
+                await PressAsync(PhysicalKey.I);
+                Assert.Equal(3, vm.Clips.Count);
+                Assert.Equal(frames[160], vm.Clips[2].StartPts);
+                Assert.Equal(frames[160], second.EndPts);
+
+                // = 键与 Shift+= 都添加片段。
+                await PressAsync(PhysicalKey.Equal);
+                Assert.Equal(4, vm.Clips.Count);
+                await PressAsync(PhysicalKey.Equal, RawInputModifiers.Shift);
+                Assert.Equal(5, vm.Clips.Count);
+                Assert.Same(vm.Clips[4], vm.SelectedClip);
+
+                // 焦点在输入框中时，单键快捷键都交给输入框：不添加、不标记、不移动画面。
+                var panel = window.GetVisualDescendants().OfType<StackPanel>().First(item => item.IsVisible);
+                var input = new TextBox();
+                panel.Children.Add(input);
+                await Settle();
+                Assert.True(input.Focus());
+                var pts = CurrentPts(vm);
+                var last = vm.Clips[4];
+                var (lastStart, lastEnd) = (last.StartPts, last.EndPts);
+                foreach (var (key, modifiers) in new[]
+                         {
+                             (PhysicalKey.Equal, RawInputModifiers.Shift), (PhysicalKey.Equal, RawInputModifiers.None),
+                             (PhysicalKey.I, RawInputModifiers.None), (PhysicalKey.O, RawInputModifiers.None),
+                             (PhysicalKey.ArrowLeft, RawInputModifiers.None), (PhysicalKey.ArrowRight, RawInputModifiers.None),
+                             (PhysicalKey.ArrowLeft, RawInputModifiers.Shift), (PhysicalKey.ArrowRight, RawInputModifiers.Shift),
+                             (PhysicalKey.Comma, RawInputModifiers.None), (PhysicalKey.Period, RawInputModifiers.None)
+                         })
+                    await PressAsync(key, modifiers);
+                Assert.Equal(5, vm.Clips.Count);
+                Assert.Equal(pts, CurrentPts(vm));
+                Assert.Equal(lastStart, last.StartPts);
+                Assert.Equal(lastEnd, last.EndPts);
+                panel.Children.Remove(input);
+                await Settle();
+
+                // 输入框不再有焦点后，快捷键照常生效。
+                await PressAsync(PhysicalKey.Period);
+                Assert.Equal(frames[161], CurrentPts(vm));
+                await PressAsync(PhysicalKey.Comma);
+                Assert.Equal(frames[160], CurrentPts(vm));
+
+                vm.UndoCommand.Execute(null);
+                vm.UndoCommand.Execute(null);
+                vm.UndoCommand.Execute(null);
+                await Settle();
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.Equal(frames[150], vm.Clips[1].StartPts);
+                Assert.Equal(frames[160], vm.Clips[1].EndPts);
+            }
+            finally
+            {
+                window.Close();
+                typeof(MainWindowViewModel).GetMethod("Close")?.Invoke(vm, null);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
 
     /// <summary>
     /// 从文件开头开始的片段（只标记终点）：起点记为时间轴原点画面的 PTS，而不是 PTS 0——源时间戳常常不从 0 开始

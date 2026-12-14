@@ -3,9 +3,7 @@ using System.Buffers.Binary;
 using System.Threading;
 using System.Collections.Generic;
 using System.IO;
-using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Models.Discs;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Utils.Discs;
 

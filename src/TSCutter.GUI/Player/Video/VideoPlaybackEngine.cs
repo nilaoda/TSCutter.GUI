@@ -4,17 +4,14 @@ using System.Linq;
 using System.Threading.Channels;
 using System.Threading;
 using System.Threading.Tasks;
-using TSCutter.GUI.FFmpeg;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Models.Discs;
 using System.Diagnostics;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Rendering.Gpu;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Player.Video;
 
@@ -182,14 +179,14 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
             if (!program.ContainsStream(videoStreamIndex))
                 continue;
             var inProgram = context.Streams
-                .Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                .Where(stream => PreviewStreamUtil.IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
                 .FirstOrDefault(stream => program.ContainsStream(stream.Index));
             if (inProgram.IsValid)
                 return inProgram;
             return null; // 不能把其他节目的声音配到当前视频上。
         }
         return context.Streams
-            .Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+            .Where(stream => PreviewStreamUtil.IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
             .Cast<MediaStream?>()
             .FirstOrDefault();
     }
@@ -220,17 +217,8 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
     /// <summary>帧的方形显示像素尺寸与是否需要采样宽高比校正。</summary>
     public (Avalonia.PixelSize PixelSize, bool RequiresCorrection) GetDisplayGeometry(Frame frame)
     {
-        var sampleAspectRatio = frame.SampleAspectRatio;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = videoStream.Codecpar?.SampleAspectRatio ?? default;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = videoStream.SampleAspectRatio;
-        var requiresCorrection = VideoInstance.RequiresSampleAspectRatioCorrection(
-            sampleAspectRatio.num, sampleAspectRatio.den);
-        return (
-            VideoInstance.CalculateDisplayPixelSize(frame.Width, frame.Height,
-                sampleAspectRatio.num, sampleAspectRatio.den),
-            requiresCorrection);
+        var (width, height, requiresCorrection) = VideoDisplayGeometry.Resolve(frame, videoStream);
+        return (new Avalonia.PixelSize(width, height), requiresCorrection);
     }
 
     // 部分解码器只在流参数中报告色彩信息，补齐帧上缺失的字段再传递给映射器。
@@ -399,7 +387,13 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
         formatContext = ReadOperation(() => options.Disc is { } disc
             ? InterruptibleInputFormatContext.Open(disc, () => IsInterrupted)
             : InterruptibleInputFormatContext.Open(options.FilePath, () => IsInterrupted, options.TsSyncOffset));
+        TsProbeEvidence? evidence = null;
+        if (options.Disc is null && formatContext.InputFormat?.Name == "mpegts")
+        {
+            evidence = TsScramblingProbe.ProbeDetails(options.FilePath, token);
+        }
         ReadOperation(() => { formatContext.LoadStreamInfo(); return true; });
+        PreviewStreamUtil.DiscardScrambledStreams(formatContext, evidence);
         videoStream = PreviewStreamUtil.ResolveVideo(formatContext, options.StreamSelection);
         videoStreamIndex = videoStream.Index;
         // 等待关键帧与追帧都按关键包判断；帧内刷新的 MPEG-2 须与导航一样补标入口包。

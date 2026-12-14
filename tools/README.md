@@ -56,6 +56,15 @@ Python. The shared `release-info` job generates the TXT once and uploads it as a
 file before archiving their packages. On macOS, the TXT goes alongside the
 executable inside `TSCutter.GUI.app/Contents/MacOS`.
 
+The command-line packages get their own notices from the same job, uploaded as the
+`third-party-notices-cli` artifact. `--product cli` (Windows and macOS) and
+`--product cli-linux` (the fully static Linux packages) start from
+`src/TSCutter.CLI/THIRD_PARTY_NOTICES.md` and include only the components linked
+into `tscutter`: sections picked by heading from `THIRD_PARTY_LICENSES.txt`, the
+full texts in `src/TSCutter.CLI/THIRD_PARTY_LICENSES.txt`, and the .NET runtime
+notices without ASP.NET Core. The Linux variant also adds Fontconfig, Expat and
+the OpenSSL section of `tools/musl-static/THIRD_PARTY_LICENSES.txt`.
+
 All three builds use the exact SDK version selected by the shared job. .NET's
 runtime license texts for these targets have the same content (Windows uses
 different line endings), so the shared job reads them from the Linux runtime

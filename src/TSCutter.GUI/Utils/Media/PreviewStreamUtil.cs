@@ -3,44 +3,40 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 
 namespace TSCutter.GUI.Utils.Media;
 
 internal static class PreviewStreamUtil
 {
+    /// <summary>部分音轨加扰时仍可预览明文视频；在已创建的流中排除加扰 PID，供预览选轨和读包使用。</summary>
+    public static unsafe void DiscardScrambledStreams(FormatContext context, TsProbeEvidence? evidence)
+    {
+        if (evidence is null)
+            return;
+        foreach (var stream in context.Streams)
+            if (evidence.ScrambledPids.Contains(stream.Id))
+                ((AVStream*)stream)->discard = AVDiscard.AVDISCARD_ALL;
+    }
+
+    internal static unsafe bool IsAvailable(MediaStream stream) =>
+        ((AVStream*)stream)->discard != AVDiscard.AVDISCARD_ALL;
+
     public static MediaStream ResolveVideo(FormatContext context, PreviewStreamSelection? selection)
     {
         if (selection is null)
-        {
             foreach (var stream in context.Streams)
-                if (stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && !stream.IsAttachedPicture)
+                if (IsAvailable(stream) && !stream.IsAttachedPicture &&
+                    stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO)
                     return stream;
-            return context.GetVideoStream();
-        }
-
-        var candidates = context.Streams.Where(stream =>
-            stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO);
-        if (selection.ProgramId is { } programId)
-        {
-            var programs = context.Programs.Where(program => program.Id == programId).ToArray();
-            if (programs.Length != 1)
-                throw new InvalidDataException("The selected program is no longer available.");
-            candidates = candidates.Where(stream => programs[0].ContainsStream(stream.Index));
-        }
-
-        var matches = candidates.Where(stream => stream.Id == selection.StreamId &&
-            (context.InputFormat?.Name == "mpegts" || stream.Index == selection.StreamIndex)).ToArray();
-        if (matches.Length != 1)
-            throw new InvalidDataException("The selected video track is no longer available.");
-        return matches[0];
+        var selected = MediaClipIndex.ResolveVideo(context, selection);
+        return IsAvailable(selected) ? selected : throw new ScrambledTsException();
     }
 
     /// <summary>按所选音轨找回音频流；找不到或不唯一时返回 null。TS 的流序号可能变化，按 PID 匹配。</summary>
     public static MediaStream? ResolveAudio(FormatContext context, PreviewStreamSelection selection)
     {
-        var candidates = context.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO &&
+        var candidates = context.Streams.Where(stream => IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO &&
             stream.Id == selection.StreamId && (context.InputFormat?.Name == "mpegts" || stream.Index == selection.StreamIndex) &&
             (selection.ProgramId is not { } id || context.Programs.Any(program => program.Id == id && program.ContainsStream(stream.Index)))).ToArray();
         return candidates.Length == 1 ? candidates[0] : null;
@@ -60,7 +56,7 @@ internal static class PreviewStreamUtil
     {
         var program = video?.ProgramId is { } id
             ? context.Programs.Where(p => p.Id == id).ToArray() : [];
-        return context.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
+        return context.Streams.Where(stream => IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
                 (program.Length == 0 || program[0].ContainsStream(stream.Index)))
             .Select(stream =>
             {
@@ -78,10 +74,10 @@ internal static class PreviewStreamUtil
 
     /// <param name="dolbyE">按 PID 识别出的杜比 E 轨；这些轨按声道组展开为多条，每条播放一个声道组。</param>
     public static IReadOnlyList<PreviewAudioTrackOption> CreateAudioOptions(FormatContext context,
-        PreviewStreamSelection? video, IReadOnlyDictionary<int, DolbyE.DolbyETrackInfo>? dolbyE = null)
+        PreviewStreamSelection? video, IReadOnlyDictionary<int, DolbyETrackInfo>? dolbyE = null)
     {
         var program = video?.ProgramId is { } id ? context.Programs.Where(p => p.Id == id).ToArray() : [];
-        return context.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO &&
+        return context.Streams.Where(stream => IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO &&
                 (program.Length == 0 || program[0].ContainsStream(stream.Index)))
             .SelectMany(stream =>
             {
@@ -110,13 +106,13 @@ internal static class PreviewStreamUtil
         var isTs = context.InputFormat?.Name == "mpegts";
         foreach (var program in context.Programs)
         {
-            var streams = context.Streams.Where(stream => program.ContainsStream(stream.Index)).ToArray();
+            var streams = context.Streams.Where(stream => IsAvailable(stream) && program.ContainsStream(stream.Index)).ToArray();
             program.Metadata.TryGetValue("service_name", out var name);
             Add(program.Id, name, streams);
             foreach (var stream in streams)
                 assigned.Add(stream.Index);
         }
-        Add(null, string.Empty, context.Streams.Where(stream => !assigned.Contains(stream.Index)).ToArray());
+        Add(null, string.Empty, context.Streams.Where(stream => IsAvailable(stream) && !assigned.Contains(stream.Index)).ToArray());
         return options;
 
         void Add(int? programId, string name, IReadOnlyList<MediaStream> streams)

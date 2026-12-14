@@ -3,7 +3,7 @@ using System.Text;
 using FFmpeg.AutoGen.Abstractions;
 using Xunit;
 using TSCutter.GUI.Models.TransportStream.Analysis;
-using TSCutter.GUI.Utils.Media;
+using TSCutter.FFmpeg.Media;
 using TSCutter.GUI.Utils.TransportStream.Analysis;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 
@@ -11,49 +11,122 @@ namespace TSCutter.GUI.Tests.Preview;
 
 public sealed class MediaInfoBuilderTests
 {
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PartiallyScrambledTsKeepsDetailsOnlyForClearTracks(bool audioScrambled)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "mpeg2.ts");
+        var path = TemporaryPath();
+        try
+        {
+            int scrambledPid;
+            using (var input = FormatContext.OpenInputUrl(source))
+            {
+                input.LoadStreamInfo();
+                scrambledPid = audioScrambled ? input.GetAudioStream().Id : input.GetVideoStream().Id;
+            }
+            var data = File.ReadAllBytes(source);
+            // 直播可能从 GOP 中间开始，前三个 GOP 不带序列头，仍须等到后面的参数头再报告分辨率。
+            var headersToSkip = audioScrambled ? 3 : 0;
+            for (var offset = 0; offset + TsPacket.Size <= data.Length; offset += TsPacket.Size)
+            {
+                var packet = TsPacketParser.Parse(data.AsSpan(offset, TsPacket.Size));
+                if (!packet.HasPayload)
+                    continue;
+                if (packet.Pid == scrambledPid)
+                    data[offset + 3] |= 0x80;
+                else if (headersToSkip > 0)
+                {
+                    var sequence = data.AsSpan(offset + packet.PayloadOffset, TsPacket.Size - packet.PayloadOffset)
+                        .IndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xB3]);
+                    if (sequence >= 0)
+                    {
+                        data[offset + packet.PayloadOffset + sequence + 3] = 0xB2;
+                        headersToSkip--;
+                    }
+                }
+            }
+            Assert.Equal(0, headersToSkip);
+            File.WriteAllBytes(path, data);
+
+            var info = MediaInfoBuilder.Read(path);
+            Assert.True(info.General.Encrypted);
+            var encrypted = Assert.Single(info.Streams.Where(stream => stream.Encrypted));
+            Assert.Equal(scrambledPid, encrypted.Pid);
+            Assert.Null(encrypted.Width);
+            Assert.Null(encrypted.FrameRate);
+            Assert.Null(encrypted.SampleRate);
+            Assert.Null(encrypted.Channels);
+            var clear = Assert.Single(info.Streams.Where(stream => !stream.Encrypted));
+            if (audioScrambled)
+            {
+                Assert.True(clear.Width > 0 && clear.Height > 0);
+                Assert.True(clear.FrameRate > 0);
+            }
+            else
+            {
+                Assert.True(clear.SampleRate > 0);
+                Assert.True(clear.Channels > 0);
+            }
+            var text = MediaInfoText.Render(info);
+            Assert.Contains("Encryption                         : Partially encrypted", text);
+            Assert.Contains("Encryption                         : Encrypted", text);
+            Assert.Contains("Encryption                         : Clear", text);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void AudioVividSeparates714BedFromFourObjects()
     {
-        var text = new StringBuilder();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 1, 2, 10, 4, 0, 1, 6, 64]));
-        var result = text.ToString();
-        Assert.Contains("Channels + Objects", result);
-        Assert.Contains("Channel(s)                         : 12 channels", result);
-        Assert.Contains("Channel layout                     : 7.1.4", result);
-        Assert.Contains("Number of objects                  : 4", result);
-        Assert.DoesNotContain("16 channels", result);
+        var layout = MediaInfoBuilder.ParseAv3aLayout([2, 2, 1, 2, 10, 4, 0, 1, 6, 64]);
+        // 混合音频的声道床与对象分开：12 声道（7.1.4）加 4 个对象，而不是 16 声道。
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("Channels + Objects", 12, "7.1.4", 4), layout);
     }
 
     [Fact]
     public void AudioVividDistinguishesSpeakersObjectsAndAmbisonics()
     {
-        var text = new StringBuilder();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 0, 0, 8, 0, 0, 1, 1, 128]));
-        Assert.Contains("5.1.4", text.ToString());
-        Assert.DoesNotContain("objects", text.ToString());
-        text.Clear();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 1, 1, 0, 4, 0, 1, 1, 128]));
-        Assert.Contains("Number of objects                  : 4", text.ToString());
-        Assert.DoesNotContain("Channel layout", text.ToString());
-        text.Clear();
-        Assert.True(MediaInfoBuilder.WriteAv3aChannels(text, [2, 2, 0, 3, 0, 0, 3, 1, 1, 128]));
-        Assert.Contains("16 channels", text.ToString());
-        Assert.Contains("Ambisonics (order 3)", text.ToString());
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("Channel-based", 10, "5.1.4", null),
+            MediaInfoBuilder.ParseAv3aLayout([2, 2, 0, 0, 8, 0, 0, 1, 1, 128]));
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("Objects", null, null, 4),
+            MediaInfoBuilder.ParseAv3aLayout([2, 2, 1, 1, 0, 4, 0, 1, 1, 128]));
+        Assert.Equal(new MediaInfoBuilder.Av3aLayout("HOA", 16, "Ambisonics (order 3)", null),
+            MediaInfoBuilder.ParseAv3aLayout([2, 2, 0, 3, 0, 0, 3, 1, 1, 128]));
+    }
+
+    [Fact]
+    public void TextReportListsAudioVividBedAndObjectsSeparately()
+    {
+        var layout = MediaInfoBuilder.ParseAv3aLayout([2, 2, 1, 2, 10, 4, 0, 1, 6, 64])!;
+        var info = new MediaInfo(new MediaInfoGeneral { Path = "recording.ts" },
+        [
+            new MediaInfoStream
+            {
+                Id = 257, Type = AVMediaType.AVMEDIA_TYPE_AUDIO, Formats = ["AV3A"], Profiles = [layout.Profile],
+                Channels = layout.Channels, ChannelLayout = layout.Layout, Objects = layout.Objects
+            }
+        ], []);
+        var text = MediaInfoText.Render(info);
+        Assert.Contains("Format profile                     : Channels + Objects", text);
+        Assert.Contains("Channel(s)                         : 12 channels", text);
+        Assert.Contains("Channel layout                     : 7.1.4", text);
+        Assert.Contains("Number of objects                  : 4", text);
+        Assert.DoesNotContain("16 channels", text);
     }
 
     [Fact]
     public void InvalidAudioVividConfigurationLeavesGenericChannelInfoAvailable()
     {
-        var text = new StringBuilder();
         byte[] valid = [2, 2, 1, 2, 10, 4, 0, 1, 6, 64];
-        Assert.False(MediaInfoBuilder.WriteAv3aChannels(text, valid.AsSpan(0, 9)));
+        Assert.Null(MediaInfoBuilder.ParseAv3aLayout(valid.AsSpan(0, 9)));
         foreach (var (index, value) in new[] { (0, 3), (3, 4), (4, 11), (5, 0), (7, 3) })
         {
             var invalid = (byte[])valid.Clone();
             invalid[index] = (byte)value;
-            Assert.False(MediaInfoBuilder.WriteAv3aChannels(text, invalid));
+            Assert.Null(MediaInfoBuilder.ParseAv3aLayout(invalid));
         }
-        Assert.Empty(text.ToString());
     }
 
     [Fact]

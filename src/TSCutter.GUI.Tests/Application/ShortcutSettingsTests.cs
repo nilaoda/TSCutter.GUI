@@ -122,6 +122,7 @@ public sealed class ShortcutSettingsTests
         Assert.Contains(entries, entry => entry is { Action: "String.Shortcuts.Forward10KeyFrames", WindowsKeys: "Shift+→" });
         Assert.Contains(entries, entry => entry is { Action: "String.Shortcuts.ToggleFullScreen", WindowsKeys: "F11", MacKeys: "⌃⌘F" });
         Assert.Contains(entries, entry => entry is { Action: "String.Shortcuts.MarkStart", WindowsKeys: "I" });
+        Assert.Contains(entries, entry => entry is { Action: "String.Shortcuts.AddClip", WindowsKeys: "+", MacKeys: "+" });
     }
 
     [Fact]

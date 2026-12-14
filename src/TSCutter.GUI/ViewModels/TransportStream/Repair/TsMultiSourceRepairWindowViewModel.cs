@@ -20,6 +20,7 @@ using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.TransportStream.Repair;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.TransportStream.Analysis;
+using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.Utils.Application;
 
@@ -53,6 +54,23 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
     public ObservableCollection<TsRepairSourceItem> Sources { get; } = [];
     public ObservableCollection<TsRepairTrackItem> Tracks { get; } = [];
     public ObservableCollection<TsRepairLargeGapItem> LargeGaps { get; } = [];
+    public ObservableCollection<TsRepairCoverageItem> CoverageSpans { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExtendCoverage))]
+    private int _outputScopeIndex;
+
+    public bool ExtendCoverage => OutputScopeIndex == 1;
+
+    [ObservableProperty]
+    private string _coverageSummaryText = string.Empty;
+
+    [ObservableProperty]
+    private string _coverageExclusionsText = string.Empty;
+
+    private bool _hasCoverageGain;
+
+    partial void OnOutputScopeIndexChanged(int value) => InvalidateAnalysis();
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RemoveSourceCommand))]
@@ -191,7 +209,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
 
     public bool CanAnalyze => !IsBusy && Sources.Count >= 2 && SelectedReference is not null;
     public bool CanOutput => !IsBusy && HasAnalysis &&
-                             (HasSelectedStandardRepair() || HasSelectedLargeGapRepair());
+                             (HasSelectedStandardRepair() || HasSelectedLargeGapRepair() || _hasCoverageGain);
     public bool CanCancel => IsBusy;
     public bool CanOpenRepairMap => !IsBusy && HasAnalysis;
     public bool CanConfigureTimeline => !IsBusy;
@@ -284,6 +302,10 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         IsOutputSummaryVisible = false;
         _analysis = null;
         _lastOutputResult = null;
+        CoverageSpans.Clear();
+        CoverageSummaryText = string.Empty;
+        CoverageExclusionsText = string.Empty;
+        _hasCoverageGain = false;
         Tracks.Clear();
         LargeGaps.Clear();
         LargeGapCount = 0;
@@ -319,7 +341,8 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
             var sourceCompleted = new Progress<TsRepairSourceCompleted>(UpdateCompletedSourceRow);
             _analysis = await _repairService.AnalyzeAsync(
                 paths, SelectedReference.FilePath, AutoNormalizeTimeline, progress, sourceCompleted,
-                cancellationTokenSource.Token);
+                cancellationTokenSource.Token, analyzeCoverage: ExtendCoverage);
+            RefreshCoverage();
             ResetIntensiveStatusDelay();
             if (_isClosing)
                 return;
@@ -346,7 +369,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
             systemProgress.Fail(exception);
             ResetIntensiveStatusDelay();
             if (!_isClosing)
-                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, exception.Message);
+                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {
@@ -435,7 +458,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
             systemProgress.Fail(exception);
             if (!_isClosing)
                 StatusText = string.Format(
-                    _text.Strings.String_TsRepair_Status_Failed, exception.Message);
+                    _text.Strings.String_TsRepair_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {
@@ -487,6 +510,8 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
                     _text.Strings.String_TsRepair_Status_ScanningDonor,
                 TsMultiSourceProgressPhase.DonorMatchingScan =>
                     _text.Strings.String_TsRepair_Status_RescanningDonor,
+                TsMultiSourceProgressPhase.CoverageAnalysis =>
+                    _text.Strings.String_TsRepair_CoverageProgress,
                 TsMultiSourceProgressPhase.LargeGapMatching =>
                     _text.Strings.String_TsRepair_Status_MatchingLargeGaps,
                 _ => _text.Strings.String_TsRepair_Status_Analyzing
@@ -516,7 +541,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
             return;
         // 多源修复始终保留参考源的全部轨道；用户只决定是否写入已匹配的大段缺口。
         var selectedPids = Tracks.Select(item => item.Analysis.ReferencePid).ToHashSet();
-        if (!HasSelectedStandardRepair() && !HasSelectedLargeGapRepair())
+        if (!HasSelectedStandardRepair() && !HasSelectedLargeGapRepair() && !_hasCoverageGain)
         {
             StatusText = _text.Strings.String_TsRepair_Status_NoRepairSelected;
             return;
@@ -556,7 +581,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         {
             var plan = _repairService.BuildOutputPlan(
                 analysis, selectedPids, KeepServiceInformation, GetSelectedLargeGapOffsets(),
-                RepairTimelineOnOutput);
+                RepairTimelineOnOutput, ExtendCoverage);
             var progress = new Progress<TsFilterProgress>(value =>
             {
                 if (_isClosing)
@@ -597,7 +622,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         {
             systemProgress.Fail(exception);
             if (!_isClosing)
-                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, exception.Message);
+                StatusText = string.Format(_text.Strings.String_TsRepair_Status_Failed, TsPacketLayoutExtensions.DescribeError(exception));
         }
         finally
         {
@@ -873,11 +898,57 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
                 : _text.Strings.String_TsRepair_Source_Analyzed;
     }
 
+    private void RefreshCoverage()
+    {
+        CoverageSpans.Clear();
+        CoverageSummaryText = string.Empty;
+        CoverageExclusionsText = string.Empty;
+        _hasCoverageGain = false;
+        if (!ExtendCoverage || _analysis?.Coverage is null)
+            return;
+        var plan = _repairService.BuildCoveragePlan(_analysis,
+            _analysis.Tracks.Select(track => track.ReferencePid).ToHashSet());
+        _hasCoverageGain = plan.AddedDuration90k > 0;
+        CoverageSummaryText = string.Format(_text.Strings.String_TsRepair_CoverageSummary,
+            TsCheckEvent.FormatTime(plan.OutputDuration90k / 90_000.0),
+            TsCheckEvent.FormatTime(plan.AddedHead90k / 90_000.0),
+            TsCheckEvent.FormatTime(plan.AddedTail90k / 90_000.0));
+        var origin = plan.Spans.Count > 0 ? plan.Spans[0].StartPts90k : 0;
+        foreach (var span in plan.Spans)
+        {
+            CoverageSpans.Add(new TsRepairCoverageItem
+            {
+                SourceText = Path.GetFileName(span.SourcePath),
+                RangeText = $"{TsCheckEvent.FormatTime((span.StartPts90k - origin) / 90_000.0)} – {TsCheckEvent.FormatTime((span.EndPts90k - origin) / 90_000.0)}",
+                RoleText = span.IsReference ? _text.Strings.String_TsRepair_Source_Reference :
+                    _text.Strings.String_TsRepair_Source_Donor
+            });
+        }
+        CoverageExclusionsText = string.Join(Environment.NewLine, plan.ExcludedSources
+            .Select(source => string.Format(_text.Strings.String_TsRepair_CoverageExcluded,
+                Path.GetFileName(source.Key), source.Value switch
+                {
+                    TsRepairCoverageExclusion.IncompleteTrackMapping => _text.Strings.String_TsRepair_CoverageIncomplete,
+                    TsRepairCoverageExclusion.DamagedSource => _text.Strings.String_TsRepair_CoverageDamaged,
+                    TsRepairCoverageExclusion.UnstableClock => _text.Strings.String_TsRepair_CoverageClock,
+                    TsRepairCoverageExclusion.IndexLimit => _text.Strings.String_TsRepair_CoverageLimit,
+                    _ => _text.Strings.String_TsRepair_CoverageUnaligned
+                })));
+        foreach (var gap in plan.UncoveredIntervals)
+            CoverageExclusionsText += Environment.NewLine + string.Format(_text.Strings.String_TsRepair_CoverageGap,
+                Path.GetFileName(gap.SourcePath), $"0x{gap.ReferencePid:X4}",
+                TsCheckEvent.FormatTime((gap.EndPts90k - gap.StartPts90k) / 90_000.0));
+    }
+
     private void InvalidateAnalysis()
     {
         CloseRepairMap();
         _analysis = null;
         _lastOutputResult = null;
+        CoverageSpans.Clear();
+        CoverageSummaryText = string.Empty;
+        CoverageExclusionsText = string.Empty;
+        _hasCoverageGain = false;
         HasAnalysis = false;
         IsAnalysisSummaryVisible = false;
         IsOutputSummaryVisible = false;
@@ -941,6 +1012,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(TimelineNormalizationNote));
         OnPropertyChanged(nameof(LargeGapMatchButtonText));
+        RefreshCoverage();
         if (_analysis is not null)
         {
             UpdateSourceRows(_analysis);
@@ -974,6 +1046,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
     private int _outputRepairedLargeGapCount;
     private long _outputRepairedLargeGapDuration90k;
     private long _outputRepairedPacketCount;
+    private long _outputAddedDuration90k;
     private long _outputBytesWritten;
     private long _outputRemainingErrorCount;
     private int _outputRepairedTimelineIssueCount;
@@ -989,6 +1062,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         _outputRepairedLargeGapCount = result.RepairedLargeGapCount;
         _outputRepairedLargeGapDuration90k = result.RepairedLargeGapDuration90k;
         _outputRepairedPacketCount = result.RepairedPacketCount;
+        _outputAddedDuration90k = result.Plan.Coverage?.AddedDuration90k ?? 0;
         _outputBytesWritten = result.FilterResult.BytesWritten;
         _outputRemainingErrorCount = result.RemainingErrorCount;
         _outputRepairedTimelineIssueCount = result.RepairedTimelineIssueCount;
@@ -1003,7 +1077,8 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
     private void RefreshOutputSummaryText()
     {
         if (_outputRepairedGapCount == 0 && _outputRepairedRegionCount == 0 &&
-            _outputRepairedLargeGapCount == 0 && _outputRepairedTimelineIssueCount == 0)
+            _outputRepairedLargeGapCount == 0 && _outputRepairedTimelineIssueCount == 0 &&
+            _outputAddedDuration90k == 0)
         {
             OutputSummaryText = string.Format(
                 _text.Strings.String_TsRepair_Status_OutputNoRepair,
@@ -1011,7 +1086,12 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         }
         else
         {
-            var repairedItems = new List<string>(4);
+            var repairedItems = new List<string>(5);
+            if (_outputAddedDuration90k > 0)
+            {
+                repairedItems.Add(string.Format(_text.Strings.String_TsRepair_Status_ExtendedCoverage,
+                    TsCheckEvent.FormatTime(_outputAddedDuration90k / 90_000.0)));
+            }
             if (_outputRepairedGapCount > 0)
             {
                 repairedItems.Add(string.Format(
@@ -1135,6 +1215,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         CloseRepairMap();
         Tracks.Clear();
         LargeGaps.Clear();
+        CoverageSpans.Clear();
         Sources.Clear();
     }
 

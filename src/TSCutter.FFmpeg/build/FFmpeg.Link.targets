@@ -1,0 +1,53 @@
+<Project>
+    <!--
+        可执行项目（桌面端、命令行）在发布配置加载后导入本文件，决定 FFmpeg 的链接方式：
+        Shared  运行时从 FFmpeg 9 运行库目录加载动态库（默认）；
+        Static  链接 FFmpegSharedLibraries 发布的静态 SDK，入口直接链入可执行文件，只支持 NativeAOT 与六个桌面 RID 及两个 musl RID；
+        None    不含 FFmpeg，需要 FFmpeg 的功能在运行时报告不可用。
+    -->
+    <PropertyGroup>
+        <FFmpegLinkMode Condition="'$(FFmpegLinkMode)' == ''">Shared</FFmpegLinkMode>
+        <FFmpegStaticSupportRoot Condition="'$(FFmpegStaticSupportRoot)' == ''">$(MSBuildThisFileDirectory)../../../artifacts/aot-link-support</FFmpegStaticSupportRoot>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(FFmpegLinkMode)' == 'Static'">
+        <DefineConstants>$(DefineConstants);TSCUTTER_FFMPEG_STATIC</DefineConstants>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(FFmpegLinkMode)' == 'Static'">
+        <!-- 共用库按此开关在运行时走静态入口；Trim 让 NativeAOT 去掉动态加载路径。 -->
+        <RuntimeHostConfigurationOption Include="TSCutter.FFmpeg.StaticLink" Value="true" Trim="true" />
+        <DirectPInvoke Include="tscutter.avutil;tscutter.avcodec;tscutter.avformat;tscutter.avfilter;tscutter.avdevice;tscutter.swscale;tscutter.swresample;tscutter.ass;tscutter.bluray;tscutter.dvdread" />
+        <DirectPInvoke Include="libc" Condition="$(RuntimeIdentifier.StartsWith('linux-musl-'))" />
+        <NativeLibrary Include="bcrypt.lib;ole32.lib;user32.lib;gdi32.lib;advapi32.lib;shell32.lib;ws2_32.lib" Condition="'$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'win-arm64'" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(FFmpegLinkMode)' == 'None'">
+        <RuntimeHostConfigurationOption Include="TSCutter.FFmpeg.Disabled" Value="true" Trim="true" />
+    </ItemGroup>
+    <Import Project="$(FFmpegStaticSupportRoot)/NativeLibraries.props"
+            Condition="'$(FFmpegLinkMode)' == 'Static' And Exists('$(FFmpegStaticSupportRoot)/NativeLibraries.props')" />
+    <Target Name="ValidateFFmpegLinkMode" BeforeTargets="PrepareForBuild">
+        <Error Condition="'$(FFmpegLinkMode)' != 'Shared' And '$(FFmpegLinkMode)' != 'Static' And '$(FFmpegLinkMode)' != 'None'"
+               Text="FFmpegLinkMode must be Shared, Static or None." />
+    </Target>
+    <Target Name="ValidateFFmpegStaticSdk" BeforeTargets="PrepareForBuild" Condition="'$(FFmpegLinkMode)' == 'Static'">
+        <Error Condition="'$(PublishAot)' != 'true' Or ('$(RuntimeIdentifier)' != 'win-x64' And '$(RuntimeIdentifier)' != 'win-arm64' And '$(RuntimeIdentifier)' != 'linux-x64' And '$(RuntimeIdentifier)' != 'linux-arm64' And '$(RuntimeIdentifier)' != 'linux-musl-x64' And '$(RuntimeIdentifier)' != 'linux-musl-arm64' And '$(RuntimeIdentifier)' != 'osx-arm64' And '$(RuntimeIdentifier)' != 'osx-x64')"
+               Text="FFmpeg static linking requires NativeAOT and a supported RID: win-x64, win-arm64, linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64, osx-arm64 or osx-x64." />
+        <Error Condition="!Exists('$(FFmpegStaticRoot)/lib/libavcodec.a')"
+               Text="Set FFmpegStaticRoot to the extracted target-platform static SDK." />
+        <Error Condition="!Exists('$(FFmpegStaticSupportRoot)/NativeLibraries.props')"
+               Text="Run tools/ffmpeg-static/prepare.py before static publishing." />
+    </Target>
+    <Target Name="ConfigureUnixFFmpegStaticLink" BeforeTargets="LinkNative"
+            Condition="'$(FFmpegLinkMode)' == 'Static' And '$(RuntimeIdentifier)' != 'win-x64' And '$(RuntimeIdentifier)' != 'win-arm64'">
+        <Error Condition="!Exists('$(FFmpegStaticSupportRoot)/ffmpeg-link.rsp')"
+               Text="Run tools/ffmpeg-static/prepare.py on the target OS before publishing." />
+        <ItemGroup>
+            <!-- Keep NativeLibrary inputs for incremental tracking; pass the SDK's ordered flags once. -->
+            <LinkerArg Remove="@(FFmpegStaticArchive);$(FFmpegStaticResponseFile);-lstdc++" />
+            <LinkerArg Include="@&quot;$(FFmpegStaticResponseFile)&quot;" />
+        </ItemGroup>
+    </Target>
+    <!-- Match the audio bridge: no redundant dynamic libraries in a static publish. -->
+    <Target Name="RemoveDynamicLibrariesFromFFmpegStaticPublish" AfterTargets="Publish" Condition="'$(FFmpegLinkMode)' == 'Static' And ('$(RuntimeIdentifier)' == 'win-x64' Or '$(RuntimeIdentifier)' == 'win-arm64')">
+        <Delete Files="$(PublishDir)av_libglesv2.dll;$(PublishDir)libHarfBuzzSharp.dll;$(PublishDir)libSkiaSharp.dll;$(PublishDir)avutil-61.dll;$(PublishDir)avcodec-63.dll;$(PublishDir)avformat-63.dll;$(PublishDir)avfilter-12.dll;$(PublishDir)avdevice-63.dll;$(PublishDir)swscale-10.dll;$(PublishDir)swresample-7.dll" />
+    </Target>
+</Project>

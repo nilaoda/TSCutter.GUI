@@ -2,7 +2,6 @@ using System.Reflection;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using HanumanInstitute.MvvmDialogs.FileSystem;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -148,7 +147,7 @@ public sealed class TsExportWarningTests
                              TsProgramTableExportChoice.Supplement })
                 {
                     var warning = new TsExportWarningViewModel { FileNames = ["output.ts"] };
-                    warning.SetWarnings([new(files.Output, await TSCutter.GUI.Services.Editing.TsExportProgramTableProbe
+                    warning.SetWarnings([new(files.Output, await TSCutter.FFmpeg.Editing.TsExportProgramTableProbe
                         .InspectNearCutAsync(files.Source, 0, 1, CancellationToken.None))]);
                     var dialog = new TsExportWarningView { DataContext = warning };
                     var task = dialog.ShowDialog(owner);
@@ -207,7 +206,7 @@ public sealed class TsExportWarningTests
             Assert.Null(output.Exception);
             Assert.True(output.DialogResult);
             using var exported = File.OpenRead(files.Output);
-            Assert.True(TSCutter.GUI.Services.Editing.TsExportProgramTableProbe.HasTables(exported,
+            Assert.True(TsExportProgramTableProbe.HasTables(exported,
                 [(0, exported.Length)], new(188, 0), CancellationToken.None));
             Assert.Equal((mode == "merge" ? 10 : 6) * 188, exported.Length);
         });

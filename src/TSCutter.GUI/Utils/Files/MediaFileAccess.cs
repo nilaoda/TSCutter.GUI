@@ -15,7 +15,8 @@ internal enum MediaFileAccessError
     OutputMatchesSource
 }
 
-internal sealed class MediaFileAccess
+/// <summary>桌面端的媒体读写规则：远程工作区限定读写位置，覆盖须事先确认；共用库经 <see cref="IMediaFileAccess"/> 调用。</summary>
+internal sealed class MediaFileAccess : IMediaFileAccess
 {
     private readonly HashSet<string> overwriteGrants = new(MediaFileUtil.PathComparer);
     private readonly MediaWorkspace? workspace;
@@ -37,6 +38,21 @@ internal sealed class MediaFileAccess
     internal static void ConfigureForProcess(MediaFileAccess access) => Current = access;
 
     internal bool IsRestricted => workspace is not null;
+
+    bool IMediaFileAccess.IsRestricted => IsRestricted;
+    void IMediaFileAccess.DemandReadable(string path) => DemandReadable(path);
+    void IMediaFileAccess.DemandOutput(string path) => DemandOutput(path);
+    void IMediaFileAccess.BeginMediaOutput(string path, IEnumerable<string> sources) => BeginMediaOutput(path, sources);
+    void IMediaFileAccess.PublishOutput(string temporaryPath, string outputPath, bool overwrite) =>
+        PublishOutput(temporaryPath, outputPath, overwrite);
+    void IMediaFileAccess.PublishApprovedOutput(string temporaryPath, string outputPath, bool overwrite) =>
+        MoveOutput(temporaryPath, outputPath, overwrite, requireAtomicMove: true);
+    FileMode IMediaFileAccess.PrepareOutput(string path, FileMode mode, IEnumerable<string>? sources) =>
+        PrepareOutput(path, mode, sources);
+    FileStream IMediaFileAccess.OpenOutput(string path, FileMode mode, FileAccess access, FileShare share, int bufferSize,
+        FileOptions options, IEnumerable<string>? sources) => OpenOutput(path, mode, access, share, bufferSize, options, sources);
+    bool IMediaFileAccess.IsOutputConflict(string path) => IsOutputConflict(path);
+    IOException IMediaFileAccess.OutputConflict(string path, IOException error) => OutputConflict(path, error);
     internal string? DefaultOutputDirectory => workspace?.OutputDirectory;
 
     internal bool AllowsInput(string path) => workspace?.AllowsInput(path) ?? true;
@@ -180,13 +196,16 @@ internal sealed class MediaFileAccess
         MoveOutput(temporaryPath, outputPath, overwrite || granted);
     }
 
-    private void MoveOutput(string temporaryPath, string outputPath, bool overwrite)
+    private void MoveOutput(string temporaryPath, string outputPath, bool overwrite, bool requireAtomicMove = false)
     {
         // 创建和发布均由文件系统检查重名，禁止覆盖的写入不会替换并发生成的文件。
         DemandOutput(outputPath);
         try
         {
-            File.Move(temporaryPath, outputPath, overwrite);
+            if (requireAtomicMove && !overwrite)
+                PrivateOutputDirectory.MoveFileNoReplace(temporaryPath, outputPath);
+            else
+                File.Move(temporaryPath, outputPath, overwrite);
         }
         catch (IOException error) when (!overwrite && IsOutputConflict(outputPath))
         {

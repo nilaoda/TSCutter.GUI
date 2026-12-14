@@ -46,6 +46,8 @@ internal static class FFmpegStaticSmokeTest
             VerifyEncoder("libx265", AVPixelFormat.AV_PIX_FMT_YUV420P10LE);
             VerifyEncoder("libx265", AVPixelFormat.AV_PIX_FMT_YUV420P12LE);
             Console.WriteLine("smoke: x265 8/10/12-bit ok");
+            VerifyJpegEncoder();
+            Console.WriteLine("smoke: mjpeg ok");
             using var input = FormatContext.OpenInputUrl(path);
             input.LoadStreamInfo();
             var stream = input.GetAudioStream();
@@ -87,6 +89,19 @@ internal static class FFmpegStaticSmokeTest
                 throw new InvalidOperationException("The native FFmpeg error callback did not capture an invalid pixel format.");
         }
         finally { NativeMethods.avcodec_free_context(&context); }
+    }
+
+    // 命令行截图的 JPG 输出依赖 mjpeg 编码器。
+    private static unsafe void VerifyJpegEncoder()
+    {
+        using var frame = Frame.CreateVideo(64, 64, AVPixelFormat.AV_PIX_FMT_BGRA);
+        for (var y = 0; y < 64; y++)
+            new Span<byte>(frame.Data[0] + y * frame.Linesize[0], 64 * 4).Fill(128);
+        using var output = new System.IO.MemoryStream();
+        TSCutter.FFmpeg.Media.JpegFrameEncoder.Encode(frame, 90, output);
+        var data = output.GetBuffer();
+        if (output.Length < 4 || data[0] != 0xFF || data[1] != 0xD8)
+            throw new InvalidOperationException("mjpeg did not encode a JPEG image.");
     }
 
     private static unsafe void VerifyEncoder(string name, AVPixelFormat format = AVPixelFormat.AV_PIX_FMT_YUV420P)

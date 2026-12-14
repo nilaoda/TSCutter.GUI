@@ -1,4 +1,5 @@
 using Avalonia.Headless;
+using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Services.TransportStream.Analysis;
@@ -31,7 +32,13 @@ public sealed class TsScramblingProgramTableTests
             packets.Add(Clear(VideoPid, i));
             packets.Add(Scrambled(i % 2 == 0 ? UnlistedPid : OtherUnlistedPid));
         }
-        Assert.False(ProbeFile(packets).HasScrambledPayload);
+        var result = ProbeFile(packets);
+        // 包级加扰标志仍然报告，只是不影响节目级结论。
+        Assert.True(result.HasScrambledPackets);
+        Assert.False(result.HasScrambledPayload);
+
+        using var clear = new MemoryStream(packets.Where(packet => (packet[3] & 0xC0) == 0).SelectMany(packet => packet).ToArray());
+        Assert.Equal(new TsScramblingResult(new TsPacketLayout(188, 0), false, false), TsScramblingDetector.Probe(clear));
     }
 
     [Theory]
@@ -92,7 +99,7 @@ public sealed class TsScramblingProgramTableTests
         }
     }
 
-    private static TsScramblingProbe.ProbeResult ProbeFile(IEnumerable<byte[]> packets)
+    private static TsScramblingResult ProbeFile(IEnumerable<byte[]> packets)
     {
         var path = Temporary();
         try
@@ -158,10 +165,70 @@ public sealed class TsScramblingProgramTableTests
     }
 }
 
-/// <summary>节目表之外的加扰 PID 不影响真实视频的预览；预览的视频流加扰时仍提示先解密。</summary>
+/// <summary>明文视频可与加扰的其他 PID 共存；预览的视频流加扰时仍提示先解密。</summary>
 [Collection("Avalonia UI")]
 public sealed class TsScramblingPreviewTests
 {
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(".ts")]
+    [InlineData(".bin")]
+    public async Task ClearVideoCanBePreviewedAndPlayedWithAScrambledAudioTrack(string extension)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "mpeg2.ts");
+        var mixed = Path.ChangeExtension(TsScramblingProgramTableTests.Temporary(), extension);
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        try
+        {
+            using (var input = FormatContext.OpenInputUrl(source))
+            {
+                input.LoadStreamInfo();
+                TsScramblingProgramTableTests.InsertScrambledPackets(source, mixed, input.GetAudioStream().Id);
+            }
+            Assert.True(TsScramblingProbe.Probe(mixed).HasScrambledPayload);
+            await headless.Dispatch<bool>(async () =>
+            {
+                using var video = new VideoInstance(mixed);
+                await video.InitVideoAsync();
+                Assert.True(video.Inited);
+                Assert.True(video.CanBinaryClip);
+                Assert.Empty(video.PreviewAudioTracks);
+                var scrambled = Assert.Single(video.ScrambledTracks);
+                Assert.Equal(AVMediaType.AVMEDIA_TYPE_AUDIO, scrambled.Track.Type);
+                Assert.Equal("MP2", scrambled.Track.Codec);
+                var frame = await video.DecodeAtTimeAsync(TimeSpan.FromSeconds(2));
+                Assert.NotNull(frame);
+                frame.BitmapLease?.Dispose();
+                if (frame.BitmapLease is null)
+                    frame.Bitmap?.Dispose();
+                frame.GpuFrame?.Dispose();
+
+                var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                await using var session = await TSCutter.GUI.Player.PlaybackSession.StartAsync(new()
+                {
+                    FilePath = mixed, StreamSelection = video.StreamSelection,
+                    TimelineOriginSeconds = video.TimelineOriginSeconds,
+                    EstimatedKeyFrameIntervalSeconds = video.EstimatedKeyFrameIntervalSeconds,
+                    TsSyncOffset = video.TsSyncOffset, EndSeconds = 0.5
+                }, uiPost: action => action(), initialize: owner =>
+                {
+                    owner.Ended += () => ended.TrySetResult();
+                    owner.Failed += error => ended.TrySetException(error);
+                    owner.FramePresented += result =>
+                    {
+                        result.BitmapLease?.Dispose();
+                        if (result.BitmapLease is null)
+                            result.Bitmap?.Dispose();
+                        result.GpuFrame?.Dispose();
+                    };
+                });
+                await ended.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.True(session.PresentedFrameCount > 0);
+                return true;
+            }, CancellationToken.None);
+        }
+        finally { File.Delete(mixed); }
+    }
+
     [NativeMediaFact("frameaccurate")]
     public async Task VideoOpensWithScrambledPidsOutsideTheProgramTables()
     {
@@ -188,6 +255,7 @@ public sealed class TsScramblingPreviewTests
                     await video.InitVideoAsync();
                     Assert.True(video.Inited);
                     Assert.True(video.CanBinaryClip);
+                    Assert.Empty(video.ScrambledTracks);
                     var frame = await video.DecodeAtTimeAsync(TimeSpan.Zero);
                     Assert.NotNull(frame);
                     Assert.True(frame.Bitmap is not null || frame.BitmapLease is not null || frame.GpuFrame is not null);

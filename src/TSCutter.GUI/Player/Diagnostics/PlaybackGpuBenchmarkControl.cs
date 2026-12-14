@@ -9,8 +9,6 @@ using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Avalonia.Threading;
 using SkiaSharp;
-using TSCutter.GUI.Extensions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Rendering.Gpu;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Models.Preview;

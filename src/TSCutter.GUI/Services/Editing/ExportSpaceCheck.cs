@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using TSCutter.GUI.Models.Discs;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Services.Editing;

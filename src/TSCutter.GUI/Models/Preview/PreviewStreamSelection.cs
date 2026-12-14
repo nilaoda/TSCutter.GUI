@@ -5,9 +5,6 @@ using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.Models.Preview;
 
-// TS 按 PID 恢复轨道；其他容器按流索引恢复，并校验流 ID。
-public sealed record PreviewStreamSelection(int StreamIndex, int StreamId, int? ProgramId);
-
 public sealed record PreviewVideoTrackOption(PreviewStreamSelection Selection, string DisplayText);
 
 /// <param name="dolbyEProgram">杜比 E 轨按声道组展开后的声道组序号（从 1 开始）；普通音轨为 null。</param>

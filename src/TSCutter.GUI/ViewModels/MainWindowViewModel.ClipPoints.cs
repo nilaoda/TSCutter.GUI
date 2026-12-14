@@ -21,7 +21,8 @@ public partial class MainWindowViewModel
 {
     private bool clipPointTransferActive;
     private CancellationTokenSource? clipPointCancellation;
-    private bool CanImportClipPoints => CanEditVideo && _discInput is null && !IsDecoding && !_isResolvingClipEnd && !clipPointTransferActive;
+    private bool CanImportClipPoints => CanEditVideo && !IsEditingJoinerEntry && _discInput is null &&
+        !IsDecoding && !_isResolvingClipEnd && !clipPointTransferActive;
     private bool CanExportClipPoints => CanImportClipPoints && Clips.Count > 0;
 
     private void SetClipPointTransferActive(bool active)

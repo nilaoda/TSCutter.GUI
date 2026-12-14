@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:TSCutter.GUI.ViewModels.Media"
-        xmlns:models="using:TSCutter.GUI.Models.Media"
+        xmlns:models="clr-namespace:TSCutter.FFmpeg.Muxing;assembly=TSCutter.FFmpeg"
         xmlns:themes="using:TSCutter.GUI.Themes"
         xmlns:common="clr-namespace:Classic.CommonControls;assembly=Classic.CommonControls.Avalonia"
         x:Class="TSCutter.GUI.Views.Media.MediaMuxWindow"
@@ -197,7 +197,7 @@
                     <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" MinWidth="80" />
                     <Button x:Name="StartMuxButton" Content="{DynamicResource String.MediaMux.Start}" Command="{Binding ExportCommand}" MinWidth="100" />
                     <Button Content="{DynamicResource String.MediaMux.Reveal}" Command="{Binding RevealOutputCommand}" MinWidth="90" />
-                    <Button Content="{DynamicResource String.Window.Close}" MinWidth="80" IsCancel="True"
+                    <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
                             Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
                 </StackPanel>
             </Grid>

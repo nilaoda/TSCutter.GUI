@@ -5,9 +5,7 @@ using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Media.DolbyE;
 
 namespace TSCutter.GUI.ViewModels.Media;
 
@@ -15,15 +13,7 @@ namespace TSCutter.GUI.ViewModels.Media;
 internal static class DolbyEOutputDefaults
 {
     /// <summary>新打开的文件：不处理，输出行预先按声道组生成，切换到转码时直接使用。</summary>
-    public static DolbyETrackSettings CreateSettings(DolbyETrackInfo info)
-    {
-        var list = DolbyETrackEditor.CreateOutputList(info);
-        return new DolbyETrackSettings
-        {
-            Pid = info.Pid, ProgramConfig = info.Header.ProgramConfig,
-            Outputs = list.Defaults().Select(pair => pair.Output.CopyTo(new DolbyEOutput { Program = pair.SourceKey })).ToList()
-        };
-    }
+    public static DolbyETrackSettings CreateSettings(DolbyETrackInfo info) => AudioRebuildDefaults.DolbyE(info);
 }
 
 /// <summary>一条杜比 E 轨的设置：处理方式与按声道组的输出表格。</summary>

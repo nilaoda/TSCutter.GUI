@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check static FFmpeg dependencies and exercise the final native executable."""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -59,6 +60,8 @@ def main():
     parser.add_argument("--objdump", type=Path)
     parser.add_argument("--readobj", type=Path)
     parser.add_argument("--sdk", type=Path)
+    # 命令行 tscutter：运行期检查改为用 remux 把生成的 WAV 重封装为 MKV。
+    parser.add_argument("--cli", action="store_true")
     args = parser.parse_args()
     platform = {"win32": "windows", "linux": "linux", "darwin": "macos"}.get(sys.platform)
     if platform is None:
@@ -113,13 +116,25 @@ def main():
             env["PATH"] = os.pathsep.join((str(Path(windows) / "System32"), windows))
         else:
             env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-        result = subprocess.run([isolated, "--verify-static-ffmpeg", sample], cwd=directory, env=env,
+        output = Path(directory) / "sample.mkv"
+        smoke = ([isolated, "remux", "-i", sample, "-o", output, "--format", "json", "--lang", "en-US"] if args.cli
+                 else [isolated, "--verify-static-ffmpeg", sample])
+        result = subprocess.run(smoke, cwd=directory, env=env,
                                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                                 timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         print(result.stdout + result.stderr, end="")
-        if result.returncode or "FFmpeg static runtime verified." not in result.stdout:
+        if result.returncode:
             raise RuntimeError(f"Static runtime smoke test failed with exit code {result.returncode}.")
-    print(f"Verified {executable.name}: static FFmpeg dependencies, audio decode, H.264/HEVC encoding and subtitle initialization.")
+        if args.cli:
+            report = json.loads(result.stdout)
+            passed = output.is_file() and output.stat().st_size > 0 and report["container"] == "mkv"
+        else:
+            passed = "FFmpeg static runtime verified." in result.stdout
+        if not passed:
+            raise RuntimeError(f"Static runtime smoke test failed with exit code {result.returncode}.")
+    print(f"Verified {executable.name}: static FFmpeg dependencies and "
+          + ("remuxing a WAV file to MKV." if args.cli
+             else "audio decode, H.264/HEVC encoding and subtitle initialization."))
 
 
 if __name__ == "__main__":

@@ -5,7 +5,6 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.Player.Audio;
 using TSCutter.GUI.Player.Video;
 using TSCutter.GUI.Rendering;
@@ -104,7 +103,7 @@ public sealed class PlaybackSession : IAsyncDisposable
     }
 
     public event Action<DecodeResult>? FramePresented;
-    internal event Action<TSCutter.GUI.FFmpeg.Frame, DecodeResult>? CapturePresentedFrame;
+    internal event Action<TSCutter.FFmpeg.Frame, DecodeResult>? CapturePresentedFrame;
     public event Action? Ended;
     public event Action<Exception>? Failed;
     public event Action<PlaybackAudioStatus>? AudioStatusChanged;
@@ -579,7 +578,7 @@ public sealed class PlaybackSession : IAsyncDisposable
     }
 
     /// <summary>超过 4K 的软件帧在呈现线程上缩到 4K；硬件帧与不需要缩放的帧返回 null。</summary>
-    private TSCutter.GUI.FFmpeg.Frame? PrepareUpload(TSCutter.GUI.FFmpeg.Frame frame) =>
+    private TSCutter.FFmpeg.Frame? PrepareUpload(TSCutter.FFmpeg.Frame frame) =>
         options.EnableGpuPresentation && SkiaVideoFramePresenter.IsRendererAvailable && UploadDownscaler.Applies(frame)
             ? downscaler.TryScale(frame) : null;
 
@@ -604,7 +603,7 @@ public sealed class PlaybackSession : IAsyncDisposable
         // 绘制回调在发布之后才执行，此时 gpuFrame 已转交界面并置空；统计改读这里保留的引用。
         SkiaVideoFrame? renderedFrame = null;
         var published = false;
-        TSCutter.GUI.FFmpeg.Frame? capturedFrame = null;
+        TSCutter.FFmpeg.Frame? capturedFrame = null;
         try
         {
             Avalonia.PixelSize size;

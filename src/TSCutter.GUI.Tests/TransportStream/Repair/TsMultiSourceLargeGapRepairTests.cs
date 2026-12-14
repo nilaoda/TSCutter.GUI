@@ -251,7 +251,7 @@ public sealed class TsMultiSourceLargeGapRepairTests
             };
 
             await filter.FilterWithInsertionsAsync(
-                referencePath, outputPath, catalog, filterPlan,
+                referencePath, outputPath, () => File.Create(outputPath), catalog, filterPlan,
                 new Dictionary<long, List<TsPacketInsertion>>
                 {
                     [insertionOffset] = [insertion]
@@ -356,7 +356,7 @@ public sealed class TsMultiSourceLargeGapRepairTests
             };
 
             await filter.FilterWithInsertionsAsync(
-                referencePath, outputPath, catalog, filterPlan,
+                referencePath, outputPath, () => File.Create(outputPath), catalog, filterPlan,
                 new Dictionary<long, List<TsPacketInsertion>>(),
                 new Dictionary<long, List<TsLargeGapInsertion>>(),
                 replacements, new HashSet<long>(),
@@ -465,7 +465,7 @@ public sealed class TsMultiSourceLargeGapRepairTests
             };
 
             await filter.FilterWithInsertionsAsync(
-                referencePath, outputPath, catalog, filterPlan,
+                referencePath, outputPath, () => File.Create(outputPath), catalog, filterPlan,
                 new Dictionary<long, List<TsPacketInsertion>>(),
                 new Dictionary<long, List<TsLargeGapInsertion>>(),
                 replacements, new HashSet<long>(),
@@ -895,6 +895,219 @@ public sealed class TsMultiSourceLargeGapRepairTests
             }
         }
     }
+
+    [Fact]
+    public async Task MissingPacketsJustBeforeLargeGapAreRestoredWithIt()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(), $"ts-large-gap-adjacent-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var donorPath = Path.Combine(directory, "donor.ts");
+        var referencePath = Path.Combine(directory, "reference.ts");
+        var outputPath = Path.Combine(directory, "output.ts");
+        try
+        {
+            // 第 30、31 帧缺失后不到 2 秒又缺第 80–119 帧，两处合并为同一次故障。
+            await WriteFramesAsync(referencePath, 160, frame => frame is not (30 or 31) and not (>= 80 and < 120));
+            await WriteFramesAsync(donorPath, 160, _ => true);
+
+            var service = new TsMultiSourceRepairService();
+            var analysis = await service.AnalyzeAsync([referencePath, donorPath], referencePath);
+            var largeGap = Assert.Single(analysis.LargeGaps);
+            Assert.True(largeGap.IncludesPrecedingDamage);
+            await service.MatchLargeGapsAsync(analysis);
+            Assert.True(largeGap.IsFullyRepairable);
+
+            var plan = service.BuildOutputPlan(
+                analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+                includeServiceInformation: true, new HashSet<long> { largeGap.ReferenceInsertOffset },
+                repairTimelineOnOutput: true);
+            // 前方缺口由大段缺口一并补回，不再另行补包。
+            Assert.Equal(0, plan.RepairedGapCount);
+            Assert.Equal(1, plan.RepairedLargeGapCount);
+            var result = await service.OutputAsync(plan, outputPath);
+
+            Assert.Equal(0, result.RemainingErrorCount);
+            var donorVideo = ReadPidPackets(await File.ReadAllBytesAsync(donorPath), VideoPid);
+            var outputVideo = ReadPidPackets(await File.ReadAllBytesAsync(outputPath), VideoPid);
+            Assert.Equal(Enumerable.Range(0, 160), outputVideo.Select(ReadFrameNumber));
+            Assert.Equal(donorVideo.Select(packet => packet[4..]), outputVideo.Select(packet => packet[4..]));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch
+            {
+                // 测试清理失败不覆盖核心修复断言。
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PartialLargeGapCandidateRestoresTheTracksItCovers()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(), $"ts-large-gap-partial-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var donorPath = Path.Combine(directory, "donor.ts");
+        var referencePath = Path.Combine(directory, "reference.ts");
+        var outputPath = Path.Combine(directory, "output.ts");
+        try
+        {
+            // 参考源视频先缺第 30、31 帧，随后视频与音频一起缺第 80–119 帧；辅助源的音频在缺口内
+            // 自身也缺一包，只有视频能安全补齐。
+            await WriteFramesAsync(referencePath, 160,
+                frame => frame is not (30 or 31) and not (>= 80 and < 120),
+                frame => frame is not (>= 80 and < 120));
+            await WriteFramesAsync(donorPath, 160, _ => true, frame => frame != 100);
+
+            var service = new TsMultiSourceRepairService();
+            var analysis = await service.AnalyzeAsync([referencePath, donorPath], referencePath);
+            var largeGap = Assert.Single(analysis.LargeGaps);
+            Assert.Equal(2, largeGap.Tracks.Count);
+            await service.MatchLargeGapsAsync(analysis);
+            Assert.True(largeGap.IsPartiallyRepairable);
+            Assert.Equal(VideoPid, Assert.Single(Assert.Single(largeGap.Candidates).Tracks).ReferencePid);
+
+            var plan = service.BuildOutputPlan(
+                analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+                includeServiceInformation: true, new HashSet<long> { largeGap.ReferenceInsertOffset },
+                repairTimelineOnOutput: true);
+            Assert.Equal(1, plan.RepairedLargeGapCount);
+            Assert.Equal(VideoPid, Assert.Single(Assert.Single(Assert.Single(plan.LargeGapInsertions).Value).Tracks).TargetPid);
+            var result = await service.OutputAsync(plan, outputPath);
+
+            Assert.True(result.RemainingErrorCount < result.ReferenceErrorCount);
+            var output = await File.ReadAllBytesAsync(outputPath);
+            Assert.Equal(Enumerable.Range(0, 160), ReadPidPackets(output, VideoPid).Select(ReadFrameNumber));
+            // 未被候选覆盖的音频保持参考源原样：缺口仍在，其余帧顺序不变。
+            Assert.Equal(Enumerable.Range(0, 160).Where(frame => frame is < 80 or >= 120),
+                ReadPidPackets(output, AudioPid1).Select(packet => ReadFrameNumber(packet) - 1000));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch
+            {
+                // 测试清理失败不覆盖核心修复断言。
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true, 0L)]
+    [InlineData(false, 0L)]
+    [InlineData(false, 900_000L)]
+    public async Task PeriodicAudioLargeGapStartsAtTheReferenceTime(bool videoPacketsMissing, long donorPtsOffset90k)
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(), $"ts-large-gap-periodic-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var donorPath = Path.Combine(directory, "donor.ts");
+        var referencePath = Path.Combine(directory, "reference.ts");
+        var outputPath = Path.Combine(directory, "output.ts");
+        try
+        {
+            // 音频每 10 帧重复同一负载，起点 PES 之前的多个同指纹 PES 都在检查范围内。视频第 70、71 帧缺失或第 70 帧
+            // 带传输错误，使故障簇从第 70 帧开始，音频轨按起点 PES 指纹定位。辅助源可整体平移 PTS，检验非零源间偏移；
+            // 平移后带 PTS 的包负载不同，只用不依赖包负载的传输错误布局。
+            Func<int, int> periodic = frame => frame % 10 + 1000;
+            await WriteFramesAsync(referencePath, 160,
+                frame => !(videoPacketsMissing && frame is 70 or 71) && frame is not (>= 80 and < 120),
+                frame => frame is not (>= 80 and < 120), periodic,
+                transportErrorVideoFrame: videoPacketsMissing ? -1 : 70);
+            await WriteFramesAsync(donorPath, 160, _ => true, _ => true, periodic, donorPtsOffset90k);
+
+            var service = new TsMultiSourceRepairService();
+            var analysis = await service.AnalyzeAsync([referencePath, donorPath], referencePath);
+            var largeGap = Assert.Single(analysis.LargeGaps);
+            Assert.True(largeGap.IncludesPrecedingDamage);
+            var audioBoundary = Assert.Single(largeGap.Tracks, item => item.ReferencePid == AudioPid1);
+            Assert.NotNull(audioBoundary.ReferenceStartSignature);
+            await service.MatchLargeGapsAsync(analysis);
+            Assert.True(largeGap.IsFullyRepairable);
+
+            var plan = service.BuildOutputPlan(
+                analysis, analysis.Tracks.Select(track => track.ReferencePid).ToHashSet(),
+                includeServiceInformation: true, new HashSet<long> { largeGap.ReferenceInsertOffset },
+                repairTimelineOnOutput: true);
+            await service.OutputAsync(plan, outputPath);
+
+            var output = await File.ReadAllBytesAsync(outputPath);
+            Assert.Equal(Enumerable.Range(0, 160), ReadPidPackets(output, VideoPid).Select(ReadFrameNumber));
+            // 每帧恰好一个音频包：PTS 依次递增且落在参考时间轴上，负载按原周期排列，没有重复或缺失。
+            var audio = ReadPidPackets(output, AudioPid1);
+            Assert.Equal(Enumerable.Range(0, 160).Select(frame => frame * 3_600L),
+                audio.Select(packet => ReadPts(packet.AsSpan(13, 5))));
+            Assert.Equal(Enumerable.Range(0, 160).Select(periodic), audio.Select(ReadFrameNumber));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+            catch
+            {
+                // 测试清理失败不覆盖核心修复断言。
+            }
+        }
+    }
+
+    /// <summary>
+    /// 每帧一个视频 PES 包，可选每帧一个音频 PES 包（负载序号默认为帧号加 1000，可用 <paramref name="audioContent"/> 指定，
+    /// 相同序号得到相同负载）；未保留的帧直接跳过，后续包保留原 CC。<paramref name="ptsOffset90k"/> 平移全部 PTS，
+    /// <paramref name="transportErrorVideoFrame"/> 的视频包带传输错误标志。
+    /// </summary>
+    private static async Task WriteFramesAsync(
+        string path, int frameCount, Func<int, bool> keepVideo, Func<int, bool>? keepAudio = null,
+        Func<int, int>? audioContent = null, long ptsOffset90k = 0, int transportErrorVideoFrame = -1)
+    {
+        var packets = new List<byte[]>
+        {
+            CreatePsiPacket(0x0000, 0, BuildPatSection(PmtPid)),
+            CreatePsiPacket(PmtPid, 0, keepAudio is null
+                ? BuildPmtSection(VideoPid)
+                : BuildPmtSection(VideoPid, (0x1B, VideoPid), (0x03, AudioPid1)))
+        };
+        for (var frame = 0; frame < frameCount; frame++)
+        {
+            if (keepVideo(frame))
+            {
+                var video = CreatePesPacket(VideoPid, frame & 0x0F, frame * 3_600L + ptsOffset90k, frame, 0xE0);
+                if (frame == transportErrorVideoFrame)
+                    video[1] |= 0x80;
+                packets.Add(video);
+            }
+            if (keepAudio?.Invoke(frame) == true)
+            {
+                packets.Add(CreatePesPacket(AudioPid1, frame & 0x0F, frame * 3_600L + ptsOffset90k,
+                    audioContent?.Invoke(frame) ?? frame + 1000, 0xC0));
+            }
+        }
+        await WritePacketsAsync(path, packets);
+    }
+
+    private static List<byte[]> ReadPidPackets(byte[] data, int pid)
+    {
+        var packets = new List<byte[]>();
+        for (var offset = 0; offset + TsStreamAnalyzer.PacketSize <= data.Length; offset += TsStreamAnalyzer.PacketSize)
+        {
+            if (((data[offset + 1] & 0x1F) << 8 | data[offset + 2]) == pid)
+                packets.Add(data[offset..(offset + TsStreamAnalyzer.PacketSize)]);
+        }
+        return packets;
+    }
+
+    /// <summary>CreatePesPacket 在 PES 头后写入的帧号。</summary>
+    private static int ReadFrameNumber(byte[] packet) =>
+        BinaryPrimitives.ReadInt32BigEndian(packet.AsSpan(4 + 14, sizeof(int)));
 
     private const int PmtPid = 0x0100;
     private const int VideoPid = 0x0101;

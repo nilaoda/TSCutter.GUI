@@ -1,11 +1,11 @@
 ﻿using System;
-using System.Buffers;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using TSCutter.Core.Editing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
@@ -54,79 +54,8 @@ public static partial class CommonUtil
     }
 
     public static Task CopyFileAsync(FileInfo startFile, string destinationFile, long start = 0, long end = -1, Action<double, long>? progress = null, CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null) =>
-        Task.Run(() => CopyFileCoreAsync(startFile, destinationFile, start, end, progress, cancellationToken, checkSession), cancellationToken);
+        TsClipCopyService.CopyRangeAsync(startFile.FullName, destinationFile, start, end, progress, cancellationToken, checkSession);
 
-    private static async Task CopyFileCoreAsync(FileInfo startFile, string destinationFile, long start, long end, Action<double, long>? progress, CancellationToken cancellationToken, ExportTsCheckSession? checkSession)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (end < 0 || end < start)
-            end = startFile.Length;
-
-        const int bufferSize = 4 * 1024 * 1024; // 大块顺序 IO，减少每块异步读写的调度开销。
-        var totalBytes = end - start;
-        var buffer = ArrayPool<byte>.Shared.Rent(bufferSize);
-        var bytesRead = 0;
-        var totalBytesRead = 0L;
-        var outputOpened = false;
-
-        try
-        {
-            await using var sourceStream = MediaFileUtil.OpenRead(startFile.FullName);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (start < 0)
-                throw new ArgumentOutOfRangeException(nameof(start));
-            var sourceLength = sourceStream.Length;
-            if (end < start || start > sourceLength || end > sourceLength)
-                throw new EndOfStreamException();
-            // 提供检测会话时，成功写出的字节交给检测器，不在导出后重读输出文件。
-            await using Stream destinationStream = checkSession is null
-                ? TSCutter.GUI.Services.Editing.AudioRebuild.TsOutputFile.Create(destinationFile, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.None, sources: [startFile.FullName])
-                : new TsDetectingWriteStream(
-                    TSCutter.GUI.Services.Editing.AudioRebuild.TsOutputFile.Create(destinationFile, FileMode.Create, FileAccess.Write, FileShare.Read, 4096, FileOptions.None, sources: [startFile.FullName]), checkSession);
-
-            outputOpened = true;
-            sourceStream.Seek(start, SeekOrigin.Begin);
-
-            while (totalBytesRead < totalBytes)
-            {
-                // Check if cancellation is requested
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var bytesToRead = (int)Math.Min(bufferSize, totalBytes - totalBytesRead);
-                bytesRead = await sourceStream.ReadAsync(buffer.AsMemory(0, bytesToRead), cancellationToken).ConfigureAwait(false);
-                if (bytesRead <= 0)
-                    throw new EndOfStreamException();
-
-                await destinationStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                totalBytesRead += bytesRead;
-
-                var progressPercentage = totalBytesRead * 100.0 / totalBytes;
-                progress?.Invoke(progressPercentage, bytesRead);
-            }
-
-            // Final progress report (100%)
-            progress?.Invoke(100, 0);
-        }
-        catch (Exception exception) when (outputOpened &&
-            (exception is OperationCanceledException || DiskSpaceUtil.IsDiskFull(exception)))
-        {
-            // 取消或写满时只清理由本次复制打开的半成品。
-            try
-            {
-                File.Delete(destinationFile);
-            }
-            catch (Exception cleanupError) when (cleanupError is IOException or UnauthorizedAccessException)
-            {
-                Console.Error.WriteLine($"Partial output was not removed: {cleanupError.Message}");
-            }
-            throw;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
-    
     public static string FormatFileSize(double fileSize)
     {
         return fileSize switch

@@ -1,4 +1,4 @@
-using TSCutter.GUI.Rendering.Colors;
+using TSCutter.FFmpeg.Media.Colors;
 using Xunit;
 using FFmpeg.AutoGen.Abstractions;
 

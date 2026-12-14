@@ -20,6 +20,8 @@ public partial class TsBinaryMergeWindow : ClassicWindow
     public TsBinaryMergeWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsBinaryMergeWindowViewModel { IsBusy: true });
         AddHandler(DragDrop.DragOverEvent, Files_OnDragOver);
         AddHandler(DragDrop.DropEvent, Files_OnDrop);
         DataContextChanged += OnDataContextChanged;
@@ -86,6 +88,8 @@ public partial class TsBinaryMergeWindow : ClassicWindow
 
     private void OnClosing(object? sender, WindowClosingEventArgs eventArgs)
     {
+        if (eventArgs.Cancel)
+            return;
         if (DataContext is not TsBinaryMergeWindowViewModel { IsBusy: true } viewModel)
             return;
         eventArgs.Cancel = true;

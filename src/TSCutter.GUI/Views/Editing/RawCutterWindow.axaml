@@ -149,7 +149,7 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                     <Button Content="{DynamicResource String.RawCutter.Output}" MinWidth="100"
                             Command="{Binding OutputClickCommand}" />
-                    <Button Content="{DynamicResource String.Window.Close}" MinWidth="80" IsCancel="True"
+                    <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
                             Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
                 </StackPanel>
             </Grid>

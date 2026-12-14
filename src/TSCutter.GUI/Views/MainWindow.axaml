@@ -186,17 +186,21 @@
     <!-- Don't know why NativeMenuItem's Gesture only works on macOS, so here add KeyBindings -->
     <Window.KeyBindings>
         <KeyBinding Gesture="{OnPlatform Ctrl+O, macOS=⌘+O}" Command="{Binding LoadVideoClickCommand}"/>
-        <KeyBinding Gesture="{OnPlatform Ctrl+S, macOS=⌘+S}" Command="{Binding SaveVideoClickCommand}"/>
+        <KeyBinding Gesture="{OnPlatform Ctrl+S, macOS=⌘+S}" Command="{Binding SaveClipCommand}"/>
         <KeyBinding Gesture="{OnPlatform Ctrl+Z, macOS=⌘+Z}" Command="{Binding UndoCommand}"/>
         <KeyBinding Gesture="{OnPlatform Ctrl+Y, macOS=⌘+Shift+Z}" Command="{Binding RedoCommand}"/>
-        <KeyBinding Gesture="Left" Command="{Binding PrevGopClickCommand}"/>
-        <KeyBinding Gesture="Shift+Left" Command="{Binding Prev10GopClickCommand}"/>
-        <KeyBinding Gesture="Right" Command="{Binding NextGopClickCommand}"/>
-        <KeyBinding Gesture="Shift+Right" Command="{Binding Next10GopClickCommand}"/>
-        <KeyBinding Gesture="OemComma" Command="{Binding PreviousFrameCommand}"/>
-        <KeyBinding Gesture="OemPeriod" Command="{Binding NextFrameCommand}"/>
-        <KeyBinding Gesture="I" Command="{Binding MarkClipStartShortcutCommand}"/>
-        <KeyBinding Gesture="O" Command="{Binding MarkClipEndShortcutCommand}"/>
+        <!-- 窗口快捷键先于焦点控件处理按键。不带 Ctrl 的单键快捷键经窗口命令转发，焦点在输入框中时让给输入。 -->
+        <KeyBinding Gesture="Left" Command="{Binding #CutterMainWindow.PreviousKeyFrameShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+Left" Command="{Binding #CutterMainWindow.Back10KeyFramesShortcutCommand}"/>
+        <KeyBinding Gesture="Right" Command="{Binding #CutterMainWindow.NextKeyFrameShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+Right" Command="{Binding #CutterMainWindow.Forward10KeyFramesShortcutCommand}"/>
+        <KeyBinding Gesture="OemComma" Command="{Binding #CutterMainWindow.PreviousFrameShortcutCommand}"/>
+        <KeyBinding Gesture="OemPeriod" Command="{Binding #CutterMainWindow.NextFrameShortcutCommand}"/>
+        <KeyBinding Gesture="I" Command="{Binding #CutterMainWindow.MarkStartShortcutCommand}"/>
+        <KeyBinding Gesture="O" Command="{Binding #CutterMainWindow.MarkEndShortcutCommand}"/>
+        <!-- 美式键盘上 + 要按 Shift+=，两种都绑定；小键盘的 + 由 Avalonia 按 OemPlus 匹配。 -->
+        <KeyBinding Gesture="OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
     </Window.KeyBindings>
 
     <NativeMenu.Menu>
@@ -249,23 +253,25 @@
                         <MenuItem Header="{DynamicResource String.Project.SaveAs}"
                                   Command="{Binding SaveProjectAsCommand}" />
                         <Separator />
-                        <MenuItem Header="{DynamicResource String.Menu.SaveClip}"
-                                  Command="{Binding SaveVideoClickCommand}"
+                        <MenuItem Header="{Binding SaveClipMenuText}"
+                                  Command="{Binding SaveClipCommand}"
                                   InputGesture="{OnPlatform Ctrl+S, macOS=⌘+S}" />
                         <MenuItem Header="{DynamicResource String.Menu.KeyFrameOverview}"
                                   Command="{Binding KeyFrameOverviewClickCommand}" />
                         <MenuItem Header="{DynamicResource String.Menu.ThumbnailSheet}"
                                   Command="{Binding ThumbnailSheetClickCommand}" />
                         <MenuItem Header="{DynamicResource String.AddToQueue}"
-                                  Command="{Binding AddToQueueCommand}" />
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToQueueCommand}" />
+                        <MenuItem Header="{Binding AddToJoinerMenuText}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
                         <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
-                                  Command="{Binding MergeSelectedClipsCommand}" />
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding MergeSelectedClipsCommand}" />
                         <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
                                   IsVisible="{Binding ShowsExportSettings}" Command="{Binding RemuxExportOptionsCommand}" />
                         <MenuItem Header="{DynamicResource String.ClipPoints.Export}" Command="{Binding ExportClipPointsCommand}"/>
                         <MenuItem Header="{DynamicResource String.ClipPoints.Import}" Command="{Binding ImportClipPointsCommand}"/>
                         <MenuItem Header="{DynamicResource String.Menu.ExportQueue}"
-                                  Command="{Binding BatchExportQueueCommand}" />
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding BatchExportQueueCommand}" />
                         <MenuItem Header="{DynamicResource String.Menu.ExportRecords}"
                                   Command="{Binding ShowExportRecordsCommand}" />
                         <Separator />
@@ -317,6 +323,8 @@
                                       Command="{Binding TsMultiSourceRepairClickCommand}" />
                         </MenuItem>
                         <MenuItem Header="{DynamicResource String.Menu.ToolGroupMerge}">
+                            <MenuItem Header="{DynamicResource String.Joiner.Title}"
+                                      Command="{Binding OpenJoinerCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.MediaMux}"
                                       Command="{Binding MediaMuxClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsBinaryMerge}"
@@ -404,6 +412,11 @@
             <!-- 状态栏 -->
             <commonControls:StatusBar x:Name="EditorStatusBar" DockPanel.Dock="Bottom"
                                       VerticalAlignment="Center">
+                <commonControls:StatusBarItem IsVisible="{Binding HasJoinerEntries}">
+                    <Button Classes="desktop-template-button" Theme="{StaticResource PreviewStatusTextTheme}"
+                            Content="{Binding JoinerQueueText}" Command="{Binding OpenJoinerCommand}"
+                            ToolTip.Tip="{DynamicResource String.Joiner.Title}" />
+                </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem>
                     <TextBlock Margin="4,0,0,0"
                                VerticalAlignment="Center"
@@ -462,7 +475,7 @@
             <!-- 主界面 -->
             <ClassicBorderDecorator x:Name="EditorControls" Classes="app-section-frame" BorderStyle="Etched">
                 <Grid RowDefinitions="Auto, *" Margin="0,2">
-                    <commonControls:ToolBar Grid.Row="0" Margin="0,0,0,2" TextPlacement="Down" Size="Large">
+                    <commonControls:ToolBar Margin="0,0,0,2" TextPlacement="Down" Size="Large">
                         <commonControls:RebarHandle />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.OpenVideoTip}"
                                                       LargeIcon="/Assets/directory_movie-3.png" Classes="themed-icon"
@@ -556,6 +569,7 @@
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.cut-remove}"
                                                       Text="{DynamicResource String.ToolBar.RemoveMode}"
                                                       IsToggleButton="True"
+                                                      IsEnabled="{Binding !IsEditingJoinerEntry}"
                                                       IsChecked="{Binding IsRemoveMode, Mode=TwoWay}"
                                                       Margin="0,0,6,0" HorizontalAlignment="Right" />
                         <!-- 剪辑方式是整个文件的工作模式（选点、导航条、单帧步进与导出）：工具栏右侧一个“帧精确”开关，
@@ -684,6 +698,7 @@
                                             <!-- 杜比 E：只在文件含杜比 E 轨时显示，设置导出时的转码；设置后带一个圆点。 -->
                                             <Button Grid.Column="2" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
                                                     IsVisible="{Binding HasDolbyETracks}"
+                                                    IsEnabled="{Binding !IsEditingJoinerEntry}"
                                                     Command="{Binding ConfigureDolbyECommand}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.DolbyE.Button}" />
@@ -698,6 +713,7 @@
                                             <!-- 多轨合并：当前节目有三条以上同采样率的立体声音轨时显示，设置导出时合并为 5.1；设置后带一个圆点。 -->
                                             <Button Grid.Column="3" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
                                                     IsVisible="{Binding HasChannelMergeCandidates}"
+                                                    IsEnabled="{Binding !IsEditingJoinerEntry}"
                                                     Command="{Binding ConfigureChannelMergeCommand}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.ChannelMerge.Button}" />
@@ -712,9 +728,14 @@
                                             <!-- 音频延迟：勾选后生效，正数让声音推后；导出时只改写音轨时间戳。 -->
                                             <CheckBox Grid.Column="4" VerticalAlignment="Center" MinWidth="0"
                                                       IsVisible="{Binding HasPreviewAudioTracks}"
-                                                      IsEnabled="{Binding IsVideoInitialized}"
                                                       IsChecked="{Binding AudioDelayEnabled, Mode=TwoWay}"
                                                       Content="{DynamicResource String.AudioDelay.Label}">
+                                                <CheckBox.IsEnabled>
+                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                        <Binding Path="IsVideoInitialized" />
+                                                        <Binding Path="!IsEditingJoinerEntry" />
+                                                    </MultiBinding>
+                                                </CheckBox.IsEnabled>
                                                 <ToolTip.Tip>
                                                     <TextBlock MaxWidth="320" TextWrapping="Wrap"
                                                                Text="{DynamicResource String.AudioDelay.Tip}" />
@@ -722,11 +743,16 @@
                                             </CheckBox>
                                             <NumericUpDown Grid.Column="5" Width="80" MinHeight="28" VerticalAlignment="Center"
                                                            IsVisible="{Binding HasPreviewAudioTracks}"
-                                                           IsEnabled="{Binding AudioDelayEnabled}"
                                                            Value="{Binding AudioDelayMs, Mode=TwoWay}"
                                                            Minimum="{Binding AudioDelayMinimum}" Maximum="{Binding AudioDelayMaximum}"
                                                            Increment="10" FormatString="+0;-0;0"
                                                            ParsingNumberStyle="Integer">
+                                                <NumericUpDown.IsEnabled>
+                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                        <Binding Path="AudioDelayEnabled" />
+                                                        <Binding Path="!IsEditingJoinerEntry" />
+                                                    </MultiBinding>
+                                                </NumericUpDown.IsEnabled>
                                                 <ToolTip.Tip>
                                                     <TextBlock MaxWidth="320" TextWrapping="Wrap"
                                                                Text="{DynamicResource String.AudioDelay.Tip}" />
@@ -814,38 +840,58 @@
                                                 </TextBlock>
                                             </TabItem.Header>
                                             <DockPanel>
+                                                <Grid DockPanel.Dock="Top" IsVisible="{Binding IsEditingJoinerEntry}" Margin="0,0,0,5">
+                                                    <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
+                                                    <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,6">
+                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                            <StackPanel VerticalAlignment="Center" Spacing="2" ToolTip.Tip="{Binding JoinerEditText}">
+                                                                <TextBlock Text="{Binding JoinerEditHeading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                                <TextBlock Text="{Binding JoinerEditSource}" TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="1" Content="{DynamicResource String.Joiner.CancelEdit}"
+                                                                    Padding="6,3" VerticalAlignment="Center" Command="{Binding CancelJoinerEditCommand}" />
+                                                        </Grid>
+                                                    </Border>
+                                                </Grid>
                                                 <!-- 底部按钮先停靠，始终贴底，与导出队列页的按钮同一高度；导出设置排在按钮上方。 -->
                                                 <Grid DockPanel.Dock="Bottom"
                                                       ColumnDefinitions="*,*"
                                                       ColumnSpacing="4"
                                                       Margin="0,2,0,0">
-                                                    <Button Grid.Column="0"
+                                                    <Button Classes.editing="{Binding IsEditingJoinerEntry}"
                                                             Command="{Binding SelectAllClipsCommand}"
                                                             ToolTip.Tip="{DynamicResource String.Clips.SelectAllTip}">
+                                                        <Button.Styles>
+                                                            <Style Selector="Button.editing">
+                                                                <Setter Property="Grid.ColumnSpan" Value="2" />
+                                                            </Style>
+                                                        </Button.Styles>
                                                         <TextBlock Text="{DynamicResource String.Clips.SelectAll}" />
                                                     </Button>
                                                     <Button Grid.Column="1"
-                                                            Command="{Binding ExportAllCommand}"
+                                                            Command="{Binding ExportAllCommand}" IsVisible="{Binding !IsEditingJoinerEntry}"
                                                             HorizontalAlignment="Stretch"
                                                             ToolTip.Tip="{DynamicResource String.ExportAllTip}">
                                                         <TextBlock Text="{DynamicResource String.ExportAll}" />
                                                     </Button>
                                                 </Grid>
-                                                <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,4,0,4" IsVisible="{Binding IsRemuxExport}">
-                                                    <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" />
-                                                    <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding RemuxExportOptionsCommand}" />
-                                                </StackPanel>
-                                                <!-- TS 原包导出：显示输出几条轨道，删去了轨道时按钮带一个圆点。 -->
-                                                <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,4,0,4" IsVisible="{Binding IsTsTrackExport}">
-                                                    <TextBlock Text="{Binding TsTrackSummary}" TextWrapping="Wrap" FontSize="11" />
-                                                    <Button Command="{Binding RemuxExportOptionsCommand}">
-                                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                                            <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.RemuxExport.Options}" />
-                                                            <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                                     IsVisible="{Binding HasTsTrackSelection}"
-                                                                     Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                        </StackPanel>
-                                                    </Button>
+                                                <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding ShowsExportSettings}" Margin="0,4,0,4">
+                                                    <StackPanel Spacing="4" IsVisible="{Binding IsRemuxExport}">
+                                                        <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" />
+                                                        <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding RemuxExportOptionsCommand}" />
+                                                    </StackPanel>
+                                                    <!-- TS 原包导出：显示输出轨道数；排除部分轨道时，按钮上显示圆点。 -->
+                                                    <StackPanel Spacing="4" IsVisible="{Binding IsTsTrackExport}">
+                                                        <TextBlock Text="{Binding TsTrackSummary}" TextWrapping="Wrap" FontSize="11" />
+                                                        <Button Command="{Binding RemuxExportOptionsCommand}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.RemuxExport.Options}" />
+                                                                <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                                                         IsVisible="{Binding HasTsTrackSelection}"
+                                                                         Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
                                                 </StackPanel>
                                                 <Grid>
                                                     <!-- Empty state -->
@@ -914,6 +960,7 @@
                                                                                     </TextBlock.Styles>
                                                                                 </TextBlock>
                                                                                 <Button Grid.Column="4" Theme="{StaticResource ClipEditButtonTheme}" Classes="desktop-template-button"
+                                                                                        IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
                                                                                         AutomationProperties.Name="{DynamicResource String.ClipDetails.Edit}"
                                                                                         Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).EditClipDetailsCommand}"
                                                                                         CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource String.ClipDetails.Edit}" />
@@ -982,6 +1029,7 @@
                                                                                     CommandParameter="{Binding}" />
                                                                             <!-- 大小、导出状态与输出路径。 -->
                                                                             <Grid Grid.Row="3" Grid.ColumnSpan="3"
+                                                                                  IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
                                                                                   ColumnDefinitions="Auto,Auto,*" MinHeight="20" Margin="0,2,0,0">
                                                                                 <TextBlock Text="{Binding EstimatedSizeStr}"
                                                                                            IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ShowRawClipSizeEstimate}"
@@ -1020,7 +1068,7 @@
                                             </DockPanel>
                                         </TabItem>
                                         <!-- 导出队列 Tab -->
-                                        <TabItem>
+                                        <TabItem x:Name="ExportQueueTab">
                                             <TabItem.Header>
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock Text="{DynamicResource String.ExportQueue}" />
@@ -1373,12 +1421,29 @@
                                     </Grid>
                                 </Grid>
                                 <Button Grid.Column="1" Command="{Binding ClipOutputCommand}"
-                                        Classes="accent" Height="32" MinHeight="0"
+                                        Classes="accent" Classes.apply-joiner="{Binding IsEditingJoinerEntry}" Height="32" MinHeight="0"
                                         HorizontalAlignment="Right" VerticalAlignment="Center"
                                         VerticalContentAlignment="Center"
                                         ToolTip.Tip="{Binding ClipOutputToolTip}">
+                                    <Button.Styles>
+                                        <Style Selector="Button.apply-joiner:not(:disabled)">
+                                            <Setter Property="Background" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightTextBrushKey}}" />
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                        </Style>
+                                        <Style Selector="Button.apply-joiner:pointerover:not(:disabled)">
+                                            <Setter Property="Opacity" Value="0.9" />
+                                        </Style>
+                                        <Style Selector="Button.apply-joiner:pressed:not(:disabled)">
+                                            <Setter Property="Opacity" Value="0.8" />
+                                        </Style>
+                                    </Button.Styles>
                                     <StackPanel Orientation="Horizontal">
-                                        <Image Classes="theme-icon" Height="16" Source="{DynamicResource Icon.save}" />
+                                        <Image Classes="theme-icon" Height="16" Source="{DynamicResource Icon.save}"
+                                               IsVisible="{Binding !IsEditingJoinerEntry}" />
+                                        <Path Data="M1,7 L5.5,11.5 L14,2.5" Width="16" Height="14" VerticalAlignment="Center"
+                                              Fill="Transparent" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2"
+                                              IsVisible="{Binding IsEditingJoinerEntry}" />
                                         <TextBlock VerticalAlignment="Center" Text="{Binding ClipOutputText}" Margin="4,0,0,0" />
                                     </StackPanel>
                                 </Button>

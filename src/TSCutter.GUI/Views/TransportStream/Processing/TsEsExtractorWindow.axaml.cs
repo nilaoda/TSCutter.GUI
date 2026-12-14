@@ -11,6 +11,8 @@ public partial class TsEsExtractorWindow : ClassicWindow
     public TsEsExtractorWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsEsExtractorWindowViewModel { IsBusy: true });
         Loaded += OnLoaded;
         Closing += OnClosing;
         Closed += OnClosed;
@@ -24,6 +26,8 @@ public partial class TsEsExtractorWindow : ClassicWindow
 
     private void OnClosing(object? sender, WindowClosingEventArgs eventArgs)
     {
+        if (eventArgs.Cancel)
+            return;
         if (DataContext is not TsEsExtractorWindowViewModel viewModel)
             return;
         if (viewModel.IsBusy)

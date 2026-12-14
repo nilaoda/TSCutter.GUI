@@ -585,7 +585,7 @@ public partial class ThumbnailSheetWindowViewModel : ViewModelBase, IModalDialog
     public bool? DialogResult { get; private set; }
 
     public PreviewStreamSelection? StreamSelection { get; set; }
-    public TSCutter.GUI.Models.Discs.DiscInput? Disc { get; set; }
+    public DiscInput? Disc { get; set; }
 
     public event Action? RequestClose;
 

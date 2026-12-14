@@ -1,12 +1,10 @@
-using TSCutter.GUI.FFmpeg;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
-using TSCutter.GUI.Models.Discs;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Models.Preview;
 
 namespace TSCutter.GUI.Utils.Media;
@@ -202,7 +200,7 @@ public static class ThumbnailSheetInfoBuilder
     {
         if (hasVideo && videoStream.Duration > 0)
         {
-            // 与 MediaInfoBuilder.FormatDuration(AVStream*) 保持同一口径：
+            // 与媒体信息里轨道时长保持同一口径：
             // 流时长 × time_base 得到秒数。
             var seconds = videoStream.Duration * FF.av_q2d(videoStream.TimeBase);
             if (seconds > 0)

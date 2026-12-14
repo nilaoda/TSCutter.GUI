@@ -8,7 +8,6 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
 
@@ -166,8 +165,8 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
         RemuxProcessingNotice = processingNotice;
         if (settings.Disc is { } disc)
         {
-            _canProcessM2ts = disc.Kind == Models.Discs.DiscKind.BluRay;
-            Containers = [disc.Kind == Models.Discs.DiscKind.Dvd ? "vob" : "m2ts", "mkv", "mp4"];
+            _canProcessM2ts = disc.Kind == DiscKind.BluRay;
+            Containers = [disc.Kind == DiscKind.Dvd ? "vob" : "m2ts", "mkv", "mp4"];
             OnPropertyChanged(nameof(Containers));
         }
         Container = settings.Container;

@@ -14,14 +14,15 @@ namespace TSCutter.GUI.Services.Editing;
 /// 提示期间不必把各份文件中的缩略图一直留在内存里。
 /// </summary>
 internal sealed record ProjectRecoveryEntry(string Path, AppInstanceIdentity Owner, DateTime SavedUtc,
-    string? ProjectPath, string? SourcePath, int ClipCount, int QueueCount)
+    string? ProjectPath, string? SourcePath, int ClipCount, int QueueCount, int JoinerCount)
 {
     public static ProjectRecoveryEntry Create(string path, AppInstanceIdentity owner, ProjectRecoveryFile file)
     {
         var project = file.Project;
         return new ProjectRecoveryEntry(path, owner, file.SavedUtc, file.ProjectPath,
-            project.Source?.Path ?? project.Queue?.FirstOrDefault()?.Source?.Path,
-            project.Clips?.Count ?? 0, project.Queue?.Count ?? 0);
+            project.Source?.Path ?? project.Queue?.FirstOrDefault()?.Source?.Path ??
+            project.Joiner?.Entries?.FirstOrDefault()?.Source?.Path,
+            project.Clips?.Count ?? 0, project.Queue?.Count ?? 0, project.Joiner?.Entries?.Count ?? 0);
     }
 }
 

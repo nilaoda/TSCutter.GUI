@@ -1,11 +1,10 @@
-using TSCutter.GUI.FFmpeg;
 using System;
 using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Utils.Media;
 
 namespace TSCutter.GUI.Rendering;

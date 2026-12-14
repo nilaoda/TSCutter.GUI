@@ -68,7 +68,7 @@ public sealed class TsEpgReaderTests
     }
 
     // 探测落在两个视频 PES 之间时，节目表按随后的 PTS 计时；合成素材每秒只有一个 PES，时刻允许相差 1 秒。
-    private static void AssertPrograms(Models.Preview.EpgGuide guide,
+    private static void AssertPrograms(EpgGuide guide,
         params (string Title, double Start, double End, bool FromStart, bool ToEnd)[] expected)
     {
         Assert.Equal(expected.Select(item => (item.Title, item.FromStart, item.ToEnd)),

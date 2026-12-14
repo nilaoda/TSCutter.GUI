@@ -47,6 +47,69 @@ public sealed class TsTimelineRepairServiceTests
         Assert.Empty(BuildAnalysis(samples).Issues);
     }
 
+    /// <summary>
+    /// PCR 与同包 DTS 一起倒退一段时间后又一起回到原时间线：恢复处的同步正向跨越闭合前面的倒退，修正只覆盖倒退期间，
+    /// 恢复之后不再修正。
+    /// </summary>
+    [Fact]
+    public void SynchronizedBackwardStepEndsWhereTheClockRecovers()
+    {
+        var samples = Enumerable.Range(0, 200).Select(index =>
+        {
+            var pcr = index * 9_000L - (index is >= 50 and < 100 ? 450_000 : 0);
+            return new TsTimelineRepairService.PcrSample(index * 10, pcr, false, pcr + 7_200);
+        }).ToList();
+
+        var analysis = BuildAnalysis(samples, SynchronizedStepCheck(samples));
+        var issue = Assert.Single(analysis.Issues);
+        Assert.Equal(TsTimelineIssueKind.TemporaryPcrOffset, issue.Kind);
+        Assert.True(issue.AffectsStreamTimestamps);
+        Assert.Equal(500, issue.StartPacket);
+        Assert.Equal(1_000, issue.EndPacket);
+        Assert.Equal(5, issue.CorrectionSeconds, 3);
+        AssertCorrectedCadence(samples, analysis);
+    }
+
+    /// <summary>同步倒退持续超过普通配对的 120 秒上限：PCR 与 DTS 一起回到原时间线的恢复点仍闭合倒退，恢复之后不再修正。</summary>
+    [Fact]
+    public void SynchronizedRecoveryEndsTheCorrectionAfterMoreThanTwoMinutes()
+    {
+        var samples = Enumerable.Range(0, 1_600).Select(index =>
+        {
+            var pcr = index * 9_000L - (index is >= 50 and < 1_400 ? 450_000 : 0);
+            return new TsTimelineRepairService.PcrSample(index * 10, pcr, false, pcr + 7_200);
+        }).ToList();
+
+        var analysis = BuildAnalysis(samples, SynchronizedStepCheck(samples));
+        var issue = Assert.Single(analysis.Issues);
+        Assert.Equal(TsTimelineIssueKind.TemporaryPcrOffset, issue.Kind);
+        Assert.Equal(14_000, issue.EndPacket);
+        Assert.True(issue.EndTimeSeconds - issue.StartTimeSeconds > 120);
+        AssertCorrectedCadence(samples, analysis);
+    }
+
+    /// <summary>倒退之后的同步正向跨越与倒退量不符时不是恢复点：倒退按持续跳变修复，之后的正向跨越仍按媒体缺口保留。</summary>
+    [Fact]
+    public void ForwardGapThatDoesNotCancelTheStepIsKeptAsMediaGap()
+    {
+        var samples = Enumerable.Range(0, 200).Select(index =>
+        {
+            var pcr = index * 9_000L - (index >= 50 ? 450_000 : 0) + (index >= 100 ? 900_000 : 0);
+            return new TsTimelineRepairService.PcrSample(index * 10, pcr, false, pcr + 7_200);
+        }).ToList();
+
+        var analysis = BuildAnalysis(samples, SynchronizedStepCheck(samples));
+        var issue = Assert.Single(analysis.Issues);
+        Assert.Equal(TsTimelineIssueKind.PersistentClockDiscontinuity, issue.Kind);
+        Assert.Equal(500, issue.StartPacket);
+        var corrected = samples.Select(sample =>
+            sample.Pcr90k + analysis.Segments.Sum(segment => segment.GetCorrection90k(sample.PacketIndex))).ToArray();
+        Assert.Equal(49 * 9_000L, corrected[49]);
+        Assert.Equal(50 * 9_000L, corrected[50]);
+        // 第 100 个采样处的 10 秒正向跨越原样保留，不被压缩。
+        Assert.Equal(9_000L + 900_000, corrected[100] - corrected[99]);
+    }
+
     [Fact]
     public void PcrSampleUsesExistingAlignmentSpaceForDamageAndDecodeOffset()
     {
@@ -848,6 +911,27 @@ public sealed class TsTimelineRepairServiceTests
             Severity = TsCheckSeverity.Error, Type = type, Pid = pid,
             StartPacket = 495, EndPacket = 500, FileOffset = 495 * TsStreamAnalyzer.PacketSize,
             MessageCode = TsCheckMessageCode.ContinuityGap
+        });
+        return check;
+    }
+
+    /// <summary>PCR 与视频 DTS 在第 500 包处一起倒退：节目 1 的 PCR 在视频 PID 0x0100 上，检测报告该处的 DTS 倒退。</summary>
+    private static TsCheckResult SynchronizedStepCheck(List<TsTimelineRepairService.PcrSample> samples)
+    {
+        var check = new TsCheckResult
+        {
+            FilePath = Path.Combine(Path.GetTempPath(), "timeline-clock-test.ts"),
+            FileSize = (samples[^1].PacketIndex + 1) * TsStreamAnalyzer.PacketSize,
+            SyncOffset = 0
+        };
+        var program = new TsCheckProgramSummary { ProgramNumber = 1, PmtPid = 0x0080, PcrPid = 0x0100 };
+        program.Streams.Add(0x0100, TsStreamTypes.Hevc);
+        check.Programs.Add(1, program);
+        check.Events.Add(new TsCheckEvent
+        {
+            Severity = TsCheckSeverity.Error, Type = TsCheckEventType.DtsBackward,
+            Pid = 0x0100, StartPacket = 500, FileOffset = 500 * TsStreamAnalyzer.PacketSize,
+            MessageCode = TsCheckMessageCode.DtsBackward, MessageArguments = [4.9]
         });
         return check;
     }

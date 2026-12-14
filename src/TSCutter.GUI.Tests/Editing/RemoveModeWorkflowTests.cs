@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Tests.Discs;
 using Avalonia.Headless;

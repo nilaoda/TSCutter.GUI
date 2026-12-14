@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from generate_third_party_notices import generate_notices, SEPARATOR
+from generate_third_party_notices import (CLI_LINUX_MUSL_SECTIONS, CLI_LINUX_SECTIONS, CLI_SECTIONS,
+                                          generate_notices, SEPARATOR)
 
 
 class ThirdPartyNoticesTests(unittest.TestCase):
@@ -78,6 +79,65 @@ class ThirdPartyNoticesTests(unittest.TestCase):
                 with self.assertRaises(error):
                     generate_notices(self.root, self.output, self.metadata(packs))
                 self.assertEqual(b"Existing output", self.output.read_bytes())
+
+
+    def licenses(self, name, titles, header="Header\r\n"):
+        sections = "".join(f"\r\n\r\n{SEPARATOR}\r\n{title}\r\n{SEPARATOR}\r\n\r\n{title} text\r\n" for title in titles)
+        return self.write(name, "﻿" + header + sections)
+
+    def write_cli_inputs(self):
+        self.licenses("THIRD_PARTY_LICENSES.txt", ["Avalonia/LICENSE.txt", *CLI_SECTIONS, *CLI_LINUX_SECTIONS])
+        self.licenses("tools/musl-static/THIRD_PARTY_LICENSES.txt", ["bzip2 1.0.8/LICENSE", *CLI_LINUX_MUSL_SECTIONS])
+        self.licenses("src/TSCutter.CLI/THIRD_PARTY_LICENSES.txt", ["FFmpegSharedLibraries: FreeType", "System.CommandLine"])
+        self.write("src/TSCutter.CLI/THIRD_PARTY_NOTICES.md", "﻿CLI summary / 命令行声明\r\n")
+
+    def titles(self, text):
+        lines = text.splitlines()
+        return [lines[index + 1] for index in range(len(lines) - 2)
+                if lines[index] == SEPARATOR and lines[index + 2] == SEPARATOR]
+
+    def test_cli_notices_contain_only_linked_components(self):
+        self.write_cli_inputs()
+        shared = [*CLI_SECTIONS, "FFmpegSharedLibraries: FreeType", "System.CommandLine",
+                  "TSCutter.CLI / FFmpegSharedLibraries — GPL v3"]
+        for product, expected in [
+            ("cli", shared),
+            ("cli-linux", [*CLI_SECTIONS, *CLI_LINUX_SECTIONS, *CLI_LINUX_MUSL_SECTIONS, *shared[len(CLI_SECTIONS):]]),
+        ]:
+            with self.subTest(product=product):
+                generate_notices(self.root, self.output, product=product)
+                result = self.output.read_bytes()
+                self.assertTrue(result.startswith("CLI summary / 命令行声明\r\n".encode()))
+                self.assertNotIn(b"\xef\xbb\xbf", result)
+                text = result.decode()
+                self.assertEqual(expected, self.titles(text))
+                self.assertIn("Opus 1.6.1/COPYING text\r\n", text)
+                self.assertNotIn("Header", text)
+                self.assertNotIn("Avalonia", text)
+                self.assertNotIn("bzip2", text)
+
+    def test_cli_notices_include_only_the_dotnet_runtime(self):
+        self.write_cli_inputs()
+        self.write("runtime pack/LICENSE.TXT", "Actual runtime license\r\n")
+        self.write("runtime pack/THIRD-PARTY-NOTICES.TXT", "Actual runtime notices\n")
+        metadata = self.metadata([
+            {"FrameworkName": "Microsoft.AspNetCore.App", "PackageDirectory": str(self.root / "missing aspnet pack")},
+            {"FrameworkName": "Microsoft.NETCore.App", "PackageDirectory": str(self.root / "runtime pack")},
+        ])
+        generate_notices(self.root, self.output, metadata, product="cli-linux")
+        text = self.output.read_text(encoding="utf-8")
+        self.assertEqual(["dotnet/LICENSE.txt", "dotnet/THIRD-PARTY-NOTICES.txt"], self.titles(text)[-2:])
+        self.assertIn("Actual runtime notices\n", text)
+        self.assertNotIn("aspnetcore", text)
+
+    def test_missing_cli_section_fails_without_overwriting_output(self):
+        self.write_cli_inputs()
+        self.licenses("THIRD_PARTY_LICENSES.txt", CLI_SECTIONS[1:])
+        self.output.parent.mkdir()
+        self.output.write_bytes(b"Existing output")
+        with self.assertRaisesRegex(ValueError, CLI_SECTIONS[0]):
+            generate_notices(self.root, self.output, product="cli")
+        self.assertEqual(b"Existing output", self.output.read_bytes())
 
 
 if __name__ == "__main__":

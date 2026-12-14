@@ -13,10 +13,12 @@ public partial class PlaybackBenchmarkWindow : ClassicWindow
     public PlaybackBenchmarkWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is PlaybackBenchmarkWindowViewModel { IsBusy: true });
         Opened += (_, _) => viewModel?.OnOpened();
         Closing += (_, args) =>
         {
-            if (viewModel is not { IsBusy: true } vm)
+            if (args.Cancel || viewModel is not { IsBusy: true } vm)
                 return;
             args.Cancel = true;
             WindowCommands.CloseWhenIdle(this, vm, () => vm.IsBusy);

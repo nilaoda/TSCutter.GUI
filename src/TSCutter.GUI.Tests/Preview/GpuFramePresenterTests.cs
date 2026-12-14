@@ -8,7 +8,6 @@ using Avalonia.Media.Imaging;
 using FFmpeg.AutoGen.Abstractions;
 using SkiaSharp;
 using TSCutter.GUI.Controls;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Rendering;
 using TSCutter.GUI.Rendering.Gpu;

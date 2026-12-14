@@ -12,7 +12,7 @@ namespace TSCutter.GUI.ViewModels.Editing;
 
 public sealed record ClipColorChoice(string Value, string Name)
 {
-    public IBrush Brush => ClipLabels.Brush(Value);
+    public IBrush Brush => ClipLabelBrushes.Brush(Value);
     public bool IsNone => string.IsNullOrEmpty(Value);
 }
 

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Avalonia.Threading;
 using Classic.CommonControls.Dialogs;
 using CommunityToolkit.Mvvm.Input;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Editing;
@@ -46,8 +47,8 @@ public partial class MainWindowViewModel
         set => IsFrameAccurateMode = !value;
     }
 
-    /// <summary>当前素材不支持智能剪辑时禁用开关（悬停仍显示原因）；加载过程中保持可用，避免闪烁。</summary>
-    private bool CanToggleFrameAccurate => !clipPointTransferActive && !HasFrameAccurateUnavailableText;
+    /// <summary>编辑合并队列条目、导入导出剪辑点或素材不支持智能剪辑时，禁用开关。</summary>
+    private bool CanToggleFrameAccurate => !IsEditingJoinerEntry && !clipPointTransferActive && !HasFrameAccurateUnavailableText;
 
     /// <summary>已开启智能剪辑但当前素材不支持：开关旁显示警告图标，说明原因并提示改用关键帧剪辑。</summary>
     public bool ShowFrameAccurateWarning => CutMode == ClipCutMode.FrameAccurate && HasFrameAccurateUnavailableText;
@@ -137,6 +138,11 @@ public partial class MainWindowViewModel
 
     private async Task ChangeCutModeAsync(ClipCutMode mode)
     {
+        if (IsEditingJoinerEntry)
+        {
+            RestoreCutModeToggles();
+            return;
+        }
         if (mode == ClipCutMode.FrameAccurate && !CanSelectFrameAccurate)
         {
             NotifyCutModeChanged();
@@ -284,26 +290,9 @@ public partial class MainWindowViewModel
     private IReadOnlyList<FrameAccurateExportSegment> CreateFrameAccurateSegments(IEnumerable<PickedClip> clips)
     {
         var settings = CreateFrameAccurateExportSettings(_videoInstance!);
-        var segments = new List<FrameAccurateExportSegment>();
-        foreach (var clip in clips.OrderBy(FrameAccurateStartPts))
-        {
-            var start = FrameAccurateStartPts(clip);
-            long? end = clip.EndPosition < 0 ? null : clip.EndPts;
-            // DVD 按画面签名定位：起点被钳到时间轴原点时不再是标记的画面，改按原点处理。
-            var startSignature = start == clip.StartPts ? clip.StartSignature : null;
-            var endSignature = end is null ? null : clip.EndSignature;
-            // 重叠或相接的片段合并为一段，避免同一画面重复输出。
-            if (segments.Count > 0 && (segments[^1].EndPts is null || start <= segments[^1].EndPts))
-            {
-                var previous = segments[^1];
-                segments[^1] = previous.EndPts is null || end is null
-                    ? previous with { EndPts = null, EndSignature = null }
-                    : end.Value > previous.EndPts.Value ? previous with { EndPts = end, EndSignature = endSignature } : previous;
-            }
-            else segments.Add(new FrameAccurateExportSegment(clip.InFileInfo.FullName, start, end, settings.Snapshot(),
-                StartSignature: startSignature, EndSignature: endSignature));
-        }
-        return segments;
+        // 重叠或相接的片段合并为一段，避免同一画面重复输出（与命令行共用同一规则）。
+        return ClipSegmentMerger.Merge(clips.Select(clip => ClipExportSegments.FrameAccurate(clip.InFileInfo.FullName,
+            ExportRange(clip), settings, endExclusive: false, origin: _videoInstance!.FirstFramePts)));
     }
 
     private static string FormatFrameAccurateError(FrameAccurateExportException exception)
@@ -321,6 +310,8 @@ public partial class MainWindowViewModel
                 FrameAccurateExportService.MaxReencodeSeconds),
             FrameAccurateExportError.IncompatibleStream => strings.String_FrameAccurate_Error_Incompatible,
             FrameAccurateExportError.TimestampNormalizationRequired => strings.String_FrameAccurate_Timestamps_Warning,
+            FrameAccurateExportError.AudioRebuildWithDtsCorrection => strings.String_FrameAccurate_Error_AudioRebuildWithDtsCorrection,
+            FrameAccurateExportError.AudioRebuildRequiresNativeTs => strings.String_FrameAccurate_Error_AudioRebuildRequiresNativeTs,
             FrameAccurateExportError.NonMonotonicTimestamp => strings.String_RemuxExport_Error_Timestamp,
             FrameAccurateExportError.SourceChanged => strings.String_MergeClips_SourceChanged,
             FrameAccurateExportError.EncodeFailed => strings.String_FrameAccurate_Error_Encode,

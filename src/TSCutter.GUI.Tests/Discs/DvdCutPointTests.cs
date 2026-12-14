@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;

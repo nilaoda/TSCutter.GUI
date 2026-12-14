@@ -11,6 +11,8 @@ public partial class TsRemuxWindow : ClassicWindow
     public TsRemuxWindow()
     {
         InitializeComponent();
+        WindowCommands.ConfirmBeforeClose(this, () =>
+            DataContext is TsRemuxWindowViewModel { IsBusy: true });
         Loaded += OnLoaded;
         Closing += OnClosing;
         Closed += OnClosed;
@@ -18,6 +20,8 @@ public partial class TsRemuxWindow : ClassicWindow
 
     private void OnClosing(object? sender, WindowClosingEventArgs eventArgs)
     {
+        if (eventArgs.Cancel)
+            return;
         if (DataContext is not TsRemuxWindowViewModel { IsBusy: true } viewModel)
             return;
         eventArgs.Cancel = true;

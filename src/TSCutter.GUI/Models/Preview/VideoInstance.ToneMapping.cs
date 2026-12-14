@@ -3,12 +3,10 @@ using Avalonia;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
-using TSCutter.GUI.FFmpeg;
 using TSCutter.GUI.Rendering;
 using TSCutter.GUI.Rendering.Gpu;
-using TSCutter.GUI.Extensions;
 using TSCutter.GUI.Utils.Media;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Models.Preview;
 

@@ -26,6 +26,27 @@ public sealed class TsPacketLayoutTests
     }
 
     [Fact]
+    public void InvalidStrideOrPrefixCannotProduceASyncPoint()
+    {
+        byte[] data = [TsPacket.SyncByte];
+        Assert.Equal(-1, default(TsPacketLayout).FindPacketSync(data));
+        Assert.Equal(-1, TsPacket.FindSync(data, 1 << 30));
+        Assert.Equal(-1, TsPacket.FindSync(data, TsPacket.Size, -1));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    public void DetectInsideFinalM2tsPacketKeepsItsFourBytePrefix(int packets)
+    {
+        using var input = new MemoryStream(CreatePackets(packets, 0));
+        var lastSync = input.Length - TsPacket.Size;
+        var layout = TsPacketLayout.Detect(input, startPosition: lastSync);
+        Assert.True(layout.IsM2ts);
+        Assert.False(layout.IsAligned(lastSync));
+    }
+
+    [Fact]
     public async Task DamagedFirstM2tsHeaderIsStillIncludedInDiagnostics()
     {
         var path = Path.Combine(Path.GetTempPath(), $"m2ts-header-{Guid.NewGuid():N}.m2ts");

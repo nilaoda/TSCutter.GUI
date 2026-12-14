@@ -1,4 +1,3 @@
-using TSCutter.GUI.FFmpeg;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -6,9 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using FFmpeg.AutoGen.Abstractions;
-using FF = TSCutter.GUI.FFmpeg.NativeMethods;
-using TSCutter.GUI.Extensions;
-using TSCutter.GUI.Models.Discs;
+using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Rendering;
 using static TSCutter.GUI.Utils.CommonUtil;
 using TSCutter.GUI.Models.Application;
@@ -20,6 +17,8 @@ using TSCutter.GUI.Utils.Discs;
 using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.TransportStream.Packets;
+using TSCutter.Core.Editing;
+using TSCutter.FFmpeg.Media;
 
 namespace TSCutter.GUI.Models.Preview;
 
@@ -39,7 +38,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private const int MAX_FAILURE_COUT = 100;
     private const int FastPathNoFrameThreshold = 8;
     // 逐行刷新码流从恢复点起需要数秒才能刷新完整（实测最长约 9 秒），定位时从更早处连续解码。
-    internal const double GradualRefreshPrerollSeconds = 12;
+    internal const double GradualRefreshPrerollSeconds = FrameAccurateExportService.GradualRefreshPrerollSeconds;
     // MPEG-2 入口包（带序列头的 P 帧）跨过这么长仍没有 I 帧，才认定为帧内刷新，避免误判长 GOP 的普通码流。
     private const double Mpeg2RefreshProbeSeconds = 10;
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(30);
@@ -79,11 +78,12 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     public PreviewStreamSelection? StreamSelection { get; private set; }
     public IReadOnlyList<PreviewSubtitleTrackOption> PreviewSubtitleTracks { get; private set; } = [];
     internal IReadOnlyList<PreviewAudioTrackOption> PreviewAudioTracks { get; private set; } = [];
+    internal IReadOnlyList<TsExportTrack> ScrambledTracks { get; private set; } = [];
     /// <summary>按 PID 识别出的杜比 E 轨（只识别可按字节剪辑的 TS）。</summary>
     /// <summary>可以多轨合并为 5.1 的节目（TS 原包导出时）。</summary>
-    internal IReadOnlyList<Utils.Media.ChannelMergeProgramInfo> ChannelMergePrograms { get; private set; } = [];
-    internal IReadOnlyDictionary<int, Utils.Media.DolbyE.DolbyETrackInfo> DolbyETracks { get; private set; } =
-        new Dictionary<int, Utils.Media.DolbyE.DolbyETrackInfo>();
+    internal IReadOnlyList<ChannelMergeProgramInfo> ChannelMergePrograms { get; private set; } = [];
+    internal IReadOnlyDictionary<int, DolbyETrackInfo> DolbyETracks { get; private set; } =
+        new Dictionary<int, DolbyETrackInfo>();
     internal int AudioTrackCount => inFc.Streams.Count(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);
     internal double TimelineOriginSeconds => firstFrameTimestamp * timeBase.num / (double)timeBase.den;
     internal int TimeBaseNumerator => timeBase.num;
@@ -108,15 +108,20 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     internal IReadOnlyList<TsExportTrack> TsExportTracks { get; private set; } = [];
     /// <summary>预览视频的 PID（TS 中为流 ID）；导出时这条轨道不能取消。</summary>
     internal int VideoPid => inVideoStream.Id;
-    internal RemuxExportSettings CreateExportSettings() => new()
+
+    /// <summary>H.264 时判断关键帧剪辑终点画面是否还有第二场，交给 TS 终点定位；其他编码为 null。</summary>
+    internal unsafe TsClipBoundaryResolver.FieldContinuation? EndFieldContinuation
     {
-        Container = ClipExtension, ReferenceVideoIndex = videoStreamIndex,
-        TimelineOriginSeconds = firstFrameTimestamp * timeBase.num / (double)timeBase.den,
-        Disc = Disc,
-        StreamIndices = inFc.Streams.Where(stream => stream.Codecpar?.CodecType is
-            AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or
-            AVMediaType.AVMEDIA_TYPE_SUBTITLE or AVMediaType.AVMEDIA_TYPE_ATTACHMENT).Select(stream => stream.Index).ToList()
-    };
+        get
+        {
+            if (inVideoStream.Codecpar is not { CodecId: AVCodecID.AV_CODEC_ID_H264 } codec)
+                return null;
+            AVCodecParameters* raw = codec;
+            return H264Splice.FieldContinuation(new ReadOnlySpan<byte>(raw->extradata, raw->extradata_size));
+        }
+    }
+    internal RemuxExportSettings CreateExportSettings() =>
+        ClipExportSettings.CreateRemux(inFc, videoStreamIndex, firstFrameTimestamp, timeBase, ClipExtension, Disc);
     public bool IsHardwareDecoding { get; private set; }
     public bool IsHardwareDecodingAvailable { get; private set; }
     public bool IsGpuPresentation { get; private set; }
@@ -174,6 +179,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private int videoStreamIndex = 0;
     private AVRational timeBase;
     private long firstFrameTimestamp = -1;
+    private bool firstFrameTimestampResolved;
     private long maxPts;
     private long currentKeyFramePts;
     private long keyFrameGap;
@@ -210,10 +216,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     {
         cancellationToken.ThrowIfCancellationRequested();
         var probedBeforeOpening = Disc is null && TsScramblingProbe.ShouldProbeBeforeOpening(videoPath);
-        var tsProbe = probedBeforeOpening ? TsScramblingProbe.Probe(videoPath, cancellationToken) : default;
+        var tsEvidence = probedBeforeOpening ? TsScramblingProbe.ProbeDetails(videoPath, cancellationToken) : null;
+        var tsProbe = tsEvidence?.Summary ?? default;
         if (tsProbe.Layout.PacketSize != 0)
             tsProbe.Layout.RequireSupported();
-        if (tsProbe.HasScrambledPayload)
+        if (tsProbe.HasScrambledPayload && tsEvidence?.HasClearPes != true)
             throw new ScrambledTsException();
 
         void OpenInput(long syncOffset = -1)
@@ -246,13 +253,14 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             exception is FFmpegException or NoVideoStreamException)
         {
             // 普通容器不额外扫描。自动探测失败时才检查其他后缀的损坏 TS。
-            tsProbe = TsScramblingProbe.Probe(videoPath, cancellationToken);
+            tsEvidence = TsScramblingProbe.ProbeDetails(videoPath, cancellationToken);
+            tsProbe = tsEvidence.Summary;
             probedBeforeOpening = true;
             if (tsProbe.Layout.PacketSize != 0)
                 tsProbe.Layout.RequireSupported();
             if (!tsProbe.IsSupportedTransportStream)
                 throw;
-            if (tsProbe.HasScrambledPayload)
+            if (tsProbe.HasScrambledPayload && !tsEvidence.HasClearPes)
                 throw new ScrambledTsException();
             inFc?.Dispose();
             OpenInput(tsProbe.Layout.PacketOffset);
@@ -261,13 +269,20 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var isMpegTs = Disc is null && inFc.InputFormat?.Name == "mpegts";
         // 其他后缀在解复用器确认 TS 后再探测，避免误扫普通容器中的 TS 相似数据。
         if (isMpegTs && !probedBeforeOpening)
-            tsProbe = TsScramblingProbe.Probe(videoPath, cancellationToken);
-        if (isMpegTs && tsProbe.HasScrambledPayload)
+        {
+            tsEvidence = TsScramblingProbe.ProbeDetails(videoPath, cancellationToken);
+            tsProbe = tsEvidence.Summary;
+        }
+        if (isMpegTs && tsProbe.HasScrambledPayload && tsEvidence?.HasClearPes != true)
             throw new ScrambledTsException();
+        // MPEG-TS 解复用器可能直到探测参数时才创建轨道，须按最终流列表再次排除。
+        if (isMpegTs)
+            PreviewStreamUtil.DiscardScrambledStreams(inFc, tsEvidence);
         CanBinaryClip = isMpegTs && tsProbe.IsSupportedTransportStream;
-        CanRemuxClip = Disc is not null || Services.Editing.RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
-        if (CanRemuxClip) ExportTracks = Services.Editing.RemuxExportService.DescribeTracks(inFc);
+        CanRemuxClip = Disc is not null || RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
+        if (CanRemuxClip) ExportTracks = RemuxExportService.DescribeTracks(inFc);
         else if (CanBinaryClip) TsExportTracks = DescribeTsTracks();
+        ScrambledTracks = TsExportTracks.Where(track => tsEvidence?.ScrambledPids.Contains(track.Pid) == true).ToArray();
         PacketLayout = tsProbe.Layout;
         if (isMpegTs)
             PacketLayout.RequireSupported();
@@ -283,8 +298,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         PreviewSubtitleTracks = PreviewStreamUtil.CreateSubtitleOptions(inFc, StreamSelection);
         if (CanBinaryClip)
         {
-            DolbyETracks = Utils.Media.DolbyE.DolbyEProbe.Probe(inFc, videoPath, TsSyncOffset, cancellationToken);
-            ChannelMergePrograms = Utils.Media.ChannelMergeProbe.Probe(inFc);
+            DolbyETracks = DolbyEProbe.Probe(inFc, videoPath, TsSyncOffset, cancellationToken);
+            ChannelMergePrograms = ChannelMergeProbe.Probe(inFc);
         }
         PreviewAudioTracks = PreviewStreamUtil.CreateAudioOptions(inFc, StreamSelection, DolbyETracks);
         if (inVideoStream.Codecpar?.CodecId is null)
@@ -335,6 +350,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         var (firstPts, gap) = ReadKeyFramePacketPts(cancellationToken);
         firstFrameTimestamp = discTimeline is null ? firstPts : 0;
+        firstFrameTimestampResolved = true;
         FirstKeyFrameSeconds = discTimeline is null ? 0 : Math.Max(0, firstPts * timeBase.num / (double)timeBase.den);
         var isFlv = inFc.InputFormat?.Name is "flv" or "live_flv";
         if (isFlv && inVideoStream.Duration <= 0)
@@ -779,7 +795,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                         ThrowDecodeFailure();
 
                     // 从首次失败的关键包前预读，避免重新扫描已搜索过的长片段。
-                    Seek(Math.Max(0, (exception.ResumePts ?? lastSeekPts) - keyFrameGap * 2),
+                    Seek(Math.Max(SeekFloorPts, (exception.ResumePts ?? lastSeekPts) - keyFrameGap * 2),
                         AVSEEK_FLAG.Backward);
                     return DecodeNextSearchFrame(maxWidth, maxHeight, cancellationToken);
                 }
@@ -842,7 +858,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             cancellationToken.ThrowIfCancellationRequested();
             activeReadDeadline!.ThrowIfInterrupted();
             if (packet.StreamIndex != videoStreamIndex
-                || (!useFullPacketDecoding && packet.Pts < 0))
+                || (!useFullPacketDecoding && !IsTimelinePts(packet.Pts)))
                 continue;
 
             var isKeyPacket = (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0;
@@ -1092,7 +1108,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         {
             if (count == -1 && isNavigation)
                 return DecodePreviousKeyFrame(count, anchorPts, cancellationToken);
-            var prerollPts = Math.Max(0, targetPts - keyFrameGap * 2);
+            var prerollPts = Math.Max(SeekFloorPts, targetPts - keyFrameGap * 2);
             Seek(prerollPts, AVSEEK_FLAG.Backward);
             return DecodeNextFrame(
                 count,
@@ -1129,7 +1145,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var gap = Math.Abs(keyFrameGap);
         if (applyInitialSeek && count < 0)
         {
-            var targetPts = Math.Max(0, currentKeyFramePts - gap * Math.Abs(count) + gap / 2);
+            var targetPts = Math.Max(SeekFloorPts, currentKeyFramePts - gap * Math.Abs(count) + gap / 2);
             Seek(targetPts, AVSEEK_FLAG.Backward);
         }
 
@@ -1144,7 +1160,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             cancellationToken.ThrowIfCancellationRequested();
             activeReadDeadline?.ThrowIfInterrupted();
             if (packet.StreamIndex != videoStreamIndex
-                || (!useFullPacketDecoding && packet.Pts < 0))
+                || (!useFullPacketDecoding && !IsTimelinePts(packet.Pts)))
                 continue;
             var isKeyPacket = (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0;
             if (!useFullPacketDecoding && !isKeyPacket)
@@ -1204,7 +1220,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             delayedResult.GpuFrame?.Dispose();
         }
         // 没找到合适的关键帧，稍微向前 seek 后重试。
-        if (!AudioMode && lastSeekPts - 1000 < 0)
+        if (!AudioMode && lastSeekPts - 1000 < SeekFloorPts)
             throw new Exception("Decode Failed!");
 
         var retryStep = backward ? keyFrameGap : keyFrameGap / 2;
@@ -1344,27 +1360,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         long streamDuration,
         int timeBaseNumerator,
         int timeBaseDenominator,
-        long containerDuration)
-    {
-        if (timeBaseNumerator <= 0 || timeBaseDenominator <= 0)
-            return default;
-
-        if (streamDuration > 0)
-        {
-            var seconds = streamDuration * timeBaseNumerator / (double)timeBaseDenominator;
-            return (seconds, streamDuration);
-        }
-
-        if (containerDuration <= 0)
-            return default;
-
-        // 部分异常 TS 缺少视频流时长，此时使用 FFmpeg 已估算出的容器时长作为回退。
-        var fallbackSeconds = containerDuration / (double)FF.AV_TIME_BASE;
-        var fallbackPts = (long)Math.Round(
-            fallbackSeconds * timeBaseDenominator / timeBaseNumerator,
-            MidpointRounding.AwayFromZero);
-        return (fallbackSeconds, fallbackPts);
-    }
+        long containerDuration) =>
+        TimelineDuration.Resolve(streamDuration, timeBaseNumerator, timeBaseDenominator, containerDuration);
 
     /// <summary>
     /// 仅读取 packet 级别的 PTS 来计算关键帧间隔，不执行真正的帧解码。
@@ -1386,7 +1383,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 foreach (var packet in inFc.ReadPackets())
                 {
                     activeReadDeadline!.ThrowIfInterrupted();
-                    if (packet.StreamIndex != videoStreamIndex || packet.Pts < 0)
+                    if (packet.StreamIndex != videoStreamIndex || !IsTimelinePts(packet.Pts))
                         continue;
                     if ((packet.Flags & AV_PKT_FLAG_KEY_FRAME) == 0)
                     {
@@ -1430,6 +1427,19 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         return ResolveKeyFrameTiming(keyFramePtsList, inVideoStream.StartTime, timeBase.num, timeBase.den);
     }
+
+    /// <summary>直接打开的 TS 中回绕前的画面带负时间戳，也在时间轴上；光盘与其他容器不是。</summary>
+    private bool NegativePtsOnTimeline => Disc is null && inFc.InputFormat?.Name == "mpegts";
+
+    /// <summary>包或画面的时间戳能否放上时间轴，与命令行的剪辑索引相同（<see cref="TimelinePts.IsUsable"/>）。</summary>
+    private bool IsTimelinePts(long pts) => TimelinePts.IsUsable(pts, NegativePtsOnTimeline);
+
+    /// <summary>
+    /// 向前定位与重试的下限：TS 时间轴原点为负（开头在回绕之前）时退到原点之前两个关键帧间隔，否则为 0。
+    /// </summary>
+    private long SeekFloorPts => NegativePtsOnTimeline
+        ? Math.Min(0, firstFrameTimestamp - Math.Max(1, keyFrameGap * 2))
+        : 0;
 
     internal static (long firstPts, long gap) ResolveKeyFrameTiming(
         IReadOnlyList<long> keyFramePts, long streamStartTime, int timeBaseNumerator, int timeBaseDenominator)
@@ -1618,7 +1628,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     /// <summary>TS 的可选轨道：节目中列出的每个 PID 一条（同一 PID 出现在多个节目中时只列一次），按 PID 排序。</summary>
     private IReadOnlyList<TsExportTrack> DescribeTsTracks()
     {
-        var described = Services.Editing.RemuxExportService.DescribeTracks(inFc);
+        var described = RemuxExportService.DescribeTracks(inFc);
         return inFc.Streams
             .Select(stream => new TsExportTrack(stream.Id, described[stream.Index],
                 inFc.Programs.Where(program => program.ContainsStream(stream.Index)).Select(program => program.Id).ToArray()))
@@ -1718,14 +1728,15 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 if (useFullPacketDecoding && !AudioMode && exactFrameFilter is null
                     && (frame.Flags & FF.AV_FRAME_FLAG_KEY) == 0 && !IsMpeg2RefreshFrame(frame))
                     continue;
-                if (firstFrameTimestamp == -1)
+                if (!firstFrameTimestampResolved)
                 {
                     firstFrameTimestamp = frame.BestEffortTimestamp;
+                    firstFrameTimestampResolved = true;
                     maxPts = timelineDurationPts + firstFrameTimestamp;
                 }
 
                 var pts = frame.Pts;
-                if (!AudioMode && pts < 0)
+                if (!AudioMode && !IsTimelinePts(pts))
                     pts = frame.BestEffortTimestamp;
                 if (pts < prerollUntilPts)
                     continue;
@@ -1976,30 +1987,14 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
     private (Avalonia.PixelSize PixelSize, bool RequiresCorrection) GetDisplayGeometry(Frame frame)
     {
-        var sampleAspectRatio = frame.SampleAspectRatio;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = inVideoStream.Codecpar!.SampleAspectRatio;
-        if (sampleAspectRatio.num <= 0 || sampleAspectRatio.den <= 0)
-            sampleAspectRatio = inVideoStream.SampleAspectRatio;
-
-        var requiresCorrection = RequiresSampleAspectRatioCorrection(
-            sampleAspectRatio.num,
-            sampleAspectRatio.den);
-        return (
-            CalculateDisplayPixelSize(
-                frame.Width,
-                frame.Height,
-                sampleAspectRatio.num,
-                sampleAspectRatio.den),
-            requiresCorrection);
+        var (width, height, requiresCorrection) = VideoDisplayGeometry.Resolve(frame, inVideoStream);
+        return (new Avalonia.PixelSize(width, height), requiresCorrection);
     }
 
     internal static bool RequiresSampleAspectRatioCorrection(
         int sampleAspectRatioNumerator,
         int sampleAspectRatioDenominator) =>
-        sampleAspectRatioNumerator > 0
-        && sampleAspectRatioDenominator > 0
-        && sampleAspectRatioNumerator != sampleAspectRatioDenominator;
+        DisplayGeometry.RequiresSampleAspectRatioCorrection(sampleAspectRatioNumerator, sampleAspectRatioDenominator);
 
     internal static Avalonia.PixelSize CalculateDisplayPixelSize(
         int codedWidth,
@@ -2007,21 +2002,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         int sampleAspectRatioNumerator,
         int sampleAspectRatioDenominator)
     {
-        if (codedWidth <= 0 || codedHeight <= 0)
-            return default;
-        if (!RequiresSampleAspectRatioCorrection(
-                sampleAspectRatioNumerator,
-                sampleAspectRatioDenominator))
-            return new Avalonia.PixelSize(codedWidth, codedHeight);
-
-        var displayWidth = codedWidth * (double)sampleAspectRatioNumerator /
-                           sampleAspectRatioDenominator;
-        if (!double.IsFinite(displayWidth) || displayWidth <= 0 || displayWidth > int.MaxValue)
-            return new Avalonia.PixelSize(codedWidth, codedHeight);
-
-        return new Avalonia.PixelSize(
-            Math.Max(1, (int)Math.Round(displayWidth)),
-            codedHeight);
+        var (width, height) = DisplayGeometry.CalculateDisplayPixelSize(
+            codedWidth, codedHeight, sampleAspectRatioNumerator, sampleAspectRatioDenominator);
+        return new Avalonia.PixelSize(width, height);
     }
 
     private unsafe string GetKeyFrameType(Frame frame, long pts)

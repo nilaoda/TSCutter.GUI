@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Collections.Specialized;
 using System.Threading.Tasks;
+using System.Windows.Input;
 using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Avalonia.Input;
@@ -10,6 +11,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
+using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using TSCutter.GUI.Controls;
 using TSCutter.GUI.Themes;
@@ -44,6 +46,7 @@ public partial class MainWindow : ClassicWindow
 
     private MainWindowViewModel ViewModel => (DataContext as MainWindowViewModel)!;
     private MainWindowViewModel? _boundViewModel;
+    private bool _restoreExportQueueTab;
     private bool _restoreFocusOnActivation;
     private bool _closePromptActive;
     private bool _closeApproved;
@@ -58,6 +61,15 @@ public partial class MainWindow : ClassicWindow
     
     public MainWindow()
     {
+        AddClipShortcutCommand = YieldToTextEntry(vm => vm.AddClipCommand);
+        MarkStartShortcutCommand = YieldToTextEntry(vm => vm.MarkClipStartShortcutCommand);
+        MarkEndShortcutCommand = YieldToTextEntry(vm => vm.MarkClipEndShortcutCommand);
+        PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.PrevGopClickCommand);
+        Back10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Prev10GopClickCommand);
+        NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.NextGopClickCommand);
+        Forward10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Next10GopClickCommand);
+        PreviousFrameShortcutCommand = YieldToTextEntry(vm => vm.PreviousFrameCommand);
+        NextFrameShortcutCommand = YieldToTextEntry(vm => vm.NextFrameCommand);
         ToggleVideoFullScreenCommand = new(ToggleVideoFullScreen,
             () => IsVideoFullScreen || !IsLocalEditorLocked && DataContext is MainWindowViewModel { IsVideoInitialized: true });
         InitializeComponent();
@@ -184,7 +196,7 @@ public partial class MainWindow : ClassicWindow
             previous.Clips.CollectionChanged -= OnClipsCollectionChanged;
             previous.RecentItems.CollectionChanged -= OnRecentItemsChanged;
             previous.PropertyChanged -= FullScreenViewModelChanged;
-            previous.PropertyChanged -= CutModeViewModelChanged;
+            previous.PropertyChanged -= EditorViewModelChanged;
             if (previous.PlaybackTargetSizeProvider == GetPlaybackTargetSize)
                 previous.PlaybackTargetSizeProvider = null;
         }
@@ -197,7 +209,8 @@ public partial class MainWindow : ClassicWindow
         vm.Clips.CollectionChanged += OnClipsCollectionChanged;
         vm.RecentItems.CollectionChanged += OnRecentItemsChanged;
         vm.PropertyChanged += FullScreenViewModelChanged;
-        vm.PropertyChanged += CutModeViewModelChanged;
+        vm.PropertyChanged += EditorViewModelChanged;
+        SyncJoinerEditMode();
         SyncCutModeButton();
         SyncKeyFrameStripCapacity();
         RebuildRecentMenu();
@@ -239,10 +252,35 @@ public partial class MainWindow : ClassicWindow
         });
     }
 
-    private void CutModeViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void EditorViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainWindowViewModel.IsFrameAccurateMode))
             SyncCutModeButton();
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsEditingJoinerEntry))
+            SyncJoinerEditMode();
+    }
+
+    private void SyncJoinerEditMode()
+    {
+        if (_boundViewModel?.IsEditingJoinerEntry != true)
+        {
+            ExportQueueTab.IsVisible = true;
+            if (_restoreExportQueueTab)
+                RightTabControl.SelectedItem = ExportQueueTab;
+            _restoreExportQueueTab = false;
+            return;
+        }
+
+        _restoreExportQueueTab = RightTabControl.SelectedItem == ExportQueueTab;
+        RightTabControl.SelectedIndex = 0;
+        ExportQueueTab.IsVisible = false;
+        if (!IsVisible)
+            return;
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        if (IsVideoFullScreen)
+            RequestFullScreenWindowState(fullScreenRestoreState);
+        Activate();
     }
 
     // 帧精确开关的选中状态始终取自实际模式：点击只请求切换，按钮自身的翻转不作数；
@@ -285,6 +323,39 @@ public partial class MainWindow : ClassicWindow
             return;
         _playbackSpacePressed = false;
         e.Handled = true;
+    }
+
+    // 不带 Ctrl 的单键快捷键。不可执行时按键交给焦点控件，例如在音频延迟框中输入正号或移动光标。
+    public RelayCommand AddClipShortcutCommand { get; }
+    public RelayCommand MarkStartShortcutCommand { get; }
+    public RelayCommand MarkEndShortcutCommand { get; }
+    public RelayCommand PreviousKeyFrameShortcutCommand { get; }
+    public RelayCommand Back10KeyFramesShortcutCommand { get; }
+    public RelayCommand NextKeyFrameShortcutCommand { get; }
+    public RelayCommand Forward10KeyFramesShortcutCommand { get; }
+    public RelayCommand PreviousFrameShortcutCommand { get; }
+    public RelayCommand NextFrameShortcutCommand { get; }
+
+    // 转发到视图模型的命令；焦点在输入框中时不可执行，KeyBinding 不处理该按键。
+    private RelayCommand YieldToTextEntry(Func<MainWindowViewModel, ICommand> command) =>
+        new(() =>
+            {
+                if (DataContext is MainWindowViewModel vm)
+                    command(vm).Execute(null);
+            },
+            () => !IsTextEntryFocused() && DataContext is MainWindowViewModel vm && command(vm).CanExecute(null));
+
+    // 聚焦链上有可输入文字的控件时，字符快捷键让给输入。
+    private bool IsTextEntryFocused()
+    {
+        var focused = FocusManager?.GetFocusedElement() as Avalonia.Visual;
+        for (Avalonia.Visual? visual = focused; visual is not null && !ReferenceEquals(visual, this);
+             visual = visual.GetVisualParent())
+        {
+            if (visual is TextBox or NumericUpDown or AutoCompleteBox)
+                return true;
+        }
+        return false;
     }
 
     // 聚焦链上出现文本输入、下拉、菜单等控件时不抢占空格，保留其正常交互。
@@ -368,7 +439,7 @@ public partial class MainWindow : ClassicWindow
         }
         HideDropMask();
         var remoteRunning = WebUiLauncher.IsRunning;
-        if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.HasUnsavedProjectChanges))
+        if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.IsEditingJoinerEntry || ViewModel.HasUnsavedProjectChanges))
         {
             e.Cancel = true;
             if (_closePromptActive)
@@ -392,6 +463,7 @@ public partial class MainWindow : ClassicWindow
             return;
         }
         // 正常关闭：删除本实例的恢复文件，下次启动不再提示恢复。
+        ViewModel.StopJoinerUpdates();
         ViewModel.DiscardRecoveryOnExit();
         ViewModel.Close();
     }

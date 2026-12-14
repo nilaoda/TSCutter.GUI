@@ -18,6 +18,7 @@ using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.TransportStream.Repair;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels;
 
 namespace TSCutter.GUI.ViewModels.TransportStream.Repair;
@@ -431,7 +432,7 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
     private static string FormatException(Exception exception)
     {
         if (exception is not TsTimelineRepairException repairException)
-            return exception.Message;
+            return TsPacketLayoutExtensions.DescribeError(exception);
         return repairException.Code switch
         {
             TsTimelineRepairErrorCode.OutputMatchesSource =>

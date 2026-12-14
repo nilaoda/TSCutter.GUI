@@ -46,6 +46,8 @@ python tools/prepare-test-media.py --group remux subtitles
 Each generator can also run independently. Omitting its directory argument uses the same default location. `--font` accepts a TTF/OTF font for subtitle attachment tests.
 The generators prepare test data only. They do not download tools, change application settings, or re-encode media on each `dotnet test` run.
 
+`JoinerExportServiceTests` uses only synthetic media and temporary files. Run `python tools/prepare-test-media.py --group frameaccurate remux` to generate the fixtures. `joiner-dvb-a.ts` and `joiner-split-ac3.ts` have identical audio and timestamps. The latter splits AC-3 frames across PES packets to check for truncated frames at joins.
+
 ## Optional disc image tests
 
 Run `python tools/prepare-test-media.py --group iso` to prepare synthetic DVD and

@@ -22,13 +22,14 @@ namespace TSCutter.GUI.ViewModels.TransportStream.Processing;
 
 public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogViewModel
 {
-    private const decimal DefaultMaximumSearchMiB = 1024;
+    private const decimal DefaultMaximumSearchMiB = TsBinaryMergeService.DefaultMaximumSearchBytes / (1024 * 1024);
     private readonly IDialogService _dialogService;
     private readonly TsBinaryMergeService _service = new();
     private readonly List<TsBinaryMergeFileItem> _selectedFiles = [];
     private CancellationTokenSource? _cancellationTokenSource;
     private TsBinaryMergeAnalysis? _analysis;
     private TsBinaryMergeMode _mode = TsBinaryMergeMode.Direct;
+    private readonly bool?[] _joinCcChoices = new bool?[3];
     private bool _isClosing;
     private int _generation;
 
@@ -65,6 +66,32 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
         set { if (value) SetMode(TsBinaryMergeMode.ContentOverlap); }
     }
     public bool IsOverlapMode => !IsDirectMode;
+    public bool JoinContinuityCounters
+    {
+        get => _joinCcChoices[(int)_mode] ?? IsContentOverlapMode;
+        set
+        {
+            if (_joinCcChoices[(int)_mode] == value)
+                return;
+            _joinCcChoices[(int)_mode] = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string JoinContinuityLabel => _mode switch
+    {
+        TsBinaryMergeMode.ContentOverlap => LocalizationManager.Instance.String_TsBinaryMerge_JoinCc_Content,
+        TsBinaryMergeMode.ExactOverlap => LocalizationManager.Instance.String_TsBinaryMerge_JoinCc_Exact,
+        _ => LocalizationManager.Instance.String_TsBinaryMerge_JoinCc_Direct
+    };
+
+    public string JoinContinuityHint => _mode switch
+    {
+        TsBinaryMergeMode.ContentOverlap => LocalizationManager.Instance.String_TsBinaryMerge_JoinCc_ContentHint,
+        TsBinaryMergeMode.ExactOverlap => LocalizationManager.Instance.String_TsBinaryMerge_JoinCc_ExactHint,
+        _ => LocalizationManager.Instance.String_TsBinaryMerge_JoinCc_DirectHint
+    };
+
     public bool HasAnalysis => _analysis is not null;
     public bool HasUnmatchedJoins => _analysis?.HasUnmatchedJoins == true;
     public bool CanModifyFiles => !IsBusy;
@@ -130,6 +157,9 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
         OnPropertyChanged(nameof(IsExactOverlapMode));
         OnPropertyChanged(nameof(IsContentOverlapMode));
         OnPropertyChanged(nameof(IsOverlapMode));
+        OnPropertyChanged(nameof(JoinContinuityCounters));
+        OnPropertyChanged(nameof(JoinContinuityLabel));
+        OnPropertyChanged(nameof(JoinContinuityHint));
         OnPropertyChanged(nameof(CanAnalyze));
         OnPropertyChanged(nameof(CanMerge));
         InvalidateAnalysis();
@@ -431,13 +461,7 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
                     return;
                 ApplyProgress(value);
             });
-            var result = await _service.MergeAsync(
-                Files.Select(item => item.FilePath).ToArray(),
-                OutputPath,
-                IsOverlapMode ? _analysis : null,
-                AppendUnmatchedSources,
-                progress,
-                cancellation.Token);
+            var result = await _service.MergeAsync(CreateMergeRequest(), progress, cancellation.Token);
             if (_isClosing || generation != _generation)
                 return;
             Percent = 100;
@@ -479,6 +503,10 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
             EndOperation(cancellation);
         }
     }
+
+    internal TsBinaryMergeRequest CreateMergeRequest() => new(
+        Files.Select(item => item.FilePath).ToArray(), OutputPath,
+        IsOverlapMode ? _analysis : null, AppendUnmatchedSources, JoinContinuityCounters);
 
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel() => _cancellationTokenSource?.Cancel();
@@ -706,6 +734,7 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
             TsBinaryMergeErrorCode.InvalidPacketStructure => strings.String_TsBinaryMerge_Error_InvalidPacketStructure,
             TsBinaryMergeErrorCode.OutputMatchesSource => strings.String_TsBinaryMerge_Error_OutputMatchesSource,
             TsBinaryMergeErrorCode.AnalysisRequired => strings.String_TsBinaryMerge_Error_AnalysisRequired,
+            TsBinaryMergeErrorCode.InvalidAnalysis => strings.String_TsBinaryMerge_Error_InvalidAnalysis,
             TsBinaryMergeErrorCode.AnalysisSourceMismatch => strings.String_TsBinaryMerge_Error_AnalysisSourceMismatch,
             TsBinaryMergeErrorCode.UnmatchedJoin => strings.String_TsBinaryMerge_Error_UnmatchedJoin,
             _ => exception.Message
@@ -734,6 +763,8 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
     {
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(FileSummaryText));
+        OnPropertyChanged(nameof(JoinContinuityLabel));
+        OnPropertyChanged(nameof(JoinContinuityHint));
         RefreshAnalysisRows();
     }
 }

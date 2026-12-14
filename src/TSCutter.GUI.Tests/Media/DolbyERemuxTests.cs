@@ -1,10 +1,6 @@
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Player.Audio;
-using TSCutter.GUI.Services.Editing.AudioRebuild;
-using TSCutter.GUI.Services.Editing.DolbyE;
 using TSCutter.GUI.Utils.Media;
-using TSCutter.GUI.Utils.Media.DolbyE;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Media;
@@ -87,7 +83,7 @@ public sealed class DolbyERemuxTests
             Assert.Null(setup.Error);
             Assert.True(setup.Changed);
             Assert.True(setup.DecodedFrames > 100, $"decoded {setup.DecodedFrames}");
-            var sideFiles = setup.Commit();
+            var sideFiles = setup.SideFiles.Publish();
             Assert.Equal(track.Programs.Count, sideFiles.Count);
             Assert.All(sideFiles, file => Assert.True(new FileInfo(file).Length > 10_000));
 
@@ -107,7 +103,7 @@ public sealed class DolbyERemuxTests
                         && stream.Id != track.Pid)
                     .ToDictionary(stream => stream.Index, stream => AudioPlaybackPipeline.TryOpenDecoder(stream)!);
                 var decoded = new Dictionary<int, int>();
-                using var frame = new global::TSCutter.GUI.FFmpeg.Frame();
+                using var frame = new global::TSCutter.FFmpeg.Frame();
                 foreach (var packet in reopened.ReadPackets())
                 {
                     if (!decoders.TryGetValue(packet.StreamIndex, out var decoder))

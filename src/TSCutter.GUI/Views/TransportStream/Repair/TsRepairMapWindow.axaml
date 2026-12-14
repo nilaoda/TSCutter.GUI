@@ -230,7 +230,7 @@
                        Foreground="{DynamicResource {x:Static common:SystemColors.GrayTextColorKey}}"
                        VerticalAlignment="Center" />
             <Button Grid.Column="1" Content="{DynamicResource String.Window.Close}" Width="100"
-                    Click="Close_OnClick" IsCancel="True" />
+                    Click="Close_OnClick" />
         </Grid>
     </Grid>
 </Window>

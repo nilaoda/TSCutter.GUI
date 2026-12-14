@@ -33,6 +33,23 @@ public sealed class MediaOutputTests : IDisposable
 
     public void Dispose() => root.Delete(recursive: true);
 
+    [Fact]
+    public void ApprovedPublishDoesNotConsumeAnotherDialogsOverwriteGrant()
+    {
+        var previous = MediaFileAccess.Current;
+        MediaFileAccess.ConfigureForProcess(restricted);
+        try
+        {
+            var temporary = target + ".partial";
+            File.WriteAllText(temporary, "new");
+            restricted.GrantOverwrite(target);
+            MediaFileAccessHost.Current.PublishApprovedOutput(temporary, target, overwrite: true);
+            Assert.Equal("new", File.ReadAllText(target));
+            Assert.True(restricted.TryConsumeOverwrite(target));
+        }
+        finally { MediaFileAccess.ConfigureForProcess(previous); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

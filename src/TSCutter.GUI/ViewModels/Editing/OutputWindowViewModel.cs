@@ -9,8 +9,8 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.Editing;
@@ -141,10 +141,10 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         ExportKind kind, bool checkApplicable, TimeSpan elapsed, ExportModifiers modifiers = ExportModifiers.None,
         int audioDelayMs = 0)
     {
-        // 重组标记只属于本次任务，取出后立即清零，避免带到后续任务。
+        // 导出标记只属于本次任务，取出后立即清零，避免带到后续任务。
         if (success)
-            modifiers |= _rebuildModifiers;
-        _rebuildModifiers = ExportModifiers.None;
+            modifiers |= _exportModifiers;
+        _exportModifiers = ExportModifiers.None;
         if ((modifiers & ExportModifiers.AudioDelay) == 0)
             audioDelayMs = 0;
         // 有任何改动的单段 TS 不再是字节复制。
@@ -358,7 +358,11 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     {
         if (_frameAccurateRequest is { } frameAccurate)
         {
-            var checkApplicable = frameAccurate.Segments[0].Settings.Container is "ts" or "m2ts";
+            var plan = ClipExportPlanner.Plan(frameAccurate with
+            {
+                NormalizeTimestamps = timestampNormalizationApprovedSources.Contains(frameAccurate.Segments[0].SourcePath)
+            }, ExportOptions(frameAccurate.OutputPath, ExcludedPids, AudioRebuild));
+            var checkApplicable = plan.ProducesTs;
             var session = CreateCheckSession(frameAccurate.OutputPath, checkApplicable);
             var stopwatch = Stopwatch.StartNew();
             var delay = frameAccurate.Segments[0].Settings.AudioDelayMs;
@@ -366,11 +370,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
             {
                 CurrentFileName = Path.GetFileName(frameAccurate.OutputPath);
                 SetExportClipInfo(frameAccurate.Segments.Count, _frameAccurateRangeSummary);
-                await ExportWithRebuildAsync(frameAccurate.Segments[0].SourcePath, frameAccurate.OutputPath,
-                    checkApplicable ? AudioRebuild : null, checkApplicable ? ExcludedPids : null,
-                    checkApplicable ? OutputProcessingFor(frameAccurate.Segments[0].Settings.Container,
-                        frameAccurate.Segments[0].Settings.Disc is not null) : TsOutputProcessing.None, session,
-                    (_, check) => ExportFrameAccurateAsync(frameAccurate, ++_copyGeneration, check));
+                await ExecuteExportAsync(plan, session);
                 await CompleteCheckAsync(session);
                 Percent = 100;
                 RemainingSeconds = 0;
@@ -397,7 +397,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         if (_mediaRequest is { } media)
         {
             var container = media.Segments[0].Settings.Container;
-            var checkApplicable = container == "m2ts";
+            var plan = ClipExportPlanner.Plan(media, ExportOptions(media.OutputPath, ExcludedPids, AudioRebuild));
+            var checkApplicable = plan.ProducesTs;
             var session = CreateCheckSession(media.OutputPath, checkApplicable);
             var stopwatch = Stopwatch.StartNew();
             try
@@ -405,9 +406,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
                 CurrentFileName = Path.GetFileName(media.OutputPath);
                 SetExportClipInfo(media.Segments.Count, FormatRangeList(
                     media.Segments.Select(item => (item.StartSeconds, item.EndSeconds))));
-                await ExportWithRebuildAsync(media.Segments[0].SourcePath, media.OutputPath, null, null,
-                    checkApplicable ? OutputProcessingFor(container) : TsOutputProcessing.None, session,
-                    (_, check) => ExportRemuxAsync(media, ++_copyGeneration, check));
+                await ExecuteExportAsync(plan, session);
                 await CompleteCheckAsync(session);
                 Percent = 100;
                 RemainingSeconds = 0;
@@ -435,21 +434,23 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         var request = _mergeRequest;
         if (request is null)
             return;
-        request = ApplyProgramTableChoice(request);
+        var mergePlan = ClipExportPlanner.Plan(request, ExportOptions(request.OutputPath, ExcludedPids, AudioRebuild) with
+        {
+            CombineSegments = true
+        });
         var mergeSession = CreateCheckSession(request.OutputPath, checkApplicable: true);
         var mergeStopwatch = Stopwatch.StartNew();
         var mergeDelay = (int)Math.Round(request.AudioOffset90k / 90.0);
         var mergeModifiers = DelayModifier(mergeDelay) |
-                             (request.ProgramId is null ? ExportModifiers.None : ExportModifiers.ProgramOnly) |
-                             (supplementOutput ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
+                             (mergePlan.ProgramId is null ? ExportModifiers.None : ExportModifiers.ProgramOnly) |
+                             (mergePlan.AddProgramTables ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
         try
         {
             CurrentFileName = Path.GetFileName(request.OutputPath);
             SetExportClipInfo(request.Ranges.Count, FormatRangeList(
                 request.Ranges.Select(item => (item.StartTimeSeconds, (double?)item.EndTimeSeconds))));
             ValidateRecoveredProgram(request.SourcePath, request.OutputPath);
-            await ExportWithRebuildAsync(request.SourcePath, request.OutputPath, AudioRebuild, ExcludedPids, _outputProcessing,
-                mergeSession, (_, check) => ExportTsAsync(request, ++_copyGeneration, supplementOutput, check)).ConfigureAwait(true);
+            await ExecuteExportAsync(mergePlan, mergeSession);
             await CompleteCheckAsync(mergeSession);
             Percent = 100;
             RemainingSeconds = 0;
@@ -505,59 +506,6 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         return string.Join("; ", parts);
     }
 
-    private async Task ExportRemuxAsync(RemuxExportRequest request, int generation, ExportTsCheckSession? checkSession = null)
-    {
-        var progress = new Progress<RemuxExportProgress>(value =>
-        {
-            if (DialogResult is not null || generation != _copyGeneration)
-                return;
-            Percent = value.Percent;
-            Speed = value.BytesPerSecond;
-            RemainingSeconds = value.RemainingSeconds;
-        });
-        var modifiers = await new RemuxExportService().ExportAsync(request, progress, _cts.Token, checkSession);
-        _rebuildModifiers |= modifiers;
-    }
-
-    private async Task ExportFrameAccurateAsync(FrameAccurateExportRequest request, int generation,
-        ExportTsCheckSession? checkSession = null)
-    {
-        var progress = new Progress<FrameAccurateExportProgress>(value =>
-        {
-            if (DialogResult is not null || generation != _copyGeneration)
-                return;
-            Percent = value.Percent;
-            Speed = value.BytesPerSecond;
-            RemainingSeconds = value.RemainingSeconds;
-            ApplyFrameAccurateProgress(value);
-        });
-        var source = request.Segments[0].SourcePath;
-        request = request with { NormalizeTimestamps = timestampNormalizationApprovedSources.Contains(source) };
-        var preparedTables = AddsProgramTablesTo(request.OutputPath) || RecoveredProgramFor(request.OutputPath) is not null
-            ? RecoveryForOutput(request.OutputPath) : null;
-        var modifiers = await new FrameAccurateExportService().ExportAsync(request, progress, _cts.Token, checkSession,
-            preparedTables, RecoveredProgramFor(request.OutputPath) is not null);
-        _rebuildModifiers |= modifiers;
-    }
-
-    private Task ExportTsAsync(TsClipMergeRequest request, int generation, bool addTables,
-        ExportTsCheckSession? checkSession = null)
-    {
-        var progress = new Progress<TsClipMergeProgress>(value =>
-        {
-            if (DialogResult is not null || generation != _copyGeneration)
-                return;
-            Percent = value.Percent;
-            Speed = value.BytesPerSecond;
-            RemainingSeconds = value.BytesPerSecond > 0
-                ? Math.Max(0, value.TotalBytes - value.BytesProcessed) / value.BytesPerSecond : 0;
-        });
-        var preparedTables = addTables || RecoveredProgramFor(request.OutputPath) is not null
-            ? RecoveryForOutput(request.OutputPath) : null;
-        return Task.Run(() => new TsClipMergeService().MergeAsync(request, progress, _cts.Token, addTables, checkSession,
-            preparedTables), _cts.Token);
-    }
-
     private async Task RunSingleAsync()
     {
         try
@@ -591,118 +539,72 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
 
     public bool IsRawByteRange { get; set; }
 
-    // 当前任务在重组时实际做过的改动（杜比 E 转码、多轨合并、删去未选轨道、输出处理），登记导出记录时使用。
-    private ExportModifiers _rebuildModifiers;
+    // 当前任务的导出服务、音轨重建和输出处理标记，登记导出记录时使用。
+    private ExportModifiers _exportModifiers;
 
-    /// <summary>
-    /// 有音轨重建计划（杜比 E 转码、多轨合并）、轨道选择或输出处理（起始时间归零、去除空包）时，导出服务打开的输出文件换成重组流，
-    /// 写出时一遍完成转码、删去未选轨道、重组与输出处理；导出检测由重组流接收最终字节，因此不再交给导出服务。
-    /// 导出成功后提交独立的 FLAC 文件；失败时删除不完整的输出。都没有时直接导出。
-    /// </summary>
-    private async Task ExportWithRebuildAsync(string sourcePath, string outputPath, AudioRebuildPlan? plan,
-        IReadOnlyList<int>? excludedPids, TsOutputProcessing processing, ExportTsCheckSession? session,
-        Func<string, ExportTsCheckSession?, Task> export)
+    private ClipExportOptions ExportOptions(string path, IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild) =>
+        new(excluded ?? [])
+        {
+            IsRawByteRange = IsRawByteRange, AudioRebuild = rebuild, OutputProcessing = _outputProcessing,
+            AddProgramTables = AddsProgramTablesTo(path), RecoveredProgramId = RecoveredProgramFor(path)
+        };
+
+    internal static ClipExportPlan PlanSingleExport(BatchTask task, ClipExportOptions options, bool normalizeTimestamps = false)
     {
-        _rebuildModifiers = ExportModifiers.None;
-        var transcode = plan is { HasWork: true };
-        if (!transcode && excludedPids is not { Count: > 0 } && processing == TsOutputProcessing.None)
+        if (task.FrameAccurate is { } frameAccurate)
+            return ClipExportPlanner.Plan(new FrameAccurateExportRequest(task.DestinationPath,
+                [new(task.SourcePath, task.StartPts, task.EndPts, frameAccurate,
+                    StartSignature: task.StartSignature, EndSignature: task.EndSignature)], normalizeTimestamps), options);
+        if (task.RemuxSettings is { } settings)
+            return ClipExportPlanner.Plan(new RemuxExportRequest(task.DestinationPath,
+                [new(task.SourcePath, task.StartSeconds, task.EndSeconds, settings,
+                    StartSignature: task.StartSignature, EndSignature: task.EndSignature)]), options);
+        return ClipExportPlanner.Plan(new TsClipMergeRequest
         {
-            await export(outputPath, session);
-            return;
-        }
-        var setup = new Services.Editing.AudioRebuild.AudioRebuildSetup(plan, sourcePath, outputPath, session, excludedPids,
-            processing);
-        Services.Editing.AudioRebuild.TsOutputFile.Current = setup;
-        try
-        {
-            await export(outputPath, null);
-            // 没有经过重组流的导出路径（例如由封装器写出的输出）不支持转码；
-            // 这类路径（智能剪辑由复用器写出时）已按轨道选择建立输出流，不需要再删去轨道。
-            var failure = setup.Error ?? (setup.StreamCount == 0 && transcode
-                ? new NotSupportedException("This export path does not support audio rebuilding.")
-                : processing != TsOutputProcessing.None && setup.ProcessedStreamCount == 0
-                    ? new NotSupportedException("This export path does not support TS output processing.") : null);
-            if (failure is not null)
-            {
-                TryDeleteOutput(outputPath);
-                throw new InvalidOperationException(string.Format(LocalizationManager.Instance.String_AudioOutput_Failed,
-                    failure.Message), failure);
-            }
-            setup.Commit();
-            if (setup.DolbyETranscoded)
-                _rebuildModifiers |= ExportModifiers.DolbyETranscoded;
-            if (setup.ChannelsMerged)
-                _rebuildModifiers |= ExportModifiers.ChannelsMerged;
-            if (setup.TracksRemoved || setup.StreamCount == 0 && excludedPids is { Count: > 0 })
-                _rebuildModifiers |= ExportModifiers.TracksSelected;
-            if (processing.HasFlag(TsOutputProcessing.ZeroStartTime))
-                _rebuildModifiers |= ExportModifiers.StartTimeZeroed;
-            if (processing.HasFlag(TsOutputProcessing.RemoveNullPackets))
-                _rebuildModifiers |= ExportModifiers.NullPacketsRemoved;
-            if (setup.StuffingPacketsRemoved > 0)
-                _rebuildModifiers |= ExportModifiers.StuffingPacketsRemoved;
-        }
-        catch
-        {
-            setup.Abort();
-            throw;
-        }
-        finally
-        {
-            Services.Editing.AudioRebuild.TsOutputFile.Current = null;
-        }
+            SourcePath = task.SourcePath, OutputPath = task.DestinationPath, Ranges = [new(task.StartPosition, task.EndPosition, 0, 1)],
+            ProgramId = task.ProgramId, AudioOffset90k = AudioDelay.To90k(task.AudioDelayMs),
+            AudioDelayProgramId = task.AudioDelayProgramId
+        }, options);
     }
 
-    private static void TryDeleteOutput(string path)
+    private async Task ExecuteExportAsync(ClipExportPlan plan, ExportTsCheckSession? session)
     {
+        _exportModifiers = ExportModifiers.None;
         try
         {
-            if (File.Exists(path))
-                File.Delete(path);
+            var tables = plan.AddProgramTables || plan.UseRecoveredProgram ? RecoveryForOutput(plan.OutputPath) : null;
+            _exportModifiers = await ClipExportExecutor.ExecuteAsync(plan,
+                CreateExportProgress(plan.Route, ++_copyGeneration), _cts.Token, session, tables);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (AudioRebuildFailedException failed)
         {
-            Console.Error.WriteLine($"Incomplete output was not removed: {exception.Message}");
+            throw new InvalidOperationException(string.Format(LocalizationManager.Instance.String_AudioOutput_Failed,
+                failed.InnerException!.Message), failed.InnerException);
         }
     }
-
-    private TsOutputProcessing OutputProcessingFor(string? container, bool fromDisc = false) =>
-        fromDisc || container == "m2ts"
-            ? _outputProcessing & ~TsOutputProcessing.RemoveStuffingPackets
-            : _outputProcessing;
 
     private async Task CopyClipAsync(BatchTask task)
     {
-        if (RecoveredProgramFor(task.DestinationPath) is { } program)
-            task = task with { ProgramId = program };
+        var plan = PlanSingleExport(task, ExportOptions(task.DestinationPath, task.ExcludedPids, task.AudioRebuild),
+            timestampNormalizationApprovedSources.Contains(task.SourcePath));
         var (kind, checkApplicable) = ResolveTaskKind(task);
-        var addTables = AddsProgramTablesTo(task.DestinationPath);
         var delay = task.FrameAccurate?.AudioDelayMs ?? task.RemuxSettings?.AudioDelayMs ??
             (IsRawByteRange ? 0 : task.AudioDelayMs);
         var modifiers = DelayModifier(delay);
         if (kind == ExportKind.TsCopy)
         {
-            if (addTables)
+            if (plan.AddProgramTables)
                 modifiers |= ExportModifiers.TablesSupplemented;
-            if (task.ProgramId is not null)
+            if (plan.ProgramId is not null)
                 modifiers |= ExportModifiers.ProgramOnly;
         }
         var session = CreateCheckSession(task.DestinationPath, checkApplicable);
         SetExportClipInfo(1, FormatRange(task.StartSeconds, task.EndSeconds));
         var stopwatch = Stopwatch.StartNew();
-        var producesTs = task.RemuxSettings is null && task.FrameAccurate?.Container is null or "ts" or "m2ts";
-        var rebuild = producesTs && !IsRawByteRange;
-        // 光盘重封装的 M2TS 由封装器写出，只经过输出处理，不重组音轨。
-        var processing = rebuild || task.RemuxSettings?.Container == "m2ts"
-            ? OutputProcessingFor(task.FrameAccurate?.Container ?? task.RemuxSettings?.Container,
-                task.FrameAccurate?.Disc is not null)
-            : TsOutputProcessing.None;
         try
         {
             ValidateRecoveredProgram(task.SourcePath, task.DestinationPath);
-            await ExportWithRebuildAsync(task.SourcePath, task.DestinationPath, rebuild ? task.AudioRebuild : null,
-                rebuild ? task.ExcludedPids : null, processing, session,
-                (_, check) => CopyClipCoreAsync(task, check, addTables));
+            await ExecuteExportAsync(plan, session);
             await CompleteCheckAsync(session);
             RegisterOutcome(task.DestinationPath, true, session, kind, checkApplicable, stopwatch.Elapsed, modifiers, delay);
         }
@@ -722,44 +624,54 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
             await Task.Run(session.Complete);
     }
 
-    private Task CopyClipCoreAsync(BatchTask task, ExportTsCheckSession? checkSession, bool addTables)
+    private ClipExportProgress CreateExportProgress(ClipExportRoute route, int generation)
     {
-        var generation = ++_copyGeneration;
-        if (task.FrameAccurate is { } frameAccurate)
-            return ExportFrameAccurateAsync(new FrameAccurateExportRequest(task.DestinationPath,
-                [new FrameAccurateExportSegment(task.SourcePath, task.StartPts, task.EndPts, frameAccurate,
-                    StartSignature: task.StartSignature, EndSignature: task.EndSignature)]), generation, checkSession);
-        if (task.RemuxSettings is { } settings)
-            return ExportRemuxAsync(new RemuxExportRequest(task.DestinationPath,
-                [new RemuxExportSegment(task.SourcePath, task.StartSeconds, task.EndSeconds, settings,
-                    StartSignature: task.StartSignature, EndSignature: task.EndSignature)]), generation, checkSession);
-        // 补充或重建节目表、改写音频延迟时逐包处理，保留音视频载荷。
-        if (addTables || RecoveredProgramFor(task.DestinationPath) is not null || task.AudioDelayMs != 0 && !IsRawByteRange)
-            return ExportTsAsync(new TsClipMergeRequest
-            {
-                SourcePath = task.SourcePath, OutputPath = task.DestinationPath,
-                Ranges = [new(task.StartPosition, task.EndPosition, 0, 1)],
-                ProgramId = task.ProgramId, AudioOffset90k = AudioDelay.To90k(task.AudioDelayMs),
-                AudioDelayProgramId = task.AudioDelayProgramId
-            }, generation, addTables, checkSession);
-        if (task.ProgramId is { } programId)
+        bool IsCurrent() => DialogResult is null && generation == _copyGeneration;
+
+        void Update(double percent, double speed, double remaining)
         {
-            var progress = new Progress<TsFilterProgress>(value =>
-            {
-                if (DialogResult is not null || generation != _copyGeneration)
-                    return;
-                Percent = value.Percent;
-                Speed = value.BytesPerSecond;
-                RemainingSeconds = value.BytesPerSecond > 0
-                    ? Math.Max(0, value.FileSize - value.BytesProcessed) / value.BytesPerSecond : 0;
-            });
-            return Task.Run(() => new TsProgramClipExportService().ExportAsync(task.SourcePath, task.DestinationPath,
-                task.StartPosition, task.EndPosition, programId, progress, _cts.Token, checkSession), _cts.Token);
+            Percent = percent;
+            Speed = speed;
+            RemainingSeconds = remaining;
         }
-        // 复制回调来自后台；只将限频后的进度送回创建 Progress 的界面线程。
-        IProgress<(double Percent, long Bytes)> progressUpdates = new Progress<(double Percent, long Bytes)>(value =>
+
+        static double TimeLeft(double speed, long total, long processed) =>
+            speed > 0 ? Math.Max(0, total - processed) / speed : 0;
+
+        switch (route)
         {
-            if (DialogResult is not null || generation != _copyGeneration)
+            case ClipExportRoute.FrameAccurate:
+                return new() { FrameAccurate = new Progress<FrameAccurateExportProgress>(value =>
+                {
+                    if (!IsCurrent())
+                        return;
+                    Update(value.Percent, value.BytesPerSecond, value.RemainingSeconds);
+                    ApplyFrameAccurateProgress(value);
+                }) };
+            case ClipExportRoute.Remux:
+                return new() { Remux = new Progress<RemuxExportProgress>(value =>
+                {
+                    if (IsCurrent())
+                        Update(value.Percent, value.BytesPerSecond, value.RemainingSeconds);
+                }) };
+            case ClipExportRoute.Merge:
+                return new() { Merge = new Progress<TsClipMergeProgress>(value =>
+                {
+                    if (IsCurrent())
+                        Update(value.Percent, value.BytesPerSecond, TimeLeft(value.BytesPerSecond, value.TotalBytes, value.BytesProcessed));
+                }) };
+            case ClipExportRoute.Program:
+                return new() { Program = new Progress<TsFilterProgress>(value =>
+                {
+                    if (IsCurrent())
+                        Update(value.Percent, value.BytesPerSecond, TimeLeft(value.BytesPerSecond, value.FileSize, value.BytesProcessed));
+                }) };
+        }
+
+        // 复制回调来自后台；只将限频后的进度送回创建 Progress 的界面线程。
+        IProgress<(double Percent, long Bytes)> updates = new Progress<(double Percent, long Bytes)>(value =>
+        {
+            if (!IsCurrent())
                 return;
             Percent = value.Percent;
             _bytesCopied += value.Bytes;
@@ -768,26 +680,16 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         });
         var lastReport = Stopwatch.GetTimestamp();
         long pendingBytes = 0;
-        return CopySourceRangeAsync(task, (percent, bytesCopied) =>
+        return new() { Copy = (percent, bytesCopied) =>
         {
             pendingBytes += bytesCopied;
             var now = Stopwatch.GetTimestamp();
             if (percent < 100 && Stopwatch.GetElapsedTime(lastReport, now) < TimeSpan.FromMilliseconds(100))
                 return;
-            progressUpdates.Report((percent, pendingBytes));
+            updates.Report((percent, pendingBytes));
             pendingBytes = 0;
             lastReport = now;
-        }, _cts.Token, checkSession);
-    }
-
-    private Task CopySourceRangeAsync(BatchTask task, Action<double, long> progress, CancellationToken token,
-        ExportTsCheckSession? checkSession = null)
-    {
-        return IsRawByteRange
-            ? CommonUtil.CopyFileAsync(new FileInfo(task.SourcePath), task.DestinationPath,
-                task.StartPosition, task.EndPosition, progress, token, checkSession)
-            : TsClipCopyService.CopyAsync(task.SourcePath, task.DestinationPath,
-                task.StartPosition, task.EndPosition, progress, token, checkSession);
+        } };
     }
 
     /// <summary>批量导出中执行单个任务的入口；为 null 时按任务设置导出，测试中可替换。</summary>

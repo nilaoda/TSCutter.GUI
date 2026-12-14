@@ -13,9 +13,7 @@ using FFmpeg.AutoGen.Abstractions;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application.SystemProgress;
-using TSCutter.GUI.Services.Media;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.Utils.Application;
@@ -77,8 +75,9 @@ public partial class MediaMuxTrackItem : ObservableObject
         _isForced = (stream.Disposition & 64) != 0;
     }
 
-    public MediaMuxTrack Snapshot() => new(Source, Stream, Language.Trim().ToLowerInvariant(), Title.Trim(),
-        OffsetMilliseconds, IsDefault, IsForced);
+    public MediaMuxTrack Snapshot() => new(Source, Stream,
+        MediaMuxTrackSettings.NormalizeLanguage(Language) ?? Language.Trim().ToLowerInvariant(),
+        MediaMuxTrackSettings.NormalizeTitle(Title), OffsetMilliseconds, IsDefault, IsForced);
 
     public void Refresh(string container)
     {
@@ -150,8 +149,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
                 return Strings.String_MediaMux_ChooseTracks;
             if (selected.FirstOrDefault(track => !track.IsCompatible) is { } incompatible)
                 return incompatible.StatusHint;
-            if (selected.Any(track => track.Language.Trim().Length != 0 &&
-                (track.Language.Trim().Length != 3 || track.Language.Trim().Any(c => !char.IsAsciiLetter(c)))))
+            if (selected.Any(track => MediaMuxTrackSettings.NormalizeLanguage(track.Language) is null))
                 return Strings.String_MediaMux_InvalidLanguage;
             if (selected.All(track => !track.CanShift))
                 return Strings.String_MediaMux_Error_NoPackets;
@@ -297,7 +295,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
                     foreach (var stream in source.Streams)
                     {
                         var row = new MediaMuxTrackItem(source, stream);
-                        if (Tracks.Any(item => item.Stream.Type == stream.Type && item.IsDefault))
+                        if (Tracks.Any(item => MediaMuxTrackSettings.SharesDefault(item.Stream, stream) && item.IsDefault))
                             row.IsDefault = false;
                         row.Refresh(Container);
                         Tracks.Add(row);
@@ -400,7 +398,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
             _settingDefaults = true;
             try
             {
-                foreach (var other in Tracks.Where(item => item != row && item.Stream.Type == row.Stream.Type))
+                foreach (var other in Tracks.Where(item => item != row && MediaMuxTrackSettings.SharesDefault(item.Stream, row.Stream)))
                     other.IsDefault = false;
             }
             finally { _settingDefaults = false; }
@@ -444,7 +442,8 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
                 Percent = Math.Max(Percent, value.Percent);
                 ProgressText = $"{Percent:0.0}% · {CommonUtil.FormatFileSize(value.Bytes)} · {CommonUtil.FormatFileSize(value.BytesPerSecond)}/s";
             });
-            InformationModifiers = await _service.ExportAsync(request, progress, cancellation.Token);
+            InformationModifiers = (await _service.ExportAsync(request, progress, cancellation.Token)).Av3aConfigurationRecovered
+                ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None;
             Percent = 100;
             LastOutputPath = request.OutputPath;
             ProgressText = CommonUtil.FormatFileSize(new FileInfo(OutputPath).Length);

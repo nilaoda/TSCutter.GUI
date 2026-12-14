@@ -29,12 +29,18 @@ public sealed class MacOSWheelEventTests
                 }
                 var precise = Read(true);
                 var timestamp = (ulong)(GetDouble(precise, Selector("timestamp")) * 1000);
-                Assert.True(MacOSWheelInput.IsPreciseEvent(precise, IntPtr.Zero, timestamp));
-                Assert.False(MacOSWheelInput.IsPreciseEvent(precise, IntPtr.Zero, timestamp + 1));
-                Assert.False(MacOSWheelInput.IsPreciseEvent(precise, (IntPtr)1, timestamp));
+                Assert.True(WheelInput.ReadEvent(precise, IntPtr.Zero, timestamp).Precise);
+                SetField(ev, 99, 1);
+                Assert.Equal((true, 1UL, false), WheelInput.ReadEvent(Read(true), IntPtr.Zero, timestamp));
+                SetField(ev, 99, 0);
+                SetField(ev, 123, 1);
+                Assert.Equal((true, 0UL, true), WheelInput.ReadEvent(Read(true), IntPtr.Zero, timestamp));
+                SetField(ev, 123, 0);
+                Assert.False(WheelInput.ReadEvent(precise, IntPtr.Zero, timestamp + 1).Precise);
+                Assert.False(WheelInput.ReadEvent(precise, (IntPtr)1, timestamp).Precise);
                 var discrete = Read(false);
-                Assert.False(MacOSWheelInput.IsPreciseEvent(discrete, IntPtr.Zero, timestamp));
-                Assert.False(MacOSWheelInput.IsPreciseEvent(IntPtr.Zero, IntPtr.Zero, timestamp));
+                Assert.False(WheelInput.ReadEvent(discrete, IntPtr.Zero, timestamp).Precise);
+                Assert.False(WheelInput.ReadEvent(IntPtr.Zero, IntPtr.Zero, timestamp).Precise);
             }
             finally
             {

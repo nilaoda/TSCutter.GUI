@@ -32,13 +32,18 @@ def main():
     encoders = subprocess.run([args.ffmpeg, "-hide_banner", "-encoders"], check=True,
                               capture_output=True, text=True, encoding="utf-8").stdout
     required = {"libx264"}
-    if any(group in args.group for group in ("keyframes", "remux")):
+    if any(group in args.group for group in ("keyframes", "remux", "frameaccurate")):
         required.add("libx265")
+    if "frameaccurate" in args.group:
+        required.update(["ac3", "aac", "mp2", "s302m", "pcm_s24le", "mpeg2video",
+                         "libsvtav1", "libaom-av1", "libvpx-vp9", "libopus"])
     if "subtitles" in args.group:
         required.add("dvbsub")
     if "iso" in args.group:
         required.update(["mpeg2video", "mp2", "ac3"])
-    missing = sorted(name for name in required if name not in encoders)
+    # 比较编码器名称列，避免把 eac3 或 ac3_fixed 当成 ac3。
+    available = {fields[1] for line in encoders.splitlines() if len(fields := line.split()) >= 2}
+    missing = sorted(required - available)
     if missing:
         parser.error("FFmpeg CLI 缺少编码器：" + ", ".join(missing))
     scripts = Path(__file__).resolve().parent
