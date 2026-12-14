@@ -154,7 +154,7 @@ public sealed class TsClipMerger
         var audioPids = segments.Count > 1 && options.AudioPids.Count == 0
             ? await ReadAudioPidsAsync(source, segments[0].StartPosition, options.ProgramId, cancellationToken).ConfigureAwait(false)
             : options.AudioPids;
-        // 没有延迟时不查找音轨，音频包与原来完全相同。
+        // 未设置延迟时，无需额外查找要调整延迟的音轨；接缝处仍会校正时间戳。
         var delayedAudioPids = options.AudioOffset90k == 0
             ? []
             : await ResolveDelayedAudioPidsAsync(source, segments[0].StartPosition, options, audioPids, cancellationToken)
@@ -653,7 +653,7 @@ public sealed class TsClipMerger
         return timeline;
     }
 
-    private static long LaterCorrection(long current, long candidate)
+    internal static long LaterCorrection(long current, long candidate)
     {
         const long wrap = 1L << 33;
         // 不同音轨在回绕两侧起步时可能相差一个完整周期，先对齐到视频的周期。

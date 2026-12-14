@@ -97,6 +97,32 @@ public static class TsTimestampFieldCodec
         return ptsOffset >= 0;
     }
 
+    // 合并时严格校验 PES 头，避免把损坏包中的 ES 数据误当作时间戳。原有导出流程仍可使用较宽松的定位方法。
+    internal static bool HasValidPesTimestampHeader(ReadOnlySpan<byte> pes, out bool hasDts)
+    {
+        hasDts = false;
+        if (pes.Length < 14 || pes[0] != 0 || pes[1] != 0 || pes[2] != 1 ||
+            pes[3] is <= 0xBC or 0xBE or 0xBF or 0xF0 or 0xF1 or 0xF2 or 0xF8 or 0xFF ||
+            (pes[6] & 0xC0) != 0x80)
+            return false;
+
+        var flags = pes[7] >> 6;
+        if (flags is not (2 or 3))
+            return false;
+        hasDts = flags == 3;
+        var timestampBytes = hasDts ? 10 : 5;
+        var headerLength = pes[8];
+        var packetLength = (pes[4] << 8) | pes[5];
+        if (headerLength < timestampBytes || pes.Length < 9 + timestampBytes ||
+            (packetLength != 0 && packetLength < 3 + headerLength))
+            return false;
+
+        return HasMarkerBits(pes.Slice(9, 5), flags) && (!hasDts || HasMarkerBits(pes.Slice(14, 5), 1));
+
+        static bool HasMarkerBits(ReadOnlySpan<byte> field, int prefix) =>
+            (field[0] & 0xF1) == ((prefix << 4) | 1) && (field[2] & 1) != 0 && (field[4] & 1) != 0;
+    }
+
     public static int RewritePesTimestamps(
         Span<byte> packet,
         long correction90k,
@@ -184,7 +210,7 @@ public static class TsTimestampFieldCodec
         return UnwrapTimestamp(rawDts, rawPcr, pcr90k - rawPcr);
     }
 
-    private static void WritePesTimestamp(
+    internal static void WritePesTimestamp(
         Span<byte> value,
         long timestamp90k,
         bool preserveFirstMarkerBit)

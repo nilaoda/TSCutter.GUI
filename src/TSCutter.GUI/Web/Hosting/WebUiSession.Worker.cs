@@ -39,7 +39,7 @@ internal sealed partial class WebUiSession
         if (!Guid.TryParseExact(request, "N", out _))
             return;
         var dialogs = lifetime.Windows.Where(window => window != mainWindow && window.IsVisible).ToArray();
-        var result = dialogs.Any(window => window.DataContext is OutputWindowViewModel)
+        var result = dialogs.Any(IsExportWindow)
             ? WebUiWorkspacePreparation.Exporting
             : dialogs.Length != 0 || (mainWindow.DataContext as MainWindowViewModel)?.IsLoadingMedia == true
                 ? WebUiWorkspacePreparation.Busy : WebUiWorkspacePreparation.Ready;
@@ -59,13 +59,16 @@ internal sealed partial class WebUiSession
             workspaceChangeRequest = null;
     }
 
+    private static bool IsExportWindow(Window window) =>
+        window.DataContext is OutputWindowViewModel or JoinerWindowViewModel { IsExporting: true };
+
     private void PublishWorkerSnapshot(IClassicDesktopStyleApplicationLifetime lifetime, Window mainWindow)
     {
         var editor = mainWindow.DataContext as MainWindowViewModel;
         var dialogs = lifetime.Windows.Where(window => window != mainWindow && window.IsVisible).ToArray();
         var state = new WebUiWorkerState(mainWindow.Title ?? string.Empty, Volatile.Read(ref connected) != 0,
-            editor?.IsVideoInitialized == true || editor?.Clips.Count > 0 || editor?.ExportQueue.Count > 0 || dialogs.Length != 0,
-            dialogs.Any(window => window.DataContext is OutputWindowViewModel));
+            editor?.IsVideoInitialized == true || editor?.Clips.Count > 0 || editor?.ExportQueue.Count > 0 ||
+            editor?.HasJoinerEntries == true || dialogs.Length != 0, dialogs.Any(IsExportWindow));
         var json = JsonSerializer.Serialize(state, WebUiWorkerJsonContext.Default.WebUiWorkerState);
         if (json != reportedState)
         {

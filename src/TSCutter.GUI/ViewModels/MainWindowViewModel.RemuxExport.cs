@@ -30,7 +30,7 @@ public partial class MainWindowViewModel
     private string ExportFileFilterName => CurrentRemuxSettings?.Container is "vob" or "m2ts"
         ? LocalizationManager.Instance.String_Disc_ExportFiles
         : IsRemuxExport ? LocalizationManager.Instance.String_RemuxExport_Files : LocalizationManager.Instance.String_TsFiles;
-    private bool CanConfigureRemuxExport => CanEditVideo && (IsRemuxExport || IsTsTrackExport);
+    private bool CanConfigureRemuxExport => CanEditVideo && !IsEditingJoinerEntry && (IsRemuxExport || IsTsTrackExport);
 
     [RelayCommand(CanExecute = nameof(CanConfigureRemuxExport))]
     private async Task RemuxExportOptionsAsync()

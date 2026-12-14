@@ -71,6 +71,10 @@ internal static partial class Commands
         }
     }
 
+    // 未参与本次导出的来源（包括合并条目）也不能被覆盖。
+    private static IReadOnlyList<string> ProtectedProjectPaths(string projectPath, CutterProject project) =>
+        [projectPath, .. CutterProjectFile.EnumerateSources(project).Select(source => source.Path)];
+
     private static async Task<int> ExportTimelineAsync(CLIText text, string projectPath, CutterProject project,
         string outputPath, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
         CancellationToken token, bool overwrite, MissingTablesMode missingTables)
@@ -213,8 +217,8 @@ internal static partial class Commands
         else
             task = await ApplyMissingTablesAsync(text, task, missingTables, project.PreviewSelection?.ProgramId, token);
         IReadOnlyList<string> flacFiles = [];
-        await RunClipTasksAsync(text, [task], [projectPath], ffmpegRoot, ffmpegLoaded, json, token,
-            (_, published) => flacFiles = published, overwrite);
+        await RunClipTasksAsync(text, [task], ProtectedProjectPaths(projectPath, project), ffmpegRoot, ffmpegLoaded,
+            json, token, (_, published) => flacFiles = published, overwrite);
         if (json is not null)
             json["project"] = projectPath;
         else
@@ -294,7 +298,8 @@ internal static partial class Commands
         for (var index = 0; index < tasks.Count; index++)
             tasks[index] = await ApplyMissingTablesAsync(text, tasks[index], missingTables, null, token, batch: true);
 
-        await RunClipTasksAsync(text, tasks, [projectPath], ffmpegRoot, ffmpegLoaded, json, token, overwrite: overwrite);
+        await RunClipTasksAsync(text, tasks, ProtectedProjectPaths(projectPath, project), ffmpegRoot, ffmpegLoaded,
+            json, token, overwrite: overwrite);
         if (json is not null)
             json["project"] = projectPath;
         else

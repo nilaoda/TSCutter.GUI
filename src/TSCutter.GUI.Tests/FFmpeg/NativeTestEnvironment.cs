@@ -23,7 +23,7 @@ internal static class NativeTestEnvironment
             : Path.GetFullPath(Environment.ExpandEnvironmentVariables(root)), group);
     }
 
-    internal static string? MissingRequirement(string? group, string? sampleVariable)
+    internal static string? MissingRequirement(string? group, string? sampleVariable, params string[] requiredFiles)
     {
         if (sampleVariable is not null)
         {
@@ -37,7 +37,8 @@ internal static class NativeTestEnvironment
             // 兼容以前由独立脚本生成、通过环境变量指定的目录。
             var legacy = LegacyVariable(group);
             var overridden = legacy is not null && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(legacy));
-            if (!Directory.Exists(directory) || (!overridden && !File.Exists(Path.Combine(directory, "manifest.json"))))
+            if (!Directory.Exists(directory) || (!overridden && !File.Exists(Path.Combine(directory, "manifest.json"))) ||
+                requiredFiles.Any(fileName => !File.Exists(Path.Combine(directory, fileName))))
                 return $"缺少 {group} 合成素材。先运行 python tools/prepare-test-media.py --group {group}，再运行 dotnet test；"
                     + "无需配置素材环境变量。参见 src/TSCutter.GUI.Tests/README.md。";
         }
@@ -113,14 +114,14 @@ internal static class NativeTestEnvironment
 
 public class NativeMediaFactAttribute : FactAttribute
 {
-    public NativeMediaFactAttribute(string? group = null, string? sampleVariable = null)
-        => Skip = NativeTestEnvironment.MissingRequirement(group, sampleVariable);
+    public NativeMediaFactAttribute(string? group = null, string? sampleVariable = null, params string[] requiredFiles)
+        => Skip = NativeTestEnvironment.MissingRequirement(group, sampleVariable, requiredFiles);
 }
 
 public sealed class NativeMediaTheoryAttribute : TheoryAttribute
 {
-    public NativeMediaTheoryAttribute(string? group = null, string? sampleVariable = null)
-        => Skip = NativeTestEnvironment.MissingRequirement(group, sampleVariable);
+    public NativeMediaTheoryAttribute(string? group = null, string? sampleVariable = null, params string[] requiredFiles)
+        => Skip = NativeTestEnvironment.MissingRequirement(group, sampleVariable, requiredFiles);
 }
 
 public sealed class NativeRuntimeFactAttribute : NativeMediaFactAttribute

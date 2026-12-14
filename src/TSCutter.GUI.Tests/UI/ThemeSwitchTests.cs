@@ -11,7 +11,10 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
+using Splat;
 using TSCutter.GUI.Themes;
+using TSCutter.GUI.ViewModels.Editing;
+using TSCutter.GUI.Views.Editing;
 using Xunit;
 using TSCutter.GUI.Services.Application;
 
@@ -357,6 +360,120 @@ public sealed class ThemeSwitchTests
             }
             finally
             {
+                window.Close();
+            }
+        }, CancellationToken.None);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task JoinerShowsInspectionArrowAndProgressAtMinimumSize(bool dark)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            Avalonia.Application.Current!.RequestedThemeVariant = dark ? CustomTheme.Windows11Dark : CustomTheme.Windows11;
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage("en-US");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var info = new JoinerSourceInfo("mp4", JoinerPrecision.FrameAccurate, 12, "h264", 1920, 1080, 25, []);
+            var entry = new JoinerEntry("video.mp4", [new(new(0, 0, 0), null)]);
+            JoinerQueue queue = [];
+            queue.Add(new JoinerQueueItem(entry, info: info), info.DefaultPrecision);
+            var vm = new JoinerWindowViewModel(null!, queue)
+            {
+                InspectionText = "Details", IsBusy = true, StatusText = "Checking sources and cut points…"
+            };
+            var window = new JoinerWindow { DataContext = vm, Width = 350, Height = 370 };
+            try
+            {
+                window.Show();
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(350, 370));
+                var arrow = window.FindControl<Avalonia.Controls.Shapes.Path>("InspectionArrow")!;
+                var toggle = arrow.GetVisualAncestors().OfType<ToggleButton>().Single();
+                var spinner = window.FindControl<Avalonia.Controls.Shapes.Path>("BusyIndicator")!;
+                var progress = window.GetVisualDescendants().OfType<ProgressBar>().Single();
+                var status = window.FindControl<TextBlock>("OperationStatus")!;
+                var container = window.FindControl<ComboBox>("OutputContainer")!;
+                var footer = window.GetVisualDescendants().OfType<JoinerFooterPanel>().Single();
+                var cancel = window.GetVisualDescendants().OfType<Button>().Single(button => button.Command == vm.CancelCommand);
+                Rect BoundsInWindow(Control control) => new(control.TranslatePoint(default, window)!.Value, control.Bounds.Size);
+                void Render()
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    bitmap.Render(window);
+                    Assert.Equal(new Size(8, 8), arrow.Bounds.Size);
+                    Assert.NotNull(toggle.Foreground);
+                    Assert.Equal(toggle.Foreground, arrow.Fill);
+                    Assert.True(container.IsEffectivelyVisible);
+                    Assert.Equal(!vm.IsBusy, container.IsEffectivelyEnabled);
+                    var actions = footer.Children[1].GetVisualDescendants().OfType<Button>()
+                        .Where(button => button.IsEffectivelyVisible);
+                    if (!vm.IsBusy)
+                    {
+                        Assert.False(cancel.IsEffectivelyVisible);
+                        string[] keys =
+                        [
+                            "String.Joiner.PreviewSeam", "String.Joiner.Inspect", "String.Joiner.StartExport", "String.Window.Close"
+                        ];
+                        Assert.Equal(keys.Select(locale.GetString), actions.Select(button => Assert.IsType<string>(button.Content)));
+                        return;
+                    }
+                    Assert.Same(cancel, Assert.Single(actions));
+                    Assert.True(cancel.IsEffectivelyEnabled);
+                    var bounds = BoundsInWindow(cancel);
+                    Assert.True(bounds.Width > 0 && bounds.Height > 0);
+                    Assert.True(new Rect(window.Bounds.Size).Contains(bounds));
+                    Assert.Equal(BoundsInWindow(footer).Right, bounds.Right);
+                }
+                Render();
+                Assert.Equal(locale.GetString("String.Joiner.CancelInspection"), cancel.Content);
+                var collapsedWidth = toggle.Bounds.Width;
+                Assert.True(spinner.IsEffectivelyVisible);
+                Assert.False(progress.IsEffectivelyVisible);
+
+                vm.ShowDetails = true;
+                vm.IsExporting = true;
+                Render();
+                Assert.Equal(locale.GetString("String.Joiner.CancelExport"), cancel.Content);
+                Assert.True(spinner.IsEffectivelyVisible);
+                Assert.False(progress.IsEffectivelyVisible);
+
+                vm.Percent = 42.5;
+                Render();
+                Assert.True(toggle.IsChecked);
+                Assert.Equal(collapsedWidth, toggle.Bounds.Width);
+                Assert.Equal(1, arrow.RenderTransform!.Value.M12, 6);
+                Assert.False(spinner.IsEffectivelyVisible);
+                Assert.True(progress.IsEffectivelyVisible);
+                Assert.Equal(18, progress.Bounds.Height);
+                Assert.Equal(42.5, progress.Value);
+                var percent = Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), text =>
+                    text.IsEffectivelyVisible && text.Text is "42.50%" or "42,50%");
+                var statusBounds = BoundsInWindow(status);
+                var percentBounds = BoundsInWindow(percent);
+                var barBounds = BoundsInWindow(progress);
+                Assert.Equal(statusBounds.Top, percentBounds.Top);
+                Assert.True(statusBounds.Right <= percentBounds.Left);
+                Assert.True(barBounds.Top >= Math.Max(statusBounds.Bottom, percentBounds.Bottom));
+                Assert.Equal(BoundsInWindow(footer).Width, barBounds.Width);
+                Assert.Equal(barBounds.Left, statusBounds.Left);
+                Assert.Equal(barBounds.Right, percentBounds.Right);
+
+                vm.IsExporting = false;
+                vm.IsBusy = false;
+                Render();
+                Assert.False(spinner.IsEffectivelyVisible);
+                Assert.False(progress.IsEffectivelyVisible);
+                Assert.False(percent.IsEffectivelyVisible);
+            }
+            finally
+            {
+                vm.IsBusy = false;
                 window.Close();
             }
         }, CancellationToken.None);

@@ -40,9 +40,9 @@ public partial class MainWindowViewModel
     public bool CanSelectPreviewProgram => CanSwitchPreviewTrack && PreviewPrograms.Count > 1;
     public bool CanSelectPreviewVideo => CanSwitchPreviewTrack && PreviewVideoTracks.Count > 1;
     // 整次拖动期间保持禁用，避免每次预览解码结束时短暂重新启用。
-    public bool CanSwitchPreviewTrack => HasCurrentFile && !_isLoadingVideo && !timelineScrubActive
+    public bool CanSwitchPreviewTrack => HasCurrentFile && !IsEditingJoinerEntry && !_isLoadingVideo && !timelineScrubActive
                                          && !IsDecoding && !_isResolvingClipEnd;
-    public bool CanChooseProgramExport => CanEditVideo && ShowProgramExportChoice;
+    public bool CanChooseProgramExport => CanEditVideo && !IsEditingJoinerEntry && ShowProgramExportChoice;
     public bool ShowProgramExportChoice => _videoInstance is { CanBinaryClip: true, ProgramCount: > 1 } &&
                                           _activePreviewSelection?.ProgramId is not null;
     public bool IsProgramExportFiltered => ExportCurrentProgramOnly && ShowProgramExportChoice;

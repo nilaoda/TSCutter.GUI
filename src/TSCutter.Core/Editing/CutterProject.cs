@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using TSCutter.Core.Media;
 
 namespace TSCutter.Core.Editing;
@@ -15,7 +16,7 @@ public sealed class CutterProject
     public ClipListMode ClipMode { get; set; }
     /// <summary>音频相对视频的延迟（毫秒），见 <see cref="AudioDelay"/>。</summary>
     public int AudioDelayMs { get; set; }
-    /// <summary>是否启用音频延迟；未启用时导出不改写音轨时间戳。</summary>
+    /// <summary>是否在导出时应用设定的音频延迟。</summary>
     public bool AudioDelayEnabled { get; set; }
     /// <summary>各杜比 E 轨（按 PID）的导出处理方式；没有杜比 E 轨时为 null。</summary>
     public List<DolbyETrackSettings>? DolbyE { get; set; }
@@ -25,6 +26,9 @@ public sealed class CutterProject
     public List<int>? ExcludedTsPids { get; set; }
     public List<ProjectClip> Clips { get; set; } = [];
     public List<ProjectQueueItem> Queue { get; set; } = [];
+    /// <summary>独立于批量导出任务的合并队列；从工程版本 7 开始保存。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectJoiner? Joiner { get; set; }
     public int SelectedClipIndex { get; set; } = -1;
     public double CurrentTime { get; set; }
     public double TimelineZoomLevel { get; set; }
@@ -94,6 +98,28 @@ public sealed class ProjectQueueItem
     public long EndPosition { get; set; }
     public string? StartSignature { get; set; }
     public string? EndSignature { get; set; }
+}
+
+public sealed class ProjectJoiner
+{
+    public ClipCutMode CutMode { get; set; }
+    /// <summary>用户手动选择的 MP4 或 MKV；null 表示按来源决定。</summary>
+    public string? PreferredContainer { get; set; }
+    [JsonRequired]
+    public List<ProjectJoinerItem> Entries { get; set; } = [];
+}
+
+public sealed class ProjectJoinerItem
+{
+    public ProjectSource Source { get; set; } = new();
+    /// <summary>保留原始标记，不合并重叠范围。终点是最后保留的画面，null 表示到文件结尾。</summary>
+    public List<KeptRange> Ranges { get; set; } = [];
+    public int? ProgramId { get; set; }
+    public int? VideoStreamIndex { get; set; }
+    public int? VideoPid { get; set; }
+    public List<int>? StreamIndices { get; set; }
+    public List<int>? ExcludedStreamPids { get; set; }
+    public PreviewStreamSelection? PreviewSelection { get; set; }
 }
 
 /// <summary>多个片段共享的一个导出文件；Removed 表示删除模式导出（文件是删除这些范围后的视频）。</summary>

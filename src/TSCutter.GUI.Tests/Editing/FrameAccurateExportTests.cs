@@ -238,7 +238,7 @@ public sealed class FrameAccurateExportTests
         return offset - 8;
     }
 
-    private static void AssertFirstFrameHdr(string path, AVColorTransferCharacteristic transfer, bool expectMastering)
+    internal static void AssertFirstFrameHdr(string path, AVColorTransferCharacteristic transfer, bool expectMastering)
     {
         var (actualTransfer, format, mastering) = FirstFrameHdr(path);
         Assert.Equal(transfer, actualTransfer);
@@ -339,6 +339,38 @@ public sealed class FrameAccurateExportTests
     [NativeRuntimeFact("TSCUTTER_DOVI_P84_TEST_SAMPLE")]
     public Task CutsDolbyVisionProfile84AtArbitraryFrames() =>
         CutsDolbyVisionAtArbitraryFrames(Environment.GetEnvironmentVariable("TSCUTTER_DOVI_P84_TEST_SAMPLE")!, 8, 4);
+
+    [NativeRuntimeFact("TSCUTTER_DOVI_P84_TEST_SAMPLE")]
+    public async Task JoinerKeepsDolbyVisionWhenCuttingInsideTheFirstTransportGop()
+    {
+        var source = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            WriteDolbyTransportStream(Environment.GetEnvironmentVariable("TSCUTTER_DOVI_P84_TEST_SAMPLE")!, source);
+            using var index = MediaClipIndex.Open(source);
+            using var input = FormatContext.OpenInputUrl(source);
+            input.LoadStreamInfo();
+            var video = input.GetVideoStream();
+            // 顺序读取首段，避免用被测的时间定位逻辑推算预期切点。
+            var pts = input.ReadPackets().Where(packet => packet.StreamIndex == video.Index)
+                .Select(packet => packet.Pts).Take(32).Order().ToArray();
+            KeptBoundary At(int i) => new(index.Seconds(pts[i]), pts[i], -1);
+            JoinerEntry[] entries = [new(source, [new(At(4), At(9))]), new(source, [new(At(12), At(19))])];
+            var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.FrameAccurate, "ts");
+            await JoinerExportService.ExportAsync(output, entries, JoinerPrecision.FrameAccurate, allowTranscode: true,
+                approvedInspection: inspection);
+
+            Assert.Equal((14, 14), DolbyFrames(output));
+            AssertDolbyConfiguration(output, "ts", 8, 4);
+            Assert.Equal(AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67, FirstFrameHdr(output).Transfer);
+        }
+        finally
+        {
+            File.Delete(source);
+            File.Delete(output);
+        }
+    }
 
     private static async Task CutsDolbyVisionAtArbitraryFrames(string sample, byte profile, byte compatibility)
     {
@@ -836,7 +868,12 @@ public sealed class FrameAccurateExportTests
         input.LoadStreamInfo();
         AVStream* stream = input.GetVideoStream();
         if (seekPts != long.MinValue)
-            input.SeekFrame(seekPts - stream->time_base.den / stream->time_base.num * 3, stream->index);
+        {
+            // 预读范围包含流起点时直接顺序解码，避免时间定位漏掉 TS 的首个参考帧。
+            var from = seekPts - stream->time_base.den / stream->time_base.num * 3;
+            if (from > stream->start_time)
+                input.SeekFrame(from, stream->index);
+        }
         using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
         decoder.FillParameters(new CodecParameters(stream->codecpar));
         decoder.PacketTimeBase = stream->time_base;

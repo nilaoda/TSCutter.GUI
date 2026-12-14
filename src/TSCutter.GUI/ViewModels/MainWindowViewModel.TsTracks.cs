@@ -11,7 +11,7 @@ using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels;
 
-// TS 导出的轨道选择：按 PID 记录取消勾选的轨道，默认全部保留（输出与原来相同）。与杜比 E 设置一样只随工程和导出任务保存，
+// TS 导出的轨道选择：按 PID 记录取消勾选的轨道，默认全部保留（输出与原来相同）。选择随工程、导出任务和合并队列条目保存，
 // 打开另一个文件时恢复为全部保留；修改后把已导出的片段标为待导出。预览视频所在的 PID 始终输出。
 public partial class MainWindowViewModel
 {
@@ -26,7 +26,7 @@ public partial class MainWindowViewModel
                                    TsExportTracks.Count > 0;
 
     /// <summary>“导出设置”入口：重封装选择封装与轨道，TS 原包导出只选择轨道。</summary>
-    public bool ShowsExportSettings => IsRemuxExport || IsTsTrackExport;
+    public bool ShowsExportSettings => !IsEditingJoinerEntry && (IsRemuxExport || IsTsTrackExport);
 
     /// <summary>导出范围内的轨道：勾选“仅导出当前节目”时只有该节目的轨道。</summary>
     private IEnumerable<TsExportTrack> TsTracksInScope => SelectedOutputProgramId is { } program

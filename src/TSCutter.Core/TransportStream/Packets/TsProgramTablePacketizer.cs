@@ -7,11 +7,13 @@ namespace TSCutter.Core.TransportStream.Packets;
 
 public static class TsProgramTablePacketizer
 {
+    internal static int PacketCount(IReadOnlyList<(int Pid, byte[] Data)> tables) =>
+        tables.Sum(table => (table.Data.Length + 184) / 184);
+
     public static byte[] Create(IReadOnlyList<(int Pid, byte[] Data)> tables,
         TsPacketLayout layout, uint arrivalHeader, int[] lastPayloadContinuity)
     {
-        var packetCount = tables.Sum(table => (table.Data.Length + 184) / 184);
-        var result = new byte[checked(packetCount * layout.PacketSize)];
+        var result = new byte[checked(PacketCount(tables) * layout.PacketSize)];
         var position = 0;
         foreach (var (pid, data) in tables)
         {

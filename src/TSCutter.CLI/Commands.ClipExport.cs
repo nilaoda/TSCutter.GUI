@@ -285,7 +285,7 @@ internal static partial class Commands
         Action<ExportModifiers, IReadOnlyList<string>>? completed = null, bool overwrite = false)
     {
         var outputs = new HashSet<string>(MediaFileUtil.PathComparer);
-        var sources = tasks.Select(task => task.SourcePath).Concat(protectedPaths).ToArray();
+        var sources = tasks.Select(task => task.SourcePath).Concat(protectedPaths).Distinct(StringComparer.Ordinal).ToArray();
         foreach (var task in tasks)
         {
             if (!outputs.Add(MediaFileUtil.CanonicalPath(Path.GetFullPath(task.OutputPath))))

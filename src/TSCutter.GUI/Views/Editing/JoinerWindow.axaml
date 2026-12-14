@@ -1,0 +1,164 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TSCutter.GUI.ViewModels.Editing"
+        xmlns:themes="using:TSCutter.GUI.Themes"
+        xmlns:local="using:TSCutter.GUI.Views.Editing"
+        x:Class="TSCutter.GUI.Views.Editing.JoinerWindow"
+        x:DataType="vm:JoinerWindowViewModel"
+        Title="{Binding WindowTitle}" Width="880" Height="560" MinWidth="350" MinHeight="370"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="12" RowDefinitions="*,Auto" RowSpacing="8">
+        <ScrollViewer x:Name="ContentScroll" HorizontalScrollBarVisibility="Disabled">
+            <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="6" Height="{Binding #ContentScroll.Viewport.Height}"
+                  Classes="queue" Classes.expanded="{Binding ShowDetails}">
+                <WrapPanel Orientation="Horizontal">
+                    <Button Content="{DynamicResource String.Joiner.AddFiles}" Command="{Binding AddFilesCommand}" Margin="0,0,6,4" />
+                    <Button Content="{DynamicResource String.Joiner.EditRanges}" Command="{Binding EditRangesCommand}" Margin="0,0,6,4" />
+                    <Button Content="{DynamicResource String.Joiner.Duplicate}" Command="{Binding DuplicateSelectedCommand}" Margin="0,0,6,4" />
+                    <Button Content="{DynamicResource String.MediaMux.RemoveFile}" Command="{Binding RemoveEntryCommand}" Margin="0,0,16,4" />
+                    <Button Content="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" Margin="0,0,6,4" />
+                    <Button Content="{DynamicResource String.MediaMux.MoveDown}" Command="{Binding MoveDownCommand}" Margin="0,0,16,4" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,4">
+                        <Button Content="{DynamicResource String.Shortcuts.Undo}" Command="{Binding UndoCommand}" ToolTip.Tip="Ctrl+Z / Cmd+Z" />
+                        <Button Content="{DynamicResource String.Shortcuts.Redo}" Command="{Binding RedoCommand}" ToolTip.Tip="Ctrl+Shift+Z / Cmd+Shift+Z" />
+                    </StackPanel>
+                    <Button Content="{DynamicResource String.Joiner.ClearQueue}" Command="{Binding ClearQueueCommand}" Margin="0,0,0,4" />
+                </WrapPanel>
+                <Grid Grid.Row="1" MinHeight="70">
+                    <ListBox x:Name="EntryList" ItemsSource="{Binding Entries}" SelectedItem="{Binding SelectedEntry, Mode=TwoWay}"
+                             IsEnabled="{Binding CanEdit}" DoubleTapped="OnEntryDoubleTapped"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="{DynamicResource String.Joiner.EditRanges}" Command="{Binding EditRangesCommand}" />
+                                <MenuItem Header="{DynamicResource String.Joiner.Duplicate}" Command="{Binding DuplicateSelectedCommand}" />
+                                <MenuItem Header="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" />
+                                <MenuItem Header="{DynamicResource String.MediaMux.MoveDown}" Command="{Binding MoveDownCommand}" />
+                                <MenuItem Header="{DynamicResource String.MediaMux.RemoveFile}" Command="{Binding RemoveEntryCommand}" />
+                            </ContextMenu>
+                        </ListBox.ContextMenu>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="vm:JoinerQueueItem">
+                                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="2"
+                                      ColumnSpacing="10" Margin="2,3" ToolTip.Tip="{Binding Details}">
+                                    <TextBlock Text="{Binding Number}" MinWidth="20" TextAlignment="Right" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="1" Text="{Binding SourceName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="{Binding DurationText}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="1" Text="{Binding RangeLabel}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="2" Text="{Binding OutputRangeText}" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="3" Text="{Binding MediaSummary}"
+                                               TextTrimming="CharacterEllipsis" FontSize="11" Opacity="0.8" Classes.error="{Binding ProbeFailed}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Text="{DynamicResource String.Joiner.EmptyQueue}" IsVisible="{Binding IsEmpty}" IsHitTestVisible="False"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                               Margin="12" Foreground="{DynamicResource AppSecondaryTextBrush}" />
+                </Grid>
+                <TextBlock Grid.Row="2" Text="{Binding QueueSummary}" IsVisible="{Binding !IsEmpty}" TextWrapping="Wrap" />
+                <StackPanel Grid.Row="3" Spacing="6">
+                    <TextBlock Text="{DynamicResource String.Joiner.Error.MixedContainers}" IsVisible="{Binding HasContainerConflict}"
+                               TextWrapping="Wrap" Classes="error" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                          IsVisible="{Binding InspectionText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                        <TextBlock Text="{Binding InspectionSummary}" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <ToggleButton Grid.Column="1" IsChecked="{Binding ShowDetails, Mode=TwoWay}" IsCheckedChanged="OnInspectionToggled"
+                                      AutomationProperties.Name="{DynamicResource String.Joiner.InspectionDetails}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path x:Name="InspectionArrow" Data="M1,0 L7,4 L1,8 Z" Width="8" Height="8" VerticalAlignment="Center"
+                                      Fill="{Binding $parent[ToggleButton].Foreground}" />
+                                <TextBlock Text="{DynamicResource String.Joiner.InspectionDetails}" />
+                            </StackPanel>
+                        </ToggleButton>
+                    </Grid>
+                    <TextBox Text="{Binding InspectionText, Mode=OneWay}" TextWrapping="Wrap" IsReadOnly="True" AcceptsReturn="True"
+                             IsVisible="{Binding ShowDetails}" MinHeight="55" MaxHeight="130" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1" Spacing="6">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding DisplayPercent, StringFormat={}{0:0.00}%}" MinWidth="64"
+                           TextAlignment="Right" Margin="8,0,0,0" IsVisible="{Binding HasProgress}" />
+                <Path x:Name="BusyIndicator" Data="M8,1 A7,7 0 1 1 1,8" Width="16" Height="16" Margin="0,0,8,0"
+                      VerticalAlignment="Center" Stroke="{Binding #OperationStatus.Foreground}" StrokeThickness="2">
+                    <Path.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="IsBusy" />
+                            <Binding Path="!HasProgress" />
+                        </MultiBinding>
+                    </Path.IsVisible>
+                </Path>
+                <TextBlock x:Name="OperationStatus" Text="{Binding StatusText}" TextWrapping="Wrap" Classes.error="{Binding HasError}"
+                           MaxLines="3" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"
+                           IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </DockPanel>
+            <ProgressBar Height="18" MinHeight="0" Minimum="0" Maximum="100" Value="{Binding DisplayPercent}"
+                         IsVisible="{Binding HasProgress}" />
+            <local:JoinerFooterPanel>
+                <WrapPanel ItemSpacing="18" LineSpacing="6" VerticalAlignment="Center" IsVisible="{Binding !IsEmpty}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !HasContainerConflict}">
+                        <TextBlock Text="{DynamicResource String.Joiner.Container}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Container}" IsVisible="{Binding !CanChooseContainer}" VerticalAlignment="Center" />
+                        <ComboBox x:Name="OutputContainer" ItemsSource="{x:Static vm:JoinerWindowViewModel.OrdinaryOutputs}"
+                                  SelectedItem="{Binding Container, Mode=TwoWay}"
+                                  IsVisible="{Binding CanChooseContainer}" IsEnabled="{Binding CanEdit}"
+                                  AutomationProperties.Name="{DynamicResource String.Joiner.Container}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding CutModeText}" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource String.Joiner.PrecisionTip}" />
+                </WrapPanel>
+                <Grid VerticalAlignment="Center">
+                    <WrapPanel ItemSpacing="16" LineSpacing="6" ItemsAlignment="End" IsVisible="{Binding !IsBusy}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button Content="{DynamicResource String.Joiner.PreviewSeam}" IsEnabled="{Binding CanPreviewSeam}" Click="OnPreviewSeam" />
+                            <Button Content="{DynamicResource String.Joiner.Inspect}" Command="{Binding InspectCommand}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button Content="{DynamicResource String.Joiner.StartExport}" Command="{Binding ExportCommand}" />
+                            <Button Content="{DynamicResource String.Window.Close}" Command="{x:Static themes:WindowCommands.Close}"
+                                    CommandParameter="{Binding $parent[Window]}" />
+                        </StackPanel>
+                    </WrapPanel>
+                    <Button x:Name="CancelOperation" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}"
+                            Classes.exporting="{Binding IsExporting}" HorizontalAlignment="Right" />
+                </Grid>
+            </local:JoinerFooterPanel>
+        </StackPanel>
+    </Grid>
+    <Window.Styles>
+        <Style Selector="Grid.queue">
+            <Setter Property="MinHeight" Value="220" />
+        </Style>
+        <Style Selector="Grid.queue.expanded">
+            <Setter Property="MinHeight" Value="400" />
+        </Style>
+        <Style Selector="ToggleButton:checked Path#InspectionArrow">
+            <Setter Property="RenderTransform" Value="rotate(90deg)" />
+        </Style>
+        <Style Selector="Button#CancelOperation">
+            <Setter Property="Content" Value="{DynamicResource String.Joiner.CancelInspection}" />
+        </Style>
+        <Style Selector="Button#CancelOperation.exporting">
+            <Setter Property="Content" Value="{DynamicResource String.Joiner.CancelExport}" />
+        </Style>
+        <Style Selector="Path#BusyIndicator[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="0:0:1" IterationCount="Infinite">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="RotateTransform.Angle" Value="0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="RotateTransform.Angle" Value="360" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="Foreground" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
+        </Style>
+    </Window.Styles>
+</Window>

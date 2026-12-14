@@ -10,14 +10,43 @@ namespace TSCutter.FFmpeg.Editing;
 /// <param name="StartSignature">起点关键帧压缩包的签名文本；DVD 按签名定位，找不到或为 null 时按时间定位。</param>
 /// <param name="EndSignature">终点关键帧压缩包的签名文本，用法同上。</param>
 internal sealed record RemuxExportSegment(string SourcePath, double StartSeconds, double? EndSeconds,
-    RemuxExportSettings Settings, bool EndExclusive = false, string? StartSignature = null, string? EndSignature = null);
+    RemuxExportSettings Settings, bool EndExclusive = false, string? StartSignature = null, string? EndSignature = null)
+{
+    // 按帧精确转码视频时，源关键帧仅用于解码预滚，实际输出以所选帧为界。
+    internal bool ExactTranscodedVideo { get; init; }
 
-internal sealed record RemuxExportRequest(string OutputPath, IReadOnlyList<RemuxExportSegment> Segments);
+    // Joiner 复制视频且不包含终点关键帧时，检查是否会漏掉在该帧之前显示的前导画面。
+    internal bool VerifyJoinerBoundary { get; init; }
+    internal long? HevcDisplayEndPts { get; init; }
+
+    // 明确选中视频末帧时，视频读至末尾，其他轨道的截止时间和下一片段的偏移仍按 EndSeconds 计算。
+    internal bool EndAtVideoEof { get; init; }
+}
+
+internal sealed record RemuxExportRequest(string OutputPath, IReadOnlyList<RemuxExportSegment> Segments)
+{
+    // Joiner 已完成轨道匹配，输出轨道的语言、标题和默认标记统一沿用首段的值。
+    public bool UseFirstTrackMetadata { get; init; }
+}
 internal readonly record struct RemuxExportProgress(double Percent, double BytesPerSecond, double RemainingSeconds);
 internal sealed record RemuxExportTrack(int Index, string Codec, AVMediaType Type, string Language, string Title, int Disposition);
 
 /// <summary>TS 源中可选的一条轨道：PMT 中的基本流及其所属节目（节目号）。</summary>
 internal sealed record TsExportTrack(int Pid, RemuxExportTrack Track, IReadOnlyList<int> Programs);
+
+// 保留原参数供诊断和本地化，不把格式化后的文本作为兼容性结果。
+internal abstract record RemuxStreamMismatch
+{
+    public sealed record Codec(AVCodecID First, AVCodecID Other) : RemuxStreamMismatch;
+    public sealed record Dimensions(int FirstWidth, int FirstHeight, int OtherWidth, int OtherHeight) : RemuxStreamMismatch;
+    public sealed record SampleAspect(int FirstNumerator, int FirstDenominator, int OtherNumerator, int OtherDenominator) : RemuxStreamMismatch;
+    public sealed record AudioFormat(int FirstRate, int FirstChannels, int OtherRate, int OtherChannels) : RemuxStreamMismatch;
+    public sealed record CodecParameters : RemuxStreamMismatch;
+    public sealed record Cover : RemuxStreamMismatch;
+    public sealed record Metadata : RemuxStreamMismatch;
+    public sealed record CodecSideData(AVPacketSideDataType? Type) : RemuxStreamMismatch;
+    public sealed record ContainerCodec(string CodecName, string Container) : RemuxStreamMismatch;
+}
 
 internal enum RemuxExportError
 {

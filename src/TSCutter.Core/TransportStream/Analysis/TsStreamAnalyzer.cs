@@ -1403,7 +1403,13 @@ public sealed partial class TsStreamAnalyzer : IDisposable
     internal static string? ReadStreamLanguage(TsStreamDefinition stream) =>
         ResolveStreamInfo(stream.StreamType, stream.Descriptors).Language;
 
-    private static ResolvedStreamInfo ResolveStreamInfo(byte streamType, ReadOnlySpan<byte> descriptors)
+    internal static bool IsAudioStream(TsStreamDefinition stream)
+    {
+        var info = ResolveStreamInfo(stream.StreamType, stream.Descriptors);
+        return TsStreamTypes.IsAudio(info.StreamType, info.SupplementaryStreamType);
+    }
+
+    internal static ResolvedStreamInfo ResolveStreamInfo(byte streamType, ReadOnlySpan<byte> descriptors)
     {
         var resolvedStreamType = streamType;
         TsSupplementaryStreamType? supplementaryStreamType = null;
@@ -1517,7 +1523,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         return result;
     }
 
-    private readonly record struct ResolvedStreamInfo(
+    internal readonly record struct ResolvedStreamInfo(
         byte StreamType,
         TsSupplementaryStreamType? SupplementaryStreamType,
         string? Language);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using FFmpeg.AutoGen.Abstractions;
 
 namespace TSCutter.FFmpeg.Editing;
 
@@ -45,6 +46,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         public int Demuxed;
         public int Holds;
         public readonly List<Piece> Pieces = [];
+        public bool Rebuild;
         public bool Queued;
         public bool Started;
         // 开始写出时记下首个访问单元的时间戳，随后释放各访问单元的数据。
@@ -98,6 +100,8 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     private readonly int videoPid;
     private readonly HashSet<int> pesPids;
     private readonly HashSet<int> tablePids;
+    private readonly int? nativeJoinPcrPid;
+    private byte[]? leadingPcr;
     private readonly IReadOnlyList<(int Pid, byte[] Data)>? initialTables;
     private readonly bool hevc;
     private readonly bool h264;
@@ -142,8 +146,10 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     public FrameAccurateTsOutput(string sourcePath, string outputPath, TsPacketLayout layout, int videoPid,
         IEnumerable<int> pesPids, IEnumerable<int> tablePids, bool hevc, bool h264, ExportTsCheckSession? checkSession,
         TsServiceFilterService.OutputContext? filter = null, IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null,
-        bool preparedProgramTables = false, CancellationToken cancellationToken = default, Stream? target = null)
+        bool preparedProgramTables = false, CancellationToken cancellationToken = default, Stream? target = null,
+        int? nativeJoinPcrPid = null)
     {
+        this.nativeJoinPcrPid = nativeJoinPcrPid is >= 0x20 and < 0x1FFF ? nativeJoinPcrPid : null;
         this.filter = filter;
         this.initialTables = initialTables;
         skipTableLocate = filter is not null && preparedProgramTables;
@@ -189,6 +195,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         segmentStartPts = startPts;
         segmentEndPts = endPts;
         timestampOffset = offset;
+        leadingPcr = null;
         segmentEnded = false;
         scan = -1;
         firstDemuxedPosition = -1;
@@ -230,6 +237,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             {
                 hasDemuxedVideo = true;
                 scan = firstDemuxedPosition;
+                ProbeLeadingPcr();
                 // 片段从这里写出第一个包：节目过滤的路由与输出表按该处源中已生效的 PAT/PMT，不沿用上一段或节目清单。
                 if (skipTableLocate)
                     skipTableLocate = false;
@@ -242,6 +250,12 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         record.Demuxed++;
         maxDemuxed[pid] = Math.Max(maxDemuxed.GetValueOrDefault(pid, -1), position);
         Pump();
+    }
+
+    public void SplitHevcPicture(long previous, long picture)
+    {
+        Find(previous).Rebuild = true;
+        records.Add(picture, new PesRecord(picture, videoPid) { Rebuild = true });
     }
 
     /// <summary>管线暂存了该 PES 的包、稍后才写出（开放 GOP 的复制起点 I 帧）。</summary>
@@ -272,10 +286,21 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         Pump();
     }
 
-    public void Other(long position, ReadOnlySpan<byte> data, long pts, long dts)
+    private readonly HashSet<int> joinAudioPids = [];
+    private readonly Dictionary<int, byte> audioStreamIds = [];
+
+    internal void SetAudioCodec(int pid, AVCodecID codec)
+    {
+        joinAudioPids.Add(pid);
+        audioStreamIds[pid] = codec is AVCodecID.AV_CODEC_ID_AC3 or AVCodecID.AV_CODEC_ID_EAC3 ? (byte)0xBD : (byte)0xC0;
+    }
+
+    public void Other(long position, ReadOnlySpan<byte> data, long pts, long dts, bool rebuildAudio = false)
     {
         var record = Find(position);
-        record.Pieces.Add(new Piece(data.ToArray(), pts, dts, true));
+        if (rebuildAudio)
+            joinAudioPids.Add(record.Pid);
+        record.Pieces.Add(new Piece(data.ToArray(), pts, dts, !rebuildAudio));
         keptAhead[record.Pid] = Math.Max(keptAhead.GetValueOrDefault(record.Pid, -1), position);
         Pump();
     }
@@ -407,6 +432,8 @@ internal sealed class FrameAccurateTsOutput : IDisposable
                 RememberTable(pid, pusi, packet);
             if (started)
                 pending.Add(packet.ToArray());
+            else if (pid == nativeJoinPcrPid)
+                RememberLeadingPcr(packet, body);
             return true;
         }
         var state = State(pid);
@@ -473,7 +500,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         // 保留区间内解复用器没有输出（损坏）或管线未写出的 PES：与关键帧剪辑一样原样保留，异常一并留下。
         // 音频与字幕：前后都有保留的 PES 时保留，还不知道后面是否有时等待；视频：只限复制区内解复用器完全未输出的 PES。
         var between = false;
-        if (mode == Mode.Drop && state.HadKept)
+        if (mode == Mode.Drop && state.HadKept && !joinAudioPids.Contains(pid))
         {
             if (pid != videoPid)
             {
@@ -544,7 +571,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     {
         if (record.Pieces.Count == 0)
             return Mode.Drop;
-        if (record.Pieces.Count == record.Demuxed && record.Pieces.TrueForAll(piece => piece.Verbatim))
+        if (!record.Rebuild && record.Pieces.Count == record.Demuxed && record.Pieces.TrueForAll(piece => piece.Verbatim))
             return Mode.Source;
         return Mode.Replace;
     }
@@ -928,7 +955,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
 
     /// <summary>
     /// 内容改写的 PES：沿用源 PES 头（时间戳换成写出的值），负载为管线写出的数据；
-    /// 源头声明了长度时按总长度的变化调整，原有的长度不符（如缺包）保持不变。
+    /// Joiner 重组音频时按实际长度填写长度字段；其他 PES 若原本声明了长度，则按长度变化量调整，尽量保留原有的长度偏差。
     /// </summary>
     private byte[] BuildReplacedPes(PesRecord record, ReadOnlySpan<byte> body, long position)
     {
@@ -945,7 +972,16 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             WriteTimestamp(header.AsSpan(14), record.Pieces[0].Dts);
         var result = new byte[header.Length + dataLength];
         var declared = (header[4] << 8) | header[5];
-        if (declared != 0)
+        if (joinAudioPids.Contains(record.Pid))
+        {
+            if (audioStreamIds.TryGetValue(record.Pid, out var streamId))
+                header[3] = streamId;
+            if (result.Length - 6 > ushort.MaxValue || (flags & 2) == 0)
+                throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, "audio PES header");
+            header[4] = (byte)((result.Length - 6) >> 8);
+            header[5] = (byte)(result.Length - 6);
+        }
+        else if (declared != 0)
         {
             var updated = declared + result.Length - MeasurePes(position, record.Pid);
             if (updated is <= 0 or > 0xFFFF)
@@ -968,6 +1004,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     {
         var total = 0;
         var buffer = new byte[layout.PacketSize];
+        Span<byte> previousPayload = stackalloc byte[Body];
         using var reader = new FileStream(source.Name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         reader.Position = position;
         var first = true;
@@ -977,13 +1014,16 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             if (body[0] != 0x47)
                 break;
             var packetPid = ((body[1] & 0x1F) << 8) | body[2];
-            if (packetPid == pid)
-            {
-                if (!first && (body[1] & 0x40) != 0)
-                    break;
-                first = false;
-                total += Body - PayloadStart(body);
-            }
+            if (packetPid != pid || (body[3] & 0x10) == 0)
+                continue;
+            // 与写出时相同：完全相同的重复包不开始另一个 PES，也不重复计入载荷长度。
+            if (!first && (body[1] & 0x80) == 0 && body.SequenceEqual(previousPayload))
+                continue;
+            if (!first && (body[1] & 0x40) != 0)
+                break;
+            body.CopyTo(previousPayload);
+            first = false;
+            total += Body - PayloadStart(body);
         }
         return total;
     }
@@ -1026,6 +1066,34 @@ internal sealed class FrameAccurateTsOutput : IDisposable
 
     // ---------------- 节目表、透传与写出 ----------------
 
+    private void ProbeLeadingPcr()
+    {
+        if (nativeJoinPcrPid is not { } pid || pesPids.Contains(pid))
+            return;
+        // 专用 PCR 可能在第一个解复用 PES 之前。只回读切点附近，不生成或借用其他来源的时钟。
+        Span<byte> packet = stackalloc byte[layout.PacketSize];
+        var start = Math.Max(layout.PacketOffset, scan - layout.PacketSize * 4096L);
+        for (var position = start; position < scan; position += layout.PacketSize)
+        {
+            if (!ReadPacket(position, packet, out var length) || length != layout.PacketSize)
+                break;
+            var body = packet[layout.PrefixSize..];
+            if (body[0] != TsPacket.SyncByte)
+                leadingPcr = null;
+            else if ((((body[1] & 31) << 8) | body[2]) == pid)
+                RememberLeadingPcr(packet, body);
+        }
+    }
+
+    private void RememberLeadingPcr(ReadOnlySpan<byte> packet, ReadOnlySpan<byte> body)
+    {
+        var info = TsPacketParser.Parse(body);
+        if (!info.IsValid || info.Discontinuity || info.TransportError)
+            leadingPcr = null;
+        else if (!info.HasPayload && TsJoinPcrSeam.TryRead(body, info, out _))
+            leadingPcr = packet.ToArray();
+    }
+
     private void RememberTable(int pid, bool pusi, ReadOnlySpan<byte> packet)
     {
         if (started)
@@ -1066,6 +1134,12 @@ internal sealed class FrameAccurateTsOutput : IDisposable
                 if (initialTables is null || !initialTables.Any(item => item.Pid == pid))
                     foreach (var packet in table)
                         Emit(packet);
+            if (leadingPcr is { } clock)
+            {
+                ShiftPcr(clock.AsSpan(layout.PrefixSize, Body));
+                Emit(clock);
+                leadingPcr = null;
+            }
         }
         foreach (var packet in packets)
         {
