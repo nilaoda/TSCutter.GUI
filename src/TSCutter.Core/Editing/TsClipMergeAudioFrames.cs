@@ -10,7 +10,7 @@ using TSCutter.Core.TransportStream.Packets;
 namespace TSCutter.Core.Editing;
 
 // AC-3/E-AC-3 帧可跨 PES。仅调整接缝附近的 PES，片段内部仍复制原包并保留原有传输错误。
-public sealed class TsClipMergeAudioFrames
+public sealed partial class TsClipMergeAudioFrames
 {
     private readonly Dictionary<long, byte[]> heads = [];
     private long lastHeadPosition = -1;
@@ -132,6 +132,110 @@ public sealed class TsClipMergeAudioFrames
         return result;
     }
 
+    internal static async Task<long?> VerifyJoinAdtsEndAsync(Stream source, int pid, TsPacketLayout layout,
+        long start, long end, CancellationToken token)
+    {
+        var records = (await ReadPesAsync(source, start, [pid], layout, long.MaxValue, token,
+            joinScanEnd: end, firstPesOnly: true).ConfigureAwait(false))[pid];
+        if (records.Count != 1 || records[0] is not { Reliable: true } pes || pes.Start != start ||
+            !TsTimestampFieldCodec.HasValidPesTimestampHeader(pes.Header, out _))
+            return null;
+
+        var rate = 0;
+        long samples = 0;
+        for (var offset = 0; offset < pes.Body.Length;)
+        {
+            if (!TryReadJoinAdtsFrame(pes.Body.AsSpan(offset), out var frame, requireChannelConfiguration: false) ||
+                (rate != 0 && rate != frame.SampleRate))
+                return null;
+            rate = frame.SampleRate;
+            samples += frame.Samples;
+            offset += frame.Length;
+        }
+        if (samples == 0)
+            return null;
+        var pts = TsTimestampFieldCodec.ReadPesTimestamp(pes.Header.AsSpan(9, 5));
+        return (pts + (samples * 90_000 + rate / 2) / rate) & ((1L << 33) - 1);
+    }
+
+    // 此处只验证已选 PES 的边界，不重新封包。主扫描提供首尾 PES 的位置，
+    // 再在切点附近复用剪辑导出的 PES 重组和杜比音频帧检查逻辑。无法确认边界时，预检不通过。
+    internal static async Task<(bool Safe, long? EndPts)> VerifyJoinDolbyEdgesAsync(Stream source, int pid,
+        TsPacketLayout layout, long firstStart, IReadOnlyList<long> tailStarts, long cut, bool verifyNextIndependent,
+        CancellationToken token)
+    {
+        int[] pids = [pid];
+        var head = (await ReadPesAsync(source, firstStart, pids, layout, long.MaxValue, token,
+            joinScanEnd: cut, firstPesOnly: true).ConfigureAwait(false))[pid];
+        if (head.Count == 0 || !head[0].Reliable || head[0].Start != firstStart)
+            return default;
+        var firstBytes = head[0].Body;
+        if (firstBytes.Length < 7)
+        {
+            head = (await ReadPesAsync(source, firstStart, pids, layout, long.MaxValue, token,
+                joinScanEnd: cut).ConfigureAwait(false))[pid];
+            if (head.Count == 0 || head.Any(pes => !pes.Reliable) || head[0].Start != firstStart)
+                return default;
+            firstBytes = JoinBodies(head);
+        }
+        if (!TryFrame(firstBytes, out _, out var independent, requireComplete: false) || !independent)
+            return default;
+
+        var probeEnd = verifyNextIndependent ? source.Length : cut;
+        foreach (var tailStart in tailStarts.Take(4))
+        {
+            var tail = (await ReadPesAsync(source, tailStart, pids, layout, cut, token, joinScanEnd: probeEnd)
+                .ConfigureAwait(false))[pid];
+            if (tail.Count == 0 || tail.Any(pes => !pes.Reliable) || tail[0].Start != tailStart ||
+                !tail.Any(pes => pes.Start == tailStarts[0]))
+                continue;
+            if (TryVerifyJoinDolbyTail(tail, cut, verifyNextIndependent, out var endPts))
+                return (true, endPts);
+        }
+        return default;
+    }
+
+    private static bool TryVerifyJoinDolbyTail(List<Pes> records, long cut, bool verifyNextIndependent, out long? endPts)
+    {
+        endPts = null;
+        var bytes = JoinBodies(records).AsSpan();
+        var boundary = records.TakeWhile(pes => pes.Start < cut).Sum(pes => pes.Body.Length);
+        if (boundary == 0 || verifyNextIndependent &&
+            (!TryFrame(bytes[boundary..], out _, out var nextIndependent, requireComplete: false) || !nextIndependent))
+            return false;
+
+        var recordIndex = 0;
+        var recordEnd = records[0].Body.Length;
+        var previousRecord = -1;
+        var clock = new JoinAudioClock();
+        for (var offset = 0; offset < boundary;)
+        {
+            var frame = bytes[offset..boundary];
+            if (!TryFrame(frame, out var length, out var independent) || (offset == 0 && !independent))
+                return false;
+            if (independent)
+            {
+                while (offset >= recordEnd)
+                    recordEnd += records[++recordIndex].Body.Length;
+                var pes = records[recordIndex].Header;
+                if (recordIndex != previousRecord && TsTimestampFieldCodec.HasValidPesTimestampHeader(pes, out _))
+                {
+                    endPts = TsTimestampFieldCodec.ReadPesTimestamp(pes.AsSpan(9, 5));
+                    clock.Anchor(endPts.Value);
+                }
+                if (endPts.HasValue)
+                {
+                    var (samples, sampleRate) = DolbyFrameTiming(frame);
+                    clock.Advance(samples, sampleRate);
+                    endPts = clock.Pts90k & ((1L << 33) - 1);
+                }
+                previousRecord = recordIndex;
+            }
+            offset += length;
+        }
+        return true;
+    }
+
     private bool TrimHead(Pes pes, int skipped)
     {
         var packets = pes.Packets.Where(packet => !packet.Duplicate).ToArray();
@@ -226,6 +330,12 @@ public sealed class TsClipMergeAudioFrames
 
     private static long FrameDuration90k(ReadOnlySpan<byte> data)
     {
+        var (samples, sampleRate) = DolbyFrameTiming(data);
+        return (long)Math.Round(samples * 90_000d / sampleRate);
+    }
+
+    private static (int Samples, int SampleRate) DolbyFrameTiming(ReadOnlySpan<byte> data)
+    {
         ReadOnlySpan<int> rates = [48000, 44100, 32000];
         var rate = data[4] >> 6;
         var bsid = data[5] >> 3;
@@ -241,7 +351,7 @@ public sealed class TsClipMergeAudioFrames
             samples = blocks[data[4] >> 4 & 3] * 256;
             sampleRate = rates[rate];
         }
-        return (long)Math.Round(samples * 90_000d / sampleRate);
+        return (samples, sampleRate);
     }
 
     private static bool TryFrame(ReadOnlySpan<byte> data, out int length, out bool independent,
@@ -273,13 +383,16 @@ public sealed class TsClipMergeAudioFrames
     }
 
     private static async Task<Dictionary<int, List<Pes>>> ReadPesAsync(Stream source, long start,
-        IReadOnlyList<int> pids, TsPacketLayout layout, long tailEnd, CancellationToken token)
+        IReadOnlyList<int> pids, TsPacketLayout layout, long tailEnd, CancellationToken token,
+        long? joinScanEnd = null, bool firstPesOnly = false)
     {
         var records = pids.Distinct().ToDictionary(pid => pid, _ => new List<Pes>());
         var current = new Dictionary<int, Pes>();
         var damaged = new HashSet<int>();
         var buffer = ArrayPool<byte>.Shared.Rent(layout.PacketSize * 512);
-        var end = start + Math.Min(source.Length - start, TsClipMerger.MaximumScanBytes);
+        var joinProbe = joinScanEnd.HasValue;
+        var maxScanBytes = joinProbe ? TsClipMerger.ProgramTableProbeBytes : TsClipMerger.MaximumScanBytes;
+        var end = start + Math.Min(Math.Min(source.Length, joinScanEnd ?? long.MaxValue) - start, maxScanBytes);
         try
         {
             source.Position = start;
@@ -292,33 +405,45 @@ public sealed class TsClipMergeAudioFrames
                 for (var offset = 0; offset < count; offset += layout.PacketSize)
                 {
                     var packet = layout.GetPacketBody(buffer.AsSpan(), offset);
-                    var info = TsPacketParser.Parse(packet);
-                    if (!records.TryGetValue(info.Pid, out var list) || !info.HasPayload)
+                    if (joinProbe && packet[0] != TsPacket.SyncByte)
+                    {
+                        damaged.UnionWith(pids);
                         continue;
-                    var limit = tailEnd == long.MaxValue ? list.Count >= 3 : list.Count(record => record.Start >= tailEnd) >= 2;
-                    if (limit)
+                    }
+                    var info = TsPacketParser.Parse(packet);
+                    if (!records.TryGetValue(info.Pid, out var list) || ReachedLimit(list))
+                        continue;
+                    if (!info.HasPayload && !joinProbe)
                         continue;
                     current.TryGetValue(info.Pid, out var pes);
-                    if (!info.IsValid || info.TransportError || info.ScramblingControl != 0)
+                    if (!info.IsValid || info.TransportError || info.ScramblingControl != 0 ||
+                        (joinProbe && info.Discontinuity && !info.HasPayload && pes is not null))
                     {
                         damaged.Add(info.Pid);
                         if (pes is not null)
                             pes.Reliable = false;
                         continue;
                     }
+                    if (!info.HasPayload)
+                        continue;
                     var duplicate = pes is not null && packet.SequenceEqual(pes.Packets[^1].Data);
                     if (info.PayloadStart && !duplicate)
                     {
                         var payload = packet[info.PayloadOffset..];
-                        if (payload.Length < 14 || !payload.StartsWith((ReadOnlySpan<byte>)[0, 0, 1]) ||
-                            payload[8] + 9 > payload.Length || (payload[7] >> 6) is not (2 or 3))
+                        if (payload.Length < (joinProbe ? 9 : 14) || !payload.StartsWith((ReadOnlySpan<byte>)[0, 0, 1]) ||
+                            payload[8] + 9 > payload.Length ||
+                            (joinProbe ? (payload[6] & 0xC0) != 0x80 || (payload[7] >> 6) == 1 : (payload[7] >> 6) is not (2 or 3)))
                         {
+                            if (joinProbe)
+                                damaged.Add(info.Pid);
                             current.Remove(info.Pid);
                             continue;
                         }
                         var length = (payload[4] << 8) | payload[5];
                         if (length == 0 || length + 6 < 9 + payload[8])
                         {
+                            if (joinProbe)
+                                damaged.Add(info.Pid);
                             current.Remove(info.Pid);
                             continue;
                         }
@@ -329,7 +454,11 @@ public sealed class TsClipMergeAudioFrames
                         current[info.Pid] = pes;
                     }
                     if (pes is null)
+                    {
+                        if (joinProbe)
+                            damaged.Add(info.Pid);
                         continue;
+                    }
                     var original = packet.ToArray();
                     if (duplicate)
                     {
@@ -337,7 +466,11 @@ public sealed class TsClipMergeAudioFrames
                         continue;
                     }
                     if (pes.Complete)
+                    {
+                        if (joinProbe)
+                            damaged.Add(info.Pid);
                         continue;
+                    }
                     if (pes.Packets.Count > 0 && (info.Discontinuity ||
                         info.ContinuityCounter != ((pes.Packets[^1].Data[3] + 1) & 15)))
                         pes.Reliable = false;
@@ -357,8 +490,7 @@ public sealed class TsClipMergeAudioFrames
                     }
                 }
                 position += count;
-                if (records.Values.All(list => tailEnd == long.MaxValue ? list.Count >= 3 :
-                        list.Count(record => record.Start >= tailEnd) >= 2))
+                if (records.Values.All(ReachedLimit))
                     break;
             }
             token.ThrowIfCancellationRequested();
@@ -367,6 +499,10 @@ public sealed class TsClipMergeAudioFrames
             return records;
         }
         finally { ArrayPool<byte>.Shared.Return(buffer); }
+
+        bool ReachedLimit(List<Pes> list) => tailEnd == long.MaxValue
+            ? list.Count >= (firstPesOnly ? 1 : 3)
+            : list.Count(record => record.Start >= tailEnd) >= (joinProbe ? 1 : 2);
     }
 
     private sealed record SourcePacket(long Position, byte[] Data, bool Duplicate);

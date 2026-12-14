@@ -26,6 +26,8 @@ public struct TsSplitPesHeader
     public readonly bool IsComplete => count < 0 || count >= Length;
     public readonly bool IsValid => count >= Length;
     public readonly bool HasTimestampHeader => count >= 9;
+    internal readonly bool HasValidTimestampFields => IsValid &&
+        TsTimestampFieldCodec.HasValidPesTimestampHeader(((ReadOnlySpan<byte>)bytes)[..Length], out _);
     public void Invalidate() => count = -1;
 
     public static TsSplitPesHeader Create(int pid, ReadOnlySpan<byte> payload)

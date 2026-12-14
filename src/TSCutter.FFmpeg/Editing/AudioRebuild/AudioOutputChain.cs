@@ -380,11 +380,17 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         }
     }
 
-    /// <summary>为原始 AAC 帧加上 ADTS 头（LC、48 kHz）。</summary>
-    internal static byte[] WithAdtsHeader(ReadOnlySpan<byte> frame, int channels)
+    /// <summary>为原始 AAC-LC 帧加上 ADTS 头。</summary>
+    internal static byte[] WithAdtsHeader(ReadOnlySpan<byte> frame, int channels, int rate = OutputRate)
     {
         const int profile = 1; // AAC LC
-        const int frequencyIndex = 3; // 48 kHz
+        var frequencyIndex = rate switch
+        {
+            48000 => 3, 44100 => 4, 32000 => 5,
+            _ => throw new ArgumentOutOfRangeException(nameof(rate))
+        };
+        if (frame.Length > 8191 - 7)
+            throw new InvalidOperationException("AAC access unit exceeds ADTS length limit.");
         var configuration = channels switch { 6 => 6, 4 => 4, 2 => 2, _ => 1 };
         var length = frame.Length + 7;
         var result = new byte[length];

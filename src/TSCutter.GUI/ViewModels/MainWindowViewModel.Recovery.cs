@@ -20,7 +20,7 @@ namespace TSCutter.GUI.ViewModels;
 /// <summary>
 /// 自动保存与崩溃恢复：按设定间隔把未保存的剪辑状态写入本实例的恢复文件，
 /// 正常关闭、保存工程或放弃修改时删除；启动时对已不在运行的实例留下的恢复文件提示恢复。
-/// 光盘来源不能保存为工程，也不写恢复文件。
+/// 光盘来源不写入恢复文件。打开光盘时，若导出队列为空，可单独保存有改动的合并队列。
 /// </summary>
 public partial class MainWindowViewModel
 {
@@ -91,42 +91,48 @@ public partial class MainWindowViewModel
     /// </summary>
     internal async Task SaveRecoveryAsync()
     {
-        if (_recoveryPaused || _recoveryWritePending || _isLoadingVideo)
+        if (_recoveryPaused || _recoveryWritePending || _isLoadingVideo || _joinerEntries.IsEditing && !IsEditingJoinerEntry)
             return;
-        if (HasDiscSources || !IsVideoInitialized && ExportQueue.Count == 0 ||
-            !_recoveredUnsaved && _projectPath is null && Clips.Count == 0 && ExportQueue.Count == 0)
-        {
-            if (_lastRecoveryState is not null)
-                DiscardRecovery();
-            return;
-        }
-
         CutterProject project;
         string state;
         byte[]?[] thumbnails;
         var pending = new List<(int Index, Bitmap Original, Bitmap? Copy)>();
         try
         {
-            project = CaptureProject(includeThumbnails: true);
+            IReadOnlyList<PickedClip> clips = _joinerEdit is { } draft ? draft.Clips : Clips;
+            if (HasDiscSources)
+            {
+                // 光盘标题和任务不能写入工程。导出队列非空时，不用仅含合并队列的快照覆盖原恢复文件。
+                if (ExportQueue.Count > 0 || !HasUnsavedJoinerChanges || !HasJoinerEntries)
+                    return;
+                project = new CutterProject { Version = 7, Joiner = _joinerEntries.Capture() };
+                clips = [];
+            }
+            else
+            {
+                // 换源会解除工程路径关联，但未改动的已保存合并队列仍不需要自动保存。
+                var hasLooseEdits = _projectPath is null && (clips.Count > 0 || ExportQueue.Count > 0);
+                if (!HasProjectContent || !hasLooseEdits && !HasUnsavedProjectChanges)
+                {
+                    if (_lastRecoveryState is not null)
+                        DiscardRecovery();
+                    return;
+                }
+                project = CaptureProject(includeThumbnails: true);
+            }
             // 比较用的内容不含浏览位置，与已保存工程的比较口径一致；只拖动时间轴不会触发写入。
             var navigation = (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart);
             (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart) = (0, 0, 0);
             state = CutterProjectService.Serialize(project);
             (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart) = navigation;
-            if (!_recoveredUnsaved && _projectPath is not null && state == _savedProjectState)
-            {
-                if (_lastRecoveryState is not null)
-                    DiscardRecovery();
-                return;
-            }
             if (state == _lastRecoveryState && _projectPath == _lastRecoveryPath)
                 return;
 
-            thumbnails = new byte[]?[Clips.Count * 2];
-            for (var index = 0; index < Clips.Count; index++)
+            thumbnails = new byte[]?[clips.Count * 2];
+            for (var index = 0; index < clips.Count; index++)
             {
-                Collect(index * 2, Clips[index].StartThumbnail);
-                Collect(index * 2 + 1, Clips[index].EndThumbnail);
+                Collect(index * 2, clips[index].StartThumbnail);
+                Collect(index * 2 + 1, clips[index].EndThumbnail);
             }
         }
         catch (Exception exception)
@@ -307,6 +313,6 @@ public partial class MainWindowViewModel
         var projectText = entry.ProjectPath ?? strings.String_Recovery_NotSaved;
         var time = entry.SavedUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
         return string.Format(strings.String_Recovery_Prompt, sourceText, projectText,
-            entry.ClipCount, entry.QueueCount, time);
+            entry.ClipCount, entry.QueueCount, time, entry.JoinerCount);
     }
 }

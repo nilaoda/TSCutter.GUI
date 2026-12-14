@@ -21,6 +21,7 @@ public unsafe class FormatContext : SafeHandle
     public static implicit operator AVFormatContext*(FormatContext? value)
         => value is null ? null : (AVFormatContext*)value.handle;
     private Packet? reusablePacket;
+    private TsHevcTimestampRecovery?[]? timestampRecovery;
     private bool readingPackets;
     private AVFormatContext* Raw => (AVFormatContext*)handle;
     public IReadOnlyList<MediaStream> Streams { get; private set; } = [];
@@ -50,6 +51,7 @@ public unsafe class FormatContext : SafeHandle
         var streams = new MediaStream[Raw->nb_streams];
         for (var i = 0; i < streams.Length; i++) streams[i] = new MediaStream(Raw->streams[i]);
         Streams = streams;
+        timestampRecovery = this is MediaInputFile file ? TsHevcTimestampRecovery.Create(file) : null;
         var programs = new MediaProgram[Raw->nb_programs];
         for (var i = 0; i < programs.Length; i++) programs[i] = new MediaProgram(Raw->programs[i]);
         Programs = programs;
@@ -57,7 +59,17 @@ public unsafe class FormatContext : SafeHandle
     public MediaStream GetVideoStream() => Streams.First(s => s.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO);
     public MediaStream GetAudioStream() => Streams.First(s => s.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);
     public virtual void SeekFrame(long timestamp, int streamIndex, AVSEEK_FLAG flags = AVSEEK_FLAG.Backward)
-        => FFmpegException.Check(FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags));
+    {
+        ResetPacketAnchors();
+        FFmpegException.Check(FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags));
+    }
+
+    internal void ResetPacketAnchors()
+    {
+        if (timestampRecovery is not null)
+            foreach (var recovery in timestampRecovery)
+                recovery?.Reset();
+    }
 
     // 输入上下文始终复用一个原生包；连续搜索每次返回关键帧后，
     // 不必在下一次枚举重新分配 AVPacket，提前返回也会解除载荷引用。
@@ -77,7 +89,21 @@ public unsafe class FormatContext : SafeHandle
         }
         finally { readingPackets = false; }
     }
-    public virtual int ReadPacket(Packet packet) => FF.av_read_frame(Raw, packet);
+
+    internal long? RecoveredHevcPesPosition { get; private set; }
+
+    public virtual int ReadPacket(Packet packet)
+    {
+        var result = FF.av_read_frame(Raw, packet);
+        RecoveredHevcPesPosition = null;
+        if (result >= 0 && timestampRecovery is not null && (uint)packet.StreamIndex < timestampRecovery.Length &&
+            timestampRecovery[packet.StreamIndex] is { } recovery)
+        {
+            recovery.Observe(packet);
+            RecoveredHevcPesPosition = recovery.PicturePesPosition;
+        }
+        return result;
+    }
 
     private bool TryReadPacket(Packet packet)
     {

@@ -14,7 +14,7 @@ namespace TSCutter.Core.Editing;
 
 /// <summary>
 /// 工程（.tscut）与剪辑点文件（.tscutpoints）的读取、校验与源文件定位，桌面端与命令行共用。
-/// 支持工程版本 1–6；源文件按保存的长度与采样指纹校验，录制中仍在增长的文件只要已保存的前缀不变即视为同一来源。
+/// 支持工程版本 1–7。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
 /// </summary>
 public static class CutterProjectFile
 {
@@ -140,6 +140,18 @@ public static class CutterProjectFile
             throw new InvalidDataException(tooLargeMessage);
     }
 
+    /// <summary>当前素材、批量导出队列与合并队列的所有来源，包含重复项。</summary>
+    public static IEnumerable<ProjectSource> EnumerateSources(CutterProject project)
+    {
+        if (project.Source is not null)
+            yield return project.Source;
+        foreach (var item in project.Queue)
+            yield return item.Source;
+        if (project.Joiner is { } joiner)
+            foreach (var item in joiner.Entries)
+                yield return item.Source;
+    }
+
     /// <summary>每个来源最多记录的采样位置数；片段边界更多时均匀抽取。</summary>
     private const int MaximumCapturedAnchorsPerSource = 32;
 
@@ -150,15 +162,19 @@ public static class CutterProjectFile
     public static void PopulateSources(CutterProject project)
     {
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var groups = project.Queue.GroupBy(item => Path.GetFullPath(item.Source.Path), comparer)
-            .ToDictionary(group => group.Key, group => group.ToList(), comparer);
-        if (project.Source is not null && !groups.ContainsKey(Path.GetFullPath(project.Source.Path)))
-            groups.Add(Path.GetFullPath(project.Source.Path), []);
+        var currentPath = project.Source is null ? null : Path.GetFullPath(project.Source.Path);
+        var queue = project.Queue.ToLookup(item => Path.GetFullPath(item.Source.Path), comparer);
+        var joiner = (project.Joiner?.Entries ?? []).ToLookup(item => Path.GetFullPath(item.Source.Path), comparer);
+        var paths = queue.Select(group => group.Key).Concat(joiner.Select(group => group.Key));
+        if (currentPath is not null)
+            paths = paths.Prepend(currentPath);
 
-        foreach (var (path, items) in groups)
+        foreach (var path in paths.Distinct(comparer))
         {
-            var boundaries = items.SelectMany(item => new[] { item.StartPosition, item.EndPosition });
-            if (project.Source is not null && comparer.Equals(path, Path.GetFullPath(project.Source.Path)))
+            var boundaries = queue[path].SelectMany(item => new[] { item.StartPosition, item.EndPosition })
+                .Concat(joiner[path].SelectMany(item => item.Ranges)
+                    .SelectMany(range => new[] { range.Start.Position, range.End?.Position ?? -1 }));
+            if (comparer.Equals(path, currentPath))
                 boundaries = boundaries.Concat(project.Clips.SelectMany(clip =>
                     new[] { clip.StartPosition, clip.EndPosition }));
             var anchors = boundaries.Where(offset => offset >= 0).Distinct().Order().ToArray();
@@ -167,9 +183,11 @@ public static class CutterProjectFile
                     .Select(index => anchors[(int)((long)index * (anchors.Length - 1) /
                                                    (MaximumCapturedAnchorsPerSource - 1))]).ToArray();
             var source = Snapshot(path, anchors);
-            if (project.Source is not null && comparer.Equals(path, Path.GetFullPath(project.Source.Path)))
+            if (comparer.Equals(path, currentPath))
                 project.Source = source;
-            foreach (var item in items)
+            foreach (var item in queue[path])
+                item.Source = source;
+            foreach (var item in joiner[path])
                 item.Source = source;
         }
     }
@@ -202,8 +220,10 @@ public static class CutterProjectFile
         if (project.PreviewSelection is { } selection &&
             (project.Source is null || selection.StreamIndex < 0))
             throw new InvalidDataException("The saved preview track is invalid.");
-        if (project.Version is not (1 or 2 or 3 or 4 or 5 or 6))
+        if (project.Version is < 1 or > 7)
             throw new InvalidDataException($"Unsupported project version: {project.Version}.");
+        if (project.Joiner is not null && project.Version < 7)
+            throw new InvalidDataException("A join queue requires project version 7.");
         if (project.RemuxSettings is { IsValid: false } ||
             project.Queue?.Any(item => item?.FrameAccurate is { IsValid: false }) == true)
             throw new InvalidDataException("Invalid media export settings.");
@@ -212,7 +232,8 @@ public static class CutterProjectFile
             throw new InvalidDataException("The project contains an invalid item list.");
         if (project.Clips.Count > 0 && project.Source is null)
             throw new InvalidDataException("The project has clips without a source file.");
-        if (project.Source is null && project.Queue.Count == 0)
+        // 只有合并队列的工程在清空队列后仍可保存，因此要区分空队列和未设置队列。
+        if (project.Source is null && project.Queue.Count == 0 && project.Joiner is null)
             throw new InvalidDataException("The project is empty.");
         if (project.SelectedClipIndex < -1 || project.SelectedClipIndex >= project.Clips.Count)
             throw new InvalidDataException("The selected clip index is invalid.");
@@ -246,14 +267,51 @@ public static class CutterProjectFile
                     : ValidRange(item.StartTime, item.EndTime,
                         item.StartPosition, item.EndPosition, item.Source.Length, item.RemuxSettings is not null)) ||
                 !IsValidProjectPath(item.OutputFilePath, checkSourceFiles) ||
-                MediaFileUtil.PathsEqual(item.OutputFilePath, item.Source.Path) ||
-                project.Source is not null && MediaFileUtil.PathsEqual(item.OutputFilePath, project.Source.Path) ||
                 !paths.Add(MediaFileUtil.CanonicalPath(item.OutputFilePath)))
                 throw new InvalidDataException("A queued export has invalid boundaries or output path.");
         }
-        foreach (var item in project.Queue)
-            if (paths.Contains(MediaFileUtil.CanonicalPath(item.Source.Path)))
-                throw new InvalidDataException("An export target conflicts with a source file.");
+
+        if (project.Joiner is { } joiner)
+        {
+            if (!Enum.IsDefined(joiner.CutMode) || joiner.PreferredContainer is not (null or "MP4" or "MKV") ||
+                joiner.Entries is null || joiner.Entries.Count > MaximumItems)
+                throw new InvalidDataException("The saved join queue is invalid.");
+            foreach (var item in joiner.Entries)
+            {
+                if (item?.Source is null || item.Ranges is not { Count: > 0 and <= MaximumItems } ||
+                    !ValidJoinerTracks(item))
+                    throw new InvalidDataException("A join queue entry is invalid.");
+                ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);
+                foreach (var range in item.Ranges)
+                {
+                    if (!ValidJoinerBoundary(range.Start, item.Source.Length) ||
+                        range.End is { } end && (!ValidJoinerBoundary(end, item.Source.Length) || end.Time < range.Start.Time))
+                        throw new InvalidDataException("A join queue entry has invalid boundaries.");
+                }
+            }
+        }
+
+        if (paths.Count > 0 && EnumerateSources(project).Any(source => paths.Contains(MediaFileUtil.CanonicalPath(source.Path))))
+            throw new InvalidDataException("An export target conflicts with a source file.");
+    }
+
+    // 按时间标记的切点可能没有 PTS（long.MinValue）或包位置（-1）；画面显示顺序也可能与文件中的包顺序不同。
+    private static bool ValidJoinerBoundary(KeptBoundary boundary, long length) =>
+        IsFiniteNonnegative(boundary.Time) && boundary.Time <= TimeSpan.MaxValue.TotalSeconds / 4 &&
+        boundary.Position >= -1 && boundary.Position <= length && IsValidSignature(boundary.Signature);
+
+    private static bool ValidJoinerTracks(ProjectJoinerItem item)
+    {
+        if (item.ProgramId is < 1 or > 65535 || item.VideoStreamIndex is < 0 || item.VideoPid is <= 0 or >= 0x1FFF ||
+            item.PreviewSelection is { StreamIndex: < 0 } or { ProgramId: < 1 or > 65535 })
+            return false;
+        if (item.StreamIndices is { } indices && (indices.Count > MaximumItems || indices.Any(index => index < 0) ||
+            new HashSet<int>(indices).Count != indices.Count))
+            return false;
+        if (item.ExcludedStreamPids is { } pids && (pids.Count > MaximumItems ||
+            pids.Any(pid => pid is <= 0 or >= 0x1FFF || pid == item.VideoPid) || new HashSet<int>(pids).Count != pids.Count))
+            return false;
+        return true;
     }
 
     /// <summary>
@@ -263,10 +321,8 @@ public static class CutterProjectFile
     public static void ResolveSourceLocations(CutterProject project,
         IReadOnlyDictionary<string, string>? sourceLocations)
     {
-        var sources = project.Queue.Select(item => item.Source);
-        if (project.Source is not null)
-            sources = sources.Prepend(project.Source);
-        foreach (var source in sources.Distinct())
+        var validatedSources = new HashSet<(string Path, long Length, string Fingerprint, string Anchors)>();
+        foreach (var source in EnumerateSources(project).Distinct())
         {
             var originalPath = source.Path;
             var replacement = sourceLocations?.FirstOrDefault(item => SavedPathsEqual(item.Key, originalPath)).Value;
@@ -287,7 +343,7 @@ public static class CutterProjectFile
             };
             try
             {
-                ValidateSourceContents(candidate);
+                ValidateSourceOnce(candidate, validatedSources, checkSourceFiles: true);
             }
             catch (FileNotFoundException)
             {

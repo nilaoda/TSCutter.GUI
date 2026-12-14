@@ -278,6 +278,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         }
         else if (cap is { } value)
             parameters += Vbv(value, value);
+        Set(options, "forced-idr", "1");
         Set(options, "x264-params", parameters);
     }
 
@@ -555,7 +556,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     };
 
     /// <summary>送入解码帧；帧的显示时间戳保持源时间基。</summary>
-    public void Send(AVFrame* frame, EncodedPacketHandler write)
+    public void Send(AVFrame* frame, EncodedPacketHandler write, bool forceKey = false)
     {
         if (frame != null)
         {
@@ -578,7 +579,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             if (!hdr.IsEmpty && !dynamicHdr.TryAdd(frame->pts, hdr.ToArray()))
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "dynamic HDR PTS");
             // 解码帧带有原始画面类型，必须清除，否则编码器会照搬原 GOP 结构。
-            frame->pict_type = AVPictureType.AV_PICTURE_TYPE_NONE;
+            frame->pict_type = forceKey ? AVPictureType.AV_PICTURE_TYPE_I : AVPictureType.AV_PICTURE_TYPE_NONE;
             frame->flags &= ~FF.AV_FRAME_FLAG_KEY;
         }
         var result = FF.avcodec_send_frame(context, frame);

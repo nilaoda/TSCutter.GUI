@@ -97,4 +97,23 @@ public sealed class VideoBitstreamTests
         Assert.False(VideoBitstream.ContainsOpenIrap(Pack([source[0], source[5]]), lengthSize));
         Assert.True(VideoBitstream.ContainsOpenIrap(data, lengthSize));
     }
+
+    [Fact]
+    public void ReescapesHevcSpliceSlicesWhenTheClearedFlagCreatesZeros()
+    {
+        byte[][] source =
+        [
+            [0x26, 0x01, 0xD0, 0x80],             // IDR 首个切片
+            [0x26, 0x01, 0x40, 0x00, 0x02, 0x80], // IDR 后续切片需要新增防竞争字节
+            [0x26, 0x01, 0x40, 0x00, 0x00, 0x03, 0x01, 0x80], // 已有防竞争字节需要移动
+            [0x02, 0x01, 0xD0, 0x80]              // 非 IRAP：保持原样
+        ];
+        var expected = AnnexB(
+            [0x26, 0x01, 0x90, 0x80],
+            [0x26, 0x01, 0x00, 0x00, 0x03, 0x02, 0x80],
+            [0x26, 0x01, 0x00, 0x00, 0x03, 0x00, 0x01, 0x80],
+            source[3]);
+        Assert.Equal(expected, VideoBitstream.RewriteHevcSplice(AnnexB(source), 0, closeGop: false));
+        Assert.Null(VideoBitstream.RewriteHevcSplice(expected, 0, closeGop: false));
+    }
 }

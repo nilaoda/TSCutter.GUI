@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
@@ -7,15 +8,15 @@ using System.Linq;
 namespace TSCutter.FFmpeg.Media;
 
 /// <summary>
-/// 帧精确剪辑使用的最小 H.264/HEVC 码流工具：遍历 NAL、识别 IDR 与参数集、读取 H.264 参数集编号、
-/// 在 Annex B 与长度前缀格式之间转换。不解析或改写切片内容。
+/// 帧精确剪辑使用的 H.264、HEVC 和 MPEG-2 码流工具：识别随机访问点、读取参数集和序列头，
+/// 按需改写接缝处的头部，并在 Annex B 和长度前缀格式之间转换。不解码画面。
 /// </summary>
 internal static class VideoBitstream
 {
     public static int NalType(ReadOnlySpan<byte> nal, bool hevc) =>
         nal.IsEmpty ? -1 : hevc ? (nal[0] >> 1) & 0x3F : nal[0] & 0x1F;
 
-    // HEVC 的 IDR_W_RADL/IDR_N_LP 是闭合的衔接点；CRA、BLA 的 RASL 前导画面会参考之前的 GOP，按开放 GOP 处理。
+    // HEVC 的两种 IDR 都不依赖前一 GOP。CRA 和 BLA 不按 IDR 处理，需另行检查前导画面。
     public static bool IsIdr(int type, bool hevc) => hevc ? type is 19 or 20 : type == 5;
     public static bool IsAud(int type, bool hevc) => hevc ? type == 35 : type == 9;
 
@@ -144,6 +145,91 @@ internal static class VideoBitstream
         }
     }
 
+    /// <summary>
+    /// 清除各 HEVC 随机访问切片的 no_output_of_prior_pics_flag，以保留前一段尚未显示的画面。
+    /// 仅在要求闭合 GOP 时将 CRA 转为 BLA。返回改写后的 Annex B 数据；无需改写时返回 null。
+    /// </summary>
+    public static byte[]? RewriteHevcSplice(ReadOnlySpan<byte> data, int lengthSize, bool closeGop,
+        IReadOnlyList<byte[]>? prefix = null)
+    {
+        foreach (var range in EnumerateNals(data, lengthSize))
+        {
+            var nal = data[range];
+            var type = NalType(nal, true);
+            if (type is not (>= 16 and <= 21))
+                continue;
+            if (nal.Length < 3)
+                throw new InvalidDataException("Truncated HEVC IRAP slice.");
+            if ((nal[2] & 0x40) != 0 || closeGop && type == 21)
+                return Rewrite(data, lengthSize, closeGop, prefix);
+        }
+        return null;
+
+        static byte[] Rewrite(ReadOnlySpan<byte> data, int lengthSize, bool closeGop, IReadOnlyList<byte[]>? prefix)
+        {
+            using var output = new MemoryStream(data.Length);
+            var nals = EnumerateNals(data, lengthSize);
+            var pending = nals.MoveNext();
+            if (pending && IsAud(NalType(data[nals.Current], true), true))
+            {
+                WriteNal(output, data[nals.Current]);
+                pending = nals.MoveNext();
+            }
+            if (prefix is not null)
+                foreach (var nal in prefix)
+                    WriteNal(output, nal);
+            for (; pending; pending = nals.MoveNext())
+            {
+                var nal = data[nals.Current];
+                var type = NalType(nal, true);
+                if (type is >= 16 and <= 21)
+                    WriteHevcSpliceSlice(output, nal, closeGop && type == 21);
+                else
+                    WriteNal(output, nal);
+            }
+            return output.ToArray();
+        }
+
+        static void WriteNal(Stream output, ReadOnlySpan<byte> nal)
+        {
+            output.Write([0, 0, 0, 1]);
+            output.Write(nal);
+        }
+    }
+
+    private static void WriteHevcSpliceSlice(Stream output, ReadOnlySpan<byte> nal, bool convertCra)
+    {
+        if (nal.Length < 3)
+            throw new InvalidDataException("Truncated HEVC IRAP slice.");
+        output.Write([0, 0, 0, 1]);
+        output.WriteByte(convertCra ? (byte)((nal[0] & 0x81) | (16 << 1)) : nal[0]);
+        output.WriteByte(nal[1]);
+        var first = (byte)(nal[2] & ~0x40);
+        if (first != 0 || first == nal[2])
+        {
+            output.WriteByte(first);
+            output.Write(nal[3..]);
+            return;
+        }
+
+        // 非首个切片的首字节清零后，可能形成类似起始码的字节序列，或改变防竞争字节的位置。
+        // 因此按完整的 RBSP 重新插入防竞争字节，保持切片数据及其在 RBSP 中的偏移不变。
+        var rbsp = ArrayPool<byte>.Shared.Rent(nal.Length - 2);
+        try
+        {
+            var length = H264Splice.Unescape(nal[2..], rbsp);
+            rbsp[0] = first;
+            var escaped = ArrayPool<byte>.Shared.Rent(H264Splice.MaxEscapedLength(length));
+            try
+            {
+                var count = H264Splice.Escape(rbsp.AsSpan(0, length), escaped);
+                output.Write(escaped.AsSpan(0, count));
+            }
+            finally { ArrayPool<byte>.Shared.Return(escaped); }
+        }
+        finally { ArrayPool<byte>.Shared.Return(rbsp); }
+    }
+
     public static bool ContainsSps(ReadOnlySpan<byte> data, int lengthSize, bool hevc)
     {
         foreach (var range in EnumerateNals(data, lengthSize))
@@ -218,7 +304,8 @@ internal static class VideoBitstream
 
     /// <summary>从 avcC/hvcC 或 Annex B 附加数据中按原顺序取出参数集；返回长度字段字节数（Annex B 为 0）。</summary>
     /// <param name="keepLatestById">源参数集遇到同类型、同编号时采用最后读取的一份。</param>
-    public static int ReadParameterSets(ReadOnlySpan<byte> extradata, bool hevc, List<byte[]> sets, bool keepLatestById = false)
+    public static int ReadParameterSets(ReadOnlySpan<byte> extradata, bool hevc, List<byte[]> sets, bool keepLatestById = false,
+        List<byte[]>? configurationSei = null)
     {
         if (extradata.IsEmpty)
             return 0;
@@ -241,7 +328,11 @@ internal static class VideoBitstream
                     for (var i = 0; i < count; i++)
                     {
                         var size = BinaryPrimitives.ReadUInt16BigEndian(extradata[position..]);
-                        ReadSet(extradata.Slice(position + 2, size));
+                        var nal = extradata.Slice(position + 2, size);
+                        if (configurationSei is not null && nal.Length >= 2 && NalType(nal, true) is 39 or 40)
+                            configurationSei.Add(nal.ToArray());
+                        else
+                            ReadSet(nal);
                         position += 2 + size;
                     }
                 }
@@ -487,7 +578,7 @@ internal static class VideoBitstream
         return output.ToArray();
     }
 
-    private static int FindStartCode(ReadOnlySpan<byte> data, int from)
+    internal static int FindStartCode(ReadOnlySpan<byte> data, int from)
     {
         if (from < 0 || from >= data.Length)
             return -1;

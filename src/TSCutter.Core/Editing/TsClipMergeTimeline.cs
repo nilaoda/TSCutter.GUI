@@ -50,7 +50,10 @@ public struct TsClipMergeTimeline
         ObserveHeader(packetPid, packet[payloadOffset..]);
     }
 
-    public void ObserveHeader(int packetPid, ReadOnlySpan<byte> header)
+    public void ObserveHeader(int packetPid, ReadOnlySpan<byte> header) =>
+        ObserveHeader(packetPid, header, includeImplicitDts: false);
+
+    internal void ObserveHeader(int packetPid, ReadOnlySpan<byte> header, bool includeImplicitDts)
     {
         if (pid >= 0 && packetPid != pid)
             return;
@@ -79,12 +82,18 @@ public struct TsClipMergeTimeline
             HasSuccessor |= pts > FirstPts;
             ObserveMaximum(pts, ref maximumPts, ref previousMaximumPts);
         }
-        if ((header[7] >> 6) != 3 || header.Length < 19)
+        var explicitDts = (header[7] >> 6) == 3;
+        if (explicitDts)
+        {
+            if (header.Length < 19)
+                return;
+            field = header.Slice(14, 5);
+            if ((field[0] & 1) == 0 || (field[2] & 1) == 0 || (field[4] & 1) == 0)
+                return;
+        }
+        else if (!includeImplicitDts)
             return;
-        field = header.Slice(14, 5);
-        if ((field[0] & 1) == 0 || (field[2] & 1) == 0 || (field[4] & 1) == 0)
-            return;
-        // DTS 和 PTS 共用同一个回绕周期起点，不能分别从零展开。
+        // PES 未单独指定 DTS 时以 PTS 作为解码时间。两者必须按同一回绕周期展开，不能各自从零开始。
         if (!HasDts)
         {
             lastRawDts = lastRawPts;
@@ -116,6 +125,13 @@ public struct TsClipMergeTimeline
     }
     public readonly long EndDts => maximumDts + Interval(maximumDts, previousMaximumDts);
 
+    internal readonly long EndOfVideoPts(long? duration) => duration is { } value ? maximumPts + value : EndPts;
+    internal readonly long EndOfVideoDts(long? duration) => duration is { } value ? maximumDts + value : EndDts;
+    internal readonly long? VerifiedAudioEndPts => minimumEndPts == long.MinValue ? null : minimumEndPts;
+    internal readonly long LastRawPts => lastRawPts;
+    internal readonly long LastRawDts => lastRawDts;
+    internal readonly long MaximumDts => maximumDts;
+
     private static long Interval(long maximum, long previous) =>
         previous == long.MinValue ? 1 : Math.Max(1, maximum - previous);
 
@@ -136,12 +152,18 @@ public sealed class TsClipMergePcrTimeline
 {
     private const long TimestampWrap = 1L << 33;
     private const long PcrWrap = TimestampWrap * 300;
+    private readonly bool requireValidPcrExtension;
     private readonly Dictionary<int, Clock> last = [];
     private readonly Dictionary<int, long> heads = [];
     private readonly Dictionary<int, (bool Writable, int Counter, bool Payload)> firstPackets = [];
     private readonly HashSet<int> switches = [];
     private readonly HashSet<int> marked = [];
     private readonly Dictionary<int, byte[]> boundaryPackets = [];
+
+    public TsClipMergePcrTimeline() { }
+
+    internal TsClipMergePcrTimeline(bool requireValidPcrExtension) =>
+        this.requireValidPcrExtension = requireValidPcrExtension;
 
     public bool HasClocks => last.Count > 0;
     public bool HasAllHeads => heads.Count == last.Count;
@@ -160,9 +182,11 @@ public sealed class TsClipMergePcrTimeline
         var pid = ((packet[1] & 31) << 8) | packet[2];
         if (!last.ContainsKey(pid))
             return;
-        var writable = (packet[1] & 0x80) == 0 && (packet[3] & 0x20) != 0 && packet[4] is >= 1 and <= 183;
-        firstPackets.TryAdd(pid, (writable, packet[3] & 15, (packet[3] & 0x10) != 0));
         var hasPcr = TryRead(packet, out _, out var pcr, out var discontinuity);
+        var writable = (packet[1] & 0x80) == 0 && (packet[3] & 0x20) != 0 && packet[4] is >= 1 and <= 183;
+        if (requireValidPcrExtension && writable && (packet[5] & 0x10) != 0 && !hasPcr)
+            writable = false;
+        firstPackets.TryAdd(pid, (writable, packet[3] & 15, (packet[3] & 0x10) != 0));
         if (discontinuity)
             heads.TryAdd(pid, long.MinValue);
         else if (hasPcr)
@@ -291,9 +315,15 @@ public sealed class TsClipMergePcrTimeline
         return delta;
     }
 
-    private static bool TryRead(ReadOnlySpan<byte> packet, out int pid, out long pcr, out bool discontinuity)
+    private bool TryRead(ReadOnlySpan<byte> packet, out int pid, out long pcr, out bool discontinuity)
     {
         pid = ((packet[1] & 31) << 8) | packet[2];
+        if (requireValidPcrExtension)
+        {
+            var info = TsPacketParser.Parse(packet);
+            discontinuity = info.IsValid && !info.TransportError && info.Discontinuity;
+            return TsJoinPcrSeam.TryRead(packet, info, out pcr);
+        }
         pcr = 0;
         discontinuity = false;
         if ((packet[1] & 0x80) != 0 || (packet[3] & 0x20) == 0 || packet[4] > 183 ||

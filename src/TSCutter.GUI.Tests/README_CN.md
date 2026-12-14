@@ -46,6 +46,8 @@ python tools/prepare-test-media.py --group remux subtitles
 各组生成器也能单独运行；不传目录时使用相同的默认位置。`--font` 可以为字幕附件测试指定 TTF/OTF 字体。
 生成脚本只负责测试数据，不下载工具，不修改应用配置，也不会在每次 `dotnet test` 时重新编码。
 
+`JoinerExportServiceTests` 只使用合成素材和临时文件。运行 `python tools/prepare-test-media.py --group frameaccurate remux` 即可准备所需素材。`joiner-dvb-a.ts` 与 `joiner-split-ac3.ts` 的音频内容和时间戳相同，后者将 AC-3 帧拆到相邻的 PES 包中，用于验证接缝处没有截帧。
+
 ## 可选的光盘镜像测试
 
 执行 `python tools/prepare-test-media.py --group iso` 生成合成 DVD 和蓝光镜像。

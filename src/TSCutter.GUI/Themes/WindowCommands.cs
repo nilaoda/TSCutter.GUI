@@ -1,11 +1,14 @@
 using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Classic.CommonControls.Dialogs;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.Themes;
 
@@ -15,6 +18,30 @@ public static class WindowCommands
     private static readonly ConditionalWeakTable<Window, object> PendingCloses = new();
 
     public static IRelayCommand<Window> Close { get; } = new RelayCommand<Window>(window => window?.Close());
+
+    // Web 编辑器的工具窗口不能比虚拟桌面大，否则底部的操作按钮会被裁掉。
+    internal static void FitInWebViewport(Window window)
+    {
+        if (WebUiSession.Current is null || Application.Current?.ApplicationLifetime is not
+            IClassicDesktopStyleApplicationLifetime { MainWindow: { } viewport })
+            return;
+
+        var preferredWidth = window.Width;
+        var preferredHeight = window.Height;
+        void Fit()
+        {
+            if (viewport.ClientSize is { Width: > 16, Height: > 16 } size)
+            {
+                window.Width = Math.Min(preferredWidth, size.Width - 16);
+                window.Height = Math.Min(preferredHeight, size.Height - 16);
+            }
+        }
+
+        void OnViewportSizeChanged(object? sender, SizeChangedEventArgs e) => Fit();
+        Fit();
+        window.Opened += (_, _) => viewport.SizeChanged += OnViewportSizeChanged;
+        window.Closed += (_, _) => viewport.SizeChanged -= OnViewportSizeChanged;
+    }
 
     /// <summary>任务运行时先确认关闭；确认前不取消任务，也不释放窗口状态。</summary>
     internal static void ConfirmBeforeClose(Window window, Func<bool> isBusy)

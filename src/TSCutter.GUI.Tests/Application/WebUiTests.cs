@@ -113,6 +113,10 @@ public sealed class WebUiTests
             Assert.Throws<IOException>(() => restrictedAccess.PublishOutput(temporary, destination, overwrite: false));
             Assert.Equal("existing", File.ReadAllText(destination));
             Assert.Equal("new", File.ReadAllText(temporary));
+            restrictedAccess.GrantOverwrite(destination);
+            Assert.Throws<IOException>(() => ((IMediaFileAccess)restrictedAccess).PublishApprovedOutput(temporary, destination, overwrite: false));
+            Assert.Equal("existing", File.ReadAllText(destination));
+            Assert.True(restrictedAccess.TryConsumeOverwrite(destination));
 
             Assert.Throws<IOException>(() => restrictedAccess.OpenOutput(source));
             restrictedAccess.GrantOverwrite(destination);

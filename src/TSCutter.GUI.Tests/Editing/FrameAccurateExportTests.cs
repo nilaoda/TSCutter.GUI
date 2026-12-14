@@ -238,7 +238,7 @@ public sealed class FrameAccurateExportTests
         return offset - 8;
     }
 
-    private static void AssertFirstFrameHdr(string path, AVColorTransferCharacteristic transfer, bool expectMastering)
+    internal static void AssertFirstFrameHdr(string path, AVColorTransferCharacteristic transfer, bool expectMastering)
     {
         var (actualTransfer, format, mastering) = FirstFrameHdr(path);
         Assert.Equal(transfer, actualTransfer);

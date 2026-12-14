@@ -27,6 +27,8 @@ public partial class MainWindowViewModel
         get => ClipMode == ClipListMode.Remove;
         set
         {
+            if (IsEditingJoinerEntry)
+                return;
             var mode = value ? ClipListMode.Remove : ClipListMode.Keep;
             if (mode == ClipMode)
                 return;
@@ -64,6 +66,7 @@ public partial class MainWindowViewModel
         ExportRemovingSelectedRangesCommand.NotifyCanExecuteChanged();
         SaveVideoClickCommand.NotifyCanExecuteChanged();
         AddToQueueCommand.NotifyCanExecuteChanged();
+        AddToJoinerCommand.NotifyCanExecuteChanged();
         ExportAllCommand.NotifyCanExecuteChanged();
         MergeSelectedClipsCommand.NotifyCanExecuteChanged();
     }

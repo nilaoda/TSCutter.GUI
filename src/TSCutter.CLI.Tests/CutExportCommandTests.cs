@@ -80,6 +80,67 @@ public sealed class CutExportCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task OfflineSummaryCountsJoinerEntriesSeparatelyFromQueuedExports()
+    {
+        RepairCommandTests.WriteStream(Source, 100, _ => true);
+        var legacyPath = QueueProject(Source, new FileInfo(Source).Length);
+        var projectPath = Output("joiner.tscut");
+        var project = new CutterProject { Version = 7, Joiner = JoinerWithSource(Source) };
+        File.WriteAllText(projectPath, CutterProjectFile.Serialize(project));
+        await RunAsync(ExitCodes.InvalidInput, "export", projectPath, "--queue");
+
+        File.Delete(Source);
+        var legacy = (await RunAsync(ExitCodes.Success, "export", legacyPath)).Output.Report();
+        Assert.Equal(0, legacy.Number("joiner_entries"));
+        Assert.Single(legacy.Rows("queue"));
+        var summary = (await RunAsync(ExitCodes.Success, "export", projectPath)).Output.Report();
+        Assert.Equal(1, summary.Number("joiner_entries"));
+        Assert.Empty(summary.Rows("queue"));
+    }
+
+    [Fact]
+    public async Task TimelineAndRedirectedQueueCannotOverwriteAJoinerSource()
+    {
+        RepairCommandTests.WriteStream(Source, 100, _ => true);
+        var folder = Directory.CreateDirectory(Output("inputs")).FullName;
+        var joinerSource = Path.Combine(folder, "a.ts");
+        RepairCommandTests.WriteStream(joinerSource, 50, _ => true);
+        var original = File.ReadAllBytes(joinerSource);
+        var projectPath = QueueProject(Source, new FileInfo(Source).Length);
+        var project = CutterProjectFile.Deserialize(File.ReadAllText(projectPath), out _);
+        project.Version = 7;
+        project.Source = project.Queue[0].Source;
+        project.Clips = [new ProjectClip { EndPosition = 188 * 20, EndTime = 1, IsSelected = true }];
+        project.Joiner = JoinerWithSource(joinerSource);
+        File.WriteAllText(projectPath, CutterProjectFile.Serialize(project));
+
+        var timeline = await RunAsync(ExitCodes.FileError, "export", projectPath, "-o", joinerSource, "--overwrite");
+        Assert.Contains("different file", timeline.Error);
+        var queue = await RunAsync(ExitCodes.FileError, "export", projectPath, "--queue", "--output-dir", folder, "--overwrite");
+        Assert.Contains("different file", queue.Error);
+        Assert.Equal(original, File.ReadAllBytes(joinerSource));
+
+        var result = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue");
+        Assert.Equal(Output("a.ts"), Assert.Single(result.Output.Report().Rows("items")).Text("output"));
+    }
+
+    private static ProjectJoiner JoinerWithSource(string path) => new()
+    {
+        Entries =
+        [
+            new ProjectJoinerItem
+            {
+                Source = CutterProjectFile.Snapshot(path),
+                Ranges =
+                [
+                    new KeptRange(new KeptBoundary(0, 0, 0), new KeptBoundary(0.4, 36_000, 188 * 10)),
+                    new KeptRange(new KeptBoundary(0.8, 72_000, 188 * 20), null)
+                ]
+            }
+        ]
+    };
+
+    [Fact]
     public async Task OverwriteReplacesAnExistingQueueTarget()
     {
         RepairCommandTests.WriteStream(Source, 2000, _ => true);
@@ -261,7 +322,7 @@ public sealed class CutExportCommandTests : IDisposable
     [Fact]
     public async Task QueuedTsItemsApplyTheRequestedOutputProcessing()
     {
-        // 视频从第 5 帧开始（PTS 18000），每 4 个包后插入一个空包。
+        // 跳过前 5 帧，使首帧 PTS 为 18,000；每 4 个 TS 包后插入一个空包。
         RepairCommandTests.WriteStream(Source, 40, frame => frame >= 5);
         var packets = File.ReadAllBytes(Source).Chunk(188).ToArray();
         var withNulls = packets.SelectMany((packet, index) => index % 4 == 3 ? [packet, NullPacket()] : new[] { packet })

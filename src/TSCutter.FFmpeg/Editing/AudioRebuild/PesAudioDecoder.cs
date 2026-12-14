@@ -7,7 +7,7 @@ namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 
 /// <summary>
 /// 从 PES 负载解码普通音轨（MPEG 音频、AAC、AC3、E-AC3）：先把负载切成完整的编码帧（帧可以跨越 PES），
-/// 解码后交出带 90 kHz 时间戳的画面。PES 的 PTS 属于负载中开始的第一帧；同一 PES 中后续帧的时间按样本数推算。
+/// 解码后交出带 90 kHz 时间戳的音频帧。PES 的 PTS 属于负载中开始的第一帧；同一 PES 中后续帧的时间按样本数推算。
 /// MPEG 音频与 ADTS AAC 按帧头中的帧长自行切分（FFmpeg 的解析器会丢掉 MPEG 音频的第一帧），其他编码用 FFmpeg 的解析器。
 /// </summary>
 internal sealed unsafe class PesAudioDecoder : IDisposable
@@ -97,7 +97,7 @@ internal sealed unsafe class PesAudioDecoder : IDisposable
         return new PesAudioDecoder(context, parser, splitter);
     }
 
-    /// <summary>送入一个 PES 的负载，按顺序交出解出的画面与时间戳（画面在回调返回后释放）。</summary>
+    /// <summary>送入一个 PES 的负载，按顺序返回解码后的音频帧与时间戳（回调返回后释放帧引用）。</summary>
     public void Decode(ReadOnlySpan<byte> payload, long pts90k, Action<Frame, long> onFrame)
     {
         if (splitter is not null)
@@ -213,15 +213,6 @@ internal sealed unsafe class PesAudioDecoder : IDisposable
 /// </summary>
 internal sealed class HeaderFrameSplitter
 {
-    private static readonly int[][] MpegBitrates =
-    [
-        [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448], // MPEG-1 Layer I
-        [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],    // MPEG-1 Layer II
-        [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],     // MPEG-1 Layer III
-        [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],    // MPEG-2/2.5 Layer I
-        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]          // MPEG-2/2.5 Layer II/III
-    ];
-
     private readonly bool adts;
     private byte[] buffer = new byte[8192];
     private int count;
@@ -293,7 +284,8 @@ internal sealed class HeaderFrameSplitter
             timestamps.RemoveRange(0, stale);
     }
 
-    private int FrameLength(ReadOnlySpan<byte> data) => adts ? AdtsLength(data) : MpegLength(data);
+    private int FrameLength(ReadOnlySpan<byte> data) => adts ? AdtsLength(data)
+        : TsClipMergeAudioFrames.ReadMpegAudioFrameLength(data, out _, out _);
 
     private static int AdtsLength(ReadOnlySpan<byte> data)
     {
@@ -301,28 +293,5 @@ internal sealed class HeaderFrameSplitter
             return 0;
         var length = ((data[3] & 0x03) << 11) | (data[4] << 3) | (data[5] >> 5);
         return length >= 7 ? length : 0;
-    }
-
-    private static int MpegLength(ReadOnlySpan<byte> data)
-    {
-        if (data[0] != 0xFF || (data[1] & 0xE0) != 0xE0)
-            return 0;
-        var version = (data[1] >> 3) & 0x03; // 3 = MPEG-1，2 = MPEG-2，0 = MPEG-2.5
-        var layer = (data[1] >> 1) & 0x03;   // 3 = Layer I，2 = Layer II，1 = Layer III
-        var bitrateIndex = data[2] >> 4;
-        var rateIndex = (data[2] >> 2) & 0x03;
-        var padding = (data[2] >> 1) & 0x01;
-        if (version == 1 || layer == 0 || bitrateIndex is 0 or 15 || rateIndex == 3)
-            return 0;
-        int[] rates = version switch { 3 => [44100, 48000, 32000], 2 => [22050, 24000, 16000], _ => [11025, 12000, 8000] };
-        var rate = rates[rateIndex];
-        var table = version == 3 ? 3 - layer : layer == 3 ? 3 : 4;
-        var bitrate = MpegBitrates[table][bitrateIndex] * 1000;
-        return layer switch
-        {
-            3 => (12 * bitrate / rate + padding) * 4,
-            2 => 144 * bitrate / rate + padding,
-            _ => (version == 3 ? 144 : 72) * bitrate / rate + padding
-        };
     }
 }

@@ -8,6 +8,7 @@ using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
+using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.Views;
 using Xunit;
 
@@ -15,7 +16,7 @@ namespace TSCutter.GUI.Tests.Editing;
 
 /// <summary>
 /// 主窗口的自动保存与恢复：标记片段后写入恢复文件，另一个实例按遗留文件恢复出相同的片段并标记为未保存；
-/// 已打开的工程只在有修改时写入，恢复后仍指向原工程；关闭视频、关闭设置时删除恢复文件。
+/// 已打开的工程只在有修改时写入，恢复后仍指向原工程；关闭视频后若仍有未保存的合并队列，则保留恢复文件。
 /// </summary>
 [Collection("Avalonia UI")]
 public sealed class ProjectRecoveryWorkflowTests
@@ -196,6 +197,77 @@ public sealed class ProjectRecoveryWorkflowTests
             if (Directory.Exists(directory))
                 Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task ClosingVideoKeepsUnsavedJoinerForRecovery()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.mp4");
+        var directory = Directory.CreateTempSubdirectory("tscutter-joiner-recovery-");
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        try
+        {
+            await headless.Dispatch<bool>(async () =>
+            {
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(new LocalizationService());
+                var first = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
+                first.RecoveryStore = new ProjectRecoveryStore(directory.FullName, Crashed, _ => false);
+                first.VideoPath = source;
+                Assert.True(await LoadVideoAsync(first));
+                await first.AddClipCommand.ExecuteAsync(null);
+                await RemoveModeWorkflowTests.Settle();
+                first.SelectAllClipsCommand.Execute(null);
+                await first.AddToJoinerCommand.ExecuteAsync(null);
+                Assert.True(first.HasUnsavedProjectChanges);
+
+                // 即使删掉草稿中唯一的片段，恢复文件也应保留编辑前的片段和合并队列。
+                var entries = (JoinerQueue)typeof(MainWindowViewModel).GetField("_joinerEntries", Private)!.GetValue(first)!;
+                entries.IsEditing = true;
+                var edit = first.BeginJoinerDraft(Assert.Single(entries));
+                first.RemoveClipCommand.Execute(null);
+                Assert.Empty(first.Clips);
+                await first.SaveRecoveryAsync();
+                var snapshot = ProjectRecoveryStore.Read(first.RecoveryStore.OwnFilePath).Project;
+                Assert.Single(snapshot.Clips);
+                Assert.Single(Assert.Single(snapshot.Joiner!.Entries).Ranges);
+                first.CancelJoinerDraft();
+                Assert.Null(await edit);
+                entries.IsEditing = false;
+
+                // 模拟主窗口打开光盘的情况。恢复文件应只保存合并队列，不包含光盘源和主窗口片段。
+                typeof(MainWindowViewModel).GetField("_discInput", Private)!.SetValue(first,
+                    new DiscInput(DiscKind.Dvd, "disc", 1, 1, TimeSpan.FromMinutes(1), []));
+                await first.SaveRecoveryAsync();
+                snapshot = ProjectRecoveryStore.Read(first.RecoveryStore.OwnFilePath).Project;
+                Assert.Null(snapshot.Source);
+                Assert.Empty(snapshot.Clips);
+                Assert.Single(snapshot.Joiner!.Entries);
+
+                await first.CloseVideoClickCommand.ExecuteAsync(null);
+                Assert.False(first.IsVideoInitialized);
+                Assert.True(first.HasUnsavedProjectChanges);
+                await first.SaveRecoveryAsync();
+                first.Close();
+
+                var next = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
+                next.RecoveryStore = new ProjectRecoveryStore(directory.FullName, Restarted, _ => false);
+                var orphan = Assert.Single(next.RecoveryStore.FindOrphans());
+                Assert.Equal(source, orphan.SourcePath);
+                Assert.Equal(1, orphan.JoinerCount);
+                Assert.True(next.RecoveryStore.Claim(orphan));
+                Assert.True(await RestoreAsync(next, null, next.RecoveryStore.OwnFilePath));
+                var queue = (JoinerQueue)typeof(MainWindowViewModel).GetField("_joinerEntries", Private)!.GetValue(next)!;
+                Assert.Equal(source, Assert.Single(queue).SourcePath);
+                Assert.True(next.HasUnsavedProjectChanges);
+                Assert.True(next.SaveProjectCommand.CanExecute(null));
+                next.DiscardRecoveryOnExit();
+                next.Close();
+                return true;
+            }, CancellationToken.None);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Fact]

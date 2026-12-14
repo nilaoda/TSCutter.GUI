@@ -26,6 +26,25 @@ public interface IMediaFileAccess
     /// <summary>把同目录下写完的临时文件发布为最终输出。</summary>
     void PublishOutput(string temporaryPath, string outputPath, bool overwrite);
 
+    /// <summary>按当前任务已确认的覆盖选项发布，不沿用其他保存对话框的授权。</summary>
+    void PublishApprovedOutput(string temporaryPath, string outputPath, bool overwrite)
+    {
+        if (overwrite)
+        {
+            PublishOutput(temporaryPath, outputPath, overwrite: true);
+            return;
+        }
+        DemandOutput(outputPath);
+        try
+        {
+            PrivateOutputDirectory.MoveFileNoReplace(temporaryPath, outputPath);
+        }
+        catch (IOException error) when (IsOutputConflict(outputPath))
+        {
+            throw OutputConflict(outputPath, error);
+        }
+    }
+
     /// <summary>
     /// 即将以 <paramref name="mode"/> 打开输出：<see cref="FileMode.Create"/> 先经 <see cref="BeginMediaOutput"/> 检查并处理已有目标，
     /// 再改为 <see cref="FileMode.CreateNew"/>，使文件系统在创建时检查重名；其他模式原样返回。

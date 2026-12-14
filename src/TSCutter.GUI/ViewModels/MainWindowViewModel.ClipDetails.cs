@@ -24,7 +24,7 @@ public partial class MainWindowViewModel
             UpdateClipDetails(clip, dialog.ClipName, dialog.Notes, dialog.SelectedColor?.Value ?? "");
     }
 
-    private bool CanEditClipDetails(PickedClip? clip) => CanEditVideo && clip is not null && Clips.Contains(clip);
+    private bool CanEditClipDetails(PickedClip? clip) => CanEditVideo && !IsEditingJoinerEntry && clip is not null && Clips.Contains(clip);
 
     internal void UpdateClipDetails(PickedClip clip, string name, string notes, string color)
     {

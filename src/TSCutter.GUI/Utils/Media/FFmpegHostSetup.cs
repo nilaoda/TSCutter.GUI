@@ -48,6 +48,8 @@ internal static class FFmpegHostSetup
         public void BeginMediaOutput(string path, IEnumerable<string> sources) => Current.BeginMediaOutput(path, sources);
         public void PublishOutput(string temporaryPath, string outputPath, bool overwrite) =>
             Current.PublishOutput(temporaryPath, outputPath, overwrite);
+        public void PublishApprovedOutput(string temporaryPath, string outputPath, bool overwrite) =>
+            Current.PublishApprovedOutput(temporaryPath, outputPath, overwrite);
         public FileMode PrepareOutput(string path, FileMode mode, IEnumerable<string>? sources = null) =>
             Current.PrepareOutput(path, mode, sources);
         public FileStream OpenOutput(string path, FileMode mode = FileMode.Create, FileAccess access = FileAccess.Write,

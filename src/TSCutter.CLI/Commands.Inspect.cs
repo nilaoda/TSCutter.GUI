@@ -359,7 +359,7 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// export 只给工程时，从工程文件显示来源、保留或删除模式、剪辑方式、片段数与导出队列，不读取源媒体：
+    /// export 仅指定工程文件时，显示源文件、保留或删除模式、剪辑方式、片段数、合并条目数和导出队列。
     /// 源文件不在时照常显示，并标明它是否可用（原位置或工程文件夹中的同名文件）。
     /// </summary>
     internal static async Task<int> DescribeProjectAsync(CLIText text, string projectPath, JsonObject? json, CancellationToken token)
@@ -380,6 +380,7 @@ internal static partial class Commands
             return ExitCodes.InvalidInput;
         }
 
+        var joinerEntries = project.Joiner?.Entries.Count ?? 0;
         var folder = Path.GetDirectoryName(projectPath)!;
         bool Available(ProjectSource source) => File.Exists(source.Path) ||
             File.Exists(Path.Combine(folder, Path.GetFileName(source.Path)));
@@ -393,6 +394,7 @@ internal static partial class Commands
             json["precision"] = project.Source is null ? null : project.CutMode == ClipCutMode.FrameAccurate ? "frame-accurate" : "keyframe";
             json["clips"] = project.Source is null ? (int?)null : project.Clips.Count;
             json["selected_clips"] = project.Source is null ? (int?)null : project.Clips.Count(clip => clip.IsSelected);
+            json["joiner_entries"] = joinerEntries;
             json["queue"] = JsonRows(project.Queue.Select((item, index) => (item, index)), entry => new JsonObject
             {
                 ["queue_item"] = entry.index + 1,
@@ -417,6 +419,7 @@ internal static partial class Commands
             WriteTextField(text.String_Inspect_Clips, Invariant(project.Clips.Count));
             WriteTextField(text.String_Inspect_SelectedClips, Invariant(project.Clips.Count(clip => clip.IsSelected)));
         }
+        WriteTextField(text.String_Inspect_JoinerEntries, Invariant(joinerEntries));
         WriteTextField(text.String_Inspect_Queue, Invariant(project.Queue.Count));
         for (var index = 0; index < project.Queue.Count; index++)
         {

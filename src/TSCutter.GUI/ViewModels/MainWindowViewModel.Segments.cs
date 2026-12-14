@@ -220,20 +220,35 @@ public partial class MainWindowViewModel
     {
         if (item is null || !CanMarkVideo)
             return;
+        var draft = _joinerEdit;
+        var video = _videoInstance;
         await PausePlaybackForNavigationAsync();
         await SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(item.JumpStartSeconds));
-        if (!CanMarkVideo)
+        if (!CanMarkVideo || !ReferenceEquals(draft, _joinerEdit) || !ReferenceEquals(video, _videoInstance))
             return;
-        RecordHistory();
-        var clip = AddClipCore();
-        clip.Name = item.Title;
-        if (!item.EndsAtEnd)
+        // 定位终点前，片段会暂时延伸到文件末尾。此时禁止加入合并队列或应用条目修改。
+        _addingBoundedSegmentClip = !item.EndsAtEnd;
+        AddToJoinerCommand.NotifyCanExecuteChanged();
+        ApplyJoinerEditCommand.NotifyCanExecuteChanged();
+        try
         {
-            await SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(item.EndSeconds));
-            if (ReferenceEquals(SelectedClip, clip))
-                await MarkClipEndCoreAsync(ensureSelectedClip: false);
+            RecordHistory();
+            var clip = AddClipCore();
+            clip.Name = item.Title;
+            if (!item.EndsAtEnd)
+            {
+                await SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(item.EndSeconds));
+                if (ReferenceEquals(SelectedClip, clip))
+                    await MarkClipEndCoreAsync(ensureSelectedClip: false);
+            }
+            if (item.Kind == TimelineSegmentKind.EpgProgram && Clips.Contains(clip))
+                clip.NeedsBoundaryReview = true;
         }
-        if (item.Kind == TimelineSegmentKind.EpgProgram && Clips.Contains(clip))
-            clip.NeedsBoundaryReview = true;
+        finally
+        {
+            _addingBoundedSegmentClip = false;
+            AddToJoinerCommand.NotifyCanExecuteChanged();
+            ApplyJoinerEditCommand.NotifyCanExecuteChanged();
+        }
     }
 }

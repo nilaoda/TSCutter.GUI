@@ -11,6 +11,8 @@ namespace TSCutter.FFmpeg.Media;
 public unsafe class MediaInputFile : FormatContext
 {
     private readonly AVIOInterruptCB_callback interruptCallback;
+    internal string? InputPath { get; init; }
+    internal bool IsInterrupted => interruptCallback(null) != 0;
 
     protected MediaInputFile(AVFormatContext* context, AVIOInterruptCB_callback callback) : base(context, isOwner: true) =>
         interruptCallback = callback;
@@ -38,7 +40,7 @@ public unsafe class MediaInputFile : FormatContext
     {
         var callback = CreateInterruptCallback(shouldInterrupt);
         var context = OpenContext(path, callback, tsSyncOffset);
-        return new MediaInputFile(context, callback);
+        return new MediaInputFile(context, callback) { InputPath = path };
     }
 
     /// <summary>打开文件并返回原生输入上下文；失败时抛出异常，不留下上下文。调用方须在上下文存续期间保持回调存活。</summary>

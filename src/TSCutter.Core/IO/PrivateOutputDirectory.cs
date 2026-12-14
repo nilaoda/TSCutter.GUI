@@ -21,6 +21,20 @@ internal static class PrivateOutputDirectory
         throw new IOException($"{path}: {detail.Message}", detail);
     }
 
+    /// <summary>在同一卷内移动文件以发布成品，移动时目标路径必须仍未被占用。若无法原子地检查重名并移动文件，则拒绝发布。</summary>
+    public static void MoveFileNoReplace(string temporaryPath, string outputPath)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            File.Move(temporaryPath, outputPath, overwrite: false);
+            return;
+        }
+        if ((OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()) &&
+            UnixPrivateOutput.TryMoveNoReplace(temporaryPath, outputPath))
+            return;
+        throw new IOException($"{outputPath}: the file system cannot publish without replacing an existing file.");
+    }
+
     public static bool TryRemoveEmpty(string path)
     {
         if (!OperatingSystem.IsWindows())
@@ -121,6 +135,9 @@ internal static class UnixPrivateOutput
         }
     }
 
+    internal static FileVersionStamp? ReadVersion(SafeFileHandle handle) =>
+        FStat(handle, out var status) == 0 && status.IsRegular ? status.Version : null;
+
     public static bool Matches(SafeFileHandle original, string path) =>
         FStat(original, out var identity) == 0 && LStat(path, out var candidate) == 0 && candidate.Matches(identity);
 
@@ -180,6 +197,7 @@ internal static class UnixPrivateOutput
         private uint UserFlags;
         private uint HardLinkCount;
 
+        public readonly FileVersionStamp Version => new((ulong)Device, (ulong)Inode, 0, CTime, CTimeNsec);
         public readonly bool IsRegular => (Mode & FileTypeMask) == RegularFile;
         public readonly bool Matches(FileStatus other) => IsRegular && Device == other.Device && Inode == other.Inode;
     }

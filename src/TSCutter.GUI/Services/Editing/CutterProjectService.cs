@@ -64,9 +64,7 @@ internal static class CutterProjectService
         var fileAccess = MediaFileAccess.Current;
         if (fileAccess.IsRestricted)
         {
-            var sources = project.Queue.Select(item => item.Source.Path);
-            if (project.Source is not null)
-                sources = sources.Prepend(project.Source.Path);
+            var sources = CutterProjectFile.EnumerateSources(project).Select(source => source.Path);
             if (sourceLocations is not null)
                 sources = sources.Concat(sourceLocations.Values);
             var outputs = project.Queue.Select(item => item.OutputFilePath)
@@ -91,9 +89,8 @@ internal static class CutterProjectService
         var fullPath = Path.GetFullPath(path);
         MediaFileAccess.Current.DemandOutput(fullPath);
         if (!string.Equals(Path.GetExtension(fullPath), ".tscut", StringComparison.OrdinalIgnoreCase) ||
-            project.Source is not null && PathsEqual(fullPath, project.Source.Path) ||
-            project.Queue.Any(item => PathsEqual(fullPath, item.Source.Path) ||
-                                      PathsEqual(fullPath, item.OutputFilePath)))
+            CutterProjectFile.EnumerateSources(project).Any(source => PathsEqual(fullPath, source.Path)) ||
+            project.Queue.Any(item => PathsEqual(fullPath, item.OutputFilePath)))
             throw new InvalidDataException("The project path conflicts with a media file or export target.");
         var directory = Path.GetDirectoryName(fullPath)!;
         var temporaryPath = Path.Combine(directory,

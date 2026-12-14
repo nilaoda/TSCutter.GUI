@@ -337,7 +337,7 @@
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是節目 {1} 的軌道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未輸出的軌道</value></data>
   <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上選取的片段寫成一個檔案，與桌面端匯出同一專案相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。時間軸按專案儲存的剪輯模式匯出，佇列按每項儲存的模式執行；寫出任何檔案前檢查整個佇列的影格精確支援與目標。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。佇列中某項失敗時，已寫出的項目保留。
-只提供專案時，顯示來源、模式、片段數和匯出佇列，來源媒體不在也可以。
+只提供專案時，顯示來源、模式、片段數、合併項目數和匯出佇列，來源媒體不在也可以。--queue 不匯出合併項目。
 範例：
   tscutter export highlights.tscut -o highlights.ts
   tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
@@ -364,7 +364,7 @@
   <data name="String.Export.SourceRelocated" xml:space="preserve"><value>來源 {0} 改用專案資料夾中的：{1}</value></data>
   <data name="String.Export.SourceMissing" xml:space="preserve"><value>缺少專案的來源檔案：{0}。請放在專案檔案旁邊或原儲存位置。</value></data>
   <data name="String.Export.ProjectInvalid" xml:space="preserve"><value>專案檔案無效：{0}</value></data>
-  <data name="String.Export.NoTimeline" xml:space="preserve"><value>該專案沒有時間軸（只有佇列），請使用 --queue。</value></data>
+  <data name="String.Export.NoTimeline" xml:space="preserve"><value>該專案沒有時間軸。如有匯出佇列項目，請使用 --queue。</value></data>
   <data name="String.Export.NoSelection" xml:space="preserve"><value>專案時間軸上沒有選取的片段。</value></data>
   <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 個選取的片段的起訖是按時間自動產生、尚未在桌面端核對的，按儲存的位置匯出。</value></data>
   <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>輸出副檔名「{0}」與該專案不符，請使用 {1}。</value></data>
@@ -634,6 +634,7 @@
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>來源可用</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>片段數</value></data>
   <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>選取的片段數</value></data>
+  <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>合併項目數</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>佇列項目數</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>佇列項目 {0}</value></data>
   <data name="String.Inspect.FrameAccurate" xml:space="preserve"><value>影格精確</value></data>

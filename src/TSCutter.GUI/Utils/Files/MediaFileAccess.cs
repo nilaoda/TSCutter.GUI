@@ -45,6 +45,8 @@ internal sealed class MediaFileAccess : IMediaFileAccess
     void IMediaFileAccess.BeginMediaOutput(string path, IEnumerable<string> sources) => BeginMediaOutput(path, sources);
     void IMediaFileAccess.PublishOutput(string temporaryPath, string outputPath, bool overwrite) =>
         PublishOutput(temporaryPath, outputPath, overwrite);
+    void IMediaFileAccess.PublishApprovedOutput(string temporaryPath, string outputPath, bool overwrite) =>
+        MoveOutput(temporaryPath, outputPath, overwrite, requireAtomicMove: true);
     FileMode IMediaFileAccess.PrepareOutput(string path, FileMode mode, IEnumerable<string>? sources) =>
         PrepareOutput(path, mode, sources);
     FileStream IMediaFileAccess.OpenOutput(string path, FileMode mode, FileAccess access, FileShare share, int bufferSize,
@@ -194,13 +196,16 @@ internal sealed class MediaFileAccess : IMediaFileAccess
         MoveOutput(temporaryPath, outputPath, overwrite || granted);
     }
 
-    private void MoveOutput(string temporaryPath, string outputPath, bool overwrite)
+    private void MoveOutput(string temporaryPath, string outputPath, bool overwrite, bool requireAtomicMove = false)
     {
         // 创建和发布均由文件系统检查重名，禁止覆盖的写入不会替换并发生成的文件。
         DemandOutput(outputPath);
         try
         {
-            File.Move(temporaryPath, outputPath, overwrite);
+            if (requireAtomicMove && !overwrite)
+                PrivateOutputDirectory.MoveFileNoReplace(temporaryPath, outputPath);
+            else
+                File.Move(temporaryPath, outputPath, overwrite);
         }
         catch (IOException error) when (!overwrite && IsOutputConflict(outputPath))
         {

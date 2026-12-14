@@ -20,8 +20,8 @@ internal sealed unsafe class InterruptibleInputFormatContext : MediaInputFile
     internal bool HasIncompleteMatroska { get; set; }
 
     /// <summary>
-    /// DVD-Video 的视频只允许 MPEG-2 主档次主级别（MP@ML），dvdvideo 解复用器不填档次与级别；按规范补上，
-    /// 智能剪辑的编码检查与重编码参数（码率与 VBV 上限）据此确定。
+    /// 若 dvdvideo 解复用器未提供 DVD 标题中 MPEG-2 视频的档次或级别，按主档次、主级别（MP@ML）补全。
+    /// 智能剪辑据此检查编码兼容性，并确定重编码的码率和 VBV 缓冲区上限。
     /// </summary>
     protected override void CompleteStreamInfo()
     {
@@ -100,7 +100,7 @@ internal sealed unsafe class InterruptibleInputFormatContext : MediaInputFile
     public new static FormatContext Open(string path, Func<bool> shouldInterrupt, long tsSyncOffset = -1)
     {
         var callback = CreateInterruptCallback(shouldInterrupt);
-        return new InterruptibleInputFormatContext(OpenContext(path, callback, tsSyncOffset), callback);
+        return new InterruptibleInputFormatContext(OpenContext(path, callback, tsSyncOffset), callback) { InputPath = path };
     }
 
     // 光盘标题统一从镜像或目录按需读取：蓝光使用 libbluray 的播放列表与定位接口，

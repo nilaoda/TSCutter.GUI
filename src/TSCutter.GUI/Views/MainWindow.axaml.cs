@@ -46,6 +46,7 @@ public partial class MainWindow : ClassicWindow
 
     private MainWindowViewModel ViewModel => (DataContext as MainWindowViewModel)!;
     private MainWindowViewModel? _boundViewModel;
+    private bool _restoreExportQueueTab;
     private bool _restoreFocusOnActivation;
     private bool _closePromptActive;
     private bool _closeApproved;
@@ -195,7 +196,7 @@ public partial class MainWindow : ClassicWindow
             previous.Clips.CollectionChanged -= OnClipsCollectionChanged;
             previous.RecentItems.CollectionChanged -= OnRecentItemsChanged;
             previous.PropertyChanged -= FullScreenViewModelChanged;
-            previous.PropertyChanged -= CutModeViewModelChanged;
+            previous.PropertyChanged -= EditorViewModelChanged;
             if (previous.PlaybackTargetSizeProvider == GetPlaybackTargetSize)
                 previous.PlaybackTargetSizeProvider = null;
         }
@@ -208,7 +209,8 @@ public partial class MainWindow : ClassicWindow
         vm.Clips.CollectionChanged += OnClipsCollectionChanged;
         vm.RecentItems.CollectionChanged += OnRecentItemsChanged;
         vm.PropertyChanged += FullScreenViewModelChanged;
-        vm.PropertyChanged += CutModeViewModelChanged;
+        vm.PropertyChanged += EditorViewModelChanged;
+        SyncJoinerEditMode();
         SyncCutModeButton();
         SyncKeyFrameStripCapacity();
         RebuildRecentMenu();
@@ -250,10 +252,35 @@ public partial class MainWindow : ClassicWindow
         });
     }
 
-    private void CutModeViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void EditorViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainWindowViewModel.IsFrameAccurateMode))
             SyncCutModeButton();
+        else if (e.PropertyName == nameof(MainWindowViewModel.IsEditingJoinerEntry))
+            SyncJoinerEditMode();
+    }
+
+    private void SyncJoinerEditMode()
+    {
+        if (_boundViewModel?.IsEditingJoinerEntry != true)
+        {
+            ExportQueueTab.IsVisible = true;
+            if (_restoreExportQueueTab)
+                RightTabControl.SelectedItem = ExportQueueTab;
+            _restoreExportQueueTab = false;
+            return;
+        }
+
+        _restoreExportQueueTab = RightTabControl.SelectedItem == ExportQueueTab;
+        RightTabControl.SelectedIndex = 0;
+        ExportQueueTab.IsVisible = false;
+        if (!IsVisible)
+            return;
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        if (IsVideoFullScreen)
+            RequestFullScreenWindowState(fullScreenRestoreState);
+        Activate();
     }
 
     // 帧精确开关的选中状态始终取自实际模式：点击只请求切换，按钮自身的翻转不作数；
@@ -412,7 +439,7 @@ public partial class MainWindow : ClassicWindow
         }
         HideDropMask();
         var remoteRunning = WebUiLauncher.IsRunning;
-        if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.HasUnsavedProjectChanges))
+        if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.IsEditingJoinerEntry || ViewModel.HasUnsavedProjectChanges))
         {
             e.Cancel = true;
             if (_closePromptActive)
@@ -436,6 +463,7 @@ public partial class MainWindow : ClassicWindow
             return;
         }
         // 正常关闭：删除本实例的恢复文件，下次启动不再提示恢复。
+        ViewModel.StopJoinerUpdates();
         ViewModel.DiscardRecoveryOnExit();
         ViewModel.Close();
     }

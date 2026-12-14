@@ -5,6 +5,9 @@ using Microsoft.Win32.SafeHandles;
 
 namespace TSCutter.Core.IO;
 
+// 预检只记录文件标识与元数据变更时间，不长期持有源文件句柄。不能以此快照作为删除或覆盖文件的依据。
+internal readonly record struct FileVersionStamp(ulong Volume, ulong Low, ulong High, long ChangeTime, long ChangeTimeNsec);
+
 /// <summary>保留文件身份而不阻止移动，回滚时仅删除身份仍匹配的文件。</summary>
 internal sealed class OutputFileOwnership : IDisposable
 {
@@ -29,6 +32,16 @@ internal sealed class OutputFileOwnership : IDisposable
             return new OutputFileOwnership(handle);
         handle.Dispose();
         return new OutputFileOwnership(null);
+    }
+
+    internal static FileVersionStamp? ReadVersion(SafeFileHandle handle)
+    {
+        if (!OperatingSystem.IsWindows())
+            return OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() ? UnixPrivateOutput.ReadVersion(handle) : null;
+        const int fileBasicInfo = 0;
+        if (!GetIdentity(handle, out var id, 24) || !ReadBasicInfo(handle, fileBasicInfo, out var info, 40) || info.ChangeTime == 0)
+            return null;
+        return new(id.Volume, id.Low, id.High, info.ChangeTime, 0);
     }
 
     public bool TryDelete(string path) => TryDelete(path, out _);
@@ -90,6 +103,16 @@ internal sealed class OutputFileOwnership : IDisposable
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly record struct FileIdentity(ulong Volume, ulong Low, ulong High);
+
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    private struct FileBasicInfo
+    {
+        [FieldOffset(24)] public long ChangeTime;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFileInformationByHandleEx", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReadBasicInfo(SafeFileHandle handle, int informationClass, out FileBasicInfo info, uint size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileDisposition

@@ -41,6 +41,19 @@ public sealed class RemuxExportServiceTests
         Assert.False(settings.IsValid);
     }
 
+    [Fact]
+    public unsafe void StreamCompatibilityIncludesContainerSampleAspectRatio()
+    {
+        AVCodecParameters codec = new()
+        {
+            codec_type = AVMediaType.AVMEDIA_TYPE_VIDEO, codec_id = AVCodecID.AV_CODEC_ID_H264,
+            width = 128, height = 72, sample_aspect_ratio = new AVRational { num = 1, den = 1 }
+        };
+        AVStream first = new() { codecpar = &codec };
+        AVStream other = new() { codecpar = &codec, sample_aspect_ratio = new AVRational { num = 4, den = 3 } };
+        Assert.StartsWith("sample aspect ratio", RemuxExportService.StreamMismatch(&first, &other, compareMetadata: false));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -108,6 +121,30 @@ public sealed class RemuxExportServiceTests
         var unicodeAlias = Path.Combine(sourceDirectory, "Cafe\u0301.mp4");
         if (OperatingSystem.IsMacOS() && File.Exists(unicodeAlias)) AssertProtected(unicodeAlias, unicodeSource);
         Assert.Equal("source must survive", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public void SourceStampTracksChangesToSymbolicLinkTarget()
+    {
+        if (OperatingSystem.IsWindows()) // Windows 上创建符号链接可能需要额外权限。
+            return;
+
+        using var files = new TemporaryOutput("mp4");
+        var source = Path.ChangeExtension(files.Path, ".source.mp4");
+        var originalTime = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.WriteAllBytes(source, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(source, originalTime);
+        File.CreateSymbolicLink(files.Path, Path.GetFileName(source));
+
+        var stamp = Assert.Single(RemuxExportService.CaptureSource(files.Path, disc: null));
+        Assert.Equal(3L, stamp.Length);
+        Assert.Equal(originalTime, stamp.Modified);
+
+        var modifiedTime = originalTime.AddMinutes(1);
+        File.WriteAllBytes(source, [1, 2, 3, 4]);
+        File.SetLastWriteTimeUtc(source, modifiedTime);
+        Assert.Equal(stamp with { Length = 4, Modified = modifiedTime },
+            Assert.Single(RemuxExportService.CaptureSource(files.Path, disc: null)));
     }
 
     [TSCutter.GUI.Tests.FFmpeg.NativeRuntimeFact]
@@ -451,6 +488,52 @@ public sealed class RemuxExportServiceTests
         AssertLastChapterStarts(videoOutput, 11);
     }
 
+    [RemuxExportFact]
+    public async Task ExplicitVideoEofKeepsLastFrameButNotLongAudioTail()
+    {
+        using var source = new TemporaryOutput("mkv");
+        var settings = Settings("mkv", 0, 1);
+        var service = new RemuxExportService();
+        await service.ExportAsync(new(source.Path, [new(Fixture("long-audio.mp4"), 0, null, settings)]));
+        settings.TimelineOriginSeconds = VideoStart(source.Path);
+        using var target = new TemporaryOutput("mkv");
+        var segment = new RemuxExportSegment(source.Path, 0, 8, settings, EndExclusive: true)
+        {
+            EndAtVideoEof = true, VerifyJoinerBoundary = true
+        };
+        await RemuxExportService.CheckJoinerBoundariesAsync([segment], CancellationToken.None);
+        await service.ExportAsync(new(target.Path, [segment]));
+
+        using var output = Open(target.Path);
+        Assert.InRange(output.Duration / 1e6, 7.99, 8.03);
+        Assert.Equal(HashPackets(source.Path, settings.TimelineOriginSeconds, double.MaxValue), HashPackets(target.Path, 0, double.MaxValue));
+    }
+
+    [RemuxExportFact]
+    public async Task JoinerMkvCopyDoesNotReapplyDiscardedAacPriming()
+    {
+        using var source = new TemporaryOutput("mkv");
+        var settings = Settings("mkv", 0, 1);
+        await JoinerTranscodeService.ExportAsync(new(source.Path, [new(Fixture("multi.mp4"), 0, 2, settings)]), new HashSet<int> { 1 });
+        unsafe
+        {
+            using var input = Open(source.Path);
+            AVStream* audio = input.GetAudioStream();
+            Assert.True(audio->codecpar->initial_padding > 0);
+        }
+
+        using var target = new TemporaryOutput("mkv");
+        var segment = new RemuxExportSegment(source.Path, 0, null, settings) { VerifyJoinerBoundary = true };
+        await new RemuxExportService().ExportAsync(new(target.Path, [segment]));
+        unsafe
+        {
+            using var output = Open(target.Path);
+            AVStream* audio = output.GetAudioStream();
+            Assert.Equal(0, audio->codecpar->initial_padding);
+        }
+        Assert.Equal(HashPackets(source.Path, 0, double.MaxValue, 1), HashPackets(target.Path, 0, double.MaxValue, 1));
+    }
+
     private static unsafe void AssertLastChapterStarts(FormatContext input, double seconds)
     {
         AVFormatContext* raw = input;
@@ -688,6 +771,41 @@ public sealed class RemuxExportServiceTests
         await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path,
             [new(whole, 0, null, Settings("mp4", 0))]));
         Assert.Equal(HashPackets(whole, 0, double.MaxValue), HashPackets(target.Path, 0, double.MaxValue));
+    }
+
+    [RemuxExportFact]
+    public async Task JoinerRejectsExclusiveEndWithLeadingPicturesOnlyForCopiedVideo()
+    {
+        var segment = new RemuxExportSegment(Fixture("open-gop.mp4"), 0, 2, Settings("mp4", 0), EndExclusive: true)
+        {
+            VerifyJoinerBoundary = true
+        };
+        var error = await Assert.ThrowsAsync<RemuxExportException>(() =>
+            RemuxExportService.CheckJoinerBoundariesAsync([segment], CancellationToken.None));
+        Assert.Equal(RemuxExportError.UnsafeGop, error.Code);
+        await RemuxExportService.CheckJoinerBoundariesAsync([segment], CancellationToken.None, new HashSet<int> { 0 });
+
+        using var target = new TemporaryOutput("mp4");
+        error = await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(new(target.Path, [segment])));
+        Assert.Equal(RemuxExportError.UnsafeGop, error.Code);
+        Assert.False(File.Exists(target.Path));
+        await new RemuxExportService().ExportAsync(new(target.Path, [segment with { VerifyJoinerBoundary = false }]));
+        Assert.True(File.Exists(target.Path));
+    }
+
+    [RemuxExportFact]
+    public async Task JoinerExactVideoCanStartBeforeTheKeyframeReturnedByMovSeek()
+    {
+        var segment = new RemuxExportSegment(Fixture("open-gop.mp4"), 1.96, 2.08, Settings("mp4", 0), EndExclusive: true)
+        {
+            ExactTranscodedVideo = true, VerifyJoinerBoundary = true
+        };
+        using var target = new TemporaryOutput("mp4");
+        await JoinerTranscodeService.ExportAsync(new(target.Path, [segment]), new HashSet<int> { 0 });
+        var frames = DecodeVideoFrames(target.Path);
+        Assert.Equal(3, frames.Count);
+        Assert.Equal(0, frames[0].Time, 3);
+        Assert.Equal(0.08, frames[^1].Time, 3);
     }
 
     [RemuxExportFact]
