@@ -179,14 +179,14 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
             if (!program.ContainsStream(videoStreamIndex))
                 continue;
             var inProgram = context.Streams
-                .Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                .Where(stream => PreviewStreamUtil.IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
                 .FirstOrDefault(stream => program.ContainsStream(stream.Index));
             if (inProgram.IsValid)
                 return inProgram;
             return null; // 不能把其他节目的声音配到当前视频上。
         }
         return context.Streams
-            .Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+            .Where(stream => PreviewStreamUtil.IsAvailable(stream) && stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
             .Cast<MediaStream?>()
             .FirstOrDefault();
     }
@@ -387,7 +387,13 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
         formatContext = ReadOperation(() => options.Disc is { } disc
             ? InterruptibleInputFormatContext.Open(disc, () => IsInterrupted)
             : InterruptibleInputFormatContext.Open(options.FilePath, () => IsInterrupted, options.TsSyncOffset));
+        TsProbeEvidence? evidence = null;
+        if (options.Disc is null && formatContext.InputFormat?.Name == "mpegts")
+        {
+            evidence = TsScramblingProbe.ProbeDetails(options.FilePath, token);
+        }
         ReadOperation(() => { formatContext.LoadStreamInfo(); return true; });
+        PreviewStreamUtil.DiscardScrambledStreams(formatContext, evidence);
         videoStream = PreviewStreamUtil.ResolveVideo(formatContext, options.StreamSelection);
         videoStreamIndex = videoStream.Index;
         // 等待关键帧与追帧都按关键包判断；帧内刷新的 MPEG-2 须与导航一样补标入口包。

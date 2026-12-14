@@ -11,6 +11,72 @@ namespace TSCutter.GUI.Tests.Preview;
 
 public sealed class MediaInfoBuilderTests
 {
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PartiallyScrambledTsKeepsDetailsOnlyForClearTracks(bool audioScrambled)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "mpeg2.ts");
+        var path = TemporaryPath();
+        try
+        {
+            int scrambledPid;
+            using (var input = FormatContext.OpenInputUrl(source))
+            {
+                input.LoadStreamInfo();
+                scrambledPid = audioScrambled ? input.GetAudioStream().Id : input.GetVideoStream().Id;
+            }
+            var data = File.ReadAllBytes(source);
+            // 直播可能从 GOP 中间开始，前三个 GOP 不带序列头，仍须等到后面的参数头再报告分辨率。
+            var headersToSkip = audioScrambled ? 3 : 0;
+            for (var offset = 0; offset + TsPacket.Size <= data.Length; offset += TsPacket.Size)
+            {
+                var packet = TsPacketParser.Parse(data.AsSpan(offset, TsPacket.Size));
+                if (!packet.HasPayload)
+                    continue;
+                if (packet.Pid == scrambledPid)
+                    data[offset + 3] |= 0x80;
+                else if (headersToSkip > 0)
+                {
+                    var sequence = data.AsSpan(offset + packet.PayloadOffset, TsPacket.Size - packet.PayloadOffset)
+                        .IndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xB3]);
+                    if (sequence >= 0)
+                    {
+                        data[offset + packet.PayloadOffset + sequence + 3] = 0xB2;
+                        headersToSkip--;
+                    }
+                }
+            }
+            Assert.Equal(0, headersToSkip);
+            File.WriteAllBytes(path, data);
+
+            var info = MediaInfoBuilder.Read(path);
+            Assert.True(info.General.Encrypted);
+            var encrypted = Assert.Single(info.Streams.Where(stream => stream.Encrypted));
+            Assert.Equal(scrambledPid, encrypted.Pid);
+            Assert.Null(encrypted.Width);
+            Assert.Null(encrypted.FrameRate);
+            Assert.Null(encrypted.SampleRate);
+            Assert.Null(encrypted.Channels);
+            var clear = Assert.Single(info.Streams.Where(stream => !stream.Encrypted));
+            if (audioScrambled)
+            {
+                Assert.True(clear.Width > 0 && clear.Height > 0);
+                Assert.True(clear.FrameRate > 0);
+            }
+            else
+            {
+                Assert.True(clear.SampleRate > 0);
+                Assert.True(clear.Channels > 0);
+            }
+            var text = MediaInfoText.Render(info);
+            Assert.Contains("Encryption                         : Partially encrypted", text);
+            Assert.Contains("Encryption                         : Encrypted", text);
+            Assert.Contains("Encryption                         : Clear", text);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void AudioVividSeparates714BedFromFourObjects()
     {

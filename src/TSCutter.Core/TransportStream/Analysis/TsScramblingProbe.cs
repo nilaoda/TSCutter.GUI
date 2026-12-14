@@ -38,6 +38,13 @@ internal static class TsScramblingProbe
         return TsScramblingDetector.Probe(input, cancellationToken);
     }
 
+    internal static TsProbeEvidence ProbeDetails(string path, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var input = MediaFileUtil.OpenRead(path);
+        return TsScramblingDetector.ProbeDetails(input, cancellationToken);
+    }
+
     internal static (int PacketSize, int SyncOffset) FindPacketLayout(ReadOnlySpan<byte> data, bool validateHeaders = true) =>
         TsPacketLayout.FindLayout(data, validateHeaders);
 

@@ -16,7 +16,7 @@ internal static partial class MediaInfoText
         var sb = new StringBuilder();
         if (info.Disc is { } disc)
             WriteDisc(sb, info, disc);
-        else if (info.General.Encrypted)
+        else if (info.General.Encrypted && info.Streams.All(stream => stream.Index is null))
             WriteEncryptedTs(sb, info);
         else
             WriteFile(sb, info);
@@ -32,6 +32,8 @@ internal static partial class MediaInfoText
         AppendField(sb, "Complete name", general.Path);
         AppendField(sb, "Format", general.IsTransportStream ? "MPEG-TS" : general.Container ?? "Unknown");
         AppendField(sb, "File size", ToSize(general.FileSize ?? 0));
+        if (general.Encrypted)
+            AppendField(sb, "Encryption", info.Streams.Any(stream => !stream.Encrypted) ? "Partially encrypted" : "Encrypted");
         if (general.IsTransportStream) AppendValues(sb, "Network name", general.NetworkNames);
         AppendField(sb, "Duration", FormatDuration(general.Duration / 1_000_000.0));
         if (general.OverallBitRate is { } bitRate)
@@ -102,7 +104,7 @@ internal static partial class MediaInfoText
         AppendField(sb, "Format", "MPEG-TS");
         AppendField(sb, "File size", ToSize(general.FileSize ?? 0));
         AppendField(sb, "Duration", "Unknown");
-        AppendField(sb, "Encryption", "Encrypted");
+        AppendField(sb, "Encryption", info.Streams.Any(stream => !stream.Encrypted) ? "Partially encrypted" : "Encrypted");
         AppendValues(sb, "Network name", general.NetworkNames);
         foreach (var stream in info.Streams.OrderBy(stream => stream.Type switch
         {
@@ -121,7 +123,7 @@ internal static partial class MediaInfoText
             if (stream.CodecId is { } codecId) AppendField(sb, "Codec ID", codecId);
             if (stream.CompressionMode is { } compression) AppendField(sb, "Compression mode", compression);
             AppendValues(sb, "Language", stream.Languages.Select(LanguageName), stream.LanguagesChanged);
-            if (stream.Encrypted) AppendField(sb, "Encryption", "Encrypted");
+            AppendField(sb, "Encryption", stream.Encrypted ? "Encrypted" : "Clear");
         }
         foreach (var program in info.Programs)
         {
@@ -155,6 +157,8 @@ internal static partial class MediaInfoText
                     AppendValues(sb, "Codec", stream.Formats);
                     break;
             }
+            if (info.General.Encrypted)
+                AppendField(sb, "Encryption", stream.Encrypted ? "Encrypted" : "Clear");
             sb.AppendLine();
         }
     }

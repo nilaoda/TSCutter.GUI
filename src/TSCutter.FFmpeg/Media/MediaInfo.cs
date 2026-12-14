@@ -31,10 +31,10 @@ public sealed record MediaInfoGeneral
 
     public long? OverallBitRate { get; init; }
 
-    /// <summary>第一条轨道的平均帧率。</summary>
+    /// <summary>第一条未加扰轨道的平均帧率。</summary>
     public double? FrameRate { get; init; }
 
-    /// <summary>传输流已加密，只能读出传输层的信息。</summary>
+    /// <summary>传输流中至少一条节目轨道含有加扰数据；各轨道的状态由 <see cref="MediaInfoStream.Encrypted"/> 表示。</summary>
     public bool Encrypted { get; init; }
 }
 
@@ -45,7 +45,7 @@ public sealed record MediaInfoDisc(DiscKind Kind, bool IsFolder, long? ImageSize
 /// <summary>一条轨道。视频、音频各自的字段只在对应类型上填充。</summary>
 public sealed record MediaInfoStream
 {
-    /// <summary>FFmpeg 的流索引；加密传输流只按 PID 列出，没有索引。</summary>
+    /// <summary>FFmpeg 的流索引；仅有节目表信息时按 PID 列出，没有索引。</summary>
     public int? Index { get; init; }
 
     /// <summary>轨道 ID：传输流是 PID，其他容器是轨道号。</summary>

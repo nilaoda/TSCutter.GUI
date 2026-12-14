@@ -3018,6 +3018,10 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             if (_videoInstance is { HasIncompleteMatroska: true })
                 await ShowMessageAsync(LocalizationManager.Instance.String_Matroska_IncompleteWarning,
                     LocalizationManager.Instance.String_Matroska_IncompleteTitle, MessageBoxIcon.Warning);
+            if (_videoInstance is { ScrambledTracks.Count: > 0 } video)
+                await ShowMessageAsync(string.Format(LocalizationManager.Instance.String_PartiallyScrambledTs,
+                        string.Join(Environment.NewLine, video.ScrambledTracks.Select(track => track.Description))),
+                    LocalizationManager.Instance.String_PartiallyScrambledTsTitle, MessageBoxIcon.Warning);
             return true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
