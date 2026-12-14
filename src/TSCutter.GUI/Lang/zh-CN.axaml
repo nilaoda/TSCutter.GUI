@@ -45,6 +45,8 @@
     <x:String x:Key="String.Preview.SeekFailedTitle">无法定位</x:String>
     <x:String x:Key="String.MediaReadTimeout">读取视频超时。请尝试定位到其他位置，或检查文件是否加密或损坏。</x:String>
     <x:String x:Key="String.ScrambledTs">文件包含加密（加扰）的 TS 载荷，无法预览。预览前需要先解密。</x:String>
+    <x:String x:Key="String.PartiallyScrambledTsTitle">部分轨道仍有加扰</x:String>
+    <x:String x:Key="String.PartiallyScrambledTs">以下轨道仍包含加扰数据，无法预览或试听：&#10;{0}&#10;&#10;可以继续剪辑。原包剪辑会保留加扰数据，对应轨道仍需解扰才能播放。</x:String>
     <x:String x:Key="String.TsExport.Checking">正在检查导出片段…</x:String>
     <x:String x:Key="String.TsExport.UpdatingResults">正在更新导出信息…</x:String>
     <x:String x:Key="String.TsExport.TablesWarningTitle">节目表不完整</x:String>

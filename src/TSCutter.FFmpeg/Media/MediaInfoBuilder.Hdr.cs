@@ -17,7 +17,8 @@ public static partial class MediaInfoBuilder
         var remaining = new Dictionary<int, int>();
         foreach (var stream in input.Streams)
         {
-            if (stream.IsAttachedPicture || stream.Codecpar is not { } parameters
+            if (((AVStream*)stream)->discard == AVDiscard.AVDISCARD_ALL ||
+                stream.IsAttachedPicture || stream.Codecpar is not { } parameters
                 || parameters.CodecType != AVMediaType.AVMEDIA_TYPE_VIDEO)
                 continue;
             if (HdrMetadataProbe.Supports(parameters.CodecId))

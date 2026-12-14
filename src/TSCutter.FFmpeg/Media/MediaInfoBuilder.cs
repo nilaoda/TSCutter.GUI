@@ -39,14 +39,19 @@ public static partial class MediaInfoBuilder
         {
             ts = TsMediaInfoProbe.Read(filePath, cancellationToken);
             if (ts is { IsEncrypted: true, Streams.Count: > 0 })
-                return ReadEncryptedTs(filePath, ts);
+            {
+                var evidence = TsScramblingProbe.ProbeDetails(filePath, cancellationToken);
+                if (!ts.Streams.Keys.Any(pid => !ts.ScrambledPids.Contains(pid) && evidence.HasClearPesFor(pid)))
+                    return ReadEncryptedTs(filePath, ts);
+            }
         }
-        fc.LoadStreamInfo();
+        LoadStreamInfo(fc, ts);
         var scanTypes = new Dictionary<int, ScanTypeProbe>();
         var hdrMetadata = ReadHdrMetadata(fc, scanTypes);
 
         var fileSize = new FileInfo(filePath).Length;
-        var firstRate = fc.Streams.FirstOrDefault().AvgFrameRate;
+        var firstRate = fc.Streams.Where(stream => ts?.ScrambledPids.Contains(stream.Id) != true)
+            .Select(stream => stream.AvgFrameRate).FirstOrDefault();
         var general = new MediaInfoGeneral
         {
             Path = filePath,
@@ -57,7 +62,8 @@ public static partial class MediaInfoBuilder
             NetworkNames = ts?.NetworkNames.ToArray() ?? [],
             Duration = fc.Duration >= 0 ? fc.Duration : null,
             OverallBitRate = fc.BitRate > 0 ? fc.BitRate : null,
-            FrameRate = ValidRate(firstRate) ? firstRate.ToDouble() : null
+            FrameRate = ValidRate(firstRate) ? firstRate.ToDouble() : null,
+            Encrypted = ts?.IsEncrypted == true
         };
         var streams = ReadStreams(fc, fileSize, ts, null, hdrMetadata, scanTypes);
         var programs = fc.Programs.Select(program =>
@@ -84,6 +90,15 @@ public static partial class MediaInfoBuilder
             : metadata.TryGetValue(key, out var value) && !string.IsNullOrEmpty(value) ? [value] : [];
     }
 
+    private static unsafe void LoadStreamInfo(FormatContext input, TsMediaInfoProbe? ts)
+    {
+        input.LoadStreamInfo();
+        if (ts is { IsEncrypted: true })
+            foreach (var stream in input.Streams)
+                if (ts.ScrambledPids.Contains(stream.Id))
+                    ((AVStream*)stream)->discard = AVDiscard.AVDISCARD_ALL;
+    }
+
     /// <param name="fileSize">文件大小；光盘标题为空，此时不估算轨道大小。</param>
     /// <param name="titleDuration">光盘标题的时长，代替各轨道自己的时长。</param>
     private static MediaInfoStream[] ReadStreams(FormatContext fc, long? fileSize, TsMediaInfoProbe? ts,
@@ -97,6 +112,12 @@ public static partial class MediaInfoBuilder
             if (stream.Codecpar is not { } cp)
                 continue;
             var tsStream = ts?.Streams.GetValueOrDefault(stream.Id);
+            if (tsStream is not null && ts!.ScrambledPids.Contains(stream.Id))
+            {
+                // 加扰轨道只采用节目表信息，避免把解复用器猜测的声道、帧率或位深当成真实参数。
+                streams.Add(ReadTsStream(stream.Id, tsStream, encrypted: true) with { Index = stream.Index });
+                continue;
+            }
             var common = new MediaInfoStream
             {
                 Index = stream.Index,
@@ -135,7 +156,7 @@ public static partial class MediaInfoBuilder
     #region ----- Encrypted TS -----
     internal static string BuildEncryptedTs(string path, TsMediaInfoProbe ts) => MediaInfoText.Render(ReadEncryptedTs(path, ts));
 
-    /// <summary>加密传输流只能读出传输层：按 PID 列出 PMT 登记的轨道。</summary>
+    /// <summary>无法探测明文载荷时只报告传输层信息，按 PID 列出 PMT 登记的轨道。</summary>
     internal static MediaInfo ReadEncryptedTs(string path, TsMediaInfoProbe ts)
     {
         var general = new MediaInfoGeneral
@@ -148,29 +169,8 @@ public static partial class MediaInfoBuilder
             NetworkNames = ts.NetworkNames.ToArray(),
             Encrypted = true
         };
-        var streams = ts.Streams.OrderBy(entry => entry.Key).Select(entry =>
-        {
-            var (pid, stream) = (entry.Key, entry.Value);
-            return new MediaInfoStream
-            {
-                Id = pid,
-                Pid = pid,
-                Type = stream.ResolvedTypes.Any(TsStreamTypes.IsVideo) ? AVMediaType.AVMEDIA_TYPE_VIDEO
-                    : stream.ResolvedTypes.Any(type => TsStreamTypes.IsAudio(type)) ? AVMediaType.AVMEDIA_TYPE_AUDIO
-                    : AVMediaType.AVMEDIA_TYPE_DATA,
-                Programs = stream.Programs.Order().ToArray(),
-                Formats = stream.ResolvedTypes.Select(TsFormatName).ToArray(),
-                FormatInfo = stream.Types.Contains(TsStreamTypes.H264) ? "Advanced Video Codec" : null,
-                Profiles = stream.Profiles.ToArray(),
-                CodecId = string.Join(" / ", stream.Types.Order()),
-                StreamTypes = stream.Types.Order().Select(type => (int)type).ToArray(),
-                CompressionMode = stream.ResolvedTypes.Any(type => type is TsStreamTypes.Mpeg1Audio or TsStreamTypes.Mpeg2Audio)
-                    ? "Lossy" : null,
-                Languages = stream.Languages.ToArray(),
-                LanguagesChanged = stream.LanguagesChanged,
-                Encrypted = ts.ScrambledPids.Contains(pid)
-            };
-        }).ToArray();
+        var streams = ts.Streams.OrderBy(entry => entry.Key)
+            .Select(entry => ReadTsStream(entry.Key, entry.Value, ts.ScrambledPids.Contains(entry.Key))).ToArray();
         var programs = ts.Programs.Where(entry => entry.Value.PmtPid >= 0).OrderBy(entry => entry.Key)
             .Select(entry => new MediaInfoProgram
             {
@@ -182,6 +182,26 @@ public static partial class MediaInfoBuilder
             }).ToArray();
         return new MediaInfo(general, streams, programs);
     }
+
+    private static MediaInfoStream ReadTsStream(int pid, TsMediaInfoProbe.StreamInfo stream, bool encrypted) => new()
+    {
+        Id = pid,
+        Pid = pid,
+        Type = stream.ResolvedTypes.Any(TsStreamTypes.IsVideo) ? AVMediaType.AVMEDIA_TYPE_VIDEO
+            : stream.ResolvedTypes.Any(type => TsStreamTypes.IsAudio(type)) ? AVMediaType.AVMEDIA_TYPE_AUDIO
+            : AVMediaType.AVMEDIA_TYPE_DATA,
+        Programs = stream.Programs.Order().ToArray(),
+        Formats = stream.ResolvedTypes.Select(TsFormatName).ToArray(),
+        FormatInfo = stream.Types.Contains(TsStreamTypes.H264) ? "Advanced Video Codec" : null,
+        Profiles = stream.Profiles.ToArray(),
+        CodecId = string.Join(" / ", stream.Types.Order()),
+        StreamTypes = stream.Types.Order().Select(type => (int)type).ToArray(),
+        CompressionMode = stream.ResolvedTypes.Any(type => type is TsStreamTypes.Mpeg1Audio or TsStreamTypes.Mpeg2Audio)
+            ? "Lossy" : null,
+        Languages = stream.Languages.ToArray(),
+        LanguagesChanged = stream.LanguagesChanged,
+        Encrypted = encrypted
+    };
 
     private static string TsFormatName(byte type) => type switch
     {

@@ -78,6 +78,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     public PreviewStreamSelection? StreamSelection { get; private set; }
     public IReadOnlyList<PreviewSubtitleTrackOption> PreviewSubtitleTracks { get; private set; } = [];
     internal IReadOnlyList<PreviewAudioTrackOption> PreviewAudioTracks { get; private set; } = [];
+    internal IReadOnlyList<TsExportTrack> ScrambledTracks { get; private set; } = [];
     /// <summary>按 PID 识别出的杜比 E 轨（只识别可按字节剪辑的 TS）。</summary>
     /// <summary>可以多轨合并为 5.1 的节目（TS 原包导出时）。</summary>
     internal IReadOnlyList<ChannelMergeProgramInfo> ChannelMergePrograms { get; private set; } = [];
@@ -215,10 +216,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     {
         cancellationToken.ThrowIfCancellationRequested();
         var probedBeforeOpening = Disc is null && TsScramblingProbe.ShouldProbeBeforeOpening(videoPath);
-        var tsProbe = probedBeforeOpening ? TsScramblingProbe.Probe(videoPath, cancellationToken) : default;
+        var tsEvidence = probedBeforeOpening ? TsScramblingProbe.ProbeDetails(videoPath, cancellationToken) : null;
+        var tsProbe = tsEvidence?.Summary ?? default;
         if (tsProbe.Layout.PacketSize != 0)
             tsProbe.Layout.RequireSupported();
-        if (tsProbe.HasScrambledPayload)
+        if (tsProbe.HasScrambledPayload && tsEvidence?.HasClearPes != true)
             throw new ScrambledTsException();
 
         void OpenInput(long syncOffset = -1)
@@ -251,13 +253,14 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             exception is FFmpegException or NoVideoStreamException)
         {
             // 普通容器不额外扫描。自动探测失败时才检查其他后缀的损坏 TS。
-            tsProbe = TsScramblingProbe.Probe(videoPath, cancellationToken);
+            tsEvidence = TsScramblingProbe.ProbeDetails(videoPath, cancellationToken);
+            tsProbe = tsEvidence.Summary;
             probedBeforeOpening = true;
             if (tsProbe.Layout.PacketSize != 0)
                 tsProbe.Layout.RequireSupported();
             if (!tsProbe.IsSupportedTransportStream)
                 throw;
-            if (tsProbe.HasScrambledPayload)
+            if (tsProbe.HasScrambledPayload && !tsEvidence.HasClearPes)
                 throw new ScrambledTsException();
             inFc?.Dispose();
             OpenInput(tsProbe.Layout.PacketOffset);
@@ -266,13 +269,20 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var isMpegTs = Disc is null && inFc.InputFormat?.Name == "mpegts";
         // 其他后缀在解复用器确认 TS 后再探测，避免误扫普通容器中的 TS 相似数据。
         if (isMpegTs && !probedBeforeOpening)
-            tsProbe = TsScramblingProbe.Probe(videoPath, cancellationToken);
-        if (isMpegTs && tsProbe.HasScrambledPayload)
+        {
+            tsEvidence = TsScramblingProbe.ProbeDetails(videoPath, cancellationToken);
+            tsProbe = tsEvidence.Summary;
+        }
+        if (isMpegTs && tsProbe.HasScrambledPayload && tsEvidence?.HasClearPes != true)
             throw new ScrambledTsException();
+        // MPEG-TS 解复用器可能直到探测参数时才创建轨道，须按最终流列表再次排除。
+        if (isMpegTs)
+            PreviewStreamUtil.DiscardScrambledStreams(inFc, tsEvidence);
         CanBinaryClip = isMpegTs && tsProbe.IsSupportedTransportStream;
         CanRemuxClip = Disc is not null || RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
         if (CanRemuxClip) ExportTracks = RemuxExportService.DescribeTracks(inFc);
         else if (CanBinaryClip) TsExportTracks = DescribeTsTracks();
+        ScrambledTracks = TsExportTracks.Where(track => tsEvidence?.ScrambledPids.Contains(track.Pid) == true).ToArray();
         PacketLayout = tsProbe.Layout;
         if (isMpegTs)
             PacketLayout.RequireSupported();

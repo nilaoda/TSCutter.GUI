@@ -103,7 +103,7 @@ internal static partial class Commands
             ["frame_rate"] = general.FrameRate,
             ["encrypted"] = general.Encrypted
         };
-        // 加密传输流没有 FFmpeg 流索引，按 PID 列出。
+        // 仅有节目表信息的轨道按 PID 列出；已探测的轨道沿用 FFmpeg 流索引。
         var streams = JsonRows(info.Streams.OrderBy(stream => stream.Index ?? stream.Id), stream => new JsonObject
         {
             ["stream_index"] = stream.Index,
