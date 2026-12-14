@@ -19,6 +19,33 @@ public enum TsRemuxTransferCharacteristic : byte
     Hlg = 18
 }
 
+/// <summary>写入 PMT 的编码声明；AC-3 与 E-AC-3 使用 DVB 私有流及对应描述符。</summary>
+public enum TsRemuxStreamCodec : byte
+{
+    Mpeg1Video = TsStreamTypes.Mpeg1Video,
+    Mpeg2Video = TsStreamTypes.Mpeg2Video,
+    Mpeg4Video = TsStreamTypes.Mpeg4Video,
+    H264 = TsStreamTypes.H264,
+    Hevc = TsStreamTypes.Hevc,
+    Cavs = TsStreamTypes.Cavs,
+    Avs2 = TsStreamTypes.Avs2,
+    Avs3 = TsStreamTypes.Avs3,
+    Mpeg1Audio = TsStreamTypes.Mpeg1Audio,
+    Mpeg2Audio = TsStreamTypes.Mpeg2Audio,
+    Aac = TsStreamTypes.Aac,
+    AacLatm = TsStreamTypes.AacLatm,
+    Ac3 = TsStreamTypes.Ac3,
+    Eac3 = TsStreamTypes.Eac3Atsc,
+    Dts = TsStreamTypes.Dts,
+    Av3a = TsStreamTypes.Av3a,
+    // 以下值仅标识编辑选项。两种字幕均写为私有 PES，具体格式由描述符区分。
+    DvbSubtitle = 0x59,
+    DvbTeletext = 0x56
+}
+
+/// <summary>DVB 字幕的合成页和辅助页。图文电视使用杂志号及 BCD 页码。</summary>
+public readonly record struct TsRemuxSubtitlePage(ushort PageId, ushort AncillaryPageId);
+
 public enum TsRemuxErrorCode
 {
     SameFile,
@@ -42,7 +69,11 @@ public enum TsRemuxErrorCode
     InvalidTransferCharacteristic,
     ConflictingTransferCharacteristics,
     TransferCharacteristicRewriteFailed,
-    ProgramTableChanged
+    ProgramTableChanged,
+    InvalidStreamCodec,
+    InvalidStreamDescriptors,
+    ConflictingStreamCodecs,
+    MissingSubtitlePage
 }
 
 public sealed class TsRemuxException(TsRemuxErrorCode code, params object[] arguments) : Exception
@@ -121,6 +152,9 @@ public sealed class TsRemuxTrackConfiguration
     public required int OutputPid { get; init; }
     public required bool Keep { get; init; }
     public string? OutputLanguageCode { get; init; }
+    /// <summary>为 null 时保留源轨道的编码声明及编码描述符。</summary>
+    public TsRemuxStreamCodec? OutputCodec { get; init; }
+    public TsRemuxSubtitlePage? SubtitlePage { get; init; }
     public TsRemuxTransferCharacteristic? OutputTransferCharacteristic { get; init; }
     public int Order { get; init; }
 }

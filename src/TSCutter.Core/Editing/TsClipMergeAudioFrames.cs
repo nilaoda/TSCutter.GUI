@@ -354,7 +354,7 @@ public sealed partial class TsClipMergeAudioFrames
         return (samples, sampleRate);
     }
 
-    private static bool TryFrame(ReadOnlySpan<byte> data, out int length, out bool independent,
+    internal static bool TryFrame(ReadOnlySpan<byte> data, out int length, out bool independent,
         bool requireComplete = true)
     {
         length = 0;

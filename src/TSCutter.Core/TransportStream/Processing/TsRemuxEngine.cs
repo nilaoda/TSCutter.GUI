@@ -13,7 +13,7 @@ using TSCutter.Core.TransportStream.Psi;
 
 namespace TSCutter.Core.TransportStream.Processing;
 
-internal sealed class TsRemuxEngine
+internal sealed partial class TsRemuxEngine
 {
     private const int PacketSize = TsStreamAnalyzer.PacketSize;
     private const int ReadBufferSize = PacketSize * 32_768;
@@ -34,6 +34,7 @@ internal sealed class TsRemuxEngine
         var sourcePidMap = new Dictionary<int, int>();
         var sourcePidServiceIds = new Dictionary<int, int>();
         var transferChoices = new Dictionary<int, TsRemuxTransferCharacteristic?>();
+        var codecChoices = new Dictionary<int, TsRemuxStreamCodec?>();
         var fullPayloadSourcePids = new HashSet<int>();
         var pcrOnlySourcePids = new HashSet<int>();
         var serviceIdMap = new Dictionary<int, int>();
@@ -72,9 +73,13 @@ internal sealed class TsRemuxEngine
                 if (!trackConfigurations.TryGetValue(definition.Key, out var track) || !track.Keep)
                     continue;
                 RegisterPid(track.SourcePid, track.OutputPid);
+                var outputDefinition = ChangeStreamCodec(definition.Value, track);
+                if (!codecChoices.TryAdd(track.OutputPid, track.OutputCodec) &&
+                    codecChoices[track.OutputPid] != track.OutputCodec)
+                    throw new TsRemuxException(TsRemuxErrorCode.ConflictingStreamCodecs, FormatPid(track.SourcePid));
                 var transfer = track.OutputTransferCharacteristic;
                 if (transfer is { } value &&
-                    (definition.Value.StreamType != TsStreamTypes.Hevc || !Enum.IsDefined(value)))
+                    (outputDefinition.StreamType != TsStreamTypes.Hevc || !Enum.IsDefined(value)))
                     throw new TsRemuxException(TsRemuxErrorCode.InvalidTransferCharacteristic, FormatPid(track.SourcePid));
                 if (!transferChoices.TryAdd(track.OutputPid, transfer) && transferChoices[track.OutputPid] != transfer)
                     throw new TsRemuxException(TsRemuxErrorCode.ConflictingTransferCharacteristics, FormatPid(track.SourcePid));
@@ -86,9 +91,9 @@ internal sealed class TsRemuxEngine
                     OutputPid = track.OutputPid,
                     Definition = new TsStreamDefinition
                     {
-                        StreamType = definition.Value.StreamType,
+                        StreamType = outputDefinition.StreamType,
                         Descriptors = UpdateLanguageDescriptor(
-                            definition.Value.Descriptors, track.OutputLanguageCode)
+                            outputDefinition.Descriptors, track.OutputLanguageCode)
                     },
                     OutputLanguageCode = track.OutputLanguageCode
                 });
@@ -936,7 +941,7 @@ internal sealed class TsRemuxEngine
             {
                 if (current.StreamDefinitions.ContainsKey(stream.SourcePid))
                     continue;
-                var type = stream.Definition.StreamType;
+                var type = source.StreamDefinitions[stream.SourcePid].StreamType;
                 foreach (var candidate in added)
                 {
                     if (current.StreamDefinitions[candidate].StreamType == type)
@@ -951,10 +956,11 @@ internal sealed class TsRemuxEngine
             foreach (var stream in program.Streams)
             {
                 var type = current.StreamDefinitions[stream.SourcePid].StreamType;
-                if (type != stream.Definition.StreamType)
+                var sourceType = source.StreamDefinitions[stream.SourcePid].StreamType;
+                if (type != sourceType)
                 {
                     return new TsRemuxTableChange(number, TsRemuxTableChangeKind.StreamTypeChanged, offset,
-                        stream.SourcePid, StreamType: stream.Definition.StreamType, NewStreamType: type);
+                        stream.SourcePid, StreamType: sourceType, NewStreamType: type);
                 }
             }
             if (added.Length > 0)
@@ -973,7 +979,9 @@ internal sealed class TsRemuxEngine
             {
                 var descriptors = UpdateLanguageDescriptor(
                     current.StreamDefinitions[stream.SourcePid].Descriptors, stream.OutputLanguageCode);
-                if (!descriptors.AsSpan().SequenceEqual(stream.Definition.Descriptors))
+                var sourceDescriptors = UpdateLanguageDescriptor(
+                    source.StreamDefinitions[stream.SourcePid].Descriptors, stream.OutputLanguageCode);
+                if (!descriptors.AsSpan().SequenceEqual(sourceDescriptors))
                 {
                     return new TsRemuxTableChange(number, TsRemuxTableChangeKind.StreamDescriptorsChanged, offset,
                         stream.SourcePid);

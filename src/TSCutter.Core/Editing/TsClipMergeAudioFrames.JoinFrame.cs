@@ -82,7 +82,7 @@ public sealed partial class TsClipMergeAudioFrames
         return bitOffset + remainingBsiBits <= bitLimit;
     }
 
-    private static bool TryReadJoinAdtsFrame(ReadOnlySpan<byte> data, out TsJoinAudioFrame frame,
+    internal static bool TryReadJoinAdtsFrame(ReadOnlySpan<byte> data, out TsJoinAudioFrame frame,
         bool requireChannelConfiguration = true)
     {
         frame = default;

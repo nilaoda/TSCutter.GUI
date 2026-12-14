@@ -243,6 +243,9 @@ tscutter filter recording.ts -o selected.ts --keep-pid 0x0100 --no-service-info
 
 ```
 tscutter edit recording.ts
+tscutter edit recording.ts --detect-codecs --format json
+tscutter edit recording.ts --fix-codecs -o fixed.ts
+tscutter edit recording.ts --codec 0x01F6=ac3 --codec 0x01F7=av3a -o corrected.ts
 tscutter edit recording.ts --map-pid 0x0101=0x0201 --language 0x0101=eng -o edited.ts
 tscutter edit edited.ts
 tscutter check edited.ts
@@ -257,8 +260,15 @@ tscutter check edited.ts
 | `--map-program N=N` | 修改原节目号。 |
 | `--service-name N=名称`、`--provider-name N=名称` | 按原节目号设置服务信息。名称含空格时用引号包住整个值，只按第一个等号分割。 |
 | `--language PID=代码` | 设置三字母语言代码。 |
+| `--detect-codecs` | 比较节目表声明和实际编码。单独使用时只输出检测报告。 |
+| `--codec PID=名称` | 修改指定原始 PID 的编码声明，可重复使用。 |
+| `--fix-codecs` | 自动修正保留轨道中确认的声明错误。同一 PID 优先采用 `--codec` 指定的编码。 |
 | `--transfer PID=名称` | 改写 HEVC 已有色彩描述中的传输特性：`bt709`、`bt601`、`srgb`、`pq` 或 `hlg`。改写后参数集长度须保持不变。 |
 | `--drop-program N`、`--drop-pid PID` | 删除节目或基本流。如果删除的轨道承载保留节目的 PCR，仍保留所需时钟。 |
+
+编码名称可选 `mpeg1video`、`mpeg2video`、`mpeg4video`、`h264`、`hevc`、`cavs`、`avs2`、`avs3`、`mpeg1audio`、`mpeg2audio`、`aac` (ADTS)、`aac_latm`、`ac3`、`eac3`、`dts`、`av3a`、`dvb_subtitle`、`dvb_teletext`。
+
+检测使用 FFmpeg 9，从开头最多采样 20 MiB，结果只代表采样范围。修改编码声明直接复制压缩数据。手动指定编码通常无需 FFmpeg，缺少字幕或图文电视页号时会探测对应轨道。自动修正跳过无法确认、编码冲突或缺少页号的轨道。加扰轨道可查看检测状态，写出前须用 `--drop-pid` 排除。
 
 例如，同时指定 `--map-program 101=201` 和 `--service-name "101=News HD"` 时，改号和改名都作用于原节目 101。等号后留空可清除名称或语言。DVB 字幕和图文电视的必填语言字段清除后写为 `und`。编辑共用的基本流 PID 时，改动应用于所有引用它的保留节目。保留的节目须各自使用不同的原 PMT PID。
 
@@ -1155,6 +1165,8 @@ claude mcp add tscutter -- tscutter mcp
 | `output_mode` | `str` | compact 或 preserve-packet-count |
 | `packets_written` | `int` | 已写出包数 |
 | `program_map`, `pid_map` | `obj[]` | 变更的节目号和 PID，含整数 source 和 target |
+| `codecs` | `obj[]` | 检测或修改的轨道，含原始 `program`、`pid`、原声明 `declared`、检测编码 `detected`、MPEG 音频层级 `layer` 和指定的输出声明 `output_codec`。未修改时 `output_codec` 为 null。 |
+| `codecs[].status` | `str` | `match`、`mismatch`、`unknown`、`no_payload`、`conflict`、`scrambled`、`missing_page` 或 `not_checked`，表示修改前的检测状态 |
 | `transfer` | `obj[]` | 变更的传输特性，含整数 pid 和字符串 transfer |
 | `output` | `str` | 目标绝对路径 |
 

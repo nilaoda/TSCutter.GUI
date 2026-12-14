@@ -234,6 +234,9 @@ Use `edit` to change the program tables and track identifiers of one 188-byte TS
 
 ```
 tscutter edit recording.ts
+tscutter edit recording.ts --detect-codecs --format json
+tscutter edit recording.ts --fix-codecs -o fixed.ts
+tscutter edit recording.ts --codec 0x01F6=ac3 --codec 0x01F7=av3a -o corrected.ts
 tscutter edit recording.ts --map-pid 0x0101=0x0201 --language 0x0101=eng -o edited.ts
 tscutter edit edited.ts
 tscutter check edited.ts
@@ -248,8 +251,15 @@ All selectors use the input's original program number or PID. The order of the o
 | `--map-program N=N` | Renumber an input program. |
 | `--service-name N=name`, `--provider-name N=name` | Set service information for an input program. Quote values containing spaces. Only the first equals sign separates the program from the name. |
 | `--language PID=code` | Set a three-letter language code. |
+| `--detect-codecs` | Compare the PMT with the detected codecs. Use alone for a read-only report. |
+| `--codec PID=name` | Set the codec declaration for an original PID. Repeat for other PIDs. |
+| `--fix-codecs` | Correct confirmed mismatches on retained tracks. An explicit `--codec` takes priority for that PID. |
 | `--transfer PID=name` | Rewrite the transfer characteristics in the existing HEVC colour description: `bt709`, `bt601`, `srgb`, `pq` or `hlg`. The parameter set length must stay the same. |
 | `--drop-program N`, `--drop-pid PID` | Drop a program or elementary stream. A retained program keeps its clock if the dropped stream carried its PCR. |
+
+Supported codec names are `mpeg1video`, `mpeg2video`, `mpeg4video`, `h264`, `hevc`, `cavs`, `avs2`, `avs3`, `mpeg1audio`, `mpeg2audio`, `aac` (ADTS), `aac_latm`, `ac3`, `eac3`, `dts`, `av3a`, `dvb_subtitle`, `dvb_teletext`.
+
+Detection uses FFmpeg 9 and samples up to 20 MiB from the start. Results cover only the sample. Changing a declaration copies the compressed data. Manual edits need FFmpeg only when subtitle or teletext page information must be recovered. Automatic correction skips uncertain or conflicting results and missing pages. Detection reports scrambled tracks. Exclude them with `--drop-pid` before writing.
 
 For example, `--service-name "101=News HD"` selects original program 101 even if `--map-program 101=201` is present. Use an empty value after the equals sign to clear a name or language. DVB subtitles and teletext use `und` when their required language field is cleared. Edits to a shared elementary PID apply to every retained program that uses it. Retained programs must have distinct input PMT PIDs.
 
@@ -1146,6 +1156,8 @@ With `-o`, the report also includes the fields from the `cut` write summary.
 | `output_mode` | `str` | compact or preserve-packet-count |
 | `packets_written` | `int` | Written packets |
 | `program_map`, `pid_map` | `obj[]` | Changed IDs, with integer source and target |
+| `codecs` | `obj[]` | Inspected or edited tracks with original `program` and `pid`, `declared`, `detected`, MPEG audio `layer` and `output_codec` (null when no override is applied) |
+| `codecs[].status` | `str` | Before edits: `match`, `mismatch`, `unknown`, `no_payload`, `conflict`, `scrambled`, `missing_page` or `not_checked` |
 | `transfer` | `obj[]` | Changed transfer characteristics, with integer pid and string transfer |
 | `output` | `str` | Absolute target path |
 

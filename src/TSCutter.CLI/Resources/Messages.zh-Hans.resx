@@ -678,6 +678,19 @@
   <data name="String.Edit.ServiceName" xml:space="preserve"><value>按原节目号设置服务名；空值清除服务名。</value></data>
   <data name="String.Edit.ProviderName" xml:space="preserve"><value>按原节目号设置提供商名称；空值清除提供商名称。</value></data>
   <data name="String.Edit.Language" xml:space="preserve"><value>按原基本流 PID 设置三字母语言代码；空值清除语言。</value></data>
+  <data name="String.Edit.DetectCodecs" xml:space="preserve"><value>检测轨道编码，列出与节目表不符的轨道。</value></data>
+  <data name="String.Edit.FixCodecs" xml:space="preserve"><value>自动修正已确认的编码声明错误，优先采用 --codec 指定的编码。</value></data>
+  <data name="String.Edit.Codec" xml:space="preserve"><value>修改原 PID 的编码声明，不转码。可选值：{0}。</value></data>
+  <data name="String.Edit.OutputCodec" xml:space="preserve"><value>输出声明</value></data>
+  <data name="String.Edit.CodecMatch" xml:space="preserve"><value>声明一致</value></data>
+  <data name="String.Edit.CodecMismatch" xml:space="preserve"><value>声明不符</value></data>
+  <data name="String.Edit.CodecConflict" xml:space="preserve"><value>检测到多种编码</value></data>
+  <data name="String.Edit.CodecScrambled" xml:space="preserve"><value>轨道加扰</value></data>
+  <data name="String.Edit.CodecUnknown" xml:space="preserve"><value>无法识别编码</value></data>
+  <data name="String.Edit.NoPayload" xml:space="preserve"><value>未检测到轨道数据</value></data>
+  <data name="String.Edit.PageUnknown" xml:space="preserve"><value>页号未知</value></data>
+  <data name="String.Edit.MissingPage" xml:space="preserve"><value>无法确定 PID {0} 的字幕页号。</value></data>
+  <data name="String.Edit.InvalidDescriptors" xml:space="preserve"><value>PID {0} 的节目表信息不完整。</value></data>
   <data name="String.Edit.Transfer" xml:space="preserve"><value>按原 HEVC 视频 PID 改写码流中已有色彩描述里的传输特性标记：bt709、bt601、srgb、pq 或 hlg；请选择素材实际使用的传输特性。</value></data>
   <data name="String.Edit.TransferChange" xml:space="preserve"><value>传输特性</value></data>
   <data name="String.Edit.NotHevc" xml:space="preserve"><value>--transfer 只能用于 HEVC 视频，原 PID {0} 不是 HEVC。</value></data>

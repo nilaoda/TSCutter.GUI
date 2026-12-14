@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using System.Reflection;
 using Avalonia.Headless;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
@@ -38,7 +39,7 @@ public sealed class TsRemuxWindowTests
         var pmt = TsPsiSectionBuilder.BuildPmt(1, 0, 0x101, [],
         [
             new(0x101, new TsStreamDefinition { StreamType = TsStreamTypes.Hevc }),
-            new(0x102, new TsStreamDefinition { StreamType = TsStreamTypes.Aac })
+            new(0x102, new TsStreamDefinition { StreamType = TsStreamTypes.PrivateData, Descriptors = [0x7A, 1, 0] })
         ]);
         var tables = Enumerable.Range(0, 4).SelectMany(_ => new[] { (0, pat), (0x100, pmt) }).ToArray();
         await File.WriteAllBytesAsync(path,
@@ -68,6 +69,7 @@ public sealed class TsRemuxWindowTests
                 var service = Assert.Single(viewModel.Services);
                 var video = service.Tracks.Single(track => track.CanEditTransferCharacteristic);
                 var audio = service.Tracks.Single(track => !track.CanEditTransferCharacteristic);
+                Assert.Equal("Audio", audio.RoleText);
                 var grid = window.GetVisualDescendants().OfType<DataGrid>()
                     .Single(control => ReferenceEquals(control.ItemsSource, service.Tracks));
                 var transfer = window.GetVisualDescendants().OfType<ComboBox>()
@@ -103,6 +105,47 @@ public sealed class TsRemuxWindowTests
                     Assert.Equal(rightEdge, serviceType.Bounds.Right, precision: 0);
                     Assert.Equal(gridHeight, grid.Bounds.Height);
                 }
+
+                await viewModel.DetectCodecsCommand.ExecuteAsync(null);
+                Assert.Equal(TsCodecDetectionStatus.NoPayload, audio.CodecDetection!.Status);
+                Assert.False(viewModel.CanApplyDetectedCodecs);
+                audio.CodecDetection = new(TsCodecDetectionStatus.Detected, TsRemuxStreamCodec.Ac3);
+                Assert.True(viewModel.CanApplyDetectedCodecs);
+                audio.IsSelected = false;
+                Assert.False(viewModel.CanApplyDetectedCodecs);
+                audio.IsSelected = true;
+                viewModel.ApplyDetectedCodecsCommand.Execute(null);
+                Assert.False(viewModel.CanApplyDetectedCodecs);
+                Flush(window);
+                var codecSelector = grid.GetVisualDescendants().OfType<ComboBox>()
+                    .Single(control => ReferenceEquals(control.DataContext, audio) &&
+                        ReferenceEquals(control.ItemsSource, viewModel.CodecOptions));
+                Assert.Same(audio.SelectedOutputCodec, codecSelector.SelectedItem);
+                locale.SwitchLanguage("zh-CN");
+                Flush(window);
+                Assert.Equal(TsRemuxStreamCodec.Ac3, audio.SelectedOutputCodec!.Value);
+                Assert.Equal("保持原样", viewModel.CodecOptions[0].DisplayName);
+                Assert.Contains("AC-3 · 声明不符", audio.DetectedCodecText);
+                Assert.Contains("1 处编码声明修改", viewModel.ChangeSummaryText);
+                viewModel.SelectedTrack = video;
+                video.SelectedTransferCharacteristic = viewModel.TransferOptions.Single(option =>
+                    option.Value == TsRemuxTransferCharacteristic.Pq);
+                video.SelectedOutputCodec = viewModel.CodecOptions.Single(option => option.Value == TsRemuxStreamCodec.H264);
+                Flush(window);
+                Assert.False(transfer.IsEffectivelyVisible);
+                object?[] arguments = [null, null];
+                var build = typeof(TsRemuxWindowViewModel).GetMethod("TryBuildConfiguration", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                Assert.True((bool)build.Invoke(viewModel, arguments)!, arguments[1] as string);
+                var configuration = Assert.IsType<TsRemuxConfiguration>(arguments[0]);
+                var catalog = await new TsStreamAnalyzer().AnalyzeAsync(path);
+                var plan = new TsRemuxEngine().BuildPlan(catalog, configuration);
+                var outputAudio = plan.Programs[0].Streams.Single(stream => stream.SourcePid == audio.SourcePid);
+                Assert.Equal(TsStreamTypes.PrivateData, outputAudio.Definition.StreamType);
+                Assert.Equal([0x6A, 1, 0], outputAudio.Definition.Descriptors);
+                Assert.Null(configuration.Services[0].Tracks.Single(track => track.SourcePid == video.SourcePid).OutputTransferCharacteristic);
+                audio.IsSelected = false;
+                Assert.False(codecSelector.IsEffectivelyEnabled);
+                Assert.Contains("1 处编码声明修改", viewModel.ChangeSummaryText);
             }
             finally
             {

@@ -7,6 +7,10 @@ namespace TSCutter.FFmpeg;
 
 public static unsafe partial class NativeMethods
 {
+    [LibraryImport("tscutter.avformat", EntryPoint = "av_probe_input_format3")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial AVInputFormat* av_probe_input_format3(AVProbeData* data, int isOpened, int* score);
+
     [LibraryImport("tscutter.avcodec", EntryPoint = "av_parser_init")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial AVCodecParserContext* av_parser_init(int codecId);
