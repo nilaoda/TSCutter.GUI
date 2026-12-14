@@ -774,9 +774,8 @@ public sealed class UpdateService
     }
 
     /// <summary>记录暂存目录的文件，每行一个完整路径。</summary>
-    internal static string StagingRecordFilePath { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "TSCutter.GUI", "update-staging.txt");
+    internal static string StagingRecordFilePath { get; set; } =
+        AppDataPaths.GetPath(Environment.SpecialFolder.LocalApplicationData, "update-staging.txt");
 
     private static readonly Lock StagingRecordGate = new();
 

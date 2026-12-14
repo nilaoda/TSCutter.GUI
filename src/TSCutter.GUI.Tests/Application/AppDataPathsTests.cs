@@ -265,6 +265,32 @@ public sealed class AppDataPathsTests : IDisposable
     }
 
     [Fact]
+    public void StagingRecordFilePathFollowsPortableDataRoot()
+    {
+        CreateMarker();
+        var previousRecordPath = UpdateService.StagingRecordFilePath;
+        try
+        {
+            // Re-applying the default while portable must resolve into the install's
+            // data folder, never the overridden profile LocalApplicationData path.
+            UpdateService.StagingRecordFilePath =
+                AppDataPaths.GetPath(Environment.SpecialFolder.LocalApplicationData, "update-staging.txt");
+
+            Assert.Equal(
+                Path.Combine(AppDataPaths.InstallRoot, AppDataPaths.DataDirectoryName, "update-staging.txt"),
+                UpdateService.StagingRecordFilePath);
+            Assert.NotEqual(
+                Path.Combine(AppDataPaths.LocalApplicationDataRootOverride!, AppDataPaths.AppDirectoryName,
+                    "update-staging.txt"),
+                UpdateService.StagingRecordFilePath);
+        }
+        finally
+        {
+            UpdateService.StagingRecordFilePath = previousRecordPath;
+        }
+    }
+
+    [Fact]
     public void LoadInPortableModeKeepsMissingPaths()
     {
         CreateMarker();
