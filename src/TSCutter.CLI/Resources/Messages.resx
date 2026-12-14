@@ -678,6 +678,19 @@ Examples:
   <data name="String.Edit.ServiceName" xml:space="preserve"><value>Set the service name for an original program number; an empty value clears it.</value></data>
   <data name="String.Edit.ProviderName" xml:space="preserve"><value>Set the provider name for an original program number; an empty value clears it.</value></data>
   <data name="String.Edit.Language" xml:space="preserve"><value>Set a three-letter language code for an original elementary-stream PID; an empty value clears the language.</value></data>
+  <data name="String.Edit.DetectCodecs" xml:space="preserve"><value>Compare track codecs with the PMT and report mismatches.</value></data>
+  <data name="String.Edit.FixCodecs" xml:space="preserve"><value>Correct confirmed PMT codec mismatches. Explicit --codec settings take priority.</value></data>
+  <data name="String.Edit.Codec" xml:space="preserve"><value>Set the PMT codec for an input PID without transcoding. Values: {0}.</value></data>
+  <data name="String.Edit.OutputCodec" xml:space="preserve"><value>Output codec</value></data>
+  <data name="String.Edit.CodecMatch" xml:space="preserve"><value>Match</value></data>
+  <data name="String.Edit.CodecMismatch" xml:space="preserve"><value>Mismatch</value></data>
+  <data name="String.Edit.CodecConflict" xml:space="preserve"><value>Multiple codecs</value></data>
+  <data name="String.Edit.CodecScrambled" xml:space="preserve"><value>Scrambled</value></data>
+  <data name="String.Edit.CodecUnknown" xml:space="preserve"><value>Unknown codec</value></data>
+  <data name="String.Edit.NoPayload" xml:space="preserve"><value>No track data</value></data>
+  <data name="String.Edit.PageUnknown" xml:space="preserve"><value>Unknown page</value></data>
+  <data name="String.Edit.MissingPage" xml:space="preserve"><value>Could not determine a subtitle page for PID {0}.</value></data>
+  <data name="String.Edit.InvalidDescriptors" xml:space="preserve"><value>Incomplete PMT descriptors for PID {0}.</value></data>
   <data name="String.Edit.Transfer" xml:space="preserve"><value>Rewrite the transfer characteristics tag in the existing colour description of an original HEVC video PID: bt709, bt601, srgb, pq or hlg; choose the transfer function the footage actually uses.</value></data>
   <data name="String.Edit.TransferChange" xml:space="preserve"><value>Transfer characteristics</value></data>
   <data name="String.Edit.NotHevc" xml:space="preserve"><value>--transfer only applies to HEVC video. Input PID {0} is not HEVC.</value></data>

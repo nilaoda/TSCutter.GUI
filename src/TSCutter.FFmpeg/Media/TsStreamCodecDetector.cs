@@ -22,7 +22,12 @@ public enum TsCodecDetectionStatus
 
 public sealed record TsCodecDetectionResult(
     TsCodecDetectionStatus Status, TsRemuxStreamCodec? Codec, TsMpegAudioLayer? MpegAudioLayer = null,
-    TsRemuxSubtitlePage? SubtitlePage = null);
+    TsRemuxSubtitlePage? SubtitlePage = null)
+{
+    public bool NeedsSubtitlePage(TsStreamDefinition definition) =>
+        Codec is TsRemuxStreamCodec.DvbSubtitle or TsRemuxStreamCodec.DvbTeletext &&
+        SubtitlePage is null && !TsRemuxEngine.HasSubtitlePages(definition, Codec.Value);
+}
 
 /// <summary>一次性读取 TS 载荷识别实际编码；不依赖 PMT 声明，不解码音视频。</summary>
 public static partial class TsStreamCodecDetector

@@ -8,7 +8,7 @@ namespace TSCutter.CLI;
 
 internal enum EditField
 {
-    Pid, PmtPid, Program, ServiceName, ProviderName, Language, Transfer, DropProgram, DropPid
+    Pid, PmtPid, Program, ServiceName, ProviderName, Language, Transfer, Codec, DropProgram, DropPid
 }
 
 internal readonly record struct EditOperation(EditField Field, string Option, int Source, int Number, string Value)
@@ -34,12 +34,39 @@ internal sealed partial class CLICommands
             ["hlg"] = TsRemuxTransferCharacteristic.Hlg
         };
 
+    internal static readonly IReadOnlyDictionary<string, TsRemuxStreamCodec> EditCodecs =
+        new Dictionary<string, TsRemuxStreamCodec>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["mpeg1video"] = TsRemuxStreamCodec.Mpeg1Video,
+            ["mpeg2video"] = TsRemuxStreamCodec.Mpeg2Video,
+            ["mpeg4video"] = TsRemuxStreamCodec.Mpeg4Video,
+            ["h264"] = TsRemuxStreamCodec.H264,
+            ["hevc"] = TsRemuxStreamCodec.Hevc,
+            ["cavs"] = TsRemuxStreamCodec.Cavs,
+            ["avs2"] = TsRemuxStreamCodec.Avs2,
+            ["avs3"] = TsRemuxStreamCodec.Avs3,
+            ["mpeg1audio"] = TsRemuxStreamCodec.Mpeg1Audio,
+            ["mpeg2audio"] = TsRemuxStreamCodec.Mpeg2Audio,
+            ["aac"] = TsRemuxStreamCodec.Aac,
+            ["aac_latm"] = TsRemuxStreamCodec.AacLatm,
+            ["ac3"] = TsRemuxStreamCodec.Ac3,
+            ["eac3"] = TsRemuxStreamCodec.Eac3,
+            ["dts"] = TsRemuxStreamCodec.Dts,
+            ["av3a"] = TsRemuxStreamCodec.Av3a,
+            ["dvb_subtitle"] = TsRemuxStreamCodec.DvbSubtitle,
+            ["dvb_teletext"] = TsRemuxStreamCodec.DvbTeletext
+        };
+
     private Command AddEditCommand()
     {
         var command = AddCommand("edit", _text.String_Edit_Description);
         var input = AddArgument(command, "input", _text.String_Edit_Input);
         var output = AddOutput(command, _text.String_Parameters_Output);
         var overwrite = AddOverwrite(command);
+        var ffmpegRoot = AddValueOption(command, "--ffmpeg-root", _text.String_Remux_FFmpegRootOption, "dir", _ => null);
+        GroupOptions(OptionGroup.General, ffmpegRoot);
+        var detect = AddFlag("--detect-codecs", _text.String_Edit_DetectCodecs);
+        var fix = AddFlag("--fix-codecs", _text.String_Edit_FixCodecs);
         var operations = new List<(Option<string[]> Option, EditField Field)>();
         AddOperation("--map-pid", _text.String_Edit_MapPid, "PID=PID", EditField.Pid, OptionGroup.Tracks);
         AddOperation("--pmt-pid", _text.String_Edit_PmtPid, "N=PID", EditField.PmtPid, OptionGroup.Tracks);
@@ -47,6 +74,8 @@ internal sealed partial class CLICommands
         AddOperation("--service-name", _text.String_Edit_ServiceName, "N=name", EditField.ServiceName, OptionGroup.Metadata);
         AddOperation("--provider-name", _text.String_Edit_ProviderName, "N=name", EditField.ProviderName, OptionGroup.Metadata);
         AddOperation("--language", _text.String_Edit_Language, "PID=code", EditField.Language, OptionGroup.Metadata);
+        AddOperation("--codec", _text.String_Edit_Codec(string.Join(", ", EditCodecs.Keys)), "PID=name",
+            EditField.Codec, OptionGroup.Metadata);
         AddOperation("--transfer", _text.String_Edit_Transfer, "PID=bt709|bt601|srgb|pq|hlg", EditField.Transfer, OptionGroup.Metadata);
         AddOperation("--drop-program", _text.String_Edit_DropProgram, "N", EditField.DropProgram, OptionGroup.Tracks);
         AddOperation("--drop-pid", _text.String_Edit_DropPid, "PID", EditField.DropPid, OptionGroup.Tracks);
@@ -54,8 +83,8 @@ internal sealed partial class CLICommands
         var dropEpg = AddFlag("--drop-epg", _text.String_Edit_DropEpg);
         _sectionedHelp.Add(command);
         GroupOptions(OptionGroup.Output, output, overwrite, preserve);
-        GroupOptions(OptionGroup.Metadata, dropEpg);
-        Option[] jobOptions = [.. operations.Select(item => item.Option), preserve, dropEpg];
+        GroupOptions(OptionGroup.Metadata, detect, fix, dropEpg);
+        Option[] jobOptions = [.. operations.Select(item => item.Option), preserve, dropEpg, fix];
         _commandChecks.Add(command, result =>
         {
             if (OutputRequiredFor(result, output, [.. jobOptions, overwrite]) is { } missing)
@@ -70,7 +99,7 @@ internal sealed partial class CLICommands
         });
         command.SetAction((result, token) => Commands.EditAsync(_text, result.GetValue(input)!, result.GetValue(output),
             ReadOperations(result).ToArray(), result.GetValue(preserve), result.GetValue(dropEpg), JsonResult, token,
-            result.GetValue(overwrite)));
+            result.GetValue(overwrite), result.GetValue(detect), result.GetValue(fix), result.GetValue(ffmpegRoot)));
         return command;
 
         void AddOperation(string name, string description, string helpName, EditField field, OptionGroup group)
@@ -132,7 +161,9 @@ internal sealed partial class CLICommands
             return false;
         if (field == EditField.Transfer && !TransferNames.ContainsKey(value))
             return false;
-        if (field == EditField.Transfer)
+        if (field == EditField.Codec && !EditCodecs.ContainsKey(value))
+            return false;
+        if (field is EditField.Transfer or EditField.Codec)
             value = value.ToLowerInvariant();
         operation = new EditOperation(field, option, source, number, value);
         return true;

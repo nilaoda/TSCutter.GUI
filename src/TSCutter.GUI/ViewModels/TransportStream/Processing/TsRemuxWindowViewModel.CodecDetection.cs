@@ -18,12 +18,9 @@ public partial class TsRemuxWindowViewModel
     public bool CanApplyDetectedCodecs => !IsBusy && Services.Where(service => service.IsSelected)
         .SelectMany(service => service.Tracks).Any(CanApplyDetectedCodec);
 
-    private static bool NeedsSubtitlePage(TsRemuxTrackItem track) =>
-        track.CodecDetection is { Codec: TsRemuxStreamCodec.DvbSubtitle or TsRemuxStreamCodec.DvbTeletext,
-            SubtitlePage: null } && !TsRemuxEngine.HasSubtitlePages(track.Definition!, track.CodecDetection.Codec.Value);
-
     private static bool CanApplyDetectedCodec(TsRemuxTrackItem track) => track.CanEditCodec &&
-        track.HasCodecMismatch && !NeedsSubtitlePage(track) && track.SelectedOutputCodec?.Value != track.CodecDetection?.Codec;
+        track.HasCodecMismatch && !track.CodecDetection!.NeedsSubtitlePage(track.Definition!) &&
+        track.SelectedOutputCodec?.Value != track.CodecDetection.Codec;
 
     [RelayCommand(CanExecute = nameof(CanDetectCodecs))]
     private async Task DetectCodecsAsync()
@@ -120,7 +117,7 @@ public partial class TsRemuxWindowViewModel
             var name = track.CodecDetection.MpegAudioLayer is { } layer
                 ? FormatMpegAudio(layer, codec == TsRemuxStreamCodec.Mpeg1Audio)
                 : CodecOptions.First(option => option.Value == codec).DisplayName;
-            if (NeedsSubtitlePage(track))
+            if (track.CodecDetection.NeedsSubtitlePage(track.Definition!))
             {
                 track.DetectedCodecText = string.Format(strings.String_TsRemux_Codec_PageUnknown, name);
                 return;
