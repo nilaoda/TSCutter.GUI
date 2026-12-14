@@ -990,7 +990,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         try
         {
             // TS 定位不精确，与导出时相同地向前预留余量，再按 PTS 找到解码起点。
-            input.SeekFrame(decodeStart - (input.InputFormat?.Name == "mpegts" ? context.Ticks(1) : 0), video->index);
+            context.SeekVideo(decodeStart - (input.InputFormat?.Name == "mpegts" ? context.Ticks(1) : 0));
             var started = false;
             foreach (var packet in input.ReadPackets())
             {
@@ -1157,6 +1157,17 @@ internal sealed unsafe partial class FrameAccurateExportService
             Av1 ? Av1Bitstream.IsKeyFrame(data) : Vp9 ? Vp9Bitstream.IsKeyFrame(data)
                 : VideoBitstream.ContainsIdr(data, LengthSize, Hevc);
         public long Ticks(double seconds) => (long)Math.Ceiling(seconds * Video->time_base.den / Video->time_base.num);
+
+        public void SeekVideo(long timestamp)
+        {
+            // TS 首包可能只有 PTS。按时间回退到流起点时，解复用器可能跳到第二包，漏掉首个 IDR。
+            // 文件输入从头按字节读取，光盘仍由各自的时间轴定位。
+            var start = Video->start_time == FF.AV_NOPTS_VALUE ? 0 : Video->start_time;
+            if (timestamp <= start && Input is MediaInputFile && Input.InputFormat?.Name == "mpegts")
+                Input.SeekFrame(0, -1, AVSEEK_FLAG.Byte);
+            else
+                Input.SeekFrame(timestamp, Video->index);
+        }
     }
 
     /// <summary>
@@ -1404,7 +1415,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         try
         {
             var preroll = context.Ticks(GradualRefreshPrerollSeconds);
-            input.SeekFrame(start - preroll, video->index);
+            context.SeekVideo(start - preroll);
             var refresh = 0;
             var frames = 0L;
             foreach (var packet in input.ReadPackets())
@@ -1527,7 +1538,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             {
                 DisposePackets(packets);
                 var fromStart = pts - margin <= startTime;
-                input.SeekFrame(fromStart ? startTime - context.Ticks(ScanMarginSeconds) : pts - margin, video->index);
+                context.SeekVideo(fromStart ? startTime - context.Ticks(ScanMarginSeconds) : pts - margin);
                 splice = end = -1;
                 var keyBefore = false;
                 long before = 0, after = 0;
@@ -1876,7 +1887,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 var seek = seekTarget - margin;
                 var fromStart = seek <= startTime;
                 // 带 B 帧的 TS 在首帧附近定位可能越过首个 GOP，从开头读取时再向前预留。
-                input.SeekFrame(fromStart ? startTime - context.Ticks(ScanMarginSeconds) : seek, video->index);
+                context.SeekVideo(fromStart ? startTime - context.Ticks(ScanMarginSeconds) : seek);
                 var packets = new List<VideoPacket>();
                 var reachedEof = true;
                 var firstIdr = -1;
@@ -2832,7 +2843,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         }
         // TS 的音频可能先于视频写入文件，定位时向前预留余量，早于起点的包会被丢弃。
         var preroll = isTs ? context.Ticks(1) : context.AudioPatches.Count > 0 ? context.Ticks(0.25) : 0;
-        input.SeekFrame(plan.DecodeStartPts - preroll, video->index);
+        context.SeekVideo(plan.DecodeStartPts - preroll);
         FF.avcodec_flush_buffers(decoder);
         var phase = Phase.WaitStart;
         FrameAccurateVideoEncoder? encoder = null;
