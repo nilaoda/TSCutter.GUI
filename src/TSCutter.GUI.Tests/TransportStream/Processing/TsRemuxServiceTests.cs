@@ -10,6 +10,138 @@ namespace TSCutter.GUI.Tests.TransportStream.Processing;
 [Collection("Media file access")]
 public sealed class TsRemuxServiceTests
 {
+    [Theory]
+    [InlineData(TsRemuxStreamCodec.DvbSubtitle, "5908656E671000070009")]
+    [InlineData(TsRemuxStreamCodec.DvbTeletext, "5605656E671123")]
+    public void SubtitleEditsRequirePageInformationAndKeepExistingEntries(TsRemuxStreamCodec codec, string descriptor)
+    {
+        var catalog = CreateCatalog();
+        var engine = new TsRemuxEngine();
+        var error = Assert.Throws<TsRemuxException>(() => engine.BuildPlan(catalog, CreateConfiguration(audioCodec: codec)));
+        Assert.Equal(TsRemuxErrorCode.MissingSubtitlePage, error.Code);
+        var page = codec == TsRemuxStreamCodec.DvbSubtitle
+            ? new TsRemuxSubtitlePage(7, 9) : new TsRemuxSubtitlePage(0x123, 0);
+        var plan = engine.BuildPlan(catalog, CreateConfiguration(audioCodec: codec, subtitlePage: page, audioLanguage: "eng"));
+        var output = plan.Programs[0].Streams.Single(track => track.SourcePid == AudioPid).Definition;
+        Assert.Equal(TsStreamTypes.PrivateData, output.StreamType);
+        Assert.Equal(Convert.FromHexString(descriptor), output.Descriptors);
+        Assert.True(TsStreamCodecDetector.MatchesDeclaration(output, codec));
+
+        var original = Convert.FromHexString(descriptor);
+        original[5] = codec == TsRemuxStreamCodec.DvbSubtitle ? (byte)0x20 : (byte)0x29;
+        catalog.Programs[1].StreamDefinitions[AudioPid] = new TsStreamDefinition
+        {
+            StreamType = TsStreamTypes.Mpeg1Audio, Descriptors = [0x6A, 1, 0, .. original]
+        };
+        plan = engine.BuildPlan(catalog, CreateConfiguration(audioCodec: codec));
+        Assert.Equal(original, plan.Programs[0].Streams.Single(track => track.SourcePid == AudioPid).Definition.Descriptors);
+    }
+
+    [Theory]
+    [InlineData(TsRemuxStreamCodec.Ac3, 0x06, 0x6A)]
+    [InlineData(TsRemuxStreamCodec.Eac3, 0x06, 0x7A)]
+    [InlineData(TsRemuxStreamCodec.Av3a, 0xD5, 0x05)]
+    public void CodecDeclarationsReplaceConflictingDescriptorsAndKeepTrackMetadata(
+        TsRemuxStreamCodec codec, byte streamType, byte descriptorTag)
+    {
+        var catalog = CreateCatalog();
+        byte[] metadata = [0x52, 1, 7, 0x0A, 4, (byte)'e', (byte)'n', (byte)'g', 0,
+            0x05, 4, (byte)'T', (byte)'E', (byte)'S', (byte)'T', 0x99, 1, 0x42];
+        byte[] sourceDescriptors = [0x6A, 1, 0, 0x7A, 1, 0, 0x05, 4, (byte)'A', (byte)'C', (byte)'-', (byte)'3',
+            0x05, 4, (byte)'A', (byte)'C', (byte)'-', (byte)'4',
+            0x05, 4, (byte)'D', (byte)'R', (byte)'A', (byte)'1', 0x7F, 2, 0x15, 0,
+            0x59, 8, (byte)'e', (byte)'n', (byte)'g', 0x10, 0, 1, 0, 1, .. metadata];
+        catalog.Programs[1].StreamDefinitions[AudioPid] = new TsStreamDefinition
+        {
+            StreamType = 0x03, Descriptors = sourceDescriptors
+        };
+        var plan = new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(audioCodec: codec));
+        var audio = plan.Programs[0].Streams.Single(stream => stream.SourcePid == AudioPid).Definition;
+        Assert.Equal(streamType, audio.StreamType);
+        Assert.Equal(metadata, audio.Descriptors[..metadata.Length]);
+        Assert.Equal(descriptorTag, audio.Descriptors[metadata.Length]);
+        Assert.Equal(sourceDescriptors, catalog.Programs[1].StreamDefinitions[AudioPid].Descriptors);
+        if (codec == TsRemuxStreamCodec.Av3a)
+            Assert.Equal([0x05, 4, (byte)'a', (byte)'v', (byte)'3', (byte)'a'], audio.Descriptors[metadata.Length..]);
+        else
+            Assert.Equal([descriptorTag, 1, 0], audio.Descriptors[metadata.Length..]);
+    }
+
+    [Theory]
+    [InlineData(TsRemuxOutputMode.Compact)]
+    [InlineData(TsRemuxOutputMode.PreservePacketCount)]
+    public async Task CodecEditsRewriteRepeatedTablesAndKeepMediaPayload(TsRemuxOutputMode mode)
+    {
+        var head = CreateHead();
+        byte[][] tail = [CreatePsiPacket(SourcePmtPid, BuildPmt(1)),
+            CreatePayloadPacket(VideoPid, 1), CreatePayloadPacket(AudioPid, 1)];
+        var (error, output) = await RemuxAfterProbeAsync(head, tail,
+            CreateConfiguration(audioCodec: TsRemuxStreamCodec.Ac3, outputMode: mode));
+        Assert.Null(error);
+        var result = await AnalyzeAsync(output, includeServiceMetadata: false);
+        var audio = result.Programs[1].StreamDefinitions[AudioPid];
+        Assert.Equal(TsStreamTypes.PrivateData, audio.StreamType);
+        Assert.Equal([0x6A, 1, 0], audio.Descriptors);
+        var expected = head.Concat(tail).Where(packet => TsPacketParser.Parse(packet).Pid is VideoPid or AudioPid);
+        var actual = SplitPackets(output).Where(packet => TsPacketParser.Parse(packet).Pid is VideoPid or AudioPid);
+        Assert.Equal(expected.SelectMany(packet => packet[4..]), actual.SelectMany(packet => packet[4..]));
+        if (mode == TsRemuxOutputMode.PreservePacketCount)
+            Assert.Equal((head.Length + tail.Length) * TsPacket.Size, output.Length);
+    }
+
+    [Theory]
+    [InlineData(false, TsRemuxTableChangeKind.StreamTypeChanged)]
+    [InlineData(true, TsRemuxTableChangeKind.StreamDescriptorsChanged)]
+    public async Task CodecEditsStillDetectChangesToTheSourceTables(bool descriptors, TsRemuxTableChangeKind kind)
+    {
+        var changed = descriptors
+            ? BuildPmt(1, audioDescriptors: [0x6A, 1, 0])
+            : BuildPmt(1, audioType: TsStreamTypes.Aac);
+        var (error, _) = await RemuxAfterProbeAsync(CreateHead(),
+            [CreatePsiPacket(SourcePmtPid, changed), CreatePayloadPacket(AudioPid, 1)],
+            CreateConfiguration(audioCodec: TsRemuxStreamCodec.Ac3));
+        Assert.NotNull(error);
+        Assert.Equal(TsRemuxErrorCode.ProgramTableChanged, error.Code);
+        Assert.Equal(kind, error.TableChange!.Kind);
+        if (!descriptors)
+            Assert.Equal(0x03, error.TableChange.StreamType);
+    }
+
+    [Fact]
+    public void SharedPidsRequireTheSameOutputCodec()
+    {
+        var catalog = CreateCatalog();
+        var second = new TsCheckProgramSummary { ProgramNumber = 2, PmtPid = 0x110, PcrPid = VideoPid, PmtVersion = 0 };
+        foreach (var (pid, definition) in catalog.Programs[1].StreamDefinitions)
+        {
+            second.StreamDefinitions[pid] = definition;
+            second.Streams[pid] = definition.StreamType;
+        }
+        catalog.Programs[2] = second;
+        var firstConfiguration = CreateConfiguration(audioCodec: TsRemuxStreamCodec.Ac3).Services[0];
+        var secondConfiguration = CreateConfiguration(sourceServiceId: 2, outputServiceId: 2, outputPmtPid: 0x110,
+            audioCodec: TsRemuxStreamCodec.Av3a).Services[0];
+        var error = Assert.Throws<TsRemuxException>(() => new TsRemuxEngine().BuildPlan(catalog,
+            new TsRemuxConfiguration { Services = [firstConfiguration, secondConfiguration] }));
+        Assert.Equal(TsRemuxErrorCode.ConflictingStreamCodecs, error.Code);
+    }
+
+    [Theory]
+    [InlineData(false, TsRemuxErrorCode.InvalidStreamCodec)]
+    [InlineData(true, TsRemuxErrorCode.InvalidStreamDescriptors)]
+    public void InvalidCodecEditsAreRejectedBeforeWriting(bool malformedDescriptors, TsRemuxErrorCode code)
+    {
+        var catalog = CreateCatalog();
+        catalog.Programs[1].StreamDefinitions[AudioPid] = new TsStreamDefinition
+        {
+            StreamType = 0x03, Descriptors = malformedDescriptors ? [0x6A, 4, 0] : []
+        };
+        var codec = malformedDescriptors ? TsRemuxStreamCodec.Ac3 : (TsRemuxStreamCodec)0xFF;
+        var error = Assert.Throws<TsRemuxException>(() =>
+            new TsRemuxEngine().BuildPlan(catalog, CreateConfiguration(audioCodec: codec)));
+        Assert.Equal(code, error.Code);
+    }
+
     private const int SourcePmtPid = 0x0100;
     private const int VideoPid = 0x0101;
     private const int AudioPid = 0x0102;
@@ -1052,7 +1184,10 @@ public sealed class TsRemuxServiceTests
         string? audioLanguage = null,
         int videoOrder = 0,
         int audioOrder = 1,
-        TsRemuxTransferCharacteristic? videoTransfer = null) => new()
+        TsRemuxTransferCharacteristic? videoTransfer = null,
+        TsRemuxStreamCodec? audioCodec = null,
+        int sourceServiceId = 1,
+        TsRemuxSubtitlePage? subtitlePage = null) => new()
     {
         KeepEpg = keepEpg,
         OutputMode = outputMode,
@@ -1060,7 +1195,7 @@ public sealed class TsRemuxServiceTests
         [
             new TsRemuxServiceConfiguration
             {
-                SourceServiceId = 1,
+                SourceServiceId = sourceServiceId,
                 OutputServiceId = outputServiceId,
                 OutputPmtPid = outputPmtPid,
                 OutputServiceType = outputServiceType,
@@ -1084,6 +1219,8 @@ public sealed class TsRemuxServiceTests
                         OutputPid = audioOutputPid,
                         Keep = true,
                         OutputLanguageCode = audioLanguage,
+                        OutputCodec = audioCodec,
+                        SubtitlePage = subtitlePage,
                         Order = audioOrder
                     }
                 ]

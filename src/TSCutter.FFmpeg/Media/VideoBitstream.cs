@@ -421,9 +421,51 @@ internal static class VideoBitstream
     /// <summary>H.264 seq_parameter_set_id 位于 profile/constraint/level 三个字节之后。</summary>
     public static int ReadSpsId(ReadOnlySpan<byte> sps) => (int)new BitReader(Unescape(sps[1..]), 24).ReadUe();
 
-    public static (int PpsId, int SpsId) ReadPpsIds(ReadOnlySpan<byte> pps)
+    // 大型 HEVC 关键帧可能占满整个窗口，裸流探测器此时看不到下一张图像。
+    internal static bool HasHevcRandomAccessPoint(ReadOnlySpan<byte> data)
     {
-        var reader = new BitReader(Unescape(pps[1..]), 0);
+        int? vps = null;
+        int? sps = null;
+        int? pps = null;
+        try
+        {
+            foreach (var range in EnumerateNals(data, 0))
+            {
+                var nal = data[range];
+                if (nal.Length < 3 || (nal[0] & 0x81) != 0 || nal[1] != 1)
+                    continue;
+                switch (NalType(nal, true))
+                {
+                    case 32 when nal.Length >= 6 && nal[4] == 0xFF && nal[5] == 0xFF:
+                        vps = HevcParameterSetRenumbering.ReadId(nal);
+                        sps = pps = null;
+                        break;
+                    case 33 when nal.Length <= 4096 && nal[2] >> 4 == vps:
+                        sps = HevcParameterSetRenumbering.ReadId(nal);
+                        pps = null;
+                        break;
+                    case 34 when nal.Length <= 4096 && sps is >= 0 and < 16:
+                        var ids = ReadPpsIds(nal, hevc: true);
+                        if (ids.SpsId == sps && ids.PpsId is >= 0 and < 64)
+                            pps = ids.PpsId;
+                        break;
+                    case >= 16 and <= 21 when pps.HasValue && (nal[2] & 0x80) != 0:
+                        // 首个 IRAP 切片的两个标志位之后是 slice_pic_parameter_set_id。
+                        var prefix = nal[2..Math.Min(nal.Length, 8)];
+                        return new BitReader(Unescape(prefix), 2).ReadUe() == pps;
+                }
+            }
+        }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
+        {
+            return false;
+        }
+        return false;
+    }
+
+    public static (int PpsId, int SpsId) ReadPpsIds(ReadOnlySpan<byte> pps, bool hevc = false)
+    {
+        var reader = new BitReader(Unescape(pps[(hevc ? 2 : 1)..]), 0);
         var ppsId = (int)reader.ReadUe();
         return (ppsId, (int)reader.ReadUe());
     }

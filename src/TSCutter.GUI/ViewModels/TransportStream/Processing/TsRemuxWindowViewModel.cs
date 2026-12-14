@@ -47,6 +47,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         BuildServiceTypeOptions();
         BuildLanguageOptions();
         BuildTransferOptions();
+        BuildCodecOptions();
         StatusText = LocalizationManager.Instance.String_TsRemux_Status_Ready;
         App.LocalizationService.LanguageChanged += OnLanguageChanged;
     }
@@ -63,10 +64,11 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
     public ObservableCollection<TsRemuxServiceTypeOption> ServiceTypeOptions { get; } = [];
     public ObservableCollection<TsRemuxLanguageOption> LanguageOptions { get; } = [];
     public ObservableCollection<TsRemuxTransferOption> TransferOptions { get; } = [];
+    public ObservableCollection<TsRemuxCodecOption> CodecOptions { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanOutput), nameof(CanEdit), nameof(CanCancel), nameof(CanEditPids), nameof(CanMoveTrackUp), nameof(CanMoveTrackDown))]
-    [NotifyCanExecuteChangedFor(nameof(OutputCommand), nameof(CancelCommand), nameof(SelectAllTracksCommand), nameof(ClearAllTracksCommand), nameof(MoveTrackUpCommand), nameof(MoveTrackDownCommand), nameof(AutoAssignPidsCommand), nameof(RestoreSourcePidsCommand))]
+    [NotifyPropertyChangedFor(nameof(CanOutput), nameof(CanEdit), nameof(CanCancel), nameof(CanEditPids), nameof(CanMoveTrackUp), nameof(CanMoveTrackDown), nameof(CanDetectCodecs), nameof(CanApplyDetectedCodecs))]
+    [NotifyCanExecuteChangedFor(nameof(OutputCommand), nameof(CancelCommand), nameof(SelectAllTracksCommand), nameof(ClearAllTracksCommand), nameof(MoveTrackUpCommand), nameof(MoveTrackDownCommand), nameof(AutoAssignPidsCommand), nameof(RestoreSourcePidsCommand), nameof(DetectCodecsCommand), nameof(ApplyDetectedCodecsCommand))]
     private bool _isBusy;
 
     [ObservableProperty]
@@ -212,20 +214,20 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                         SourcePidText = $"0x{definition.Key:X4}",
                         OutputPidText = $"0x{definition.Key:X4}",
                         StreamText = FormatTrackText(result, definition.Key),
-                        TypeText = FormatTrackType(result, definition.Key),
-                        RoleText = FormatTrackRole(result, definition.Key, definition.Value,
+                        TypeText = FormatTrackType(result, definition.Key, definition.Value),
+                        RoleText = FormatTrackRole(definition.Value,
                             definition.Key == program.PcrPid),
                         BitrateText = CommonUtil.FormatOptionalBitrate(summary?.Bitrate ?? 0),
                         OriginalLanguageCode = language ?? string.Empty,
                         SelectedLanguage = FindOrAddLanguageOption(language),
-                        SelectedTransferCharacteristic = definition.Value.StreamType == TsStreamTypes.Hevc
-                            ? TransferOptions[0]
-                            : null,
+                        SelectedTransferCharacteristic = TransferOptions[0],
+                        SelectedOutputCodec = CodecOptions[0],
                         IsPcrSource = definition.Key == program.PcrPid,
                         IsPcrOnly = false,
                         Definition = definition.Value,
                         OriginalOrder = order++,
-                        LanguageOptions = LanguageOptions
+                        LanguageOptions = LanguageOptions,
+                        CodecOptions = CodecOptions
                     };
                     track.SelectionChanged += OnSelectionChanged;
                     tracks.Add(track);
@@ -306,31 +308,52 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             summary.IsPcrPid, summary.IsPmtPid);
     }
 
-    private string FormatTrackType(TsCheckResult result, int pid)
+    private string FormatTrackType(TsCheckResult result, int pid, TsStreamDefinition definition)
     {
-        if (!result.Pids.TryGetValue(pid, out var summary))
-            return LocalizationManager.Instance.String_TsCheck_Stream_Unknown;
-        return _text.FormatStreamType(
-            summary.StreamType, summary.MpegAudioLayer, summary.SupplementaryStreamType);
+        result.Pids.TryGetValue(pid, out var summary);
+        var type = definition.ResolvedStreamType ?? definition.StreamType;
+        if (definition.StreamType == TsStreamTypes.AacLatm && type == TsStreamTypes.Aac)
+            type = TsStreamTypes.AacLatm;
+        if (type is TsStreamTypes.Mpeg1Audio or TsStreamTypes.Mpeg2Audio && summary?.MpegAudioLayer is { } layer)
+            return FormatMpegAudio(layer, type == TsStreamTypes.Mpeg1Audio);
+        return FormatCodecName(type, definition.SupplementaryStreamType);
     }
 
-    private static string FormatTrackRole(
-        TsCheckResult result,
-        int pid,
-        TsStreamDefinition definition,
-        bool isPcrSource)
+    private string FormatCodecName(byte type, TsSupplementaryStreamType? supplementary = null)
+    {
+        if (supplementary is not null)
+            return _text.FormatStreamType(type, supplementaryStreamType: supplementary);
+        return type switch
+        {
+            TsStreamTypes.Aac => "AAC (ADTS)",
+            TsStreamTypes.Av3a => "AV3A / Audio Vivid",
+            _ => _text.FormatStreamType(type)
+        };
+    }
+
+    private static string FormatMpegAudio(TsMpegAudioLayer layer, bool mpeg1)
+    {
+        var name = layer switch
+        {
+            TsMpegAudioLayer.LayerI => "MP1",
+            TsMpegAudioLayer.LayerII => "MP2",
+            _ => "MP3"
+        };
+        return mpeg1 ? $"{name} (MPEG-1)" : $"{name} (MPEG-2)";
+    }
+
+    private static string FormatTrackRole(TsStreamDefinition definition, bool isPcrSource)
     {
         // 角色只表达轨道用途，编码、语言和 PCR 载体状态分别展示，避免信息挤在同一列。
-        result.Pids.TryGetValue(pid, out var summary);
-        var supplementary = summary?.SupplementaryStreamType;
+        var supplementary = definition.SupplementaryStreamType;
         var role = supplementary is
                        TsSupplementaryStreamType.DvbSubtitle or TsSupplementaryStreamType.DvbTeletext or
                        TsSupplementaryStreamType.AribCaption ||
                    definition.StreamType is TsStreamTypes.HdmvPgsSubtitle or TsStreamTypes.HdmvTextSubtitle
             ? LocalizationManager.Instance.String_TsRemux_Role_Subtitle
-            : TsStreamTypes.IsVideo(definition.StreamType)
+            : definition.IsVideo
                 ? LocalizationManager.Instance.String_TsRemux_Role_Video
-                : TsStreamTypes.IsAudio(definition.StreamType, supplementary)
+                : definition.IsAudio
                     ? LocalizationManager.Instance.String_TsRemux_Role_Audio
                     : LocalizationManager.Instance.String_TsRemux_Role_Data;
         return isPcrSource
@@ -351,6 +374,10 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         OnPropertyChanged(nameof(CanMoveTrackUp));
         OnPropertyChanged(nameof(CanMoveTrackDown));
         OnPropertyChanged(nameof(ChangeSummaryText));
+        OnPropertyChanged(nameof(CanDetectCodecs));
+        OnPropertyChanged(nameof(CanApplyDetectedCodecs));
+        DetectCodecsCommand.NotifyCanExecuteChanged();
+        ApplyDetectedCodecsCommand.NotifyCanExecuteChanged();
         OutputCommand.NotifyCanExecuteChanged();
     }
 
@@ -594,7 +621,11 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                     OutputLanguageCode = track.IsPcrOnly ||
                         string.Equals(track.SelectedLanguage?.Code, track.OriginalLanguageCode, StringComparison.OrdinalIgnoreCase)
                         ? null : track.SelectedLanguage?.Code,
-                    OutputTransferCharacteristic = track.SelectedTransferCharacteristic?.Value,
+                    OutputTransferCharacteristic = track.CanEditTransferCharacteristic
+                        ? track.SelectedTransferCharacteristic?.Value : null,
+                    OutputCodec = track.SelectedOutputCodec?.Value,
+                    SubtitlePage = track.SelectedOutputCodec?.Value == track.CodecDetection?.Codec
+                        ? track.CodecDetection?.SubtitlePage : null,
                     Order = item.Tracks.IndexOf(track)
                 });
             }
@@ -653,6 +684,10 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             TsRemuxErrorCode.DuplicateServiceId => strings.String_TsRemux_Error_DuplicateServiceId,
             TsRemuxErrorCode.DuplicatePid => strings.String_TsRemux_Error_DuplicatePid,
             TsRemuxErrorCode.InvalidLanguage => strings.String_TsRemux_Error_InvalidLanguage,
+            TsRemuxErrorCode.MissingSubtitlePage => strings.String_TsRemux_Error_MissingSubtitlePage,
+            TsRemuxErrorCode.InvalidStreamCodec => strings.String_TsRemux_Error_InvalidStreamCodec,
+            TsRemuxErrorCode.InvalidStreamDescriptors => strings.String_TsRemux_Error_InvalidStreamDescriptors,
+            TsRemuxErrorCode.ConflictingStreamCodecs => strings.String_TsRemux_Error_ConflictingStreamCodecs,
             TsRemuxErrorCode.InvalidTransferCharacteristic => strings.String_TsRemux_Error_InvalidTransferCharacteristic,
             TsRemuxErrorCode.ConflictingTransferCharacteristics => strings.String_TsRemux_Error_ConflictingTransferCharacteristics,
             TsRemuxErrorCode.TransferCharacteristicRewriteFailed => strings.String_TsRemux_Error_TransferCharacteristicRewriteFailed,
@@ -709,6 +744,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         MoveTrackDownCommand.NotifyCanExecuteChanged();
         AutoAssignPidsCommand.NotifyCanExecuteChanged();
         RestoreSourcePidsCommand.NotifyCanExecuteChanged();
+        DetectCodecsCommand.NotifyCanExecuteChanged();
+        ApplyDetectedCodecsCommand.NotifyCanExecuteChanged();
     }
 
     public void OnClosed()
@@ -735,12 +772,16 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             .Select(item => (Track: item, Code: item.SelectedLanguage?.Code))
             .ToArray();
         var selectedTransfers = selectedLanguages.Select(item => item.Track)
-            .Where(track => track.CanEditTransferCharacteristic)
+            .Where(track => track.SelectedTransferCharacteristic is not null)
             .Select(track => (Track: track, Value: track.SelectedTransferCharacteristic?.Value))
             .ToArray();
+        var selectedCodecs = selectedLanguages.Select(item => item.Track)
+            .Where(track => !track.IsPcrOnly)
+            .Select(track => (Track: track, Value: track.SelectedOutputCodec?.Value)).ToArray();
         BuildServiceTypeOptions();
         BuildLanguageOptions();
         BuildTransferOptions();
+        BuildCodecOptions();
         foreach (var code in selectedLanguages.Select(item => item.Code)
                      .Where(item => !string.IsNullOrWhiteSpace(item)).Distinct())
             FindOrAddLanguageOption(code);
@@ -755,6 +796,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             track.SelectedLanguage = FindLanguageOption(code) ?? LanguageOptions[0];
         foreach (var (track, value) in selectedTransfers)
             track.SelectedTransferCharacteristic = TransferOptions.First(option => option.Value == value);
+        foreach (var (track, value) in selectedCodecs)
+            track.SelectedOutputCodec = CodecOptions.First(option => option.Value == value);
         if (_catalog is null)
             return;
         OnPropertyChanged(nameof(ChangeSummaryText));
@@ -771,9 +814,9 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             foreach (var track in service.Tracks.Where(item => !item.IsPcrOnly))
             {
                 track.StreamText = FormatTrackText(_catalog, track.SourcePid);
-                track.TypeText = FormatTrackType(_catalog, track.SourcePid);
-                track.RoleText = FormatTrackRole(
-                    _catalog, track.SourcePid, track.Definition!, track.IsPcrSource);
+                track.TypeText = FormatTrackType(_catalog, track.SourcePid, track.Definition!);
+                UpdateDetectedCodecText(track);
+                track.RoleText = FormatTrackRole(track.Definition!, track.IsPcrSource);
             }
         }
         ProbeSummaryText = string.Format(
@@ -796,7 +839,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                                                      !HasSameNumber(track.OutputPidText, track.SourcePid));
         var changedMetadata = selectedServices.Sum(CountMetadataChanges) +
                               selectedServices.SelectMany(item => item.Tracks)
-                                  .Where(track => track.IsSelected && track.SelectedTransferCharacteristic?.Value is not null)
+                                  .Where(track => track.IsSelected && track.CanEditTransferCharacteristic &&
+                                      track.SelectedTransferCharacteristic?.Value is not null)
                                   .Select(track => track.SourcePid).Distinct().Count();
         var changedLanguages = selectedServices.SelectMany(item => item.Tracks)
             .Where(track => track.IsSelected && !track.IsPcrOnly)
@@ -804,8 +848,10 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                 StringComparison.OrdinalIgnoreCase));
         var reordered = selectedServices.Sum(item => item.Tracks.Where(track => !track.IsPcrOnly)
             .Select((track, index) => track.OriginalOrder == index ? 0 : 1).Sum());
+        var changedCodecs = selectedServices.SelectMany(item => item.Tracks)
+            .Count(track => track.CanEditCodec && track.SelectedOutputCodec?.Value is not null);
         return new TsRemuxChangeSummary(selectedServices.Length, selectedTracks, changedIdentifiers,
-            changedMetadata, changedLanguages, reordered);
+            changedMetadata, changedLanguages, changedCodecs, reordered);
     }
 
     private static string FormatChangeSummary(TsRemuxChangeSummary summary)
@@ -821,6 +867,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             LocalizationManager.Instance.String_TsRemux_ChangeSummary_Metadata);
         AddSummaryPart(parts, summary.ChangedLanguages,
             LocalizationManager.Instance.String_TsRemux_ChangeSummary_Languages);
+        AddSummaryPart(parts, summary.ChangedCodecs,
+            LocalizationManager.Instance.String_TsRemux_ChangeSummary_Codecs);
         AddSummaryPart(parts, summary.ReorderedTracks,
             LocalizationManager.Instance.String_TsRemux_ChangeSummary_Reordered);
         return string.Join(" / ", parts);
@@ -889,6 +937,32 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         TransferOptions.Add(new(TsRemuxTransferCharacteristic.Srgb, "sRGB"));
         TransferOptions.Add(new(TsRemuxTransferCharacteristic.Pq, "PQ (SMPTE ST 2084)"));
         TransferOptions.Add(new(TsRemuxTransferCharacteristic.Hlg, "HLG (ARIB STD-B67)"));
+    }
+
+    private void BuildCodecOptions()
+    {
+        CodecOptions.Clear();
+        CodecOptions.Add(new(null, LocalizationManager.Instance.String_TsRemux_Codec_KeepSource));
+        ReadOnlySpan<TsRemuxStreamCodec> codecs =
+        [
+            TsRemuxStreamCodec.Mpeg1Video, TsRemuxStreamCodec.Mpeg2Video, TsRemuxStreamCodec.Mpeg4Video,
+            TsRemuxStreamCodec.H264, TsRemuxStreamCodec.Hevc, TsRemuxStreamCodec.Cavs,
+            TsRemuxStreamCodec.Avs2, TsRemuxStreamCodec.Avs3,
+            TsRemuxStreamCodec.Mpeg1Audio, TsRemuxStreamCodec.Mpeg2Audio,
+            TsRemuxStreamCodec.Aac, TsRemuxStreamCodec.AacLatm, TsRemuxStreamCodec.Ac3,
+            TsRemuxStreamCodec.Eac3, TsRemuxStreamCodec.Dts, TsRemuxStreamCodec.Av3a,
+            TsRemuxStreamCodec.DvbSubtitle, TsRemuxStreamCodec.DvbTeletext
+        ];
+        foreach (var codec in codecs)
+        {
+            var name = codec switch
+            {
+                TsRemuxStreamCodec.DvbSubtitle => LocalizationManager.Instance.String_TsCheck_Stream_DvbSubtitle,
+                TsRemuxStreamCodec.DvbTeletext => LocalizationManager.Instance.String_TsCheck_Stream_DvbTeletext,
+                _ => FormatCodecName((byte)codec)
+            };
+            CodecOptions.Add(new(codec, name));
+        }
     }
 
     private void BuildLanguageOptions()

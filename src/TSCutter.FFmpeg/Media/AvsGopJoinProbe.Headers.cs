@@ -77,9 +77,38 @@ internal sealed partial class AvsGopJoinProbe
         return new(0, display, type, fields, topFirst, references);
     }
 
-    private static Sequence ReadAvs2Sequence(ReadOnlySpan<byte> payload)
+    // AVS2 和 AVS3 共用序列起始码和档次值。按各自的尺寸、精度和标记位布局验证，
+    // 无需对后续的参考图像列表、背景图像等拼接条件作限制。
+    internal static TsRemuxStreamCodec? IdentifySequence(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 15 || payload[0] is not (0x20 or 0x22))
+            return null;
+        var avs2 = MatchesSequencePrefix(payload, avs3: false);
+        var avs3 = MatchesSequencePrefix(payload, avs3: true);
+        if (avs2 == avs3)
+            return null;
+        return avs3 ? TsRemuxStreamCodec.Avs3 : TsRemuxStreamCodec.Avs2;
+    }
+
+    private static bool MatchesSequencePrefix(ReadOnlySpan<byte> payload, bool avs3)
     {
         var bits = new Bits(payload);
+        try
+        {
+            if (avs3)
+                ReadAvs3SequencePrefix(ref bits);
+            else
+                ReadAvs2SequencePrefix(ref bits);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    private static (bool LowDelay, bool TemporalId) ReadAvs2SequencePrefix(ref Bits bits)
+    {
         var profile = bits.Read(8);
         bits.Read(8); // 级别编号（level_id）
         if (profile is not (0x20 or 0x22) || bits.Read(2) != 0b10 ||
@@ -98,6 +127,13 @@ internal sealed partial class AvsGopJoinProbe
         bits.Read(18); // 缓冲区大小（bbv_buffer_size）
         if (bits.Read(3) is < 4 or > 6)
             throw new InvalidDataException("Invalid AVS2 coding block size.");
+        return (lowDelay, temporalId);
+    }
+
+    private static Sequence ReadAvs2Sequence(ReadOnlySpan<byte> payload)
+    {
+        var bits = new Bits(payload);
+        var (lowDelay, temporalId) = ReadAvs2SequencePrefix(ref bits);
         if (bits.Read() != 0 && bits.Read() != 0) // 启用加权量化并在序列头中提供量化矩阵时，跳过两张矩阵。
             for (var entry = 0; entry < 16 + 64; entry++)
                 bits.ReadUe();
@@ -188,9 +224,8 @@ internal sealed partial class AvsGopJoinProbe
             throw new InvalidDataException("Missing AVS2 marker bit.");
     }
 
-    private static Sequence ReadAvs3Sequence(ReadOnlySpan<byte> payload)
+    private static (bool LowDelay, bool Temporal, int Dpb) ReadAvs3SequencePrefix(ref Bits bits)
     {
-        var bits = new Bits(payload);
         var profile = bits.Read(8);
         bits.Read(8);
         // 仅支持逐行序列，不支持场编码、库码流或引用库图像。
@@ -207,6 +242,13 @@ internal sealed partial class AvsGopJoinProbe
         bits.Read(18);
         Require(bits.Read() == 1);
         var dpb = bits.Read(4) + 1;
+        return (lowDelay, temporal, dpb);
+    }
+
+    private static Sequence ReadAvs3Sequence(ReadOnlySpan<byte> payload)
+    {
+        var bits = new Bits(payload);
+        var (lowDelay, temporal, dpb) = ReadAvs3SequencePrefix(ref bits);
         // 仅支持在每个图像头中显式给出参考图像列表（RPL），不使用序列头中的预置列表。
         Require(bits.Read(2) == 0 && bits.Read() == 1 && bits.ReadUe() == 0 && bits.ReadUe() == 0);
         var active0 = bits.ReadUe() + 1;
