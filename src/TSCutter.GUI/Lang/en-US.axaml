@@ -66,6 +66,7 @@
     <x:String x:Key="String.SaveYourClip">Save Your Clip</x:String>
     <x:String x:Key="String.Menu.File">_File</x:String>
     <x:String x:Key="String.Menu.Edit">_Edit</x:String>
+    <x:String x:Key="String.Menu.Export">E_xport</x:String>
     <x:String x:Key="String.Menu.Undo">_Undo</x:String>
     <x:String x:Key="String.Menu.Redo">_Redo</x:String>
     <x:String x:Key="String.Menu.OpenVideo">_Open Video...</x:String>
@@ -335,6 +336,7 @@
     <x:String x:Key="String.AddToQueue">Add to Queue...</x:String>
     <x:String x:Key="String.AddToQueueTip">Add current clip to export queue</x:String>
     <x:String x:Key="String.MergeClips.Menu">Merge Selected Clips...</x:String>
+    <x:String x:Key="String.ExportAll.Menu">Export Separately...</x:String>
     <x:String x:Key="String.ExportByName.Menu">Export by Name...</x:String>
     <x:String x:Key="String.ExportByName.Confirm">Export {0} clips as {1} files by name? Clips with the same name are merged into one file named after them; unnamed clips are exported separately.&#10;&#10;Output: {2}</x:String>
     <x:String x:Key="String.ExportByName.InvalidGroup">The clips named “{0}” cannot be merged: a clip does not end after it starts, or its range is invalid.</x:String>

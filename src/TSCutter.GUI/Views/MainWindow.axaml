@@ -253,29 +253,8 @@
                         <MenuItem Header="{DynamicResource String.Project.SaveAs}"
                                   Command="{Binding SaveProjectAsCommand}" />
                         <Separator />
-                        <MenuItem Header="{Binding SaveClipMenuText}"
-                                  Command="{Binding SaveClipCommand}"
-                                  InputGesture="{OnPlatform Ctrl+S, macOS=⌘+S}" />
-                        <MenuItem Header="{DynamicResource String.Menu.KeyFrameOverview}"
-                                  Command="{Binding KeyFrameOverviewClickCommand}" />
-                        <MenuItem Header="{DynamicResource String.Menu.ThumbnailSheet}"
-                                  Command="{Binding ThumbnailSheetClickCommand}" />
-                        <MenuItem Header="{DynamicResource String.AddToQueue}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToQueueCommand}" />
-                        <MenuItem Header="{Binding AddToJoinerMenuText}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
-                        <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding MergeSelectedClipsCommand}" />
-                        <MenuItem Header="{DynamicResource String.ExportByName.Menu}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportByNameCommand}" />
-                        <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
-                                  IsVisible="{Binding ShowsExportSettings}" Command="{Binding RemuxExportOptionsCommand}" />
                         <MenuItem Header="{DynamicResource String.ClipPoints.Export}" Command="{Binding ExportClipPointsCommand}"/>
                         <MenuItem Header="{DynamicResource String.ClipPoints.Import}" Command="{Binding ImportClipPointsCommand}"/>
-                        <MenuItem Header="{DynamicResource String.Menu.ExportQueue}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding BatchExportQueueCommand}" />
-                        <MenuItem Header="{DynamicResource String.Menu.ExportRecords}"
-                                  Command="{Binding ShowExportRecordsCommand}" />
                         <Separator />
                         <MenuItem Header="{DynamicResource String.Menu.CloseVideo}"
                                   Command="{Binding CloseVideoClickCommand}"/>
@@ -289,6 +268,29 @@
                         <MenuItem Header="{DynamicResource String.Menu.Redo}"
                                   Command="{Binding RedoCommand}"
                                   InputGesture="{OnPlatform Ctrl+Y, macOS=⌘+Shift+Z}" />
+                    </MenuItem>
+                    <MenuItem Header="{DynamicResource String.Menu.Export}">
+                        <MenuItem Header="{Binding SaveClipMenuText}"
+                                  Command="{Binding SaveClipCommand}"
+                                  InputGesture="{OnPlatform Ctrl+S, macOS=⌘+S}" />
+                        <MenuItem Header="{DynamicResource String.AddToQueue}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToQueueCommand}" />
+                        <MenuItem Header="{Binding AddToJoinerMenuText}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
+                        <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
+                        <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding MergeSelectedClipsCommand}" />
+                        <MenuItem Header="{DynamicResource String.ExportAll.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportAllCommand}" />
+                        <MenuItem Header="{DynamicResource String.ExportByName.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportByNameCommand}" />
+                        <Separator />
+                        <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
+                                  IsVisible="{Binding ShowsExportSettings}" Command="{Binding RemuxExportOptionsCommand}" />
+                        <MenuItem Header="{DynamicResource String.Menu.ExportQueue}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding BatchExportQueueCommand}" />
+                        <MenuItem Header="{DynamicResource String.Menu.ExportRecords}"
+                                  Command="{Binding ShowExportRecordsCommand}" />
                     </MenuItem>
                     <MenuItem Header="{DynamicResource String.Menu.Tools}">
                         <MenuItem Header="{DynamicResource String.FrameSearch.Menu}"
@@ -347,6 +349,11 @@
                         <MenuItem Header="{DynamicResource String.Menu.ZoomOut}" Command="{Binding ZoomOutCommand}"/>
                         <MenuItem Header="{DynamicResource String.Menu.OriginalSize}" Command="{Binding ZoomNoneCommand}"/>
                         <MenuItem Header="{DynamicResource String.Menu.Fit}" Command="{Binding FitCommand, ElementName=ImageViewer}"/>
+                        <Separator />
+                        <MenuItem Header="{DynamicResource String.Menu.KeyFrameOverview}"
+                                  Command="{Binding KeyFrameOverviewClickCommand}" />
+                        <MenuItem Header="{DynamicResource String.Menu.ThumbnailSheet}"
+                                  Command="{Binding ThumbnailSheetClickCommand}" />
                         <Separator />
                         <MenuItem Header="{DynamicResource String.Menu.ImageNavigator}"
                                   ToggleType="CheckBox" IsChecked="{Binding ShowImageNavigator, Mode=TwoWay}" />
