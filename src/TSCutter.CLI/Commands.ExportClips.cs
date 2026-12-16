@@ -116,27 +116,8 @@ internal static partial class Commands
     /// <summary>
     /// 按名称分组：同名的片段为一组，没有名称的片段各自成组；组内保持工程中的顺序，各组按第一个片段在素材中的位置排列。
     /// </summary>
-    internal static List<ProjectClip[]> GroupClipsByName(IReadOnlyList<ProjectClip> clips)
-    {
-        var groups = new List<List<ProjectClip>>();
-        var named = new Dictionary<string, List<ProjectClip>>(StringComparer.Ordinal);
-        foreach (var clip in clips)
-        {
-            var name = ClipName(clip);
-            if (name.Length == 0)
-            {
-                groups.Add([clip]);
-                continue;
-            }
-            if (!named.TryGetValue(name, out var group))
-            {
-                named[name] = group = [];
-                groups.Add(group);
-            }
-            group.Add(clip);
-        }
-        return groups.Select(group => group.ToArray()).OrderBy(group => group.Min(clip => clip.StartTime)).ToList();
-    }
+    internal static List<ProjectClip[]> GroupClipsByName(IReadOnlyList<ProjectClip> clips) =>
+        ClipOutputNaming.GroupByName(clips, clip => clip.Name, clip => clip.StartTime);
 
     /// <summary>
     /// 写出多个文件时使用的格式，与桌面端分别导出相同：封装导出的工程按保存的容器，TS 来源按来源的包格式，其他来源为 MKV。
@@ -178,7 +159,7 @@ internal static partial class Commands
             var group = groups[index];
             var first = group[0];
             var fileName = selection.Mode == TimelineExportMode.ByName && ClipName(first).Length > 0
-                ? ClipOutputNaming.Generate("{name}", inputPath, ClipName(first), index + 1,
+                ? ClipOutputNaming.GenerateGroupName(ClipName(first), inputPath, index + 1,
                     group.Min(clip => clip.StartTime), group.Max(clip => clip.EndTime), extension)
                 : ClipOutputNaming.Generate(ClipOutputNaming.DefaultTemplate, inputPath, ClipName(first),
                     project.Clips.IndexOf(first) + 1, first.StartTime, first.EndTime, extension);

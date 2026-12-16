@@ -266,6 +266,8 @@
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
                         <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding MergeSelectedClipsCommand}" />
+                        <MenuItem Header="{DynamicResource String.ExportByName.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportByNameCommand}" />
                         <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
                                   IsVisible="{Binding ShowsExportSettings}" Command="{Binding RemuxExportOptionsCommand}" />
                         <MenuItem Header="{DynamicResource String.ClipPoints.Export}" Command="{Binding ExportClipPointsCommand}"/>

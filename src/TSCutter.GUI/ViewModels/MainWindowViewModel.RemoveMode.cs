@@ -68,6 +68,7 @@ public partial class MainWindowViewModel
         AddToQueueCommand.NotifyCanExecuteChanged();
         AddToJoinerCommand.NotifyCanExecuteChanged();
         ExportAllCommand.NotifyCanExecuteChanged();
+        ExportByNameCommand.NotifyCanExecuteChanged();
         MergeSelectedClipsCommand.NotifyCanExecuteChanged();
     }
 

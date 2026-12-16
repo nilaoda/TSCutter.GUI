@@ -4,6 +4,8 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TSCutter.Core.Editing;
+using TSCutter.Core.TransportStream.Packets;
 using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
@@ -84,29 +86,42 @@ public partial class OutputWindowViewModel
                 }
                 return recovery;
             }
+            // 合并成一个文件的内容：智能剪辑看准备结果，TS 合并看各段是否带节目表。
+            // 确认缺表后先记下，恢复探测失败时批量导出仍保留提示。
+            var missingTables = false;
+            async Task CheckFrameAccurateMergeAsync(FrameAccurateExportRequest request)
+            {
+                var preparation = await PrepareFrameAccurateAsync(request, token).ConfigureAwait(false);
+                if (preparation.MissingProgramTablePosition is not { } cut)
+                    return;
+                missingTables = true;
+                warnings.Add(new(request.OutputPath, await RecoverAsync(
+                    request.Segments[0].SourcePath, cut, preparation.ProgramId).ConfigureAwait(false)));
+            }
+            async Task CheckTsMergeAsync(TsClipMergeRequest request)
+            {
+                if (await TsExportProgramTableProbe.HasTablesAsync(request, token).ConfigureAwait(false))
+                    return;
+                using var input = MediaFileUtil.OpenRead(request.SourcePath);
+                var start = request.Ranges.Count == 0 ? 0 : Math.Max(0, request.Ranges.Min(range => range.StartPosition));
+                var layout = TsPacketLayout.Detect(input, token, start);
+                var ranges = TsClipMerger.NormalizeRanges(request.Ranges, input.Length, layout);
+                if (ranges.Count == 0)
+                    throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
+                missingTables = true;
+                warnings.Add(new(request.OutputPath, await RecoverAsync(request.SourcePath,
+                    ranges[0].StartPosition, request.AudioDelayProgramId).ConfigureAwait(false)));
+            }
             if (frameAccurateMerge is not null)
             {
                 progress?.Report(new(0, 1, Path.GetFileName(frameAccurateMerge.OutputPath)));
-                var preparation = await PrepareFrameAccurateAsync(frameAccurateMerge, token).ConfigureAwait(false);
-                if (preparation.MissingProgramTablePosition is { } cut)
-                    warnings.Add(new(frameAccurateMerge.OutputPath, await RecoverAsync(
-                        frameAccurateMerge.Segments[0].SourcePath, cut, preparation.ProgramId).ConfigureAwait(false)));
+                await CheckFrameAccurateMergeAsync(frameAccurateMerge).ConfigureAwait(false);
                 progress?.Report(new(1, 1, Path.GetFileName(frameAccurateMerge.OutputPath)));
             }
             else if (merge is not null)
             {
                 progress?.Report(new(0, 1, Path.GetFileName(merge.SourcePath)));
-                if (!await TsExportProgramTableProbe.HasTablesAsync(merge, token).ConfigureAwait(false))
-                {
-                    using var input = MediaFileUtil.OpenRead(merge.SourcePath);
-                    var start = merge.Ranges.Count == 0 ? 0 : Math.Max(0, merge.Ranges.Min(range => range.StartPosition));
-                    var layout = TSCutter.Core.TransportStream.Packets.TsPacketLayout.Detect(input, token, start);
-                    var ranges = TSCutter.Core.Editing.TsClipMerger.NormalizeRanges(merge.Ranges, input.Length, layout);
-                    if (ranges.Count == 0)
-                        throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
-                    warnings.Add(new(merge.OutputPath, await RecoverAsync(merge.SourcePath,
-                        ranges[0].StartPosition, merge.AudioDelayProgramId).ConfigureAwait(false)));
-                }
+                await CheckTsMergeAsync(merge).ConfigureAwait(false);
             }
             else
             {
@@ -115,10 +130,17 @@ public partial class OutputWindowViewModel
                     token.ThrowIfCancellationRequested();
                     var task = tasks[index];
                     progress?.Report(new(index, tasks.Length, Path.GetFileName(task.DestinationPath)));
-                    var missingTables = false;
+                    missingTables = false;
                     try
                     {
-                        if (task.FrameAccurate is { } settings)
+                        if (task.Merge is { } merged)
+                        {
+                            if (merged.FrameAccurate is { } frameAccurateRequest)
+                                await CheckFrameAccurateMergeAsync(frameAccurateRequest).ConfigureAwait(false);
+                            else if (merged.Ts is { ProgramId: null } tsRequest)
+                                await CheckTsMergeAsync(tsRequest).ConfigureAwait(false);
+                        }
+                        else if (task.FrameAccurate is { } settings)
                         {
                             var preparation = await PrepareFrameAccurateAsync(new(task.DestinationPath,
                                 [new(task.SourcePath, task.StartPts, task.EndPts, settings)]), token).ConfigureAwait(false);
