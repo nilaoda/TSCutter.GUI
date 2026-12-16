@@ -190,7 +190,7 @@ public sealed class TsClipMergeCLIParityTests : IDisposable
         TSCutter.CLI.CommandLine.RunAsync([.. args, "--format", "json", "--lang", "en-US"], CancellationToken.None);
 
     /// <summary>样例的包布局、视频 PID 和关键帧（IDR 所在 PES 的首包位置与 PTS）。</summary>
-    private sealed record Sample(byte[] Data, TsPacketLayout Layout, int VideoPid, IReadOnlyList<(long Position, long Pts)> Keyframes)
+    internal sealed record Sample(byte[] Data, TsPacketLayout Layout, int VideoPid, IReadOnlyList<(long Position, long Pts)> Keyframes)
     {
         public static async Task<Sample> ReadAsync(string path)
         {

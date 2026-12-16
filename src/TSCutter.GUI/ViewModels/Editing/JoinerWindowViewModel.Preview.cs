@@ -332,7 +332,7 @@ public sealed partial class JoinerWindowViewModel
             token, previewOnly: true);
         token.ThrowIfCancellationRequested();
         CheckSeamSnapshot(draft, applying: true);
-        if (!inspection.Sources.SequenceEqual(draft.Inspection.Sources))
+        if (!JoinerExportService.SourcesUnchanged(draft.Inspection.Sources, inspection.Sources))
             throw JoinerExportFailure.WithJoinerError(new IOException(), JoinerExportError.SourceChanged);
         var selected = SelectionIndex;
         _queue.EditAsOne(() =>

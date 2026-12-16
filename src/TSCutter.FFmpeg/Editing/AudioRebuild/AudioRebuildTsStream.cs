@@ -917,7 +917,7 @@ internal sealed class AudioRebuildTsRewriter
         pmtPidSet = [];
         var sections = new Dictionary<int, List<byte>>();
         var programs = new Dictionary<int, PmtInfo>();
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+        using var stream = MediaFileUtil.OpenRead(path, 1 << 20, FileOptions.SequentialScan);
         stream.Position = layout.PacketOffset;
         var packet = new byte[layout.PacketSize];
         long read = 0;

@@ -161,7 +161,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         this.hevc = hevc;
         this.h264 = h264;
         this.checkSession = checkSession;
-        source = MediaFileUtil.OpenRead(sourcePath, 1, FileOptions.RandomAccess, allowConcurrentWrite: true);
+        source = MediaFileUtil.OpenRead(sourcePath, 1, FileOptions.RandomAccess);
         try
         {
             if (filter is not null)

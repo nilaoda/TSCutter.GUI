@@ -565,7 +565,7 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
     internal static FileStream OpenSource(IMediaFileAccess access, string path)
     {
         access.DemandReadable(path);
-        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, BufferSize,
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
     }
 
@@ -617,7 +617,9 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
 
         public void CheckSource(FileStream source)
         {
-            if (source.Length != length || File.GetLastWriteTimeUtc(source.SafeFileHandle) != lastWriteTime)
+            // 正在录制的文件会在末尾继续追加；文件变短，或长度不变却被改写，才说明来源被改动。
+            var current = source.Length;
+            if (current < length || current == length && File.GetLastWriteTimeUtc(source.SafeFileHandle) != lastWriteTime)
                 throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged);
         }
 

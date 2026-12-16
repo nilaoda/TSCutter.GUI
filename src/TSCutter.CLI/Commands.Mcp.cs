@@ -361,7 +361,7 @@ internal static partial class Commands
     {
         try
         {
-            using var stream = MediaFileUtil.OpenRead(path, 1, FileOptions.SequentialScan, allowConcurrentWrite: true);
+            using var stream = MediaFileUtil.OpenRead(path, 1, FileOptions.SequentialScan);
             var catalog = TsProgramFilterWriter.ReadCatalogAsync(stream, Path.GetFileName(path), token).GetAwaiter().GetResult();
             var program = index.ProgramId ?? catalog.Programs.Keys.Order().Cast<int?>().FirstOrDefault();
             if (program is { } number && catalog.Services.TryGetValue(number, out var service) && service.ServiceName.Length > 0)

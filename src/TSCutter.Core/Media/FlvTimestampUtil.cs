@@ -16,7 +16,7 @@ public static class FlvTimestampUtil
     {
         try
         {
-            using var input = MediaFileUtil.OpenRead(path, bufferSize: 4096, allowConcurrentWrite: true);
+            using var input = MediaFileUtil.OpenRead(path, bufferSize: 4096);
             Span<byte> header = stackalloc byte[11];
             input.ReadExactly(header[..9]);
             if (!header[..3].SequenceEqual("FLV"u8) || header[3] != 1)
