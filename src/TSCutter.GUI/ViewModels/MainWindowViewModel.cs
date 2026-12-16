@@ -3485,7 +3485,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
         var completedSet = dialogViewModel.CompletedTaskIndices.ToHashSet();
         await ForgetMissingClipOutputsAsync(tasks.Select(task => task.DestinationPath));
-        if (!SourcesUnchanged()) return;
+        // 片段已改动时不再回写状态，但导出结果仍然要告诉用户。
+        if (!SourcesUnchanged())
+        {
+            await ShowBatchExportResultAsync(dialogViewModel);
+            return;
+        }
         var failedSet = dialogViewModel.FailedTaskIndices.ToHashSet();
         for (int i = 0; i < Clips.Count; i++)
         {
@@ -3502,8 +3507,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 Clips[i].ExportStatus = ClipExportStatus.Cancelled;
             }
         }
-        if (dialogViewModel.Exception is { } exception)
-            await ShowMessageAsync(FormatMergeError(exception), LocalizationManager.Instance.String_Error, MessageBoxIcon.Error);
+        await ShowBatchExportResultAsync(dialogViewModel);
     }
 
     /// <summary>按当前导出设置把单个片段导出到 <paramref name="destPath"/> 的批量任务。</summary>
@@ -3766,8 +3770,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         await _dialogService.ShowDialogAsync(this, dialogViewModel).ConfigureAwait(true);
 
         await ApplyQueueExportResultsAsync(submitted, dialogViewModel);
-        if (dialogViewModel.Exception is { } exception)
-            await ShowMessageAsync(FormatMergeError(exception), LocalizationManager.Instance.String_Error, MessageBoxIcon.Error);
+        await ShowBatchExportResultAsync(dialogViewModel);
     }
     
     private void BuildThemeMenuItems()

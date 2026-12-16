@@ -158,6 +158,102 @@ public sealed class ExportResultTests
         }, CancellationToken.None);
     }
 
+    /// <summary>批量导出汇总：数量、总大小与用时，失败和检测有问题的项在前，摘要逐项列出，选中有记录的项可打开导出记录。</summary>
+    [Fact]
+    public async Task BatchSummaryCountsItemsAndListsProblemsFirst()
+    {
+        var directory = Directory.CreateTempSubdirectory("tscutter-batch-result-");
+        try
+        {
+            using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+            await session.Dispatch<bool>(() =>
+            {
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                var locale = new LocalizationService();
+                locale.SwitchLanguage("zh-CN");
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+                var strings = LocalizationManager.Instance;
+                string Output(string name) => Path.Combine(directory.FullName, name);
+                ExportRecord Record(string name, long id, TsCheckVerdict verdict) => new()
+                {
+                    Id = id, Timestamp = DateTime.Now, OutputPath = Output(name), Kind = ExportKind.TsCopy,
+                    FileSize = 1024 * 1024, Elapsed = TimeSpan.FromSeconds(2), CheckEnabled = true, CheckApplicable = true,
+                    CheckState = TsExportCheckState.Completed, CheckVerdict = verdict,
+                    ErrorCount = verdict == TsCheckVerdict.Error ? 3 : 0, WarningCount = verdict == TsCheckVerdict.Warning ? 1 : 0
+                };
+                var result = new BatchExportResultWindowViewModel(null!);
+                result.Initialize(
+                [
+                    new BatchExportResultEntry { OutputPath = Output("1.ts"), Status = BatchExportItemStatus.Completed,
+                        Record = Record("1.ts", 11, TsCheckVerdict.Pass), Elapsed = TimeSpan.FromSeconds(2) },
+                    new BatchExportResultEntry { OutputPath = Output("2.ts"), Status = BatchExportItemStatus.Failed, ErrorText = "边界无效" },
+                    new BatchExportResultEntry { OutputPath = Output("3.ts"), Status = BatchExportItemStatus.Completed,
+                        Record = Record("3.ts", 13, TsCheckVerdict.Error), Elapsed = TimeSpan.FromSeconds(2) },
+                    new BatchExportResultEntry { OutputPath = Output("4.ts"), Status = BatchExportItemStatus.Failed,
+                        ErrorText = strings.String_BatchResult_Skipped },
+                    new BatchExportResultEntry { OutputPath = Output("5.ts"), Status = BatchExportItemStatus.NotRun }
+                ], cancelled: false, TimeSpan.FromSeconds(65));
+
+                Assert.Equal(string.Format(strings.String_BatchResult_Failed, 2), result.HeadlineText);
+                Assert.Equal(string.Join(" · ", string.Format(strings.String_BatchResult_CompletedCount, 2),
+                    string.Format(strings.String_BatchResult_FailedCount, 2), string.Format(strings.String_BatchResult_NotRunCount, 1),
+                    string.Format(strings.String_BatchResult_CheckProblemCount, 1)), result.CountsText);
+                Assert.Equal(string.Format(strings.String_BatchResult_Totals, CommonUtil.FormatFileSize(2 * 1024 * 1024),
+                    "00:01:05.0"), result.TotalsText);
+                Assert.True(result.HasFailures);
+                Assert.False(result.ShowsSuccessIcon || result.ShowsWarningIcon);
+                // 失败在前，其次是检测有错误的项，然后是成功的项，未执行的最后；同组内保持导出顺序。
+                Assert.Equal(["2.ts", "4.ts", "3.ts", "1.ts", "5.ts"], result.Items.Select(item => item.FileName));
+                Assert.Equal("边界无效", result.Items[0].DetailText);
+                Assert.Equal(strings.String_BatchResult_NotRun, result.Items[4].DetailText);
+                Assert.True(result.Items[2].HasCheckError);
+                Assert.Equal(string.Format(strings.String_Export_Check_ErrorCount, 3, 0),
+                    result.Items[2].CheckText[(strings.String_Export_Check_Title.Length + 2)..]);
+                Assert.True(result.Items[3].HasNormalCheck);
+                Assert.StartsWith(CommonUtil.FormatFileSize(1024 * 1024) + " · 00:00:02.0 · " + strings.String_Export_Kind_TsCopy,
+                    result.Items[3].DetailText);
+                var summary = result.BuildSummaryText();
+                Assert.StartsWith(result.HeadlineText, summary);
+                Assert.Contains("✗ 2.ts — 边界无效", summary);
+                Assert.Contains("– 5.ts — " + strings.String_BatchResult_NotRun, summary);
+
+                // 默认选中第一项有问题的项；失败项没有记录，不能查看，有记录的项查看后关闭并交给调用方打开记录。
+                Assert.Same(result.Items[0], result.SelectedItem);
+                Assert.False(result.ViewRecordCommand.CanExecute(null));
+                result.SelectedItem = result.Items[2];
+                Assert.True(result.ViewRecordCommand.CanExecute(null));
+                result.ViewRecordCommand.Execute(null);
+                Assert.Equal(13, result.RecordToShow);
+                Assert.True(result.DialogResult);
+
+                var done = new BatchExportResultWindowViewModel(null!);
+                done.Initialize(
+                [
+                    new BatchExportResultEntry { OutputPath = Output("1.ts"), Status = BatchExportItemStatus.Completed,
+                        Record = Record("1.ts", 11, TsCheckVerdict.Pass) }
+                ], cancelled: false, TimeSpan.FromSeconds(2));
+                Assert.Equal(string.Format(strings.String_BatchResult_Done, 1), done.HeadlineText);
+                Assert.True(done.ShowsSuccessIcon);
+                Assert.Null(done.SelectedItem);
+                var cancelled = new BatchExportResultWindowViewModel(null!);
+                cancelled.Initialize(
+                [
+                    new BatchExportResultEntry { OutputPath = Output("1.ts"), Status = BatchExportItemStatus.Completed,
+                        Record = Record("1.ts", 11, TsCheckVerdict.Pass) },
+                    new BatchExportResultEntry { OutputPath = Output("2.ts"), Status = BatchExportItemStatus.NotRun }
+                ], cancelled: true, TimeSpan.FromSeconds(2));
+                Assert.Equal(strings.String_BatchResult_Cancelled, cancelled.HeadlineText);
+                Assert.True(cancelled.ShowsWarningIcon);
+                return Task.FromResult(true);
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /// <summary>导出开始前取消：以前按字节复制会被报告为完成，主界面随即把残留文件标成已导出。</summary>
     [Fact]
     public async Task CancelledByteCopyIsNotReportedAsCompleted()

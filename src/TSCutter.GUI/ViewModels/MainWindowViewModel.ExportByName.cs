@@ -70,7 +70,12 @@ public partial class MainWindowViewModel
         await _dialogService.ShowDialogAsync(this, dialogViewModel).ConfigureAwait(true);
 
         await ForgetMissingClipOutputsAsync(tasks.Select(task => task.DestinationPath));
-        if (!SourcesUnchanged()) return;
+        // 片段已改动时不再回写状态，但导出结果仍然要告诉用户。
+        if (!SourcesUnchanged())
+        {
+            await ShowBatchExportResultAsync(dialogViewModel);
+            return;
+        }
         var completed = dialogViewModel.CompletedTaskIndices.ToHashSet();
         var failed = dialogViewModel.FailedTaskIndices.ToHashSet();
         for (var index = 0; index < groups.Count; index++)
@@ -93,8 +98,7 @@ public partial class MainWindowViewModel
             }
         }
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
-        if (dialogViewModel.Exception is { } exception)
-            await ShowMessageAsync(FormatMergeError(exception), strings.String_Error, MessageBoxIcon.Error);
+        await ShowBatchExportResultAsync(dialogViewModel);
     }
 
     private static (long Start, long End, double StartTime, double EndTime) ClipBoundary(PickedClip clip) =>

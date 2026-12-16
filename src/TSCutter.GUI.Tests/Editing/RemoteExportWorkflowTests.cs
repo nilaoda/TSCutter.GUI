@@ -106,6 +106,12 @@ public sealed class RemoteExportWorkflowTests
                         Assert.True(clip.OutputFileInfo.Length > 0);
                     });
                     Assert.Equal(2, main.Clips.Select(clip => clip.OutputFilePathStr).Distinct().Count());
+                    // 分别导出结束后显示汇总，逐项对应写出的文件。
+                    var summary = ((BatchDialogs)(object)manager).BatchResult!;
+                    Assert.Equal(2, summary.CompletedCount);
+                    Assert.False(summary.HasFailures);
+                    Assert.Equal(main.Clips.Select(clip => clip.OutputFilePathStr).Order(),
+                        summary.Items.Select(item => (string?)item.OutputPath).Order());
                     Assert.Equal("existing", File.ReadAllText(existing));
                     Assert.Equal(original, File.ReadAllBytes(source));
                     await filter.ProbeCommand.ExecuteAsync(null);
@@ -423,6 +429,7 @@ public sealed class RemoteExportWorkflowTests
         public string SavePath { get; set; } = "";
         public int SaveDialogCount { get; private set; }
         public bool ConfirmOverwrite { get; set; }
+        public BatchExportResultWindowViewModel? BatchResult { get; private set; }
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
@@ -444,6 +451,11 @@ public sealed class RemoteExportWorkflowTests
             }
             if (method.Name == "ShowDialogAsync" && args![1] is ExportPreparationWindowViewModel preparation)
                 return PreparationDialogManager.ObserveAsync(preparation);
+            if (method.Name == "ShowDialogAsync" && args![1] is BatchExportResultWindowViewModel batchResult)
+            {
+                BatchResult = batchResult;
+                return Task.FromResult<bool?>(true);
+            }
             throw new NotSupportedException(method.ToString());
         }
 
