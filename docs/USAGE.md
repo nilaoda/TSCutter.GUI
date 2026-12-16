@@ -9,6 +9,8 @@
 3. Save the current clip, add it to the export queue, or select multiple clips and merge them.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
+Export Separately below the clip list writes each clip to its own file. File → Export by Name… merges clips that share a name into one file named after them, in source order, and writes each unnamed clip to its own file as Export Separately does. To export a full evening's recording one episode per file, give each episode's clips the same name (such as “Episode 3”) and export once. Both write to the same output folder and add a number when a file with the same name already exists.
+
 Recently opened videos, discs and projects can be reopened from File → Open Recent, which keeps up to 10 items; press a number key to pick one of the first nine. An item is recorded only after it opens successfully, and saving a project also records it; opening a project records the project itself. Reopening a disc preselects the title chosen last time. Files that cannot be found are marked, and opening one asks whether to remove it; nothing is removed automatically, so files on a disconnected drive stay listed. Recording can be turned off (which also clears the list) or the list cleared on the General page of Tools → Settings. With no file open, the black preview area shows where to drop files and the open shortcut.
 
 Files with multiple programs, video tracks, or embedded subtitles show selectors above the preview. Subtitles are off by default and loaded in the background when selected; they can be changed or switched off at any time. After confirmation, switching the program or video track clears current clips and undo history; queued tasks retain their original program and track choices.
@@ -126,7 +128,7 @@ Ranges to remove are shown in red on the timeline, the frame strip and the clip 
 
 In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start; smart cut mode removes exact frames.
 
-Clips cannot be saved, queued or exported separately in remove mode. The mode is saved with projects (project version 6, which older versions cannot open).
+Clips cannot be saved, queued, exported separately or exported by name in remove mode. The mode is saved with projects (project version 6, which older versions cannot open).
 
 ## Smart cut mode
 
@@ -172,7 +174,7 @@ In **Tools → Settings → Video**, choose the default HDR to SDR mapping and h
 
 Click the **pencil icon** on a clip card to edit its name, notes, and color. Changes support undo/redo. Timeline bars use the assigned color, with names and notes in the hover tooltip. Queued clips keep the labels and boundaries they had when added.
 
-In **Tools → Settings → Export**, set the filename template used by single-clip saves, individual batch exports, and newly queued clips. The default is `{source}_({start}-{end})`; merged outputs are named separately.
+In **Tools → Settings → Export**, set the filename template used by single-clip saves, individual batch exports, and newly queued clips. The default is `{source}_({start}-{end})`; merged outputs are named separately, and Export by Name names each merged file after its clips' name.
 
 | Placeholder | Value |
 | --- | --- |

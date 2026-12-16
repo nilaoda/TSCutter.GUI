@@ -335,6 +335,9 @@
     <x:String x:Key="String.AddToQueue">Add to Queue...</x:String>
     <x:String x:Key="String.AddToQueueTip">Add current clip to export queue</x:String>
     <x:String x:Key="String.MergeClips.Menu">Merge Selected Clips...</x:String>
+    <x:String x:Key="String.ExportByName.Menu">Export by Name...</x:String>
+    <x:String x:Key="String.ExportByName.Confirm">Export {0} clips as {1} files by name? Clips with the same name are merged into one file named after them; unnamed clips are exported separately.&#10;&#10;Output: {2}</x:String>
+    <x:String x:Key="String.ExportByName.InvalidGroup">The clips named “{0}” cannot be merged: a clip does not end after it starts, or its range is invalid.</x:String>
     <x:String x:Key="String.MergeClips.Button">Merge Clips</x:String>
     <x:String x:Key="String.MergeClips.ButtonTip">Merge the {0} selected clips into one file in timeline order</x:String>
     <x:String x:Key="String.MergeClips.Title">Merge Selected Clips</x:String>

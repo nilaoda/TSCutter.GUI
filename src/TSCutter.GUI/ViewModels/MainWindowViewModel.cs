@@ -337,7 +337,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         nameof(AddClipCommand), nameof(RemoveClipCommand), nameof(MarkClipStartCommand),
         nameof(MarkClipEndCommand), nameof(SaveVideoClickCommand), nameof(CloseVideoClickCommand),
         nameof(SaveFrameClickCommand), nameof(ShowMediaInfoClickCommand), nameof(ExportAllCommand),
-        nameof(AddToQueueCommand)
+        nameof(ExportByNameCommand), nameof(AddToQueueCommand)
     )]
     public partial PickedClip? SelectedClip { get; set; }
 
@@ -1386,11 +1386,13 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     }
 
     private bool CanMergeSelectedClips => !IsEditingJoinerEntry && !IsRemoveMode && CanEditVideo && SelectedClipCount >= 2 &&
-                                          Clips.Where(clip => clip.IsSelected).All(clip =>
-                                              clip.EndTime > clip.StartTime &&
-                                              (IsRemuxExport || UsesFrameAccurateCut || clip.StartPosition >= 0 &&
-                                              (clip.EndPosition < 0 ||
-                                               clip.EndPosition > clip.StartPosition)));
+                                          Clips.Where(clip => clip.IsSelected).All(CanMergeClip);
+
+    /// <summary>片段能否作为合并导出的一段：终点在起点之后，按字节合并时还要有有效的字节范围。</summary>
+    private bool CanMergeClip(PickedClip clip) =>
+        clip.EndTime > clip.StartTime &&
+        (IsRemuxExport || UsesFrameAccurateCut || clip.StartPosition >= 0 &&
+            (clip.EndPosition < 0 || clip.EndPosition > clip.StartPosition));
 
     private static string FormatMergeError(Exception exception)
     {
@@ -3364,6 +3366,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         AddToQueueCommand.NotifyCanExecuteChanged();
         MergeSelectedClipsCommand.NotifyCanExecuteChanged();
         ExportAllCommand.NotifyCanExecuteChanged();
+        ExportByNameCommand.NotifyCanExecuteChanged();
         SaveProjectCommand.NotifyCanExecuteChanged();
         SaveProjectAsCommand.NotifyCanExecuteChanged();
         NotifyCutModeChanged();
@@ -3463,26 +3466,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         var tasks = new List<BatchTask>();
         var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(VideoPath) };
         foreach (var clip in clips)
-        {
-            var fileName = GenerateClipFileName(clip);
-            var destPath = ClipOutputNaming.UniquePath(outputDirectory, fileName, reservedPaths);
-            var task = new BatchTask(clip.InFileInfo.FullName, destPath, clip.StartPosition, clip.EndPosition, SelectedOutputProgramId,
-                CurrentRemuxSettings?.Snapshot(), clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
-                StartSignature: clip.StartSignature, EndSignature: clip.EndPosition < 0 ? null : clip.EndSignature,
-                AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId,
-                AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids);
-            if (UsesFrameAccurateCut)
-            {
-                var (settings, startPts, endPts) = CreateFrameAccurateTask(clip);
-                // DVD 起点被钳到时间轴原点时不再是标记的画面，不按签名定位。
-                task = task with
-                {
-                    ProgramId = null, RemuxSettings = null, FrameAccurate = settings, StartPts = startPts, EndPts = endPts,
-                    StartSignature = startPts == clip.StartPts ? task.StartSignature : null
-                };
-            }
-            tasks.Add(task);
-        }
+            tasks.Add(CreateSeparateExportTask(clip,
+                ClipOutputNaming.UniquePath(outputDirectory, GenerateClipFileName(clip), reservedPaths)));
 
         var dialogViewModel = _dialogService.CreateViewModel<OutputWindowViewModel>();
         dialogViewModel.SetBatchTasks(tasks);
@@ -3506,10 +3491,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         {
             if (completedSet.Contains(i))
             {
-                Clips[i].ExportStatus = ClipExportStatus.Done;
-                Clips[i].MergedOutput = null;
-                Clips[i].OutputFileInfo = new FileInfo(tasks[i].DestinationPath);
-                Clips[i].ExportCheck = BuildClipExportCheck(tasks[i].DestinationPath, dialogViewModel.Outcomes);
+                MarkClipOutput(Clips[i], tasks[i].DestinationPath, dialogViewModel.Outcomes);
             }
             else if (failedSet.Contains(i))
             {
@@ -3522,6 +3504,34 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
         if (dialogViewModel.Exception is { } exception)
             await ShowMessageAsync(FormatMergeError(exception), LocalizationManager.Instance.String_Error, MessageBoxIcon.Error);
+    }
+
+    /// <summary>按当前导出设置把单个片段导出到 <paramref name="destPath"/> 的批量任务。</summary>
+    private BatchTask CreateSeparateExportTask(PickedClip clip, string destPath)
+    {
+        var task = new BatchTask(clip.InFileInfo.FullName, destPath, clip.StartPosition, clip.EndPosition, SelectedOutputProgramId,
+            CurrentRemuxSettings?.Snapshot(), clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
+            StartSignature: clip.StartSignature, EndSignature: clip.EndPosition < 0 ? null : clip.EndSignature,
+            AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId,
+            AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids);
+        if (!UsesFrameAccurateCut)
+            return task;
+        var (settings, startPts, endPts) = CreateFrameAccurateTask(clip);
+        // DVD 起点被钳到时间轴原点时不再是标记的画面，不按签名定位。
+        return task with
+        {
+            ProgramId = null, RemuxSettings = null, FrameAccurate = settings, StartPts = startPts, EndPts = endPts,
+            StartSignature = startPts == clip.StartPts ? task.StartSignature : null
+        };
+    }
+
+    /// <summary>记录片段单独导出的结果文件。</summary>
+    private static void MarkClipOutput(PickedClip clip, string outputPath, IReadOnlyList<ExportTaskOutcome> outcomes)
+    {
+        clip.ExportStatus = ClipExportStatus.Done;
+        clip.MergedOutput = null;
+        clip.OutputFileInfo = new FileInfo(outputPath);
+        clip.ExportCheck = BuildClipExportCheck(outputPath, outcomes);
     }
 
     /// <summary>把导出结果表中的检测结论整理成片段上的轻量入口数据；找不到记录时返回 null。</summary>

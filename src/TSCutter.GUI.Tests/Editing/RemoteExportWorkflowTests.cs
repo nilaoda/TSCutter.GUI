@@ -300,6 +300,103 @@ public sealed class RemoteExportWorkflowTests
         }
     }
 
+    [NativeMediaFact("keyframes")]
+    public async Task ExportByNameMergesSameNamedClipsLikeMergingThemAndExportsOthersSeparately()
+    {
+        var root = Directory.CreateTempSubdirectory("tscutter-export-by-name-");
+        try
+        {
+            var source = Path.Combine(root.FullName, "source.ts");
+            File.Copy(Path.Combine(NativeTestEnvironment.FixtureDirectory("keyframes"), "fixed.ts"), source);
+            var reference = Path.Combine(root.FullName, "reference.ts");
+            using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+            await session.Dispatch<bool>(async () =>
+            {
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                var locale = new LocalizationService();
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+                var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                var app = new ThemeTestApplication { ApplicationLifetime = lifetime };
+                using var applicationScope = BindApplication(app);
+                app.RegisterServices();
+                app.Initialize();
+                locale.SwitchLanguage("en-US");
+                var owner = new ClassicWindow();
+                lifetime.MainWindow = owner;
+                owner.Show();
+
+                var manager = DispatchProxy.Create<IDialogManager, BatchDialogs>();
+                ((BatchDialogs)(object)manager).SavePath = reference;
+                var dialogs = new DialogService(manager, viewModelFactory: type => Activator.CreateInstance(type)!);
+                var config = new RemoveModeWorkflowTests.MemoryConfiguration();
+                config.CurrentConfig.ShowExportResult = false;
+                var recovery = new ProjectRecoveryStore(Path.Combine(root.FullName, "recovery"), AppInstanceIdentity.Current, _ => false);
+                var main = new MainWindowViewModel(dialogs, config) { VideoPath = source, RecoveryStore = recovery };
+                try
+                {
+                    Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
+                    var length = new FileInfo(source).Length;
+                    var third = length / 3 / 188 * 188;
+                    var duration = main.DurationMax;
+                    PickedClip Clip(string name, long start, long end, double startTime, double endTime) => new()
+                    {
+                        InFileInfo = new FileInfo(source), Name = name, StartPosition = start, EndPosition = end,
+                        StartTime = startTime, EndTime = endTime
+                    };
+                    // 同名片段之间隔着一个未命名的片段，名称两端的空白不影响分组。
+                    var opening = Clip("Ep", 0, third, 0, duration / 3);
+                    var unnamed = Clip("", third, third * 2, duration / 3, duration * 2 / 3);
+                    var closing = Clip(" Ep ", third * 2, -1, duration * 2 / 3, duration);
+                    main.Clips.Add(opening);
+                    main.Clips.Add(unnamed);
+                    main.Clips.Add(closing);
+
+                    opening.IsSelected = true;
+                    closing.IsSelected = true;
+                    await main.MergeSelectedClipsCommand.ExecuteAsync(null);
+                    Assert.True(File.Exists(reference));
+
+                    Assert.True(main.ExportByNameCommand.CanExecute(null));
+                    var exporting = main.ExportByNameCommand.ExecuteAsync(null);
+                    var confirmation = owner.OwnedWindows.Single(window => window.IsVisible);
+                    var text = string.Join("\n", confirmation.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text));
+                    Assert.Contains("3 clips as 2 files", text);
+                    confirmation.Close(MessageBoxResult.Yes);
+                    await exporting.WaitAsync(TimeSpan.FromSeconds(20));
+
+                    var named = Path.Combine(root.FullName, "Ep.ts");
+                    Assert.Equal(File.ReadAllBytes(reference), File.ReadAllBytes(named));
+                    Assert.All(new[] { opening, closing }, clip =>
+                    {
+                        Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
+                        Assert.Equal(named, clip.OutputFilePathStr);
+                    });
+                    Assert.NotNull(opening.MergedOutput);
+                    Assert.Same(opening.MergedOutput, closing.MergedOutput);
+                    var separate = Path.Combine(root.FullName, ClipOutputNaming.Generate(config.CurrentConfig.ClipOutputTemplate,
+                        source, "", 2, unnamed.StartTime, unnamed.EndTime, "ts"));
+                    Assert.Equal(ClipExportStatus.Done, unnamed.ExportStatus);
+                    Assert.Null(unnamed.MergedOutput);
+                    Assert.Equal(separate, unnamed.OutputFilePathStr);
+                    Assert.True(new FileInfo(separate).Length > 0);
+                    Assert.Equal(4, Directory.GetFiles(root.FullName).Length);
+                }
+                finally
+                {
+                    await CloseAsync(main);
+                    lifetime.MainWindow = null;
+                    owner.Close();
+                }
+                return true;
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
     private static async Task CloseAsync(MainWindowViewModel main)
     {
         main.DiscardRecoveryOnExit();

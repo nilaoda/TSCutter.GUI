@@ -29,6 +29,21 @@ public record BatchTask(string SourcePath, string DestinationPath, long StartPos
     AudioRebuildPlan? AudioRebuild = null, IReadOnlyList<int>? ExcludedPids = null)
 {
     internal OverwriteApproval? OverwriteApproval { get; init; }
+
+    /// <summary>不为 null 时本项把多段合并成一个文件，按其中的请求导出；起止位置等单段字段只用于进度和关闭窗口的判断。</summary>
+    internal BatchMerge? Merge { get; init; }
+}
+
+/// <summary>
+/// 合并成一个文件的导出内容，三种请求中只有一个不为 null，其输出路径与所在任务的目标路径相同。
+/// <paramref name="SizeSegments"/> 是各段在来源中的字节与时间范围，用于估算智能剪辑与重新封装的输出大小；
+/// <paramref name="RangeSummary"/> 是智能剪辑登记导出记录时的范围说明。
+/// </summary>
+internal sealed record BatchMerge(TsClipMergeRequest? Ts, RemuxExportRequest? Remux, FrameAccurateExportRequest? FrameAccurate,
+    IReadOnlyList<ExportSizeSegment>? SizeSegments, string RangeSummary)
+{
+    public IEnumerable<string> SourcePaths => FrameAccurate?.Segments.Select(segment => segment.SourcePath) ??
+        Remux?.Segments.Select(segment => segment.SourcePath) ?? [Ts!.SourcePath];
 }
 
 public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewModel
@@ -260,39 +275,51 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     internal IReadOnlyList<ExportSizeTask> DescribeSpaceTasks()
     {
         if (IsBatchMode)
-            return _tasks.Select(DescribeSpaceTask).ToArray();
-        if (_frameAccurateRequest is { } frameAccurate)
-        {
-            var settings = frameAccurate.Segments[0].Settings;
-            var producesTs = settings.Container is "ts" or "m2ts";
-            return MergeSizeSegments is { Count: > 0 } segments
-                ? [new ExportSizeTask(frameAccurate.OutputPath, frameAccurate.Segments[0].SourcePath, segments,
-                    ExportSizeAccuracy.Approximate, settings.Container == "m2ts", settings.Disc, producesTs ? AudioRebuild : null)]
-                : [];
-        }
-        if (_mediaRequest is { } media)
-        {
-            var settings = media.Segments[0].Settings;
-            var segments = MergeSizeSegments is { Count: > 0 } ranges && ranges.Count == media.Segments.Count
-                ? ranges
-                : media.Segments.Select(item => new ExportSizeSegment(-1, -1, item.StartSeconds, item.EndSeconds)).ToArray();
-            return [new ExportSizeTask(media.OutputPath, media.Segments[0].SourcePath, segments,
-                ExportSizeAccuracy.Approximate, settings.Container == "m2ts", settings.Disc,
-                Sources: media.Segments.Select(segment => segment.SourcePath).ToArray())];
-        }
-        if (_mergeRequest is { } merge)
-            return [new ExportSizeTask(merge.OutputPath, merge.SourcePath,
-                merge.Ranges.Select(range => new ExportSizeSegment(range.StartPosition, range.EndPosition,
-                    range.StartTimeSeconds, range.EndTimeSeconds)).ToArray(), ExportSizeAccuracy.Exact,
-                AudioRebuild: AudioRebuild)];
+            return _tasks.Select(DescribeSpaceTask).OfType<ExportSizeTask>().ToArray();
+        if (IsMergeMode)
+            return DescribeMergeSpaceTask(CurrentMerge(), AudioRebuild, null) is { } task ? [task] : [];
         if (SourceFilePath is null || OutputPath is null)
             return [];
         return [DescribeSpaceTask(new BatchTask(SourceFilePath, OutputPath, StartPosition, EndPosition, ProgramId,
-            RemuxSettings, StartSeconds, EndSeconds, FrameAccurate, StartPts, EndPts, AudioRebuild: AudioRebuild))];
+            RemuxSettings, StartSeconds, EndSeconds, FrameAccurate, StartPts, EndPts, AudioRebuild: AudioRebuild))!];
     }
 
-    private ExportSizeTask DescribeSpaceTask(BatchTask task)
+    private BatchMerge CurrentMerge() =>
+        new(_mergeRequest, _mediaRequest, _frameAccurateRequest, MergeSizeSegments, _frameAccurateRangeSummary);
+
+    private static ExportSizeTask? DescribeMergeSpaceTask(BatchMerge merge, AudioRebuildPlan? rebuild, OverwriteApproval? approval)
     {
+        if (merge.FrameAccurate is { } frameAccurate)
+        {
+            var settings = frameAccurate.Segments[0].Settings;
+            var producesTs = settings.Container is "ts" or "m2ts";
+            return merge.SizeSegments is { Count: > 0 } segments
+                ? new ExportSizeTask(frameAccurate.OutputPath, frameAccurate.Segments[0].SourcePath, segments,
+                    ExportSizeAccuracy.Approximate, settings.Container == "m2ts", settings.Disc, producesTs ? rebuild : null,
+                    OverwriteApproval: approval)
+                : null;
+        }
+        if (merge.Remux is { } media)
+        {
+            var settings = media.Segments[0].Settings;
+            var segments = merge.SizeSegments is { Count: > 0 } ranges && ranges.Count == media.Segments.Count
+                ? ranges
+                : media.Segments.Select(item => new ExportSizeSegment(-1, -1, item.StartSeconds, item.EndSeconds)).ToArray();
+            return new ExportSizeTask(media.OutputPath, media.Segments[0].SourcePath, segments,
+                ExportSizeAccuracy.Approximate, settings.Container == "m2ts", settings.Disc,
+                Sources: media.Segments.Select(segment => segment.SourcePath).ToArray(), OverwriteApproval: approval);
+        }
+        var merged = merge.Ts!;
+        return new ExportSizeTask(merged.OutputPath, merged.SourcePath,
+            merged.Ranges.Select(range => new ExportSizeSegment(range.StartPosition, range.EndPosition,
+                range.StartTimeSeconds, range.EndTimeSeconds)).ToArray(), ExportSizeAccuracy.Exact,
+            AudioRebuild: rebuild, OverwriteApproval: approval);
+    }
+
+    private ExportSizeTask? DescribeSpaceTask(BatchTask task)
+    {
+        if (task.Merge is { } merge)
+            return DescribeMergeSpaceTask(merge, task.AudioRebuild, task.OverwriteApproval);
         var byteCopy = task.FrameAccurate is null && task.RemuxSettings is null;
         var container = task.FrameAccurate?.Container ?? task.RemuxSettings?.Container;
         var producesTs = task.RemuxSettings is null && task.FrameAccurate?.Container is null or "ts" or "m2ts";
@@ -356,124 +383,89 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
 
     private async Task RunMergeAsync()
     {
-        if (_frameAccurateRequest is { } frameAccurate)
-        {
-            var plan = ClipExportPlanner.Plan(frameAccurate with
-            {
-                NormalizeTimestamps = timestampNormalizationApprovedSources.Contains(frameAccurate.Segments[0].SourcePath)
-            }, ExportOptions(frameAccurate.OutputPath, ExcludedPids, AudioRebuild));
-            var checkApplicable = plan.ProducesTs;
-            var session = CreateCheckSession(frameAccurate.OutputPath, checkApplicable);
-            var stopwatch = Stopwatch.StartNew();
-            var delay = frameAccurate.Segments[0].Settings.AudioDelayMs;
-            try
-            {
-                CurrentFileName = Path.GetFileName(frameAccurate.OutputPath);
-                SetExportClipInfo(frameAccurate.Segments.Count, _frameAccurateRangeSummary);
-                await ExecuteExportAsync(plan, session);
-                await CompleteCheckAsync(session);
-                Percent = 100;
-                RemainingSeconds = 0;
-                DialogResult = true;
-                RegisterOutcome(frameAccurate.OutputPath, true, session, ExportKind.FrameAccurate, checkApplicable, stopwatch.Elapsed,
-                    DelayModifier(delay), delay);
-            }
-            catch (OperationCanceledException)
-            {
-                session?.Abort();
-                RegisterOutcome(frameAccurate.OutputPath, false, session, ExportKind.FrameAccurate, checkApplicable, stopwatch.Elapsed);
-                DialogResult = false;
-            }
-            catch (Exception exception)
-            {
-                session?.Abort();
-                RegisterOutcome(frameAccurate.OutputPath, false, session, ExportKind.FrameAccurate, checkApplicable, stopwatch.Elapsed);
-                Exception = exception;
-                DialogResult = false;
-            }
-            RequestClose?.Invoke();
-            return;
-        }
-        if (_mediaRequest is { } media)
-        {
-            var container = media.Segments[0].Settings.Container;
-            var plan = ClipExportPlanner.Plan(media, ExportOptions(media.OutputPath, ExcludedPids, AudioRebuild));
-            var checkApplicable = plan.ProducesTs;
-            var session = CreateCheckSession(media.OutputPath, checkApplicable);
-            var stopwatch = Stopwatch.StartNew();
-            try
-            {
-                CurrentFileName = Path.GetFileName(media.OutputPath);
-                SetExportClipInfo(media.Segments.Count, FormatRangeList(
-                    media.Segments.Select(item => (item.StartSeconds, item.EndSeconds))));
-                await ExecuteExportAsync(plan, session);
-                await CompleteCheckAsync(session);
-                Percent = 100;
-                RemainingSeconds = 0;
-                DialogResult = true;
-                var delay = media.Segments[0].Settings.AudioDelayMs;
-                RegisterOutcome(media.OutputPath, true, session, ContainerKind(container), checkApplicable, stopwatch.Elapsed,
-                    DelayModifier(delay), delay);
-            }
-            catch (OperationCanceledException)
-            {
-                session?.Abort();
-                RegisterOutcome(media.OutputPath, false, session, ContainerKind(container), checkApplicable, stopwatch.Elapsed);
-                DialogResult = false;
-            }
-            catch (Exception exception)
-            {
-                session?.Abort();
-                RegisterOutcome(media.OutputPath, false, session, ContainerKind(container), checkApplicable, stopwatch.Elapsed);
-                Exception = exception;
-                DialogResult = false;
-            }
-            RequestClose?.Invoke();
-            return;
-        }
-        var request = _mergeRequest;
-        if (request is null)
-            return;
-        var mergePlan = ClipExportPlanner.Plan(request, ExportOptions(request.OutputPath, ExcludedPids, AudioRebuild) with
-        {
-            CombineSegments = true
-        });
-        var mergeSession = CreateCheckSession(request.OutputPath, checkApplicable: true);
-        var mergeStopwatch = Stopwatch.StartNew();
-        var mergeDelay = (int)Math.Round(request.AudioOffset90k / 90.0);
-        var mergeModifiers = DelayModifier(mergeDelay) |
-                             (mergePlan.ProgramId is null ? ExportModifiers.None : ExportModifiers.ProgramOnly) |
-                             (mergePlan.AddProgramTables ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
         try
         {
-            CurrentFileName = Path.GetFileName(request.OutputPath);
-            SetExportClipInfo(request.Ranges.Count, FormatRangeList(
-                request.Ranges.Select(item => (item.StartTimeSeconds, (double?)item.EndTimeSeconds))));
-            ValidateRecoveredProgram(request.SourcePath, request.OutputPath);
-            await ExecuteExportAsync(mergePlan, mergeSession);
-            await CompleteCheckAsync(mergeSession);
+            await ExecuteMergedAsync(CurrentMerge(), ExcludedPids, AudioRebuild);
             Percent = 100;
             RemainingSeconds = 0;
             DialogResult = true;
-            RegisterOutcome(request.OutputPath, true, mergeSession, ExportKind.TsMerge, true, mergeStopwatch.Elapsed,
-                mergeModifiers, mergeDelay);
-            RequestClose?.Invoke();
         }
         catch (OperationCanceledException)
         {
-            mergeSession?.Abort();
-            RegisterOutcome(request.OutputPath, false, mergeSession, ExportKind.TsMerge, true, mergeStopwatch.Elapsed);
-            Console.WriteLine("TS clip merge was canceled.");
             DialogResult = false;
-            RequestClose?.Invoke();
         }
         catch (Exception exception)
         {
-            mergeSession?.Abort();
-            RegisterOutcome(request.OutputPath, false, mergeSession, ExportKind.TsMerge, true, mergeStopwatch.Elapsed);
             Exception = exception;
             DialogResult = false;
-            RequestClose?.Invoke();
+        }
+        RequestClose?.Invoke();
+    }
+
+    /// <summary>把多段合并成一个文件并登记导出记录；取消或失败时登记为未完成后抛出。</summary>
+    private async Task ExecuteMergedAsync(BatchMerge merge, IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild)
+    {
+        ClipExportPlan plan;
+        ExportKind kind;
+        int delay;
+        int clipCount;
+        string rangeSummary;
+        string? tsSource = null;
+        var modifiers = ExportModifiers.None;
+        if (merge.FrameAccurate is { } frameAccurate)
+        {
+            plan = ClipExportPlanner.Plan(frameAccurate with
+            {
+                NormalizeTimestamps = timestampNormalizationApprovedSources.Contains(frameAccurate.Segments[0].SourcePath)
+            }, ExportOptions(frameAccurate.OutputPath, excluded, rebuild));
+            kind = ExportKind.FrameAccurate;
+            delay = frameAccurate.Segments[0].Settings.AudioDelayMs;
+            clipCount = frameAccurate.Segments.Count;
+            rangeSummary = merge.RangeSummary;
+        }
+        else if (merge.Remux is { } media)
+        {
+            plan = ClipExportPlanner.Plan(media, ExportOptions(media.OutputPath, excluded, rebuild));
+            kind = ContainerKind(media.Segments[0].Settings.Container);
+            delay = media.Segments[0].Settings.AudioDelayMs;
+            clipCount = media.Segments.Count;
+            rangeSummary = FormatRangeList(media.Segments.Select(item => (item.StartSeconds, item.EndSeconds)));
+        }
+        else
+        {
+            var request = merge.Ts!;
+            plan = ClipExportPlanner.Plan(request, ExportOptions(request.OutputPath, excluded, rebuild) with
+            {
+                CombineSegments = true
+            });
+            kind = ExportKind.TsMerge;
+            delay = (int)Math.Round(request.AudioOffset90k / 90.0);
+            modifiers = (plan.ProgramId is null ? ExportModifiers.None : ExportModifiers.ProgramOnly) |
+                        (plan.AddProgramTables ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
+            clipCount = request.Ranges.Count;
+            rangeSummary = FormatRangeList(request.Ranges.Select(item => (item.StartTimeSeconds, (double?)item.EndTimeSeconds)));
+            tsSource = request.SourcePath;
+        }
+        modifiers |= DelayModifier(delay);
+        // 合并的 TS 总是检测；其他格式只在输出为 TS 时检测。
+        var checkApplicable = kind == ExportKind.TsMerge || plan.ProducesTs;
+        var session = CreateCheckSession(plan.OutputPath, checkApplicable);
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            CurrentFileName = Path.GetFileName(plan.OutputPath);
+            SetExportClipInfo(clipCount, rangeSummary);
+            if (tsSource is not null)
+                ValidateRecoveredProgram(tsSource, plan.OutputPath);
+            await ExecuteExportAsync(plan, session);
+            await CompleteCheckAsync(session);
+            RegisterOutcome(plan.OutputPath, true, session, kind, checkApplicable, stopwatch.Elapsed, modifiers, delay);
+        }
+        catch
+        {
+            session?.Abort();
+            RegisterOutcome(plan.OutputPath, false, session, kind, checkApplicable, stopwatch.Elapsed);
+            throw;
         }
     }
 
@@ -585,6 +577,11 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
 
     private async Task CopyClipAsync(BatchTask task)
     {
+        if (task.Merge is { } merge)
+        {
+            await ExecuteMergedAsync(merge, task.ExcludedPids, task.AudioRebuild);
+            return;
+        }
         var plan = PlanSingleExport(task, ExportOptions(task.DestinationPath, task.ExcludedPids, task.AudioRebuild),
             timestampNormalizationApprovedSources.Contains(task.SourcePath));
         var (kind, checkApplicable) = ResolveTaskKind(task);
@@ -698,7 +695,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     private async Task RunBatchAsync()
     {
         _batchCancelled = false;
-        var sources = _tasks.Select(task => task.SourcePath).Distinct(MediaFileUtil.PathComparer).ToArray();
+        var sources = _tasks.SelectMany(task => task.Merge?.SourcePaths ?? [task.SourcePath])
+            .Distinct(MediaFileUtil.PathComparer).ToArray();
         // 写满过的卷：同一卷上其余任务不再尝试，直接记为失败；写到其他卷的任务照常继续。
         HashSet<string>? fullVolumes = null;
         var volumeByDirectory = new Dictionary<string, string?>(MediaFileUtil.PathComparer);
@@ -734,7 +732,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
                 // 执行前再次检查全部源，避免某一项覆盖队列中另一张光盘的组成文件。
                 if (sources.Any(source => MediaFileUtil.ConflictsWithSource(task.DestinationPath, source)))
                     throw new RemuxExportException(RemuxExportError.SameFile);
-                _totalBytes = task.RemuxSettings is not null || task.FrameAccurate is not null ? 0 : task.EndPosition > 0
+                _totalBytes = task.Merge is not null || task.RemuxSettings is not null || task.FrameAccurate is not null ? 0 : task.EndPosition > 0
                     ? task.EndPosition - task.StartPosition
                     : new FileInfo(task.SourcePath).Length - task.StartPosition;
                 _startTime = DateTime.Now;
@@ -838,7 +836,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     {
         // 单个导出总是等到停止并清理后才关闭；批量导出只为会自行清理的任务等待。
         if ((checkingProgramTables || !IsBatchMode ||
-             _tasks.Exists(task => task.ProgramId is not null || task.RemuxSettings is not null || task.FrameAccurate is not null)) &&
+             _tasks.Exists(task => task.Merge is not null || task.ProgramId is not null || task.RemuxSettings is not null ||
+                                   task.FrameAccurate is not null)) &&
             DialogResult is null)
             e.Cancel = true;
         CancelOutput();

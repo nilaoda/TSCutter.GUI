@@ -57,7 +57,12 @@ public partial class OutputWindowViewModel
             else if (batch)
             {
                 foreach (var task in _tasks.ToArray())
-                    if (task.FrameAccurate is { } settings)
+                    if (task.Merge is { } merged)
+                    {
+                        if (merged.FrameAccurate is { } request)
+                            requests.Add(request);
+                    }
+                    else if (task.FrameAccurate is { } settings)
                         requests.Add(new FrameAccurateExportRequest(task.DestinationPath,
                             [new(task.SourcePath, task.StartPts, task.EndPts, settings)]));
             }

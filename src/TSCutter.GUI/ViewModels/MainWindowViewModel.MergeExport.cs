@@ -29,7 +29,12 @@ public partial class MainWindowViewModel
     {
         var selected = Clips.Where(clip => clip.IsSelected).OrderBy(clip => clip.StartPosition).ToArray();
         if (selected.Length < 2 || _videoInstance is not { } video) return null;
+        return CreateMergeExportSnapshot(selected, video);
+    }
 
+    /// <summary>按当前导出设置为按起点排好序的片段生成合并导出的快照。</summary>
+    private MergeExportSnapshot CreateMergeExportSnapshot(PickedClip[] selected, VideoInstance video)
+    {
         var programId = SelectedOutputProgramId;
         var streamPids = video.GetMergeStreamPids(programId is not null);
         var request = new TsClipMergeRequest
@@ -73,23 +78,33 @@ public partial class MainWindowViewModel
     private static void ConfigureMergeExportTask(OutputWindowViewModel output, MergeExportSnapshot snapshot, string path)
     {
         // 选好路径后只替换目标位置，保留准备阶段已确认的节目表处理方式。
-        output.MergeSizeSegments = snapshot.TsRequest.Ranges.Select(range => new ExportSizeSegment(range.StartPosition,
+        var merge = CreateBatchMerge(snapshot, path);
+        output.MergeSizeSegments = merge.SizeSegments;
+        if (merge.FrameAccurate is { } frameAccurate)
+            output.SetFrameAccurateTask(frameAccurate, merge.RangeSummary);
+        else if (merge.Remux is { } remux)
+            output.SetRemuxTask(remux);
+        else
+            output.SetMergeTask(merge.Ts!);
+    }
+
+    /// <summary>把快照写到 <paramref name="path"/> 的合并导出内容。</summary>
+    private static BatchMerge CreateBatchMerge(MergeExportSnapshot snapshot, string path)
+    {
+        var sizes = snapshot.TsRequest.Ranges.Select(range => new ExportSizeSegment(range.StartPosition,
             range.EndPosition, range.StartTimeSeconds, range.EndTimeSeconds)).ToArray();
         if (snapshot.FrameAccurateSegments is { } frameAccurate)
-            output.SetFrameAccurateTask(new FrameAccurateExportRequest(path, frameAccurate), string.Join("; ",
+            return new(null, null, new FrameAccurateExportRequest(path, frameAccurate), sizes, string.Join("; ",
                 snapshot.Clips.OrderBy(clip => clip.StartPts).Take(6).Select(clip => $"{clip.StartBoundaryTimeStr} – {clip.EndBoundaryTimeStr}")));
-        else if (snapshot.RemuxSegments is { } segments)
-            output.SetRemuxTask(new RemuxExportRequest(path, segments));
-        else
+        if (snapshot.RemuxSegments is { } segments)
+            return new(null, new RemuxExportRequest(path, segments), null, sizes, "");
+        var request = snapshot.TsRequest;
+        return new(new TsClipMergeRequest
         {
-            var request = snapshot.TsRequest;
-            output.SetMergeTask(new TsClipMergeRequest
-            {
-                SourcePath = request.SourcePath, OutputPath = path, ProgramId = request.ProgramId,
-                VideoPid = request.VideoPid, AudioPids = request.AudioPids, Ranges = request.Ranges,
-                AudioOffset90k = request.AudioOffset90k, AudioDelayProgramId = request.AudioDelayProgramId
-            });
-        }
+            SourcePath = request.SourcePath, OutputPath = path, ProgramId = request.ProgramId,
+            VideoPid = request.VideoPid, AudioPids = request.AudioPids, Ranges = request.Ranges,
+            AudioOffset90k = request.AudioOffset90k, AudioDelayProgramId = request.AudioDelayProgramId
+        }, null, null, sizes, "");
     }
 
     private async Task<string?> ChooseMergedOutputPathAsync(MergeExportSnapshot snapshot, Func<bool>? isCurrent = null,
@@ -121,19 +136,24 @@ public partial class MainWindowViewModel
     {
         if (output.Exception is null && output.DialogResult == true && File.Exists(outputPath))
         {
-            // 所有片段指向同一合并结果，用于显示总大小和恢复项目状态。
-            var group = new MergedClipOutput(Guid.NewGuid().ToString("N"), clips.Length);
-            var check = BuildClipExportCheck(outputPath, output.Outcomes);
-            foreach (var clip in clips)
-            {
-                clip.MergedOutput = group;
-                clip.OutputFileInfo = new FileInfo(outputPath);
-                clip.ExportStatus = ClipExportStatus.Done;
-                clip.ExportCheck = check;
-            }
+            MarkMergedOutput(clips, outputPath, output.Outcomes);
             OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
         }
         await ShowExportResultAsync(output, outputPath, string.Format(LocalizationManager.Instance.String_ExportResult_Merged,
             clips.Length, CommonUtil.FormatSeconds(ClipsDuration(clips))));
+    }
+
+    /// <summary>所有片段指向同一合并结果，用于显示总大小和恢复项目状态。</summary>
+    private static void MarkMergedOutput(PickedClip[] clips, string outputPath, IReadOnlyList<ExportTaskOutcome> outcomes)
+    {
+        var group = new MergedClipOutput(Guid.NewGuid().ToString("N"), clips.Length);
+        var check = BuildClipExportCheck(outputPath, outcomes);
+        foreach (var clip in clips)
+        {
+            clip.MergedOutput = group;
+            clip.OutputFileInfo = new FileInfo(outputPath);
+            clip.ExportStatus = ClipExportStatus.Done;
+            clip.ExportCheck = check;
+        }
     }
 }

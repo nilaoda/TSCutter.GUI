@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace TSCutter.Core.Editing;
@@ -86,6 +87,36 @@ public static class ClipOutputNaming
             name = "_" + name;
         return name;
     }
+
+    /// <summary>
+    /// 按名称分组导出时的分组：名称相同（去掉首尾空白后逐字比较）的片段归为一组，未命名的片段各自一组。
+    /// 组按其中最早的起点排序，组内保持传入的顺序。
+    /// </summary>
+    public static List<T[]> GroupByName<T>(IEnumerable<T> clips, Func<T, string?> name, Func<T, double> start)
+    {
+        var groups = new List<List<T>>();
+        var named = new Dictionary<string, List<T>>(StringComparer.Ordinal);
+        foreach (var clip in clips)
+        {
+            var key = name(clip)?.Trim() ?? "";
+            if (key.Length == 0)
+            {
+                groups.Add([clip]);
+                continue;
+            }
+            if (!named.TryGetValue(key, out var group))
+            {
+                named[key] = group = [];
+                groups.Add(group);
+            }
+            group.Add(clip);
+        }
+        return groups.Select(group => group.ToArray()).OrderBy(group => group.Min(start)).ToList();
+    }
+
+    /// <summary>按名称分组导出时命名的组以名称作文件名。</summary>
+    public static string GenerateGroupName(string name, string sourcePath, int index, double start, double end, string extension) =>
+        Generate("{name}", sourcePath, name, index, start, end, extension);
 
     /// <summary>
     /// 在目录中为文件名找一个未被占用的路径，重名时加 _2、_3 等后缀。
