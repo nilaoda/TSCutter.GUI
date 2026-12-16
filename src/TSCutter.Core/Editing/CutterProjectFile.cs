@@ -442,7 +442,7 @@ public static class CutterProjectFile
         IReadOnlyList<long> anchors)
     {
         using var stream = MediaFileUtil.OpenRead(path, 8192,
-            FileOptions.RandomAccess, allowConcurrentWrite: true);
+            FileOptions.RandomAccess);
         if (stream.Length < prefixLength)
             throw new InvalidDataException($"A project source file has shrunk: {path}");
         return SourceFingerprint.Compute(stream, prefixLength, anchors);

@@ -489,7 +489,8 @@ public sealed class TsClipMerger
             }
 
             await output.CompleteAsync(cancellationToken).ConfigureAwait(false);
-            if (source.Length != _sourceLength)
+            // 正在录制的文件会在末尾继续追加，不影响已读取的区间；文件变短才说明来源被改动。
+            if (source.Length < _sourceLength)
                 throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged);
 
             progress?.Report(new TsClipMergeProgress(

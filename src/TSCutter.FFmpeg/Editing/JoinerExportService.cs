@@ -87,7 +87,7 @@ internal static partial class JoinerExportService
 
     internal static bool CanReuseInspection(JoinerExportInspection inspection, IReadOnlyList<JoinerEntry> entries,
         JoinerPrecision precision, string container) => inspection is PreparedInspection prepared &&
-        prepared.Matches(entries, precision, container) && prepared.Sources.SequenceEqual(SnapshotSources(entries));
+        prepared.Matches(entries, precision, container) && SourcesUnchanged(prepared.Sources, SnapshotSources(entries));
 
     public static async Task<JoinerExportInspection> InspectAsync(IReadOnlyList<JoinerEntry> entries, JoinerPrecision precision,
         string container, CancellationToken token = default, bool previewOnly = false, IProgress<JoinerInspectionProgress>? progress = null)
@@ -243,9 +243,35 @@ internal static partial class JoinerExportService
 
     private static void EnsureSourcesUnchanged(IReadOnlyList<JoinerSourceStamp> sources, IReadOnlyList<JoinerEntry> entries)
     {
-        if (!sources.SequenceEqual(SnapshotSources(entries)))
+        if (!SourcesUnchanged(sources, SnapshotSources(entries)))
             throw WithJoinerError(new IOException("A join source changed. Inspect the ranges again before exporting."),
                 JoinerExportError.SourceChanged);
+    }
+
+    /// <summary>
+    /// 比较前后两次记录的源文件。正在录制的 TS 会在末尾继续追加，不影响已检查的区间：
+    /// 同一个文件只是变长时视为未改变；变短、换成别的文件，或长度不变却被改写，才视为改变。
+    /// </summary>
+    internal static bool SourcesUnchanged(IReadOnlyList<JoinerSourceStamp> before, IReadOnlyList<JoinerSourceStamp> after) =>
+        before.Count == after.Count && before.Zip(after).All(pair => pair.First == pair.Second || Appended(pair.First, pair.Second));
+
+    private static bool Appended(JoinerSourceStamp before, JoinerSourceStamp after) =>
+        before.Path == after.Path && after.Length > before.Length &&
+        (before.Version is { } first ? after.Version is { } second && first.Volume == second.Volume &&
+            first.Low == second.Low && first.High == second.High : after.Version is null) &&
+        IsTransportStream(after.Path);
+
+    private static bool IsTransportStream(string path)
+    {
+        try
+        {
+            using var stream = MediaFileUtil.OpenRead(path);
+            return TsPacketLayout.Detect(stream).PacketSize != 0;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private static async Task<Plan> PrepareAsync(IReadOnlyList<JoinerEntry> entries, JoinerPrecision precision, string container,
