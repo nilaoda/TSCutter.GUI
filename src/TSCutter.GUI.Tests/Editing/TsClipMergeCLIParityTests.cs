@@ -29,7 +29,7 @@ public sealed class TsClipMergeCLIParityTests : IDisposable
         int[] excluded = [0x1011];
         var task = new BatchTask("input.m2ts", "output.m2ts", 192, 768, FrameAccurate: settings,
             StartPts: 90_000, EndPts: 180_000, StartSignature: "start", EndSignature: "end", ExcludedPids: excluded);
-        var desktop = OutputWindowViewModel.PlanSingleExport(task, new ClipExportOptions(excluded), normalizeTimestamps: true);
+        var desktop = OutputWindowViewModel.CreateJob(task, new ClipExportOptions(excluded)).WithNormalizedTimestamps().Plan;
         var cli = TSCutter.CLI.Commands.FrameAccurateTask("output",
             new FrameAccurateExportRequest(task.DestinationPath,
                 [new(task.SourcePath, task.StartPts, task.EndPts, settings, StartSignature: task.StartSignature,

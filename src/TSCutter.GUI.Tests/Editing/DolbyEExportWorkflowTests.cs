@@ -1,6 +1,7 @@
 using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
@@ -75,7 +76,7 @@ public sealed class DolbyEExportWorkflowTests
                         Container = "ts", VideoIndex = videoIndex, StreamIndices = indices
                     }, StartPts: startPts, EndPts: endPts, AudioRebuild: plan)
                 ]);
-                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original);
+                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.Null(output.Exception);
                 Assert.Equal([0, 1], output.CompletedTaskIndices);
@@ -119,7 +120,7 @@ public sealed class DolbyEExportWorkflowTests
             {
                 var output = new OutputWindowViewModel();
                 output.SetBatchTasks([new(source, copy, 0, length, AudioRebuild: plan)]);
-                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original);
+                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.Null(output.Exception);
                 Assert.Equal(ExportModifiers.ChannelsMerged, Assert.Single(output.Outcomes).Modifiers);

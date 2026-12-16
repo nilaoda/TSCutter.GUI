@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
@@ -27,70 +28,11 @@ public partial class OutputWindowViewModel
         timestampsPrepared = true;
     }
 
-    private readonly List<(FrameAccurateExportRequest Request, FrameAccurateExportPreparation Preparation)> frameAccuratePreparations = [];
-
-    private async Task<FrameAccurateExportPreparation> PrepareFrameAccurateAsync(FrameAccurateExportRequest request,
-        CancellationToken token)
-    {
-        // 保存路径可在准备后选择；切点、来源与输出格式相同的任务复用同一次检查。
-        foreach (var (previous, preparation) in frameAccuratePreparations)
-            if (previous.Segments.Count == request.Segments.Count && previous.Segments.Zip(request.Segments).All(pair =>
-                MediaFileUtil.PathsEqual(pair.First.SourcePath, pair.Second.SourcePath) &&
-                pair.First.StartPts == pair.Second.StartPts && pair.First.EndPts == pair.Second.EndPts &&
-                pair.First.EndExclusive == pair.Second.EndExclusive &&
-                pair.First.Settings.VideoIndex == pair.Second.Settings.VideoIndex &&
-                pair.First.Settings.Container == pair.Second.Settings.Container && pair.First.Settings.Disc == pair.Second.Settings.Disc))
-                return preparation;
-        var result = await new FrameAccurateExportService().PrepareAsync(request, token).ConfigureAwait(false);
-        frameAccuratePreparations.Add((request, result));
-        return result;
-    }
-
-    internal async Task<IReadOnlyList<string>> FindTimestampNormalizationSourcesAsync(CancellationToken token)
-    {
-        var requests = new List<FrameAccurateExportRequest>();
-        var batch = IsBatchMode;
-        if (!IsRawByteRange)
-        {
-            if (_frameAccurateRequest is { } merge)
-                requests.Add(merge);
-            else if (batch)
-            {
-                foreach (var task in _tasks.ToArray())
-                    if (task.Merge is { } merged)
-                    {
-                        if (merged.FrameAccurate is { } request)
-                            requests.Add(request);
-                    }
-                    else if (task.FrameAccurate is { } settings)
-                        requests.Add(new FrameAccurateExportRequest(task.DestinationPath,
-                            [new(task.SourcePath, task.StartPts, task.EndPts, settings)]));
-            }
-            else if (FrameAccurate is { } settings)
-                requests.Add(new FrameAccurateExportRequest(OutputPath ?? "",
-                    [new(SourceFilePath!, StartPts, EndPts, settings)]));
-        }
-        var sources = new HashSet<string>(MediaFileUtil.PathComparer);
-        foreach (var request in requests)
-        {
-            token.ThrowIfCancellationRequested();
-            var source = request.Segments[0].SourcePath;
-            try
-            {
-                if (!sources.Contains(source) &&
-                    (await PrepareFrameAccurateAsync(request, token).ConfigureAwait(false)).NeedsTimestampNormalization)
-                    sources.Add(source);
-            }
-            catch (Exception exception) when (batch && exception is IOException or UnauthorizedAccessException or
-                ArgumentException or NotSupportedException or FFmpegException or FrameAccurateExportException)
-            {
-                // 单项错误留给导出记录，其他任务仍继续检查。
-                Console.Error.WriteLine($"Timestamp check skipped: {exception.Message}");
-            }
-        }
-        token.ThrowIfCancellationRequested();
-        return sources.ToArray();
-    }
+    /// <summary>帧精确剪辑中时间戳需要归一化的来源；批量导出中单项读取出错时留给导出时报告，其他项继续检查。</summary>
+    internal Task<IReadOnlyList<string>> FindTimestampNormalizationSourcesAsync(CancellationToken token) =>
+        (_preflight ??= new ClipExportPreflight()).FindTimestampNormalizationSourcesAsync(
+            IsRawByteRange ? [] : PreparationJobs(), IsBatchMode,
+            (_, exception) => Console.Error.WriteLine($"Timestamp check skipped: {exception.Message}"), token);
 
     private async Task<bool> CheckTimestampNormalizationAsync()
     {

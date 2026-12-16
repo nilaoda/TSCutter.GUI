@@ -1,6 +1,7 @@
 using System;
 using Avalonia.Interactivity;
 using Classic.Avalonia.Theme;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.Views.Editing;
@@ -15,15 +16,15 @@ public partial class TsExportWarningView : ClassicWindow
         if (DataContext is TsExportWarningViewModel vm) FilesList.ItemsSource = vm.FileNames;
     }
 
-    private void Complete(TsProgramTableExportChoice choice)
+    private void Complete(ProgramTablesChoice choice)
     {
         if (DataContext is TsExportWarningViewModel vm)
             vm.Select(choice);
         Close();
     }
 
-    private void ReturnClick(object? sender, RoutedEventArgs e) => Complete(TsProgramTableExportChoice.Cancel);
-    private void ContinueClick(object? sender, RoutedEventArgs e) => Complete(TsProgramTableExportChoice.Original);
-    private void SupplementClick(object? sender, RoutedEventArgs e) => Complete(TsProgramTableExportChoice.Supplement);
-    private void CurrentProgramClick(object? sender, RoutedEventArgs e) => Complete(TsProgramTableExportChoice.CurrentProgram);
+    private void ReturnClick(object? sender, RoutedEventArgs e) => Complete(ProgramTablesChoice.Cancel);
+    private void ContinueClick(object? sender, RoutedEventArgs e) => Complete(ProgramTablesChoice.Keep);
+    private void SupplementClick(object? sender, RoutedEventArgs e) => Complete(ProgramTablesChoice.Supplement);
+    private void CurrentProgramClick(object? sender, RoutedEventArgs e) => Complete(ProgramTablesChoice.CurrentProgram);
 }

@@ -11,6 +11,7 @@ using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using HanumanInstitute.MvvmDialogs.FileSystem;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
@@ -446,7 +447,7 @@ public sealed class RemoteExportWorkflowTests
                 return ExportAsync(output);
             if (method.Name == "ShowDialogAsync" && args![1] is TsExportWarningViewModel warning)
             {
-                warning.Select(TsProgramTableExportChoice.Original);
+                warning.Select(ProgramTablesChoice.Keep);
                 return Task.FromResult(warning.DialogResult);
             }
             if (method.Name == "ShowDialogAsync" && args![1] is ExportPreparationWindowViewModel preparation)
