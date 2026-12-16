@@ -238,6 +238,15 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
 
     public List<int> CompletedTaskIndices { get; } = [];
     public List<int> FailedTaskIndices { get; } = [];
+    /// <summary>批量任务各自的错误，按任务序号；因同一卷已写满而未执行的任务不在其中，见 <see cref="SkippedTaskIndices"/>。</summary>
+    public Dictionary<int, Exception> TaskErrors { get; } = [];
+    /// <summary>同一卷已写满、未执行就记为失败的批量任务。</summary>
+    public HashSet<int> SkippedTaskIndices { get; } = [];
+    /// <summary>批量导出被取消；之后的任务未执行。</summary>
+    public bool BatchCancelled => _batchCancelled;
+    /// <summary>批量导出从开始到结束的总用时。</summary>
+    public TimeSpan BatchElapsed { get; private set; }
+    public IReadOnlyList<BatchTask> BatchTasks => _tasks;
     private CancellationTokenSource _cts = new();
     private DateTime _lastUpdateTime;
     private DateTime _startTime;
@@ -695,6 +704,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     private async Task RunBatchAsync()
     {
         _batchCancelled = false;
+        var batchClock = Stopwatch.StartNew();
         var sources = _tasks.SelectMany(task => task.Merge?.SourcePaths ?? [task.SourcePath])
             .Distinct(MediaFileUtil.PathComparer).ToArray();
         // 写满过的卷：同一卷上其余任务不再尝试，直接记为失败；写到其他卷的任务照常继续。
@@ -718,6 +728,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
                 fullVolumes.Contains(volume))
             {
                 FailedTaskIndices.Add(i);
+                SkippedTaskIndices.Add(i);
                 _systemProgress?.MarkError();
                 continue;
             }
@@ -765,6 +776,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
             catch (Exception e)
             {
                 FailedTaskIndices.Add(i);
+                TaskErrors[i] = e;
                 _systemProgress?.MarkError();
                 var diskFull = DiskSpaceUtil.IsDiskFull(e);
                 // 只报告一个错误时优先报告磁盘写满，它决定了同一卷上其余任务的结果。
@@ -777,6 +789,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         }
 
         CurrentTaskIndex = _batchCancelled ? CurrentTaskIndex : _tasks.Count;
+        BatchElapsed = batchClock.Elapsed;
         RemainingSeconds = 0;
         DialogResult = true;
         RequestClose?.Invoke();

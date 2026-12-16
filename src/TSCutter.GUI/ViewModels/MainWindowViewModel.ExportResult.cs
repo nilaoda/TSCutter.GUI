@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Classic.CommonControls.Dialogs;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
@@ -10,7 +11,8 @@ using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels;
 
-// 单个导出（保存片段、合并导出、删除模式导出）结束后的结果窗口；队列等批量导出不显示。
+// 导出结束后的结果窗口：单个导出（保存片段、合并导出、删除模式导出）显示单个结果，
+// 批量导出（导出队列、分别导出、按名称导出）显示汇总。
 public partial class MainWindowViewModel
 {
     /// <summary>
@@ -50,6 +52,70 @@ public partial class MainWindowViewModel
             _configService.CurrentConfig.ShowExportResult = false;
             _configService.Save();
         }
+    }
+
+    /// <summary>
+    /// 显示批量导出的汇总：有失败时总是显示，全部成功时按设置决定；一项都没执行（例如开始前取消）时不显示。
+    /// 开始前的检查出错、没有任何任务执行时，仍以错误框说明。调用方应先完成片段或队列状态的更新。
+    /// </summary>
+    private async Task ShowBatchExportResultAsync(OutputWindowViewModel output)
+    {
+        var strings = LocalizationManager.Instance;
+        var completed = output.CompletedTaskIndices.ToHashSet();
+        var failed = output.FailedTaskIndices.ToHashSet();
+        if (completed.Count == 0 && failed.Count == 0)
+        {
+            if (output.Exception is { } exception)
+                await ShowMessageAsync(FormatMergeError(exception), strings.String_Error, MessageBoxIcon.Error);
+            return;
+        }
+        if (failed.Count == 0 && !_configService.CurrentConfig.ShowExportResult)
+            return;
+        var tasks = output.BatchTasks;
+        var entries = new List<BatchExportResultEntry>(tasks.Count);
+        for (var index = 0; index < tasks.Count; index++)
+        {
+            var path = tasks[index].DestinationPath;
+            if (completed.Contains(index))
+            {
+                var outcome = output.Outcomes.LastOrDefault(item => item.Success && PathsEqual(item.OutputPath, path));
+                entries.Add(new BatchExportResultEntry
+                {
+                    OutputPath = path,
+                    Status = BatchExportItemStatus.Completed,
+                    Record = outcome?.RecordId is { } id ? App.ExportRecordRegistry?.Find(id) : null,
+                    Kind = outcome?.Kind,
+                    Modifiers = outcome?.Modifiers ?? ExportModifiers.None,
+                    AudioDelayMs = outcome?.AudioDelayMs ?? 0,
+                    Elapsed = outcome?.Elapsed ?? TimeSpan.Zero
+                });
+            }
+            else if (failed.Contains(index))
+            {
+                var error = output.TaskErrors.GetValueOrDefault(index);
+                if (error is not null)
+                    Console.WriteLine(error);
+                entries.Add(new BatchExportResultEntry
+                {
+                    OutputPath = path,
+                    Status = BatchExportItemStatus.Failed,
+                    ErrorText = output.SkippedTaskIndices.Contains(index) ? strings.String_BatchResult_Skipped
+                        : error is not null ? FormatMergeError(error) : null
+                });
+            }
+            else
+                entries.Add(new BatchExportResultEntry { OutputPath = path, Status = BatchExportItemStatus.NotRun });
+        }
+        var viewModel = new BatchExportResultWindowViewModel(_dialogService);
+        viewModel.Initialize(entries, output.BatchCancelled, output.BatchElapsed);
+        await _dialogService.ShowDialogAsync(this, viewModel);
+        if (!viewModel.HasFailures && viewModel.DontShowAgain)
+        {
+            _configService.CurrentConfig.ShowExportResult = false;
+            _configService.Save();
+        }
+        if (viewModel.RecordToShow is { } recordId)
+            ShowExportRecordsInternal(recordId);
     }
 
     /// <summary>智能剪辑的重新编码汇总：累计重新编码的帧数，以及按计划时长计算的无需重新编码比例。</summary>

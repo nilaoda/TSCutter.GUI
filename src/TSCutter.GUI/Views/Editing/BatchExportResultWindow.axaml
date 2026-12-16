@@ -1,0 +1,119 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TSCutter.GUI.ViewModels.Editing"
+        x:Class="TSCutter.GUI.Views.Editing.BatchExportResultWindow"
+        x:DataType="vm:BatchExportResultWindowViewModel"
+        Width="640" Height="460" MinWidth="460" MinHeight="300"
+        CanMinimize="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Title="{Binding Title}">
+    <Window.Styles>
+        <Style Selector="TextBlock.secondary">
+            <Setter Property="Foreground" Value="{DynamicResource AppSecondaryTextBrush}" />
+        </Style>
+        <Style Selector="TextBlock.failure">
+            <Setter Property="Foreground" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
+        </Style>
+        <Style Selector="TextBlock.warning">
+            <Setter Property="Foreground" Value="{DynamicResource AppStatusWarningForegroundBrush}" />
+        </Style>
+        <Style Selector="Path.success">
+            <Setter Property="Stroke" Value="{DynamicResource AppStatusSuccessForegroundBrush}" />
+        </Style>
+        <Style Selector="Path.failure">
+            <Setter Property="Stroke" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
+        </Style>
+        <!-- 列表有焦点时选中行的底色较深，说明文字和状态图标改用选中行的前景色，保证看得清。 -->
+        <Style Selector="ListBox:focus-within ListBoxItem:selected TextBlock">
+            <Setter Property="Foreground" Value="{Binding $parent[ListBoxItem].Foreground}" />
+        </Style>
+        <Style Selector="ListBox:focus-within ListBoxItem:selected Path.success, ListBox:focus-within ListBoxItem:selected Path.failure">
+            <Setter Property="Stroke" Value="{Binding $parent[ListBoxItem].Foreground}" />
+        </Style>
+    </Window.Styles>
+    <DockPanel Margin="16">
+        <!-- 标题：总体结果图标、结论、数量与总大小、用时。 -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*" Margin="0,0,0,12">
+            <Viewbox Width="32" Height="32" VerticalAlignment="Top" Margin="0,0,12,0">
+                <Panel Width="24" Height="24">
+                    <Canvas IsVisible="{Binding ShowsSuccessIcon}">
+                        <Ellipse Canvas.Left="1" Canvas.Top="1" Width="22" Height="22" StrokeThickness="2"
+                                 Stroke="{DynamicResource AppStatusSuccessForegroundBrush}" />
+                        <Path Data="M7,12.5 L10.5,16 L17,8.5" StrokeThickness="2.2" StrokeLineCap="Round" StrokeJoin="Round"
+                              Stroke="{DynamicResource AppStatusSuccessForegroundBrush}" />
+                    </Canvas>
+                    <Canvas IsVisible="{Binding ShowsWarningIcon}">
+                        <Path Data="M12,2 L23,21.5 L1,21.5 Z" StrokeThickness="2" StrokeJoin="Round"
+                              Stroke="{DynamicResource AppStatusWarningForegroundBrush}" />
+                        <Path Data="M12,9 L12,14.5 M12,17.5 L12,18" StrokeThickness="2.2" StrokeLineCap="Round"
+                              Stroke="{DynamicResource AppStatusWarningForegroundBrush}" />
+                    </Canvas>
+                    <Canvas IsVisible="{Binding HasFailures}">
+                        <Ellipse Canvas.Left="1" Canvas.Top="1" Width="22" Height="22" StrokeThickness="2"
+                                 Stroke="{DynamicResource AppStatusErrorForegroundBrush}" />
+                        <Path Data="M8,8 L16,16 M16,8 L8,16" StrokeThickness="2.2" StrokeLineCap="Round"
+                              Stroke="{DynamicResource AppStatusErrorForegroundBrush}" />
+                    </Canvas>
+                </Panel>
+            </Viewbox>
+            <StackPanel Grid.Column="1" Spacing="4">
+                <SelectableTextBlock Text="{Binding HeadlineText}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Text="{Binding CountsText}" TextWrapping="Wrap" />
+                <TextBlock Classes="secondary" Text="{Binding TotalsText}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 底部：全部成功时可选择不再显示；操作按钮靠右，关闭为默认按钮。 -->
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Classes="secondary" Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                       IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SystemBaseLowColor}" />
+            <Grid ColumnDefinitions="*,Auto">
+                <CheckBox Name="DontShowAgainBox" Content="{DynamicResource String.ExportResult.DontShowAgain}"
+                          IsChecked="{Binding DontShowAgain}" IsVisible="{Binding !HasFailures}" VerticalAlignment="Center" />
+                <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
+                    <Button Name="ViewRecordButton" Content="{DynamicResource String.BatchResult.ViewRecord}" Margin="6,0,0,0"
+                            Command="{Binding ViewRecordCommand}" />
+                    <Button Name="OpenFolderButton" Content="{DynamicResource String.Export_Records_OpenFolder}" Margin="6,0,0,0"
+                            Command="{Binding OpenFolderCommand}" IsVisible="{Binding CanOpenFolder}" />
+                    <Button Name="CopySummaryButton" Content="{DynamicResource String.Export_Records_CopySummary}" Margin="6,0,0,0"
+                            Command="{Binding CopySummaryCommand}" />
+                    <Button Name="CloseButton" Content="{DynamicResource String.Window.Close}" Margin="6,0,0,0" MinWidth="80"
+                            Command="{Binding CloseCommand}" IsDefault="True" IsCancel="True" />
+                </WrapPanel>
+            </Grid>
+        </StackPanel>
+
+        <!-- 逐项结果：失败和检测有问题的项在前；双击打开导出记录中的对应记录。 -->
+        <ListBox Name="ItemsList" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:BatchExportResultItem">
+                    <Grid ColumnDefinitions="Auto,*" Margin="0,3">
+                        <Panel Width="16" Height="16" VerticalAlignment="Top" Margin="0,1,8,0">
+                            <Path Classes="success" IsVisible="{Binding IsCompleted}" Data="M3,8.5 L6.5,12 L13,4.5"
+                                  StrokeThickness="2" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Classes="failure" IsVisible="{Binding IsFailed}" Data="M4,4 L12,12 M12,4 L4,12"
+                                  StrokeThickness="2" StrokeLineCap="Round" />
+                            <!-- 未执行的短横跟随行文字颜色：经典主题没有次要文字色，选中时也随之反白。 -->
+                            <Path IsVisible="{Binding IsNotRun}" Data="M4,8 L12,8" StrokeThickness="2" StrokeLineCap="Round"
+                                  Stroke="{Binding $parent[ListBoxItem].Foreground}" />
+                        </Panel>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding OutputPath}" />
+                            <TextBlock Classes="secondary" Text="{Binding DetailText}" TextWrapping="Wrap"
+                                       IsVisible="{Binding !IsFailed}" />
+                            <TextBlock Classes="failure" Text="{Binding DetailText}" TextWrapping="Wrap"
+                                       IsVisible="{Binding IsFailed}" />
+                            <TextBlock Classes="secondary" Text="{Binding CheckText}" TextWrapping="Wrap"
+                                       IsVisible="{Binding HasNormalCheck}" />
+                            <TextBlock Classes="warning" Text="{Binding CheckText}" TextWrapping="Wrap"
+                                       IsVisible="{Binding HasCheckWarning}" />
+                            <TextBlock Classes="failure" Text="{Binding CheckText}" TextWrapping="Wrap"
+                                       IsVisible="{Binding HasCheckError}" />
+                        </StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>
