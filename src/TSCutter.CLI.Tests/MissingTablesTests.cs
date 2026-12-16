@@ -1,3 +1,4 @@
+using TSCutter.FFmpeg.Editing.Export;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
@@ -84,7 +85,7 @@ public sealed class MissingTablesTests : IDisposable
     public async Task BatchSkipsTheCheckOfAnItemThatCannotBeRead()
     {
         var text = CLIText.For(CLILanguage.English);
-        var task = Commands.TsSingleTask("missing.ts", Output("missing-source.ts"), Output("missing.ts"), 0, 188 * 10,
+        var task = ClipExportTask.TsSingle("missing.ts", Output("missing-source.ts"), Output("missing.ts"), 0, 188 * 10,
             null, 0, null, null, null);
         var error = new StringWriter();
         var previous = Console.Error;

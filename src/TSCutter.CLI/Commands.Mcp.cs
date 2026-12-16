@@ -18,6 +18,7 @@ using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Processing;
 using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Media;
 
 namespace TSCutter.CLI;
@@ -602,7 +603,7 @@ internal static partial class Commands
             "by_name" => TimelineExportMode.ByName,
             var other => throw new McpToolException($"mode must be merge, separate or by_name, not {other}.")
         };
-        if (clips.Length > 0 && !TryParseClipNumbers(clips[0], out _))
+        if (clips.Length > 0 && !ProjectExportPlanner.TryParseClipNumbers(clips[0], out _))
             throw new McpToolException($"clips must be numbers from 1 separated by commas, or ranges such as 2-5, not {clips[0]}.");
         var project = string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase);
         string? source = null;

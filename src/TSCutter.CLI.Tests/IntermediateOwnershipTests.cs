@@ -4,6 +4,7 @@ using TSCutter.Core.Media;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Psi;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Media;
 using TSCutter.FFmpeg.Muxing;
 using Xunit;
@@ -64,7 +65,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
     [InlineData(true)]
     public void AnIntermediateCanBePublishedWithoutNativeMoveOrHardLinks(bool occupied)
     {
-        using var access = new Commands.OwnedOutputAccess(Text);
+        using var access = new ExportOutputOwnership(Commands.OutputAccess(false), _ => { });
         access.EnsureIntermediateDirectory(IntermediateDirectory);
         var temporary = Path.Combine(IntermediateDirectory, "staged.tmp");
         using (var stream = ((IMediaFileAccess)access).OpenOutput(temporary, FileMode.CreateNew))
@@ -227,8 +228,8 @@ public sealed class IntermediateOwnershipTests : IDisposable
     public async Task KeyframeRemuxReadsTheTransportWithoutRunningTheFileTask()
     {
         var source = FFmpegMediaFactAttribute.Sample;
-        var copy = Commands.TsSingleTask("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
-        var task = Commands.RemuxedTask(Text, copy with
+        var copy = ClipExportTask.TsSingle("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
+        var task = (copy with
         {
             WriteTransport = async (transport, sideFiles, progress, token) =>
             {
@@ -237,7 +238,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
                 return modifiers;
             },
             Run = (_, _, _) => throw new InvalidOperationException("The file-based cut must not run.")
-        }, Final, "mkv");
+        }).ThenRemux(Final, "mkv");
 
         Assert.Equal(1, await RunAsync(task));
         AssertOnlyFiles("out.mkv");
@@ -250,13 +251,13 @@ public sealed class IntermediateOwnershipTests : IDisposable
     [FFmpegMediaFact]
     public async Task KeyframeRemuxExcludesPidsWhileReadingTheTransport()
     {
-        var copy = Commands.TsSingleTask("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null,
+        var copy = ClipExportTask.TsSingle("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null,
             [FFmpegMediaFactAttribute.AudioPid]);
         Assert.NotNull(copy.WriteTransport);
-        var task = Commands.RemuxedTask(Text, copy with
+        var task = (copy with
         {
             Run = (_, _, _) => throw new InvalidOperationException("The file-based cut must not run.")
-        }, Final, "mkv");
+        }).ThenRemux(Final, "mkv");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -278,12 +279,12 @@ public sealed class IntermediateOwnershipTests : IDisposable
             new FrameAccurateExportSegment(FFmpegMediaFactAttribute.Sample, pts[40], pts[100],
                 new FrameAccurateExportSettings { Container = "ts", VideoIndex = 0, StreamIndices = [0] })
         ]);
-        var exact = Commands.FrameAccurateTask("cut", request, null, [FFmpegMediaFactAttribute.AudioPid]);
+        var exact = ClipExportTask.FrameAccurate("cut", request, null, [FFmpegMediaFactAttribute.AudioPid]);
         Assert.NotNull(exact.WriteTransport);
-        var task = Commands.RemuxedTask(Text, exact with
+        var task = (exact with
         {
             Run = (_, _, _) => throw new InvalidOperationException("The file-based cut must not run.")
-        }, Final, "mkv");
+        }).ThenRemux(Final, "mkv");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -299,13 +300,13 @@ public sealed class IntermediateOwnershipTests : IDisposable
     [ChannelMergeMediaFact]
     public async Task KeyframeMergeRemuxRebuildsAudioWhileReadingTheTransport()
     {
-        var copy = Commands.TsSingleTask("cut", ChannelMergeMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null,
+        var copy = ClipExportTask.TsSingle("cut", ChannelMergeMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null,
             MergePlan(), null);
         Assert.NotNull(copy.WriteTransport);
-        var task = Commands.RemuxedTask(Text, copy with
+        var task = (copy with
         {
             Run = (_, _, _) => throw new InvalidOperationException("The file-based cut must not run.")
-        }, Final, "mkv");
+        }).ThenRemux(Final, "mkv");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -325,13 +326,13 @@ public sealed class IntermediateOwnershipTests : IDisposable
             new FrameAccurateExportSegment(ChannelMergeMediaFactAttribute.Sample, pts[pts.Length / 4], pts[pts.Length * 3 / 4],
                 new FrameAccurateExportSettings { Container = "ts", VideoIndex = 0, StreamIndices = [0, 1, 2, 3] })
         ]);
-        var exact = Commands.FrameAccurateTask("cut", request, MergePlan(), null);
+        var exact = ClipExportTask.FrameAccurate("cut", request, MergePlan(), null);
         Assert.NotNull(exact.WriteTransport);
         var output = Path.Combine(_directory, "out.mp4");
-        var task = Commands.RemuxedTask(Text, exact with
+        var task = (exact with
         {
             Run = (_, _, _) => throw new InvalidOperationException("The file-based cut must not run.")
-        }, output, "mp4");
+        }).ThenRemux(output, "mp4");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -347,10 +348,10 @@ public sealed class IntermediateOwnershipTests : IDisposable
     [ChannelMergeMediaFact]
     public async Task AReplayedMergeRemuxDiscardsTheStreamedSideFiles()
     {
-        var copy = Commands.TsSingleTask("cut", ChannelMergeMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null,
+        var copy = ClipExportTask.TsSingle("cut", ChannelMergeMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null,
             MergePlan(), null);
         string? streamedFlac = null;
-        var task = Commands.RemuxedTask(Text, copy with
+        var task = (copy with
         {
             WriteTransport = async (_, sideFiles, _, token) =>
             {
@@ -367,7 +368,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
                 Assert.Empty(Directory.EnumerateFileSystemEntries(IntermediateDirectory));
                 return copy.Run(sideFiles, progress, token);
             }
-        }, Final, "mkv");
+        }).ThenRemux(Final, "mkv");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -446,13 +447,13 @@ public sealed class IntermediateOwnershipTests : IDisposable
                     late.Write(packet);
             }
         }
-        var copy = Commands.TsSingleTask("cut", Source, Intermediate, start, -1, null, 0, null, null,
+        var copy = ClipExportTask.TsSingle("cut", Source, Intermediate, start, -1, null, 0, null, null,
             [FFmpegMediaFactAttribute.AudioPid]);
         var output = Path.Combine(_directory, "out.mp4");
-        var task = Commands.RemuxedTask(Text, copy with
+        var task = (copy with
         {
             Run = (_, _, _) => throw new InvalidOperationException("The file-based cut must not run.")
-        }, output, "mp4");
+        }).ThenRemux(output, "mp4");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -469,12 +470,12 @@ public sealed class IntermediateOwnershipTests : IDisposable
     [FFmpegMediaFact]
     public async Task AReplayedKeyframeRemuxKeepsTheExcludedPidsOut()
     {
-        var copy = Commands.TsSingleTask("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null,
+        var copy = ClipExportTask.TsSingle("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null,
             [FFmpegMediaFactAttribute.AudioPid]);
-        var task = Commands.RemuxedTask(Text, copy with
+        var task = (copy with
         {
             WriteTransport = (_, _, _, _) => throw new Av3aPrefixLimitException()
-        }, Final, "mkv");
+        }).ThenRemux(Final, "mkv");
 
         var modifiers = await RunCollectingAsync(task);
 
@@ -517,7 +518,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var source = FFmpegMediaFactAttribute.Sample;
         var first = Path.Combine(_directory, "out.51.flac");
         var second = Path.Combine(_directory, "out.51-2.flac");
-        var cut = new ClipTask("cut", source, Intermediate, false, async (sideFiles, _, token) =>
+        var cut = new ClipExportTask("cut", source, Intermediate, false, async (sideFiles, _, token) =>
         {
             Assert.Equal(Final, sideFiles.OutputPath);
             foreach (var path in new[] { first, second })
@@ -528,7 +529,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
             await occupied.WriteAsync("theirs"u8.ToArray(), token);
             return ExportModifiers.None;
         });
-        var task = Commands.RemuxedTask(Text, cut, Final, "mkv");
+        var task = cut.ThenRemux(Final, "mkv");
 
         var conflict = await Assert.ThrowsAsync<MediaOutputConflictException>(() => RunAsync(task));
 
@@ -550,7 +551,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var movedMain = Path.Combine(_directory, "moved.mkv");
         var movedFlac = Path.Combine(_directory, "moved.flac");
         byte[] replacement = [0x42, 0x00, 0xFF];
-        var task = new ClipTask("cut", Source, Final, false, async (sideFiles, _, token) =>
+        var task = new ClipExportTask("cut", Source, Final, false, async (sideFiles, _, token) =>
         {
             await WriteIntermediateAsync(Final, [1, 2, 3], publish: true);
             foreach (var path in new[] { first, other })
@@ -584,11 +585,11 @@ public sealed class IntermediateOwnershipTests : IDisposable
     /// 命令行的单段 TS 导出任务（经 TsClipCopyService 复制整个来源到 <paramref name="output"/>），第一次报告进度时取消；
     /// 取消异常离开导出服务、尚未交给外层时，让 <paramref name="later"/> 尝试在同一路径新建文件。
     /// </summary>
-    private ClipTask CancelledCopy(string output, LaterWriter later, CancellationTokenSource cancellation)
+    private ClipExportTask CancelledCopy(string output, LaterWriter later, CancellationTokenSource cancellation)
     {
         // 来源足够长，第一次报告进度后复制仍在进行。
         RepairCommandTests.WriteStream(Source, 100_000, _ => true);
-        var copy = Commands.TsSingleTask("cut", Source, output, 0, -1, null, 0, null, null, null);
+        var copy = ClipExportTask.TsSingle("cut", Source, output, 0, -1, null, 0, null, null, null);
         return copy with
         {
             WriteTransport = null,
@@ -609,14 +610,14 @@ public sealed class IntermediateOwnershipTests : IDisposable
         };
     }
 
-    private ClipTask Remuxed(Func<IProgress<double>?, CancellationToken, Task<ExportModifiers>> run) =>
-        Commands.RemuxedTask(Text, new ClipTask("cut", Source, Intermediate, false, (_, progress, token) => run(progress, token)), Final, "mkv");
+    private ClipExportTask Remuxed(Func<IProgress<double>?, CancellationToken, Task<ExportModifiers>> run) =>
+        (new ClipExportTask("cut", Source, Intermediate, false, (_, progress, token) => run(progress, token))).ThenRemux(Final, "mkv");
 
-    private static Task<int> RunAsync(ClipTask task, bool ffmpegLoaded = false, CancellationToken token = default) =>
+    private static Task<int> RunAsync(ClipExportTask task, bool ffmpegLoaded = false, CancellationToken token = default) =>
         Commands.RunClipTasksAsync(Text, [task], [], Environment.GetEnvironmentVariable("TSCUTTER_FFMPEG_ROOT"), ffmpegLoaded,
             json: null, token);
 
-    private static async Task<ExportModifiers> RunCollectingAsync(ClipTask task)
+    private static async Task<ExportModifiers> RunCollectingAsync(ClipExportTask task)
     {
         var modifiers = ExportModifiers.None;
         Assert.Equal(1, await Commands.RunClipTasksAsync(Text, [task], [], Environment.GetEnvironmentVariable("TSCUTTER_FFMPEG_ROOT"),

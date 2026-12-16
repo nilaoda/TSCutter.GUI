@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using TSCutter.Core.Editing;
 using TSCutter.Core.TransportStream.Packets;
 using TSCutter.FFmpeg.Editing;
+using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 using TSCutter.FFmpeg.Media;
 
 namespace TSCutter.CLI;

@@ -9,6 +9,7 @@ using TSCutter.Core.IO;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Packets;
 using TSCutter.Core.TransportStream.Processing;
+using TSCutter.FFmpeg.Editing.Export;
 using System.Text.Json.Nodes;
 
 namespace TSCutter.CLI;
@@ -400,7 +401,7 @@ internal static partial class Commands
                 entry => new JsonObject
                 {
                     ["clip"] = entry.index + 1,
-                    ["name"] = ClipName(entry.clip),
+                    ["name"] = ProjectExportPlanner.ClipName(entry.clip),
                     ["notes"] = entry.clip.Notes ?? "",
                     ["start"] = JsonSeconds(entry.clip.StartTime),
                     ["end"] = entry.clip.EndPosition < 0 ? null : JsonSeconds(entry.clip.EndTime),
@@ -444,7 +445,7 @@ internal static partial class Commands
                     flags.Add(text.String_Inspect_ClipSelected);
                 if (clip.NeedsBoundaryReview)
                     flags.Add(text.String_Inspect_ClipNeedsReview);
-                var name = ClipName(clip);
+                var name = ProjectExportPlanner.ClipName(clip);
                 Console.WriteLine(text.String_Inspect_ClipLine(index + 1, name.Length > 0 ? name : text.String_Inspect_ClipUnnamed,
                     ClipTime(text, clip.StartTime), ClipTime(text, clip.EndPosition < 0 ? null : clip.EndTime),
                     flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : ""));

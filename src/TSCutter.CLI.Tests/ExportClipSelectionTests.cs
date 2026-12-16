@@ -1,7 +1,9 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
 using TSCutter.Core.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
@@ -42,12 +44,13 @@ public sealed class ExportClipSelectionTests : IDisposable
     /// <summary>四个片段（以帧计，含起点不含终点）：两个“Ep2”、一个“Ep1”和一个没有名称的片段；工程中只选中第 2 个。</summary>
     private static readonly (string Name, int First, int End)[] Clips = [("Ep2", 60, 70), ("Ep1", 10, 20), ("Ep2", 80, 90), ("", 30, 40)];
 
-    private string WriteProject(ClipListMode mode = ClipListMode.Keep)
+    private string WriteProject(ClipListMode mode = ClipListMode.Keep, ClipCutMode cut = ClipCutMode.KeyFrame)
     {
         var project = new CutterProject
         {
             Version = 7,
             ClipMode = mode,
+            CutMode = cut,
             Source = CutterProjectFile.Snapshot(Source, [0, new FileInfo(Source).Length]),
             Clips = [.. Clips.Select((clip, index) => new ProjectClip
             {
@@ -88,7 +91,7 @@ public sealed class ExportClipSelectionTests : IDisposable
     [InlineData("1,3-4", 1, 4)]
     public void ClipNumbersAcceptNumbersListsAndRanges(string value, int first, int last)
     {
-        Assert.True(Commands.TryParseClipNumbers(value, out var ranges));
+        Assert.True(ProjectExportPlanner.TryParseClipNumbers(value, out var ranges));
         Assert.Equal(first, ranges[0].First);
         Assert.Equal(last, ranges[^1].Last);
     }
@@ -102,7 +105,7 @@ public sealed class ExportClipSelectionTests : IDisposable
     [InlineData("-2")]
     [InlineData("a")]
     [InlineData("+1")]
-    public void InvalidClipNumbersAreRejected(string value) => Assert.False(Commands.TryParseClipNumbers(value, out _));
+    public void InvalidClipNumbersAreRejected(string value) => Assert.False(ProjectExportPlanner.TryParseClipNumbers(value, out _));
 
     [Fact]
     public async Task ProjectListsEveryTimelineClipWithItsNumber()
@@ -209,6 +212,42 @@ public sealed class ExportClipSelectionTests : IDisposable
         await RunAsync(ExitCodes.Success, "export", project, "--by-name", "--output-dir", folder, "--overwrite");
         Assert.Equal(3, Directory.EnumerateFiles(folder).Count());
         Assert.Equal(Frames(1, 3), FramesIn(Path.Combine(folder, "Ep2.ts")));
+    }
+
+    /// <summary>
+    /// 帧精确导出需要 FFmpeg：加载不了时报告原因并以运行库错误退出，不写出文件。另起进程运行，避免影响本进程已加载的 FFmpeg。
+    /// </summary>
+    [Fact]
+    public async Task ExportWithoutFFmpegReportsTheRuntimeError()
+    {
+        var project = WriteProject(cut: ClipCutMode.FrameAccurate);
+        var output = Path.Combine(_directory, "exact.ts");
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,
+            OperatingSystem.IsWindows() ? "tscutter.exe" : "tscutter"))
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var argument in new[] { "export", project, "-o", output, "--ffmpeg-root", OutputFolder, "--lang", "en-US" })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        var error = process.StandardError.ReadToEndAsync();
+        await process.StandardOutput.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+
+        Assert.Equal(ExitCodes.FFmpegRuntimeError, process.ExitCode);
+        Assert.StartsWith("No FFmpeg 9 runtime in", (await error).TrimStart());
+        Assert.False(File.Exists(output));
     }
 
     [Fact]

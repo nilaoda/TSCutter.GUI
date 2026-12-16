@@ -1,0 +1,203 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using TSCutter.Core.Editing;
+using TSCutter.Core.IO;
+using TSCutter.Core.Media;
+using TSCutter.Core.TransportStream.Analysis;
+using TSCutter.Core.TransportStream.Packets;
+using TSCutter.Core.TransportStream.Processing;
+using TSCutter.FFmpeg.Editing.AudioRebuild;
+using TSCutter.FFmpeg.Media;
+using TSCutter.FFmpeg.Muxing;
+
+namespace TSCutter.FFmpeg.Editing.Export;
+
+/// <summary>剪辑命令与工程导出共用的规划步骤：读取来源、整理片段、确定导出设置与检查输出。</summary>
+internal static class ClipCutPlanning
+{
+    /// <summary>
+    /// 打开所选视频流以按时间定位剪辑点。与桌面端相同，不读取整个文件：只读开头的关键包确定时间轴原点，
+    /// 之后每个剪辑点只读取其附近的包。
+    /// </summary>
+    public static MediaClipIndex OpenIndex(string inputPath, PreviewStreamSelection? selection, int? videoPid,
+        int? programId, CancellationToken token)
+    {
+        try
+        {
+            return MediaClipIndex.Open(inputPath, selection, videoPid, programId, token);
+        }
+        catch (InvalidDataException exception) when (!token.IsCancellationRequested)
+        {
+            throw new ClipExportPlanException(ClipExportPlanError.VideoUnavailable, exception.Message);
+        }
+    }
+
+    public static RemuxExportSettings RemuxSettings(string inputPath, MediaClipIndex index, string container, int? programId,
+        int audioDelayMs)
+    {
+        using var input = MediaInputFile.Open(inputPath, () => false);
+        input.LoadStreamInfo();
+        var settings = ClipExportSettings.CreateRemux(input, index.VideoIndex, index.OriginPts, index.TimeBase, container);
+        if (programId is { } id && input.Programs.FirstOrDefault(program => program.Id == id) is { } selected)
+            settings.StreamIndices = settings.StreamIndices.Where(selected.ContainsStream).ToList();
+        settings.AudioDelayMs = audioDelayMs;
+        return settings;
+    }
+
+    public static FrameAccurateExportSettings FrameAccurateSettings(string inputPath, MediaClipIndex index, string container,
+        string? sourceTs, int? programId, IReadOnlyCollection<int>? excludedPids = null, int audioDelayMs = 0)
+    {
+        using var input = MediaInputFile.Open(inputPath, () => false);
+        input.LoadStreamInfo();
+        // MP4/MKV 来源沿用封装导出的轨道；TS 来源取视频所属节目的轨道，输出容器由目标扩展名决定。
+        var remux = sourceTs is null ? RemuxSettings(inputPath, index, container, programId, 0) : null;
+        var settings = ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, remux, container, null, excludedPids);
+        settings.Container = container;
+        settings.AudioDelayMs = audioDelayMs;
+        return settings;
+    }
+
+    /// <summary>保存的片段（保留模式）按桌面端合并导出的规则整理为重封装片段：端点画面保留，排序后合并重叠或相接的片段。</summary>
+    public static IReadOnlyList<RemuxExportSegment> MergedRemuxSegments(string inputPath, IEnumerable<ProjectClip> clips,
+        RemuxExportSettings settings) =>
+        ClipSegmentMerger.Merge(clips.Select(clip =>
+            ClipExportSegments.Remux(inputPath, ClipExportSegments.FromClip(clip), settings, endExclusive: false)));
+
+    /// <summary>
+    /// 保存的片段（保留模式）按桌面端帧精确合并导出的规则整理：起点早于时间轴原点时按原点处理（此时不再按起点签名定位），
+    /// 端点画面保留，排序后合并重叠或相接的片段。
+    /// </summary>
+    public static List<FrameAccurateExportSegment> FrameAccurateClipSegments(string inputPath, IEnumerable<ProjectClip> clips,
+        long origin, FrameAccurateExportSettings settings, MediaClipIndex? index = null) =>
+        ClipSegmentMerger.Merge(clips.Select(clip =>
+            ClipExportSegments.FrameAccurate(inputPath, AlignFieldBoundaries(ClipExportSegments.FromClip(clip), index),
+                settings, endExclusive: false, origin)));
+
+    public static KeptRange AlignFieldBoundaries(KeptRange range, MediaClipIndex? index)
+    {
+        if (index is null)
+            return range;
+
+        KeptBoundary Align(KeptBoundary boundary)
+        {
+            var pts = index.ResolveFramePts(boundary.Pts);
+            return pts == boundary.Pts ? boundary : boundary with { Pts = pts, Signature = null };
+        }
+
+        return new KeptRange(Align(range.Start), range.End is { } end ? Align(end) : null);
+    }
+
+    /// <summary>
+    /// TS 关键帧片段的最终计划：与写出时相同，按 TS 包对齐、按起点字节位置排序并合并重叠或相接的区间
+    /// （<see cref="TsClipMerger.NormalizeRanges"/>）。包含开放到结尾片段的段仍记为到结尾。
+    /// </summary>
+    public static IReadOnlyList<TsClipMergeRange> FinalTsRanges(string inputPath, IReadOnlyList<TsClipMergeRange> ranges)
+    {
+        var layout = TsPacketLayout.Detect(inputPath);
+        var length = new FileInfo(inputPath).Length;
+        var openStarts = ranges.Where(range => range.EndPosition <= 0)
+            .Select(range => range.StartPosition == 0 ? layout.PacketOffset : range.StartPosition).ToArray();
+        return TsClipMerger.NormalizeRanges(ranges, length, layout).Select(segment => new TsClipMergeRange(
+            segment.StartPosition,
+            openStarts.Any(start => start >= segment.StartPosition && start <= segment.EndPosition) ? -1 : segment.EndPosition,
+            segment.StartTimeSeconds, segment.EndTimeSeconds)).ToArray();
+    }
+
+    public static ClipSpan[] TsSpans(IEnumerable<TsClipMergeRange> ranges) =>
+        ranges.Select(range => new ClipSpan(range.StartTimeSeconds, range.EndPosition < 0 ? null : range.EndTimeSeconds)).ToArray();
+
+    public static ClipSpan[] RemuxSpans(IEnumerable<RemuxExportSegment> segments) =>
+        segments.Select(segment => new ClipSpan(segment.StartSeconds, segment.EndSeconds)).ToArray();
+
+    /// <summary>成品中的保留段：终点是保留的最后一帧，与关键帧剪辑和桌面端的出点相同；片段终点排除时取它的前一帧。</summary>
+    public static ClipSpan[] FrameAccurateSpans(MediaClipIndex index, IEnumerable<FrameAccurateExportSegment> segments) =>
+        segments.Select(segment =>
+        {
+            long? last = segment.EndPts is not { } end ? null
+                : segment.EndExclusive ? index.FrameAtOrBefore(end - 1)?.Pts ?? end : end;
+            return new ClipSpan(index.Seconds(segment.StartPts), last is { } pts ? index.Seconds(pts) : null, segment.StartPts, last);
+        }).ToArray();
+
+    /// <summary>区间按时间排序并合并重叠或相接的部分；开放到结尾的区间吸收其后的全部区间。</summary>
+    public static List<ClipSpan> MergeSpans(IEnumerable<ClipSpan> spans)
+    {
+        var result = new List<ClipSpan>();
+        foreach (var span in spans.OrderBy(span => span.Start))
+        {
+            if (result.Count > 0 && (result[^1].End is null || span.Start <= result[^1].End))
+            {
+                var previous = result[^1];
+                result[^1] = new ClipSpan(previous.Start,
+                    previous.End is null || span.End is null ? null : Math.Max(previous.End.Value, span.End.Value));
+            }
+            else result.Add(new ClipSpan(span.Start, span.End));
+        }
+        return result;
+    }
+
+    /// <summary>读取 TS 节目清单（不需要 FFmpeg），用于确定视频与音频 PID。</summary>
+    public static async Task<TsCheckResult> ReadTsCatalogAsync(string path, CancellationToken token)
+    {
+        await using var input = MediaFileUtil.OpenRead(path, TsStreamAnalyzer.ReadBufferSize,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return await TsProgramFilterWriter.ReadCatalogAsync(input, Path.GetFileName(path), token).ConfigureAwait(false);
+    }
+
+    /// <summary>合并导出用的音频 PID：只导出一个节目时为该节目的音轨，否则为全部节目的音轨。</summary>
+    public static int[] AudioPids(TsCheckResult catalog, int? programId) =>
+        catalog.Programs.Values.Where(program => programId is null || program.ProgramNumber == programId)
+            .SelectMany(program => program.GetAudioPids()).Distinct().Order().ToArray();
+
+    /// <summary>输出扩展名对应的容器名（小写，不含点）；mts 视同 m2ts。</summary>
+    public static string ContainerOf(string path)
+    {
+        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        return extension == "mts" ? "m2ts" : extension;
+    }
+
+    /// <summary>
+    /// TS 输出处理只用于 TS 与 M2TS 输出，去除纯填充包只用于 188 字节包的 TS；不适用时抛出，指明第一个不适用的处理。
+    /// </summary>
+    public static void CheckOutputProcessing(TsOutputProcessing processing, string container)
+    {
+        if (processing == TsOutputProcessing.None)
+            return;
+        if (container is not ("ts" or "m2ts"))
+            throw new ClipExportPlanException(ClipExportPlanError.OutputProcessingNotApplicable,
+                Enum.GetValues<TsOutputProcessing>().First(flag => flag != TsOutputProcessing.None && processing.HasFlag(flag)),
+                container);
+        if (container == "m2ts" && processing.HasFlag(TsOutputProcessing.RemoveStuffingPackets))
+            throw new ClipExportPlanException(ClipExportPlanError.OutputProcessingNotApplicable,
+                TsOutputProcessing.RemoveStuffingPackets, container);
+    }
+
+    /// <summary>重建的 PCM 在中间 TS 中为 S302M，转封装时必须能原样复制该编码。</summary>
+    public static void CheckPcmContainer(AudioRebuildPlan rebuild, string container, string sourceTs)
+    {
+        var mergePcm = rebuild.Merges.Any(merge => merge.Outputs.Any(output => output.Enabled && output.Codec == AudioOutputCodec.Pcm));
+        var dolbyPcm = rebuild.Tracks.Any(track => track.Outputs.Any(output => output.Enabled && output.Codec == AudioOutputCodec.Pcm));
+        if ((!mergePcm && !dolbyPcm) || MediaMuxService.SupportsCodec(container, AudioOutputChain.PcmCarrier))
+            return;
+        throw new ClipExportPlanException(ClipExportPlanError.PcmContainer, mergePcm, dolbyPcm, container, sourceTs);
+    }
+
+    /// <summary>
+    /// 帧精确导出前的检查：不受支持的编码或容器在写出前报告；TS 源时间戳需要归一化时按桌面端确认后的方式处理，
+    /// 并调用 <paramref name="normalized"/>。
+    /// </summary>
+    public static async Task<FrameAccurateExportRequest> PrepareFrameAccurateAsync(FrameAccurateExportRequest request,
+        Action? normalized, CancellationToken token)
+    {
+        var support = ClipExportPreflight.CheckFrameAccurateSupport(request, token);
+        if (support != FrameAccurateSupport.Supported)
+            throw new ClipExportPlanException(ClipExportPlanError.FrameAccurateUnsupported, support);
+        if (!await new FrameAccurateExportService().NeedsTimestampNormalizationAsync(request, token).ConfigureAwait(false))
+            return request;
+        normalized?.Invoke();
+        return request with { NormalizeTimestamps = true };
+    }
+}
