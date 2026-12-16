@@ -5,7 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace TSCutter.GUI.Utils.Editing;
+namespace TSCutter.Core.Editing;
 
 public static class ClipOutputNaming
 {
@@ -87,13 +87,17 @@ public static class ClipOutputNaming
         return name;
     }
 
-    public static string UniquePath(string directory, string fileName, ISet<string> reserved)
+    /// <summary>
+    /// 在目录中为文件名找一个未被占用的路径，重名时加 _2、_3 等后缀。
+    /// <paramref name="avoidExisting"/> 为 false 时只避开 <paramref name="reserved"/> 中的路径，已存在的文件交给调用方处理。
+    /// </summary>
+    public static string UniquePath(string directory, string fileName, ISet<string> reserved, bool avoidExisting = true)
     {
         directory = Path.GetFullPath(directory);
         var path = Path.Combine(directory, fileName);
         var stem = Path.GetFileNameWithoutExtension(path);
         var extension = Path.GetExtension(path);
-        for (var suffix = 2; reserved.Contains(path) || File.Exists(path) || Directory.Exists(path); suffix++)
+        for (var suffix = 2; reserved.Contains(path) || avoidExisting && (File.Exists(path) || Directory.Exists(path)); suffix++)
             path = Path.Combine(directory, $"{stem}_{suffix}{extension}");
         reserved.Add(path);
         return path;

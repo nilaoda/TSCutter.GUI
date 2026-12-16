@@ -22,7 +22,8 @@
 | `repair` | the reference recording as a positional argument. Repeat `--donor` for backup recordings | the reference and any donors in order | `--analyze-only` for analysis or `-o` to write. Both require at least one donor |
 | `timeline` | one TS, positional | packet layout and programs | `--analyze-only` for analysis or `-o` to write |
 | `cut` | one TS, M2TS or other remuxable media file such as MP4 or MKV, positional | the programs of a TS, or the tracks of other files | `--range` or `--points`, `-o` |
-| `export` | a `.tscut` project, positional | source, mode, clips and queue from the project file | `-o`, or `--queue` |
+| `export` | a `.tscut` project, positional | source, mode, clips and queue from the project file, with every timeline clip | `-o`; `--separate` or `--by-name` with `--output-dir`; or `--queue` |
+| `project` | a `.tscut` project, positional | the same as `export` with only the project | report only |
 | `remux` | every source with `-i` | sources and tracks; with `--track` or track settings, also the mapping | `-o` |
 | `mcp` | none | not applicable: runs as an MCP server and waits for client requests | clip point files, projects and exported videos, written by tool calls |
 
@@ -421,11 +422,25 @@ There are three ways to remove ads:
 ```
 tscutter export highlights.tscut -o highlights.ts
 tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
+tscutter project night.tscut
+tscutter export night.tscut -o episode-3.ts --name "Episode 3"
+tscutter export night.tscut --by-name --output-dir episodes
+tscutter export editing.tscut --separate --clip 1-4 --output-dir clips
 tscutter export editing.tscut --queue
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
 `-o` writes the selected timeline clips to one file, as the desktop app's merged export does: in source order, with overlapping or touching clips written once. It uses the project's keep or remove mode and cut mode, and its saved settings: program, preview track, program-only output, remux settings, audio delay (only when enabled) and excluded PIDs. Dolby E decoding and channel merging saved in the project use the same shared code. An output extension that the project cannot produce is an argument error.
+
+`tscutter project` shows a project without exporting it, the same as `export` with only the project: the source, mode, precision, Joiner entries and queue, and every timeline clip with its number, name, start and end, notes, and whether it is selected and still needs boundary review.
+
+By default `-o` uses the clips selected in the project, and `--separate` and `--by-name` use every clip, as the desktop app's merged export and **Export Separately** do. `--clip` chooses clips by the numbers `project` lists (`3`, `1,3` or `2-5`), and `--name` chooses every clip with that name; both can be repeated, and a clip matching either is used. They replace the saved selection, so clips that are not selected in the project can be exported too. In remove mode they choose which removals apply.
+
+Two options write several files into the folder given with `--output-dir`, for projects that keep their clips:
+- `--separate` writes each clip to its own file, named like **Export Separately** in the desktop app: the source name followed by the clip's start and end.
+- `--by-name` joins the clips with the same name into one file named after them. When the clips of each episode in a recording share a name such as `Episode 3`, this exports one file per episode. Each clip without a name gets its own file, named as with `--separate`. Files are written in the order of each group's first clip in the source.
+
+The format follows the project: TS or M2TS like the source, the saved container of a remux project, otherwise MKV. Names that collide within one run get `_2`, `_3` and so on. As with `--queue`, every target is checked before anything is written, an existing file needs `--overwrite`, and if one file fails the files already written are kept. The summary lists each file, and the JSON report also gives the clips in it.
 
 `--queue` runs the export queue in its saved order; items are not sorted or merged with each other. A project that contains only a queue is valid. Each item uses its saved snapshot (source, cut points, program, settings and target), so a Remove-mode project's queue is not inverted a second time. By default each item goes to its saved path. `--output-dir` writes every item into that folder, keeping its file name.
 
@@ -484,7 +499,7 @@ claude mcp add tscutter -- tscutter mcp
 
 Other clients set the command to `tscutter` and the argument to `mcp`; development builds that need the FFmpeg runtime also take `--ffmpeg-root`.
 
-The server has eight tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
+The server has nine tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
 
 | Tool | Purpose |
 |---|---|
@@ -495,7 +510,8 @@ The server has eight tools. They keep no state: each call opens the file at the 
 | `audio_waveform` | The level of one audio track over up to 10 minutes as a JPEG waveform on a dB scale, with the quiet stretches and the gaps without audio data listed in text |
 | `write_clip_points` | Writes the clips to keep as a clip point file (`.tscutpoints`) |
 | `write_project` | Writes the clips to keep as a project (`.tscut`) with default export settings |
-| `export` | Exports a clip point file or project as one video file, the same as `cut --points` and `export` |
+| `read_project` | Lists a project's source, mode, precision, queue and timeline clips, the same as `project` |
+| `export` | Exports a clip point file or project, the same as `cut --points` and `export`: one video file, or for a project one file per clip or per clip name |
 
 A video that TSCutter has no decoder for cannot be opened in the desktop app either: `media_info` says so, and the tools that show frames and the clip writers report that there is no decoder. An audio track without a decoder, such as Audio Vivid (AV3A), has no waveform.
 
@@ -507,7 +523,9 @@ The cut precision is decided as when the desktop app loads the video: a file tha
 
 The clip points are the same as marking the same frames in the desktop app and exporting them, and the project is the same as saving those clips as a project in the desktop app; every clip is marked for review. Import the clip points with **File → Import cut points…** or open the project with **File → Open Project...**, check each clip, and then export. Boundaries chosen by an AI assistant are suggestions and should be checked before exporting.
 
-The `export` tool takes a clip point file or project and an output path whose extension sets the format, and has no other options: a clip point file is exported with the defaults of `cut --points`, and a project with the settings saved in it, so tracks, audio delay and other export settings can be set in the desktop app and saved with the project. Warnings, such as clips not yet reviewed, are returned with the result together with the JSON result of `cut` or `export`. When the client asks for progress, `contact_sheet`, `frames_around`, `black_frames` and the boundary check of `write_clip_points` and `write_project` report the share of frames decoded and `export` reports each stage and its percentage, the same progress that `cut` and `export` give with `--progress json`. Cancelling a call stops the export and removes the partial output. Existing files are not replaced unless the call asks for it.
+`read_project` returns the same text as `tscutter project`, so an assistant can see which clips an existing project has before exporting them. When a recording holds several episodes, the server instructions ask the assistant to give every clip of one episode the same name in `write_project`.
+
+The `export` tool takes a clip point file or project and an output path whose extension sets the format. For a project, `clips` and `names` choose clips as `--clip` and `--name` do, and `mode` set to `separate` or `by_name` writes one file per clip or per clip name into the folder given as the output, as `--separate` and `--by-name` do. Exporting many files with frame-accurate cuts in one call can take longer than some clients wait for a tool call; `clips` or `names` split it into several calls. There are no other options: a clip point file is exported with the defaults of `cut --points`, and a project with the settings saved in it, so tracks, audio delay and other export settings can be set in the desktop app and saved with the project. Warnings, such as clips not yet reviewed, are returned with the result together with the JSON result of `cut` or `export`. When the client asks for progress, `contact_sheet`, `frames_around`, `black_frames` and the boundary check of `write_clip_points` and `write_project` report the share of frames decoded and `export` reports each stage and its percentage, the same progress that `cut` and `export` give with `--progress json`. Cancelling a call stops the export and removes the partial output. Existing files are not replaced unless the call asks for it.
 
 ## JSON output
 
@@ -885,18 +903,22 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 
 ### export
 
-With `-o`, the report also includes the fields from the `cut` write summary.
+With `-o`, the report also includes the fields from the `cut` write summary. `project` reports the same fields as `export` with only the project.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `project` | `str` | Absolute project path, present for summaries and successful exports |
 | `source`, `source_available` | `str?`, `bool?` | Saved timeline source and availability |
 | `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | Saved list mode, cut precision, total and selected clips |
+| `timeline_clips` | `obj[]?` | Timeline clips on inspection; null without a timeline |
+| `timeline_clips[].clip`, `.name`, `.notes`, `.start`, `.end` | `int`, `str`, `str`, `num`, `num?` | One-based number, name, notes, and start and end in seconds; null end when the clip runs to the end of the file |
+| `timeline_clips[].selected`, `.needs_review` | `bool`, `bool` | Selected in the project, and boundaries not yet checked in the desktop app |
 | `queue` | `obj[]` | Saved queue on inspection |
 | `queue[].queue_item`, `.output`, `.source`, `.source_available`, `.frame_accurate` | `int`, `str`, `str`, `bool`, `bool` | One-based index, output, source, source availability and frame-accurate flag |
-| `items` | `obj[]` | Queue execution results, including results for a partially completed queue |
+| `items` | `obj[]` | Results of `--queue`, `--separate` or `--by-name`, including results when a file failed |
 | `items[].index`, `.state`, `.output` | `int`, `str`, `str` | One-based index, done/failed/skipped state and absolute target path |
 | `items[].output_processing` | `str[]` | TS output processing applied to the item, named as in `cut` |
+| `items[].clips` | `int[]` | With `--separate` or `--by-name`, the numbers of the clips in the file; given when every file was written |
 
 ```json
 {

@@ -336,19 +336,22 @@
   <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>輸入的節目表中沒有 PID 為 {0} 的軌道（--exclude-pid）。tscutter probe 列出每條軌道的 TS PID。</value></data>
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是節目 {1} 的軌道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未輸出的軌道</value></data>
-  <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上選取的片段寫成一個檔案，與桌面端匯出同一專案相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。時間軸按專案儲存的剪輯模式匯出，佇列按每項儲存的模式執行；寫出任何檔案前檢查整個佇列的影格精確支援與目標。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。佇列中某項失敗時，已寫出的項目保留。
-只提供專案時，顯示來源、模式、片段數、合併項目數和匯出佇列，來源媒體不在也可以。--queue 不匯出合併項目。
+  <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上的片段寫成一個檔案，與桌面端匯出同一專案相同：預設是選取的片段，也可以用 --clip 和 --name 選擇。--separate 每個片段、--by-name 每個片段名稱各寫一個檔案到 --output-dir（只用於保留片段的專案），未用 --clip 或 --name 選擇時使用全部片段。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。時間軸按專案儲存的剪輯模式匯出，佇列按每項儲存的模式執行；寫出任何檔案前檢查全部檔案的影格精確支援與目標。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。某個檔案失敗時，已寫出的檔案保留。
+只提供專案時，顯示來源、模式、片段數、合併項目數、匯出佇列和帶序號的時間軸片段，來源媒體不在也可以。--queue 不匯出合併項目。
 範例：
   tscutter export highlights.tscut -o highlights.ts
   tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
+  tscutter export night.tscut -o 第3集.ts --name 第3集
+  tscutter export night.tscut --by-name --output-dir episodes
+  tscutter export editing.tscut --separate --clip 1-4 --output-dir clips
   tscutter export editing.tscut --queue
   tscutter export editing.tscut --queue --output-dir exports</value></data>
   <data name="String.Export.ProjectArgument" xml:space="preserve"><value>桌面端儲存的專案檔案（.tscut）。</value></data>
-  <data name="String.Export.OutputOption" xml:space="preserve"><value>把時間軸上選取的片段寫到這個新檔案。</value></data>
+  <data name="String.Export.OutputOption" xml:space="preserve"><value>把時間軸上的片段寫到這個新檔案。</value></data>
   <data name="String.Export.QueueOption" xml:space="preserve"><value>執行儲存的匯出佇列。</value></data>
-  <data name="String.Export.OutputDirOption" xml:space="preserve"><value>與 --queue 一起使用：各項保留檔名，寫到這個資料夾。</value></data>
-  <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output 和 --queue 不能同時指定。</value></data>
-  <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用於 --queue。</value></data>
+  <data name="String.Export.OutputDirOption" xml:space="preserve"><value>--queue、--separate 或 --by-name 寫入的資料夾；--queue 的各項保留檔名。</value></data>
+  <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output、--queue、--separate 和 --by-name 只能指定一個。</value></data>
+  <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用於 --queue、--separate 和 --by-name。</value></data>
   <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>佇列中沒有 {0} 適用的輸出項目。</value></data>
   <data name="String.Export.TablesCheckSkipped" xml:space="preserve"><value>{0}：已跳過節目表檢查（{1}），此項目的問題會在匯出時報告。</value></data>
   <data name="String.Export.DuplicateOutput" xml:space="preserve"><value>兩個項目會寫到同一個檔案：{0}</value></data>
@@ -371,6 +374,25 @@
   <data name="String.Export.Project" xml:space="preserve"><value>專案</value></data>
   <data name="String.Export.Items" xml:space="preserve"><value>項目數</value></data>
   <data name="String.Export.QueueEmpty" xml:space="preserve"><value>專案的匯出佇列為空。</value></data>
+  <data name="String.Export.ClipOption" xml:space="preserve"><value>按序號選擇要匯出的片段，序號與只提供專案時列出的一致：3、1,3 或 2-5。可重複指定；與 --name 一起使用時取兩者選中的全部片段。預設：-o 使用選取的片段，--separate 和 --by-name 使用全部片段。</value></data>
+  <data name="String.Export.NameOption" xml:space="preserve"><value>匯出這個名稱的片段，同名的片段全部選中。可重複指定。</value></data>
+  <data name="String.Export.SeparateOption" xml:space="preserve"><value>每個片段各寫一個檔案到 --output-dir，檔名與桌面端「分別匯出」相同。</value></data>
+  <data name="String.Export.ByNameOption" xml:space="preserve"><value>同名的片段合併為一個以名稱命名的檔案，寫到 --output-dir；沒有名稱的片段各寫一個檔案。</value></data>
+  <data name="String.Export.OutputDirRequired" xml:space="preserve"><value>--separate 和 --by-name 需要 --output-dir。</value></data>
+  <data name="String.Export.SelectionWithQueue" xml:space="preserve"><value>--clip 和 --name 用於選擇時間軸上的片段，不能與 --queue 一起使用。</value></data>
+  <data name="String.Export.InvalidClip" xml:space="preserve"><value>片段序號「{0}」無效：序號從 1 起，用逗號分隔，或寫成 2-5 這樣的範圍。</value></data>
+  <data name="String.Export.ClipNotFound" xml:space="preserve"><value>沒有第 {0} 個片段，專案中共有 {1} 個片段。</value></data>
+  <data name="String.Export.ClipNameNotFound" xml:space="preserve"><value>沒有名為「{0}」的片段。專案中的片段名稱：{1}</value></data>
+  <data name="String.Export.ClipNameNotFoundNoNames" xml:space="preserve"><value>沒有名為「{0}」的片段，專案中的片段都沒有名稱。</value></data>
+  <data name="String.Export.FilesNeedKeepMode" xml:space="preserve"><value>--separate 和 --by-name 只用於保留片段的專案，不用於刪除片段的專案。</value></data>
+  <data name="String.Export.NoClips" xml:space="preserve"><value>專案時間軸上沒有片段。</value></data>
+  <data name="String.Export.EmptyName" xml:space="preserve"><value>--name 需要片段名稱。</value></data>
+  <data name="String.Inspect.ClipNotes" xml:space="preserve"><value>      備註：{0}</value></data>
+  <data name="String.Project.Description" xml:space="preserve"><value>檢視桌面端專案（.tscut），不修改專案檔案：顯示來源及其是否可用、保留或刪除模式、剪輯精度、合併項目和匯出佇列，以及時間軸上每個片段的序號、名稱、起訖時間、是否選取、邊界是否待核對。序號和名稱即 export 的 --clip 和 --name 所用的。來源媒體不在也可以檢視。
+範例：
+  tscutter project night.tscut
+  tscutter project night.tscut --format json</value></data>
+  <data name="String.Project.Summary" xml:space="preserve"><value>檢視已儲存的桌面專案及其片段。</value></data>
   <data name="String.Timeline.Description" xml:space="preserve"><value>分析並修復單份 188 位元組 TS 錄製的時間軸（不支援 M2TS），不需要其他錄製。分析結果列出每個時鐘問題（暫時 PCR 偏移、PCR 漸進漂移、持續時鐘跳變）及其 PCR PID、時間區間和能否修復。加 -o 時修復 PCR，並與桌面端一樣同步修正受影響的 PTS/DTS；--pcr-only 只修復 PCR。沒有可修復的問題時不寫出檔案（結束代碼 3）。
 只提供輸入時顯示 TS 封包結構和節目。--analyze-only 顯示時鐘分析報告，不能與 -o 同時使用。
 範例：
@@ -587,7 +609,7 @@
   <data name="String.Cut.MergeVerified" xml:space="preserve"><value>對應經分析確認</value></data>
   <data name="String.Arguments.OutputRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output。不提供 -o 時命令只顯示輸入的資訊。</value></data>
   <data name="String.Repair.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 --analyze-only 或 -o/--output。只提供錄製時命令只列出它們。</value></data>
-  <data name="String.Export.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output 或 --queue。只提供專案時命令只顯示專案摘要。</value></data>
+  <data name="String.Export.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output、--queue、--separate 或 --by-name。只提供專案時命令只顯示專案摘要。</value></data>
   <data name="String.Remux.InputOption" xml:space="preserve"><value>來源媒體檔案（TS、M2TS、MP4、MKV 及 FFmpeg 能讀取的其他格式）；多個來源時重複使用，依提供的順序從 0 編號。</value></data>
   <data name="String.Remux.InvalidTrack" xml:space="preserve"><value>--track 的值「{0}」無效。請寫成 來源:串流（例如 1:0），只有一個來源時也可只寫串流索引。</value></data>
   <data name="String.Remux.TrackLanguageOption" xml:space="preserve"><value>設定軌道語言：軌道=代碼，使用 eng 這類三字母代碼，留空表示不寫語言。</value></data>
@@ -637,6 +659,11 @@
   <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>合併項目數</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>佇列項目數</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>佇列項目 {0}</value></data>
+  <data name="String.Inspect.ClipsHeading" xml:space="preserve"><value>時間軸片段</value></data>
+  <data name="String.Inspect.ClipLine" xml:space="preserve"><value>  {0}. {1}  {2} – {3}{4}</value></data>
+  <data name="String.Inspect.ClipUnnamed" xml:space="preserve"><value>（無名稱）</value></data>
+  <data name="String.Inspect.ClipSelected" xml:space="preserve"><value>已選取</value></data>
+  <data name="String.Inspect.ClipNeedsReview" xml:space="preserve"><value>待核對</value></data>
   <data name="String.Inspect.FrameAccurate" xml:space="preserve"><value>影格精確</value></data>
   <data name="String.Inspect.StreamPids" xml:space="preserve"><value>全部串流 PID</value></data>
   <data name="String.MediaInfo.Description" xml:space="preserve"><value>輸出本機檔案的桌面版完整分節媒體報告。使用 --format json 取得結構化結果。此命令需要 FFmpeg。
@@ -656,7 +683,7 @@
   <data name="String.MediaInfo.Summary" xml:space="preserve"><value>輸出完整的分節媒體報告。</value></data>
   <data name="String.Check.Summary" xml:space="preserve"><value>檢查 TS 完整性與傳輸錯誤。</value></data>
   <data name="String.Cut.Summary" xml:space="preserve"><value>依播放時間剪輯單一媒體檔案。</value></data>
-  <data name="String.Export.Summary" xml:space="preserve"><value>匯出已儲存的桌面專案或佇列。</value></data>
+  <data name="String.Export.Summary" xml:space="preserve"><value>匯出已儲存桌面專案中的片段或佇列。</value></data>
   <data name="String.Concat.Summary" xml:space="preserve"><value>依參數順序拼接多個完整 TS 檔案。</value></data>
   <data name="String.Remux.Summary" xml:space="preserve"><value>選軌或更換容器，可選文字字幕轉換。</value></data>
   <data name="String.Filter.Summary" xml:space="preserve"><value>篩選節目或 PID，輸出保留 TS 封裝。</value></data>

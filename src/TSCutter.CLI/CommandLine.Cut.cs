@@ -8,7 +8,7 @@ namespace TSCutter.CLI;
 
 internal sealed partial class CLICommands
 {
-    private (Command Cut, Command Export) AddCutCommands(CLIText text)
+    private (Command Cut, Command Export, Command Project) AddCutCommands(CLIText text)
     {
         var cut = AddCommand("cut", text.String_Cut_Description);
         var cutInput = AddArgument(cut, "input", text.String_Cut_Input);
@@ -168,32 +168,70 @@ internal sealed partial class CLICommands
         var exportQueue = new Option<bool>("--queue") { Description = text.String_Export_QueueOption, Arity = ArgumentArity.Zero };
         export.Options.Add(exportQueue);
         var exportDirectory = AddValueOption(export, "--output-dir", text.String_Export_OutputDirOption, "dir", _ => null);
+        var exportSeparate = new Option<bool>("--separate") { Description = text.String_Export_SeparateOption, Arity = ArgumentArity.Zero };
+        export.Options.Add(exportSeparate);
+        var exportByName = new Option<bool>("--by-name") { Description = text.String_Export_ByNameOption, Arity = ArgumentArity.Zero };
+        export.Options.Add(exportByName);
+        var exportClips = new Option<string[]>("--clip")
+        {
+            Description = text.String_Export_ClipOption,
+            HelpName = "N[-M][,...]",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        export.Options.Add(exportClips);
+        _checks.Add(exportClips, (value => Commands.TryParseClipNumbers(value, out _) ? null : text.String_Export_InvalidClip(value),
+            false, true));
+        var exportNames = new Option<string[]>("--name")
+        {
+            Description = text.String_Export_NameOption,
+            HelpName = "name",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        export.Options.Add(exportNames);
+        _checks.Add(exportNames, (value => string.IsNullOrWhiteSpace(value) ? text.String_Export_EmptyName : null,
+            false, true));
         var exportOverwrite = AddOverwrite(export);
         var exportProcessing = AddProcessingOptions(export, text);
         var exportMissingTables = AddMissingTablesOption(export, text);
         _sectionedHelp.Add(export);
-        GroupOptions(OptionGroup.Output, exportOutput, exportQueue, exportDirectory, exportOverwrite);
+        GroupOptions(OptionGroup.Output, exportOutput, exportSeparate, exportByName, exportQueue, exportDirectory, exportOverwrite);
+        GroupOptions(OptionGroup.Range, exportClips, exportNames);
         GroupOptions(OptionGroup.Processing, [.. exportProcessing, exportMissingTables]);
         var exportFFmpegRoot = AddValueOption(export, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
         GroupOptions(OptionGroup.General, exportFFmpegRoot);
         _commandChecks.Add(export, result =>
         {
             var queue = result.GetValue(exportQueue);
-            if (queue && Given(result, exportOutput))
+            var files = result.GetValue(exportSeparate) || result.GetValue(exportByName);
+            if (new[] { queue, Given(result, exportOutput), result.GetValue(exportSeparate), result.GetValue(exportByName) }
+                    .Count(given => given) > 1)
                 return text.String_Export_Mode;
-            // 只给工程时显示工程摘要；导出用的参数须配合 -o 或 --queue。
-            if (!queue && !Given(result, exportOutput) && new Option[] { exportDirectory }
+            // 只给工程时显示工程摘要；导出用的参数须配合 -o、--queue、--separate 或 --by-name。
+            if (!queue && !files && !Given(result, exportOutput) && new Option[] { exportDirectory, exportClips, exportNames }
                     .Concat(exportProcessing).Append(exportMissingTables).Append(exportOverwrite).FirstOrDefault(option => Given(result, option)) is { } exportOption)
                 return text.String_Export_ModeRequiredFor(exportOption.Name);
-            return !queue && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
+            if (queue && (Given(result, exportClips) || Given(result, exportNames)))
+                return text.String_Export_SelectionWithQueue;
+            if (files && !Given(result, exportDirectory))
+                return text.String_Export_OutputDirRequired;
+            return !queue && !files && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
         });
-        export.SetAction((result, token) => result.GetValue(exportQueue) || Given(result, exportOutput)
-            ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
-                result.GetValue(exportQueue), result.GetValue(exportDirectory),
-                ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
-                result.GetValue(exportOverwrite), ReadMissingTables(result, exportMissingTables))
-            : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));
-        return (cut, export);
+        export.SetAction((result, token) =>
+            result.GetValue(exportQueue) || Given(result, exportOutput) || result.GetValue(exportSeparate) || result.GetValue(exportByName)
+                ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
+                    result.GetValue(exportQueue), result.GetValue(exportDirectory),
+                    ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
+                    result.GetValue(exportOverwrite), ReadMissingTables(result, exportMissingTables),
+                    new ExportClipSelection(result.GetValue(exportClips) ?? [], result.GetValue(exportNames) ?? [],
+                        result.GetValue(exportByName) ? TimelineExportMode.ByName
+                        : result.GetValue(exportSeparate) ? TimelineExportMode.Separate : TimelineExportMode.Merge))
+                : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));
+
+        // 查看工程：与 export 只给工程时相同，也是 MCP read_project 工具的内容。
+        var project = AddCommand("project", text.String_Project_Description);
+        var projectFile = AddArgument(project, "project", text.String_Export_ProjectArgument);
+        project.SetAction((result, token) => Commands.DescribeProjectAsync(text, result.GetValue(projectFile)!, JsonResult, token));
+        return (cut, export, project);
     }
 
     /// <summary>缺少节目表时的处理方式在命令行中的写法，与 <see cref="MissingTablesMode"/> 一一对应。</summary>

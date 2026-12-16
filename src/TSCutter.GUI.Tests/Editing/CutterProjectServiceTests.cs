@@ -3,7 +3,6 @@ using Xunit;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Tests.Editing;

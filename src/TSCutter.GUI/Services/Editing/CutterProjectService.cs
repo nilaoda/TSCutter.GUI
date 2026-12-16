@@ -10,7 +10,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Services.Editing;

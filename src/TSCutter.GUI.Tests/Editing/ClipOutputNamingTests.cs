@@ -1,6 +1,5 @@
 using System.Text;
 using Xunit;
-using TSCutter.GUI.Utils.Editing;
 
 namespace TSCutter.GUI.Tests.Editing;
 

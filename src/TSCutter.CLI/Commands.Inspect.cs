@@ -359,7 +359,8 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// export 仅指定工程文件时，显示源文件、保留或删除模式、剪辑方式、片段数、合并条目数和导出队列。
+    /// 查看工程（project 命令、export 仅指定工程文件时与 MCP 的 read_project）：显示源文件、保留或删除模式、剪辑方式、
+    /// 片段数、合并条目数、导出队列和时间线上的每个片段。片段的序号从 1 起，与 export 的 --clip 一致。
     /// 源文件不在时照常显示，并标明它是否可用（原位置或工程文件夹中的同名文件）。
     /// </summary>
     internal static async Task<int> DescribeProjectAsync(CLIText text, string projectPath, JsonObject? json, CancellationToken token)
@@ -395,6 +396,17 @@ internal static partial class Commands
             json["clips"] = project.Source is null ? (int?)null : project.Clips.Count;
             json["selected_clips"] = project.Source is null ? (int?)null : project.Clips.Count(clip => clip.IsSelected);
             json["joiner_entries"] = joinerEntries;
+            json["timeline_clips"] = project.Source is null ? null : JsonRows(project.Clips.Select((clip, index) => (clip, index)),
+                entry => new JsonObject
+                {
+                    ["clip"] = entry.index + 1,
+                    ["name"] = ClipName(entry.clip),
+                    ["notes"] = entry.clip.Notes ?? "",
+                    ["start"] = JsonSeconds(entry.clip.StartTime),
+                    ["end"] = entry.clip.EndPosition < 0 ? null : JsonSeconds(entry.clip.EndTime),
+                    ["selected"] = entry.clip.IsSelected,
+                    ["needs_review"] = entry.clip.NeedsBoundaryReview
+                });
             json["queue"] = JsonRows(project.Queue.Select((item, index) => (item, index)), entry => new JsonObject
             {
                 ["queue_item"] = entry.index + 1,
@@ -421,6 +433,25 @@ internal static partial class Commands
         }
         WriteTextField(text.String_Inspect_JoinerEntries, Invariant(joinerEntries));
         WriteTextField(text.String_Inspect_Queue, Invariant(project.Queue.Count));
+        if (project.Source is not null && project.Clips.Count > 0)
+        {
+            CLIConsole.Heading(text.String_Inspect_ClipsHeading);
+            for (var index = 0; index < project.Clips.Count; index++)
+            {
+                var clip = project.Clips[index];
+                var flags = new List<string>();
+                if (clip.IsSelected)
+                    flags.Add(text.String_Inspect_ClipSelected);
+                if (clip.NeedsBoundaryReview)
+                    flags.Add(text.String_Inspect_ClipNeedsReview);
+                var name = ClipName(clip);
+                Console.WriteLine(text.String_Inspect_ClipLine(index + 1, name.Length > 0 ? name : text.String_Inspect_ClipUnnamed,
+                    ClipTime(text, clip.StartTime), ClipTime(text, clip.EndPosition < 0 ? null : clip.EndTime),
+                    flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : ""));
+                if (!string.IsNullOrWhiteSpace(clip.Notes))
+                    Console.WriteLine(text.String_Inspect_ClipNotes(clip.Notes.Trim().ReplaceLineEndings(" ")));
+            }
+        }
         for (var index = 0; index < project.Queue.Count; index++)
         {
             var item = project.Queue[index];

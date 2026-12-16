@@ -8,7 +8,6 @@ using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Discs;
-using TSCutter.GUI.Utils.Editing;
 using Xunit;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
