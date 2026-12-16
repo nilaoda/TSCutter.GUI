@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.Core.Editing;
@@ -43,10 +44,10 @@ internal sealed record ClipTask(string Label, string SourcePath, string OutputPa
     /// </summary>
     public IReadOnlyList<int>? ExcludedPids => Plan?.MuxExcludedPids;
 
-    internal ClipExportPlan? Plan { get; init; }
+    /// <summary>剪辑的导出项；处理缺少的节目表时据此重新规划。先剪辑再封装为其他容器的任务为 null。</summary>
+    internal ClipExportJob? Job { get; init; }
 
-    /// <summary>规划 <see cref="Plan"/> 时使用的设置；处理缺少的节目表时据此重新规划。</summary>
-    internal ClipExportOptions? Options { get; init; }
+    internal ClipExportPlan? Plan => Job?.Plan;
 
     /// <summary>暂存独立 FLAC 或重放所需的工作目录，首次写入时才创建。</summary>
     public string? IntermediateDirectory { get; init; }
@@ -96,51 +97,40 @@ internal static partial class Commands
 
     private static ClipTask TsMergeTask(string label, TsClipMergeRequest request, AudioRebuildPlan? rebuild,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, request, new ClipExportOptions(excludedPids ?? [])
+        CreateClipTask(label, ClipExportJob.Create(request, new ClipExportOptions(excludedPids ?? [])
         {
             CombineSegments = true, AudioRebuild = rebuild, OutputProcessing = processing
-        });
+        }));
 
     internal static ClipTask TsSingleTask(string label, string sourcePath, string outputPath, long start, long end,
         int? programId, int audioDelayMs, int? audioDelayProgramId, AudioRebuildPlan? rebuild, IReadOnlyList<int>? excludedPids,
         TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, new TsClipMergeRequest
+        CreateClipTask(label, ClipExportJob.Create(new TsClipMergeRequest
         {
             SourcePath = sourcePath, OutputPath = outputPath, Ranges = [new(start, end, 0, 1)],
             ProgramId = programId, AudioOffset90k = AudioDelay.To90k(audioDelayMs),
             AudioDelayProgramId = audioDelayProgramId
-        }, new ClipExportOptions(excludedPids ?? []) { AudioRebuild = rebuild, OutputProcessing = processing });
+        }, new ClipExportOptions(excludedPids ?? []) { AudioRebuild = rebuild, OutputProcessing = processing }));
 
     private static ClipTask RemuxTask(string label, RemuxExportRequest request,
         TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(request, new([]) { OutputProcessing = processing }), null);
+        CreateClipTask(label, ClipExportJob.Create(request, new ClipExportOptions([]) { OutputProcessing = processing }));
 
     internal static ClipTask FrameAccurateTask(string label, FrameAccurateExportRequest request, AudioRebuildPlan? rebuild,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None) =>
-        CreateClipTask(label, request, new ClipExportOptions(excludedPids ?? [])
+        CreateClipTask(label, ClipExportJob.Create(request, new ClipExportOptions(excludedPids ?? [])
         {
             AudioRebuild = rebuild, OutputProcessing = processing
-        });
+        }));
 
-    private static ClipTask CreateClipTask(string label, TsClipMergeRequest request, ClipExportOptions options) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(request, options), options);
-
-    private static ClipTask CreateClipTask(string label, FrameAccurateExportRequest request, ClipExportOptions options) =>
-        CreateClipTask(label, ClipExportPlanner.Plan(request, options), options);
-
-    /// <summary><paramref name="tables"/> 是补充节目表或仅导出当前节目时使用的、切点附近找到的节目表。</summary>
-    private static ClipTask CreateClipTask(string label, ClipExportPlan plan, ClipExportOptions? options,
-        TsProgramTableRecovery? tables = null) =>
-        new(label, plan.SourcePath, plan.OutputPath,
-            plan.Route is ClipExportRoute.FrameAccurate or ClipExportRoute.Remux || plan.AudioRebuild is { HasWork: true },
-            (sideFiles, progress, token) =>
-                ClipExportExecutor.ExecuteAsync(plan, ExportProgress(progress), token, tables: tables, sideFiles: sideFiles))
+    private static ClipTask CreateClipTask(string label, ClipExportJob job) =>
+        new(label, job.Plan.SourcePath, job.OutputPath, job.NeedsFFmpeg,
+            (sideFiles, progress, token) => job.ExecuteAsync(ExportProgress(progress), token, sideFiles: sideFiles))
         {
-            Plan = plan,
-            Options = options,
-            WriteTransport = plan.CanWriteTransport
+            Job = job,
+            WriteTransport = job.Plan.CanWriteTransport
                 ? (transport, sideFiles, progress, token) =>
-                    ClipExportExecutor.WriteTransportAsync(plan, transport, sideFiles, ExportProgress(progress), token)
+                    job.WriteTransportAsync(transport, sideFiles, ExportProgress(progress), token)
                 : null
         };
 
@@ -296,15 +286,14 @@ internal static partial class Commands
             throw new ClipPlanException(null, unavailable);
 
         var status = new ProgressLine(text);
-        var done = 0;
         using var access = new OwnedOutputAccess(text, token, overwrite);
         var previousAccess = MediaFileAccessHost.Current;
         MediaFileAccessHost.Current = access;
+        ClipExportBatchResult result;
         try
         {
-            for (var index = 0; index < tasks.Count; index++)
+            result = await ClipExportBatch.RunAsync(tasks.Select(task => task.OutputPath).ToArray(), async (index, itemToken) =>
             {
-                token.ThrowIfCancellationRequested();
                 var task = tasks[index];
                 var position = index + 1;
                 var sideFiles = new AudioRebuildSideFiles(task.OutputPath, hostTracksOwnership: true,
@@ -318,18 +307,16 @@ internal static partial class Commands
                     modifiers = await task.Run(sideFiles, status.Enabled
                         ? new ImmediateProgress<double>(percent => status.Report("export",
                             text.String_Export_Progress(position, tasks.Count, Path.GetFileName(task.OutputPath)), percent))
-                        : null, token).ConfigureAwait(false);
-                    token.ThrowIfCancellationRequested();
-                    published = sideFiles.Publish(token);
-                    token.ThrowIfCancellationRequested();
+                        : null, itemToken).ConfigureAwait(false);
+                    itemToken.ThrowIfCancellationRequested();
+                    published = sideFiles.Publish(itemToken);
+                    itemToken.ThrowIfCancellationRequested();
                 }
                 catch
                 {
                     status.End();
                     sideFiles.Discard();
                     access.CleanUp(task.OutputPath);
-                    if (tasks.Count > 1)
-                        WriteTaskSummary(text, tasks, done, index, json);
                     throw;
                 }
                 finally
@@ -340,15 +327,25 @@ internal static partial class Commands
                 access.Release(task.OutputPath);
                 foreach (var path in published)
                     access.Release(path);
-                done++;
                 completed?.Invoke(modifiers, published);
-            }
+                return modifiers;
+            }, new ClipExportBatchOptions(), token).ConfigureAwait(false);
         }
         finally
         {
             MediaFileAccessHost.Current = previousAccess;
         }
-        return done;
+
+        // 失败即停：前 done 项已完成，第 done 项失败或被取消，其余未执行。
+        var done = result.Succeeded;
+        var failure = result.Items.FirstOrDefault(item => item.Status == ClipExportItemStatus.Failed)?.Error;
+        if (failure is null && !result.Cancelled)
+            return done;
+        if (tasks.Count > 1)
+            WriteTaskSummary(text, tasks, done, done, json);
+        if (failure is not null)
+            ExceptionDispatchInfo.Throw(failure);
+        throw new OperationCanceledException(token);
     }
 
     /// <summary>
@@ -604,16 +601,10 @@ internal static partial class Commands
     private static async Task<FrameAccurateExportRequest> PrepareFrameAccurateAsync(CLIText text,
         FrameAccurateExportRequest request, CancellationToken token)
     {
-        var first = request.Segments[0];
-        using (var input = MediaInputFile.Open(first.SourcePath, () => token.IsCancellationRequested))
-        {
-            input.LoadStreamInfo();
-            var support = FrameAccurateExportService.CheckSupport(input, first.Settings.VideoIndex,
-                first.Settings.StreamIndices, first.Settings.Container);
-            if (support != FrameAccurateSupport.Supported)
-                throw new ClipPlanException(text.String_Cut_FrameAccurateUnsupported(SupportText(text, support)),
-                    ExitCodes.InvalidInput);
-        }
+        var support = ClipExportPreflight.CheckFrameAccurateSupport(request, token);
+        if (support != FrameAccurateSupport.Supported)
+            throw new ClipPlanException(text.String_Cut_FrameAccurateUnsupported(SupportText(text, support)),
+                ExitCodes.InvalidInput);
         if (!await new FrameAccurateExportService().NeedsTimestampNormalizationAsync(request, token).ConfigureAwait(false))
             return request;
         CLIConsole.Warning(text.String_Cut_TimestampsNormalized);
@@ -632,32 +623,15 @@ internal static partial class Commands
     internal static async Task<ClipTask> ApplyMissingTablesAsync(CLIText text, ClipTask task, MissingTablesMode mode,
         int? currentProgram, CancellationToken token, bool batch = false)
     {
-        if (task.Plan is not { ProducesTs: true } plan || task.Options is not { } options)
+        if (task.Job is not { ChecksProgramTables: true } job)
             return task;
-        var name = Path.GetFileName(plan.OutputPath);
-        var missing = false;
-        TsProgramTableRecovery? recovery;
-        try
-        {
-            if (await FindMissingTablesCutAsync(plan, currentProgram, token).ConfigureAwait(false) is not { } cut)
-                return task;
-            missing = true;
-            recovery = await TsExportProgramTableProbe.InspectNearCutAsync(plan.SourcePath, cut.Position, cut.Program, token)
-                .ConfigureAwait(false);
-        }
-        catch (Exception exception) when (batch && !token.IsCancellationRequested &&
-                                          exception is IOException or UnauthorizedAccessException or ArgumentException or
-                                              NotSupportedException or TsClipMergeException or FFmpegException or
-                                              FrameAccurateExportException)
-        {
-            if (!missing)
-            {
-                CLIConsole.Warning(text.String_Export_TablesCheckSkipped(name, exception.Message));
-                return task;
-            }
-            recovery = null;
-        }
-
+        var name = Path.GetFileName(job.OutputPath);
+        var found = await new ClipExportPreflight().FindMissingProgramTablesAsync([job.WithCurrentProgram(currentProgram)],
+            batch, null, (_, exception) => CLIConsole.Warning(text.String_Export_TablesCheckSkipped(name, exception.Message)),
+            token).ConfigureAwait(false);
+        if (found.Count == 0)
+            return task;
+        var recovery = found[0].Recovery;
         switch (mode)
         {
             case MissingTablesMode.Keep:
@@ -673,36 +647,11 @@ internal static partial class Commands
                 throw new ClipPlanException($"{text.String_Cut_TablesCannotUseProgram(name)} {MissingTablesHint(text, recovery)}",
                     ExitCodes.InvalidInput);
         }
-        options = mode == MissingTablesMode.Supplement
-            ? options with { AddProgramTables = true }
-            : options with { RecoveredProgramId = recovery!.CurrentProgramId };
-        var replanned = plan.Route == ClipExportRoute.FrameAccurate
-            ? ClipExportPlanner.Plan(plan.FrameAccurate!, options)
-            : ClipExportPlanner.Plan(plan.Transport!, options);
-        return CreateClipTask(task.Label, replanned, options, recovery) with { IntermediateDirectory = task.IntermediateDirectory };
-    }
-
-    /// <summary>剪辑起点附近缺少节目表时返回第一个片段的起点与当前节目；节目表完整或这类输出不检查时返回 null。</summary>
-    private static async Task<(long Position, int? Program)?> FindMissingTablesCutAsync(ClipExportPlan plan, int? currentProgram,
-        CancellationToken token)
-    {
-        if (plan.Route == ClipExportRoute.FrameAccurate)
+        var choice = mode == MissingTablesMode.Supplement ? ProgramTablesChoice.Supplement : ProgramTablesChoice.CurrentProgram;
+        return CreateClipTask(task.Label, job.WithProgramTables(choice, recovery)) with
         {
-            var preparation = await new FrameAccurateExportService().PrepareAsync(plan.FrameAccurate!, token)
-                .ConfigureAwait(false);
-            return preparation.MissingProgramTablePosition is { } position ? (position, preparation.ProgramId) : null;
-        }
-        if (plan.Route is not (ClipExportRoute.Copy or ClipExportRoute.Merge) || plan.Transport is not { ProgramId: null } request ||
-            await TsExportProgramTableProbe.HasTablesAsync(request, token).ConfigureAwait(false))
-            return null;
-        // 与写出时相同的排序、合并与包对齐规则确定第一个片段的起点。
-        await using var input = OpenSource(request.SourcePath);
-        var start = request.Ranges.Count == 0 ? 0 : Math.Max(0, request.Ranges.Min(range => range.StartPosition));
-        var layout = TsPacketLayout.Detect(input, token, start);
-        var ranges = TsClipMerger.NormalizeRanges(request.Ranges, input.Length, layout);
-        if (ranges.Count == 0)
-            throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
-        return (ranges[0].StartPosition, request.AudioDelayProgramId ?? currentProgram);
+            IntermediateDirectory = task.IntermediateDirectory
+        };
     }
 
     /// <summary>

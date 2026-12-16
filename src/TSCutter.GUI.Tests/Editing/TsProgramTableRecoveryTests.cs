@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Models.TransportStream.Processing;
@@ -54,12 +55,12 @@ public sealed class TsProgramTableRecoveryTests
                 Assert.Equal(new[] { 1 }, recovery.CompletePrograms);
                 Assert.False(recovery.CanSupplement);
                 Assert.True(recovery.CanExportCurrentProgram);
-                return Task.FromResult(TsProgramTableExportChoice.CurrentProgram);
+                return Task.FromResult(ProgramTablesChoice.CurrentProgram);
             };
             if (mode == "single")
             {
                 var missing = await output.FindMissingProgramTablesAsync(null, CancellationToken.None);
-                output.SetProgramTableChoice(missing, TsProgramTableExportChoice.CurrentProgram);
+                output.SetProgramTableChoice(missing, ProgramTablesChoice.CurrentProgram);
                 // 路径选择在准备之后完成，已确认的处理方式仍属于同一导出任务。
                 output.OutputPath = Path.Combine(files.DirectoryPath, "chosen.ts");
             }
@@ -137,7 +138,7 @@ public sealed class TsProgramTableRecoveryTests
                     SourcePath = files.Source, OutputPath = files.Output, AudioDelayProgramId = 1,
                     Ranges = [new(start, -1, 0, 1)]
                 });
-            output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.CurrentProgram);
+            output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.CurrentProgram);
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
             Assert.True(output.DialogResult);
@@ -186,7 +187,7 @@ public sealed class TsProgramTableRecoveryTests
                         Assert.False(string.IsNullOrWhiteSpace(vm.Hint));
                         Assert.Equal(LocalizationManager.Instance.String_TsExport_Continue,
                             window.FindControl<Button>("ContinueButton")!.Content);
-                        vm.Select(onlyCurrent ? TsProgramTableExportChoice.CurrentProgram : TsProgramTableExportChoice.Supplement);
+                        vm.Select(onlyCurrent ? ProgramTablesChoice.CurrentProgram : ProgramTablesChoice.Supplement);
                         Assert.Equal(supplement || onlyCurrent, vm.DialogResult);
                     }
                     finally { window.Close(); }
@@ -211,7 +212,7 @@ public sealed class TsProgramTableRecoveryTests
                 EndPosition = 4 * 188, AudioDelayProgramId = 1
             };
             var warnings = await output.FindMissingProgramTablesAsync(null, CancellationToken.None);
-            output.SetProgramTableChoice(warnings, currentProgram ? TsProgramTableExportChoice.CurrentProgram : TsProgramTableExportChoice.Supplement);
+            output.SetProgramTableChoice(warnings, currentProgram ? ProgramTablesChoice.CurrentProgram : ProgramTablesChoice.Supplement);
             File.SetLastWriteTimeUtc(files.Source, File.GetLastWriteTimeUtc(files.Source).AddMinutes(1));
             await output.OutputCommand.ExecuteAsync(null);
             Assert.False(output.DialogResult);

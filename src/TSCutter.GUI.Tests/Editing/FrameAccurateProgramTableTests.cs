@@ -1,5 +1,6 @@
 using Avalonia.Headless;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Models.Editing;
@@ -69,15 +70,15 @@ public sealed class FrameAccurateProgramTableTests
     }
 
     [NativeMediaTheory("frameaccurate")]
-    [InlineData("single", (int)TsProgramTableExportChoice.Cancel)]
-    [InlineData("single", (int)TsProgramTableExportChoice.Original)]
-    [InlineData("single", (int)TsProgramTableExportChoice.CurrentProgram)]
-    [InlineData("save-path", (int)TsProgramTableExportChoice.Supplement)]
-    [InlineData("batch", (int)TsProgramTableExportChoice.Supplement)]
-    [InlineData("merge", (int)TsProgramTableExportChoice.Supplement)]
+    [InlineData("single", (int)ProgramTablesChoice.Cancel)]
+    [InlineData("single", (int)ProgramTablesChoice.Keep)]
+    [InlineData("single", (int)ProgramTablesChoice.CurrentProgram)]
+    [InlineData("save-path", (int)ProgramTablesChoice.Supplement)]
+    [InlineData("batch", (int)ProgramTablesChoice.Supplement)]
+    [InlineData("merge", (int)ProgramTablesChoice.Supplement)]
     public async Task SmartCutsUseTheProgramTableChoice(string mode, int choiceValue)
     {
-        var choice = (TsProgramTableExportChoice)choiceValue;
+        var choice = (ProgramTablesChoice)choiceValue;
         using var files = SparseSource(188);
         var frames = FrameAccurateExportTests.DecodeFrames(files.Source);
         var settings = FrameAccurateExportTests.Settings(files.Source);
@@ -116,16 +117,16 @@ public sealed class FrameAccurateProgramTableTests
             await vm.OutputCommand.ExecuteAsync(null);
             Assert.Equal(mode == "save-path" ? 0 : 1, prompts);
             Assert.Null(vm.Exception);
-            Assert.Equal(choice != TsProgramTableExportChoice.Cancel, vm.DialogResult);
-            Assert.Equal(choice != TsProgramTableExportChoice.Cancel, File.Exists(files.Output));
+            Assert.Equal(choice != ProgramTablesChoice.Cancel, vm.DialogResult);
+            Assert.Equal(choice != ProgramTablesChoice.Cancel, File.Exists(files.Output));
             if (File.Exists(files.Output))
             {
-                Assert.Equal(choice != TsProgramTableExportChoice.Original,
+                Assert.Equal(choice != ProgramTablesChoice.Keep,
                     await TsExportProgramTableProbe.HasTablesAsync(files.Output, 0, -1, default));
                 var expected = choice switch
                 {
-                    TsProgramTableExportChoice.CurrentProgram => ExportModifiers.ProgramOnly,
-                    TsProgramTableExportChoice.Supplement => ExportModifiers.TablesSupplemented,
+                    ProgramTablesChoice.CurrentProgram => ExportModifiers.ProgramOnly,
+                    ProgramTablesChoice.Supplement => ExportModifiers.TablesSupplemented,
                     _ => ExportModifiers.None
                 };
                 if (mode == "batch")
@@ -247,7 +248,7 @@ public sealed class FrameAccurateProgramTableTests
                     SourceFilePath = source, OutputPath = output, EndPosition = -1,
                     FrameAccurate = settings, StartPts = frames[30], EndPts = frames[90], ExcludedPids = [excluded],
                     ConfirmTimestampNormalizationAsync = (_, _) => Task.FromResult(true),
-                    ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original)
+                    ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Keep)
                 };
                 await vm.OutputCommand.ExecuteAsync(null);
                 Assert.Null(vm.Exception);

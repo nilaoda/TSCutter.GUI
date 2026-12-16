@@ -414,19 +414,15 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     /// <summary>把多段合并成一个文件并登记导出记录；取消或失败时登记为未完成后抛出。</summary>
     private async Task ExecuteMergedAsync(BatchMerge merge, IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild)
     {
-        ClipExportPlan plan;
+        var job = ApplyPreparedChoices(CreateJob(merge, ExportOptions(excluded, rebuild)));
+        var plan = job.Plan;
         ExportKind kind;
         int delay;
         int clipCount;
         string rangeSummary;
-        string? tsSource = null;
         var modifiers = ExportModifiers.None;
         if (merge.FrameAccurate is { } frameAccurate)
         {
-            plan = ClipExportPlanner.Plan(frameAccurate with
-            {
-                NormalizeTimestamps = timestampNormalizationApprovedSources.Contains(frameAccurate.Segments[0].SourcePath)
-            }, ExportOptions(frameAccurate.OutputPath, excluded, rebuild));
             kind = ExportKind.FrameAccurate;
             delay = frameAccurate.Segments[0].Settings.AudioDelayMs;
             clipCount = frameAccurate.Segments.Count;
@@ -434,7 +430,6 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         }
         else if (merge.Remux is { } media)
         {
-            plan = ClipExportPlanner.Plan(media, ExportOptions(media.OutputPath, excluded, rebuild));
             kind = ContainerKind(media.Segments[0].Settings.Container);
             delay = media.Segments[0].Settings.AudioDelayMs;
             clipCount = media.Segments.Count;
@@ -443,17 +438,12 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         else
         {
             var request = merge.Ts!;
-            plan = ClipExportPlanner.Plan(request, ExportOptions(request.OutputPath, excluded, rebuild) with
-            {
-                CombineSegments = true
-            });
             kind = ExportKind.TsMerge;
             delay = (int)Math.Round(request.AudioOffset90k / 90.0);
             modifiers = (plan.ProgramId is null ? ExportModifiers.None : ExportModifiers.ProgramOnly) |
                         (plan.AddProgramTables ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
             clipCount = request.Ranges.Count;
             rangeSummary = FormatRangeList(request.Ranges.Select(item => (item.StartTimeSeconds, (double?)item.EndTimeSeconds)));
-            tsSource = request.SourcePath;
         }
         modifiers |= DelayModifier(delay);
         // 合并的 TS 总是检测；其他格式只在输出为 TS 时检测。
@@ -464,9 +454,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         {
             CurrentFileName = Path.GetFileName(plan.OutputPath);
             SetExportClipInfo(clipCount, rangeSummary);
-            if (tsSource is not null)
-                ValidateRecoveredProgram(tsSource, plan.OutputPath);
-            await ExecuteExportAsync(plan, session);
+            await ExecuteExportAsync(job, session);
             await CompleteCheckAsync(session);
             RegisterOutcome(plan.OutputPath, true, session, kind, checkApplicable, stopwatch.Elapsed, modifiers, delay);
         }
@@ -543,24 +531,23 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     // 当前任务的导出服务、音轨重建和输出处理标记，登记导出记录时使用。
     private ExportModifiers _exportModifiers;
 
-    private ClipExportOptions ExportOptions(string path, IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild) =>
-        new(excluded ?? [])
-        {
-            IsRawByteRange = IsRawByteRange, AudioRebuild = rebuild, OutputProcessing = _outputProcessing,
-            AddProgramTables = AddsProgramTablesTo(path), RecoveredProgramId = RecoveredProgramFor(path)
-        };
+    private ClipExportOptions ExportOptions(IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild) =>
+        new(excluded ?? []) { IsRawByteRange = IsRawByteRange, AudioRebuild = rebuild, OutputProcessing = _outputProcessing };
 
-    internal static ClipExportPlan PlanSingleExport(BatchTask task, ClipExportOptions options, bool normalizeTimestamps = false)
+    /// <summary>单段任务的导出项，尚未应用导出前确认的选择（见 <see cref="ApplyPreparedChoices"/>）。</summary>
+    internal static ClipExportJob CreateJob(BatchTask task, ClipExportOptions options)
     {
+        if (task.Merge is { } merge)
+            return CreateJob(merge, options);
         if (task.FrameAccurate is { } frameAccurate)
-            return ClipExportPlanner.Plan(new FrameAccurateExportRequest(task.DestinationPath,
+            return ClipExportJob.Create(new FrameAccurateExportRequest(task.DestinationPath,
                 [new(task.SourcePath, task.StartPts, task.EndPts, frameAccurate,
-                    StartSignature: task.StartSignature, EndSignature: task.EndSignature)], normalizeTimestamps), options);
+                    StartSignature: task.StartSignature, EndSignature: task.EndSignature)]), options);
         if (task.RemuxSettings is { } settings)
-            return ClipExportPlanner.Plan(new RemuxExportRequest(task.DestinationPath,
+            return ClipExportJob.Create(new RemuxExportRequest(task.DestinationPath,
                 [new(task.SourcePath, task.StartSeconds, task.EndSeconds, settings,
                     StartSignature: task.StartSignature, EndSignature: task.EndSignature)]), options);
-        return ClipExportPlanner.Plan(new TsClipMergeRequest
+        return ClipExportJob.Create(new TsClipMergeRequest
         {
             SourcePath = task.SourcePath, OutputPath = task.DestinationPath, Ranges = [new(task.StartPosition, task.EndPosition, 0, 1)],
             ProgramId = task.ProgramId, AudioOffset90k = AudioDelay.To90k(task.AudioDelayMs),
@@ -568,14 +555,44 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         }, options);
     }
 
-    private async Task ExecuteExportAsync(ClipExportPlan plan, ExportTsCheckSession? session)
+    /// <summary>合并成一个文件的导出项；TS 合并总是按多段合并写出。</summary>
+    private static ClipExportJob CreateJob(BatchMerge merge, ClipExportOptions options) =>
+        merge.FrameAccurate is { } frameAccurate ? ClipExportJob.Create(frameAccurate, options)
+        : merge.Remux is { } media ? ClipExportJob.Create(media, options)
+        : ClipExportJob.Create(merge.Ts!, options with { CombineSegments = true });
+
+    /// <summary>本次导出全部输出的导出项（尚未应用导出前确认的选择），导出前检查使用。</summary>
+    private ClipExportJob[] PreparationJobs()
+    {
+        if (IsBatchMode)
+            return _tasks.Select(task => CreateJob(task, ExportOptions(task.ExcludedPids, task.AudioRebuild))).ToArray();
+        if (IsMergeMode)
+            return [CreateJob(CurrentMerge(), ExportOptions(ExcludedPids, AudioRebuild))];
+        if (SourceFilePath is null)
+            return [];
+        return [CreateJob(new BatchTask(SourceFilePath, OutputPath ?? "", StartPosition, EndPosition, ProgramId, RemuxSettings,
+            StartSeconds, EndSeconds, FrameAccurate, StartPts, EndPts, StartSignature, EndSignature, AudioDelayMs,
+            AudioDelayProgramId, AudioRebuild, ExcludedPids), ExportOptions(ExcludedPids, AudioRebuild))];
+    }
+
+    /// <summary>应用导出前确认的时间戳归一化与缺少节目表时的处理。</summary>
+    private ClipExportJob ApplyPreparedChoices(ClipExportJob job)
+    {
+        if (job.Plan.FrameAccurate is not null && timestampNormalizationApprovedSources.Contains(job.Plan.SourcePath))
+            job = job.WithNormalizedTimestamps();
+        // 只处理检查时发现缺表的输出。
+        return programTableChoice is ProgramTablesChoice.Supplement or ProgramTablesChoice.CurrentProgram &&
+               WarningFor(job.OutputPath) is { } warning
+            ? job.WithProgramTables(programTableChoice, warning.Recovery)
+            : job;
+    }
+
+    private async Task ExecuteExportAsync(ClipExportJob job, ExportTsCheckSession? session)
     {
         _exportModifiers = ExportModifiers.None;
         try
         {
-            var tables = plan.AddProgramTables || plan.UseRecoveredProgram ? RecoveryForOutput(plan.OutputPath) : null;
-            _exportModifiers = await ClipExportExecutor.ExecuteAsync(plan,
-                CreateExportProgress(plan.Route, ++_copyGeneration), _cts.Token, session, tables);
+            _exportModifiers = await job.ExecuteAsync(CreateExportProgress(job.Plan.Route, ++_copyGeneration), _cts.Token, session);
         }
         catch (AudioRebuildFailedException failed)
         {
@@ -591,8 +608,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
             await ExecuteMergedAsync(merge, task.ExcludedPids, task.AudioRebuild);
             return;
         }
-        var plan = PlanSingleExport(task, ExportOptions(task.DestinationPath, task.ExcludedPids, task.AudioRebuild),
-            timestampNormalizationApprovedSources.Contains(task.SourcePath));
+        var job = ApplyPreparedChoices(CreateJob(task, ExportOptions(task.ExcludedPids, task.AudioRebuild)));
+        var plan = job.Plan;
         var (kind, checkApplicable) = ResolveTaskKind(task);
         var delay = task.FrameAccurate?.AudioDelayMs ?? task.RemuxSettings?.AudioDelayMs ??
             (IsRawByteRange ? 0 : task.AudioDelayMs);
@@ -609,8 +626,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            ValidateRecoveredProgram(task.SourcePath, task.DestinationPath);
-            await ExecuteExportAsync(plan, session);
+            await ExecuteExportAsync(job, session);
             await CompleteCheckAsync(session);
             RegisterOutcome(task.DestinationPath, true, session, kind, checkApplicable, stopwatch.Elapsed, modifiers, delay);
         }
@@ -704,92 +720,75 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     private async Task RunBatchAsync()
     {
         _batchCancelled = false;
-        var batchClock = Stopwatch.StartNew();
         var sources = _tasks.SelectMany(task => task.Merge?.SourcePaths ?? [task.SourcePath])
             .Distinct(MediaFileUtil.PathComparer).ToArray();
-        // 写满过的卷：同一卷上其余任务不再尝试，直接记为失败；写到其他卷的任务照常继续。
-        HashSet<string>? fullVolumes = null;
-        var volumeByDirectory = new Dictionary<string, string?>(MediaFileUtil.PathComparer);
-        async Task<string?> VolumeOf(string path)
+        var result = await ClipExportBatch.RunAsync(_tasks.Select(task => task.DestinationPath).ToArray(), async (index, _) =>
         {
-            var directory = Path.GetDirectoryName(Path.GetFullPath(path)) ?? path;
-            if (!volumeByDirectory.TryGetValue(directory, out var volume))
-                volumeByDirectory[directory] = volume = await Task.Run(() => DiskSpaceUtil.TryGetVolumeId(path));
-            return volume;
-        }
-        for (int i = 0; i < _tasks.Count; i++)
-        {
-            if (_batchCancelled)
-                break;
+            var task = _tasks[index];
+            _totalBytes = task.Merge is not null || task.RemuxSettings is not null || task.FrameAccurate is not null ? 0 : task.EndPosition > 0
+                ? task.EndPosition - task.StartPosition
+                : new FileInfo(task.SourcePath).Length - task.StartPosition;
+            _startTime = DateTime.Now;
+            _lastUpdateTime = _startTime;
+            _bytesCopied = 0;
 
-            var task = _tasks[i];
-            if (fullVolumes is not null &&
-                await VolumeOf(task.DestinationPath) is { } volume &&
-                fullVolumes.Contains(volume))
-            {
-                FailedTaskIndices.Add(i);
-                SkippedTaskIndices.Add(i);
-                _systemProgress?.MarkError();
-                continue;
-            }
-            CurrentTaskIndex = i;
-            CurrentFileName = Path.GetFileName(task.DestinationPath);
-            Percent = 0;
-            Speed = 0;
-            RemainingSeconds = 0;
-
+            var fileAccess = MediaFileAccess.Current;
+            var approved = task.OverwriteApproval?.TryConsume(task.DestinationPath) == true;
+            var grantRegistered = false;
             try
             {
-                // 执行前再次检查全部源，避免某一项覆盖队列中另一张光盘的组成文件。
-                if (sources.Any(source => MediaFileUtil.ConflictsWithSource(task.DestinationPath, source)))
-                    throw new RemuxExportException(RemuxExportError.SameFile);
-                _totalBytes = task.Merge is not null || task.RemuxSettings is not null || task.FrameAccurate is not null ? 0 : task.EndPosition > 0
-                    ? task.EndPosition - task.StartPosition
-                    : new FileInfo(task.SourcePath).Length - task.StartPosition;
-                _startTime = DateTime.Now;
-                _lastUpdateTime = _startTime;
-                _bytesCopied = 0;
-
-                var fileAccess = MediaFileAccess.Current;
-                var approved = task.OverwriteApproval?.TryConsume(task.DestinationPath) == true;
-                var grantRegistered = false;
-                try
+                if (approved)
                 {
-                    if (approved)
-                    {
-                        fileAccess.GrantOverwrite(task.DestinationPath);
-                        grantRegistered = true;
-                    }
-                    await (RunBatchTaskAsync ?? CopyClipAsync)(task);
-                    CompletedTaskIndices.Add(i);
+                    fileAccess.GrantOverwrite(task.DestinationPath);
+                    grantRegistered = true;
                 }
-                finally
+                await (RunBatchTaskAsync ?? CopyClipAsync)(task);
+            }
+            finally
+            {
+                if (approved && (!grantRegistered || fileAccess.TryConsumeOverwrite(task.DestinationPath)))
+                    task.OverwriteApproval!.Restore();
+            }
+            return ExportModifiers.None;
+        }, new ClipExportBatchOptions
+        {
+            ContinueAfterFailure = true,
+            VolumeOf = DiskSpaceUtil.TryGetVolumeId,
+            Sources = sources,
+            Starting = index =>
+            {
+                CurrentTaskIndex = index;
+                CurrentFileName = Path.GetFileName(_tasks[index].DestinationPath);
+                Percent = 0;
+                Speed = 0;
+                RemainingSeconds = 0;
+            },
+            Finished = (index, item) =>
+            {
+                switch (item.Status)
                 {
-                    if (approved && (!grantRegistered || fileAccess.TryConsumeOverwrite(task.DestinationPath)))
-                        task.OverwriteApproval!.Restore();
+                    case ClipExportItemStatus.Succeeded:
+                        CompletedTaskIndices.Add(index);
+                        break;
+                    case ClipExportItemStatus.SkippedDiskFull:
+                        FailedTaskIndices.Add(index);
+                        SkippedTaskIndices.Add(index);
+                        _systemProgress?.MarkError();
+                        break;
+                    case ClipExportItemStatus.Failed:
+                        FailedTaskIndices.Add(index);
+                        TaskErrors[index] = item.Error!;
+                        _systemProgress?.MarkError();
+                        Console.Error.WriteLine($"Task failed: {item.Error!.Message}");
+                        break;
                 }
             }
-            catch (OperationCanceledException)
-            {
-                _batchCancelled = true;
-            }
-            catch (Exception e)
-            {
-                FailedTaskIndices.Add(i);
-                TaskErrors[i] = e;
-                _systemProgress?.MarkError();
-                var diskFull = DiskSpaceUtil.IsDiskFull(e);
-                // 只报告一个错误时优先报告磁盘写满，它决定了同一卷上其余任务的结果。
-                if (Exception is null || diskFull && !DiskSpaceUtil.IsDiskFull(Exception))
-                    Exception = e;
-                Console.Error.WriteLine($"Task failed: {e.Message}");
-                if (diskFull && await VolumeOf(task.DestinationPath) is { } full)
-                    (fullVolumes ??= new HashSet<string>(MediaFileUtil.PathComparer)).Add(full);
-            }
-        }
+        }, _cts.Token);
 
+        _batchCancelled |= result.Cancelled;
+        Exception = result.PrimaryError;
         CurrentTaskIndex = _batchCancelled ? CurrentTaskIndex : _tasks.Count;
-        BatchElapsed = batchClock.Elapsed;
+        BatchElapsed = result.Elapsed;
         RemainingSeconds = 0;
         DialogResult = true;
         RequestClose?.Invoke();

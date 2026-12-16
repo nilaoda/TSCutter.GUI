@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Classic.Avalonia.Theme;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.Views.Editing;
@@ -55,7 +56,7 @@ public partial class OutputWindow : ClassicWindow
         viewModel = null;
     }
 
-    private async Task<TsProgramTableExportChoice> ConfirmProgramTableWarningAsync(IReadOnlyList<string> files, CancellationToken token)
+    private async Task<ProgramTablesChoice> ConfirmProgramTableWarningAsync(IReadOnlyList<string> files, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var warning = new TsExportWarningViewModel { FileNames = files };

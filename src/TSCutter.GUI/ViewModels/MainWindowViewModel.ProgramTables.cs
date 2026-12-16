@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Classic.CommonControls.Dialogs;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Editing;
@@ -24,7 +25,7 @@ public partial class MainWindowViewModel
         {
             var missing = await RunExportPreparationAsync(output.FindMissingProgramTablesAsync, IsCurrent);
             if (!IsCurrent()) return false;
-            var choice = TsProgramTableExportChoice.Original;
+            var choice = ProgramTablesChoice.Keep;
             if (missing.Count > 0)
             {
                 var warning = _dialogService.CreateViewModel<TsExportWarningViewModel>();
@@ -33,7 +34,7 @@ public partial class MainWindowViewModel
                 await _dialogService.ShowDialogAsync(this, warning);
                 choice = warning.Choice;
             }
-            if (choice == TsProgramTableExportChoice.Cancel || !IsCurrent()) return false;
+            if (choice == ProgramTablesChoice.Cancel || !IsCurrent()) return false;
             output.SetProgramTableChoice(missing, choice);
             return true;
         }

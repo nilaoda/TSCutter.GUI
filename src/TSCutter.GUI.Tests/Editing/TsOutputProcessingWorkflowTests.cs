@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
@@ -59,7 +60,7 @@ public sealed class TsOutputProcessingWorkflowTests
             await RunAsync(configuration, async () =>
             {
                 var output = new OutputWindowViewModel { SourceFilePath = source, OutputPath = destination, EndPosition = data.Length };
-                output.SetProgramTableChoice([], TsProgramTableExportChoice.Original);
+                output.SetProgramTableChoice([], ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
 
                 Assert.Null(output.Exception);
@@ -117,7 +118,7 @@ public sealed class TsOutputProcessingWorkflowTests
                         Container = "ts", VideoIndex = videoIndex, StreamIndices = indices
                     }, StartPts: startPts, EndPts: endPts)
                 ]);
-                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original);
+                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.Null(output.Exception);
                 Assert.Equal([0, 1], output.CompletedTaskIndices);

@@ -2,6 +2,7 @@ using System.Reflection;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using HanumanInstitute.MvvmDialogs.FileSystem;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -40,7 +41,7 @@ public sealed class TsExportWarningTests
                 prompts++;
                 Assert.Equal([Path.GetFileName(files.Output)], names);
                 Assert.Equal(previous, File.ReadAllBytes(files.Output));
-                return Task.FromResult(proceed ? TsProgramTableExportChoice.Original : TsProgramTableExportChoice.Cancel);
+                return Task.FromResult(proceed ? ProgramTablesChoice.Keep : ProgramTablesChoice.Cancel);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Equal(1, prompts);
@@ -68,7 +69,7 @@ public sealed class TsExportWarningTests
                 Assert.Equal(2, names.Count);
                 Assert.False(File.Exists(files.Output));
                 Assert.False(File.Exists(second));
-                return Task.FromResult(proceed ? TsProgramTableExportChoice.Original : TsProgramTableExportChoice.Cancel);
+                return Task.FromResult(proceed ? ProgramTablesChoice.Keep : ProgramTablesChoice.Cancel);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Equal(1, prompts);
@@ -98,7 +99,7 @@ public sealed class TsExportWarningTests
             {
                 Assert.Single(names);
                 Assert.False(File.Exists(files.Output));
-                return Task.FromResult(proceed ? TsProgramTableExportChoice.Original : TsProgramTableExportChoice.Cancel);
+                return Task.FromResult(proceed ? ProgramTablesChoice.Keep : ProgramTablesChoice.Cancel);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
@@ -118,7 +119,7 @@ public sealed class TsExportWarningTests
             output.ConfirmProgramTableWarningAsync = (names, token) =>
             {
                 output.CancelOutputCommand.Execute(null);
-                return Task.FromResult(TsProgramTableExportChoice.Original);
+                return Task.FromResult(ProgramTablesChoice.Keep);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.False(output.DialogResult);
@@ -143,8 +144,8 @@ public sealed class TsExportWarningTests
             owner.Show();
             try
             {
-                foreach (var choice in new[] { TsProgramTableExportChoice.Cancel, TsProgramTableExportChoice.Original,
-                             TsProgramTableExportChoice.Supplement })
+                foreach (var choice in new[] { ProgramTablesChoice.Cancel, ProgramTablesChoice.Keep,
+                             ProgramTablesChoice.Supplement })
                 {
                     var warning = new TsExportWarningViewModel { FileNames = ["output.ts"] };
                     warning.SetWarnings([new(files.Output, await TSCutter.FFmpeg.Editing.TsExportProgramTableProbe
@@ -163,14 +164,14 @@ public sealed class TsExportWarningTests
                         dialog.FindControl<Button>("ContinueButton")!.Content);
                     var button = choice switch
                     {
-                        TsProgramTableExportChoice.Supplement => supplement,
-                        TsProgramTableExportChoice.Original => dialog.FindControl<Button>("ContinueButton")!,
+                        ProgramTablesChoice.Supplement => supplement,
+                        ProgramTablesChoice.Keep => dialog.FindControl<Button>("ContinueButton")!,
                         _ => back
                     };
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await task;
                     Assert.Equal(choice, warning.Choice);
-                    Assert.Equal(choice != TsProgramTableExportChoice.Cancel, warning.DialogResult);
+                    Assert.Equal(choice != ProgramTablesChoice.Cancel, warning.DialogResult);
                 }
             }
             finally { owner.Close(); }
@@ -201,7 +202,7 @@ public sealed class TsExportWarningTests
                     SourcePath = files.Source, OutputPath = files.Output,
                     Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)]
                 });
-            output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Supplement);
+            output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Supplement);
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
             Assert.True(output.DialogResult);
@@ -231,7 +232,7 @@ public sealed class TsExportWarningTests
                 Assert.Equal([Path.GetFileName(files.Output)], names);
                 Assert.False(File.Exists(completeOutput));
                 Assert.False(File.Exists(files.Output));
-                return Task.FromResult(TsProgramTableExportChoice.Supplement);
+                return Task.FromResult(ProgramTablesChoice.Supplement);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Equal(1, prompts);
@@ -327,13 +328,33 @@ public sealed class TsExportWarningTests
             {
                 ConfirmProgramTableWarningAsync = (_, _) => throw new InvalidOperationException("Repeated warning")
             };
-            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = files.Output,
-                Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)] });
-            output.SetProgramTableChoice([], supplement ? TsProgramTableExportChoice.Supplement : TsProgramTableExportChoice.Original);
+            // 检查在选择保存位置之前进行，确认的处理方式沿用到最终的目标路径。
+            TsClipMergeRange[] ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)];
+            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = "", Ranges = ranges });
+            var missing = await output.FindMissingProgramTablesAsync(null, CancellationToken.None);
+            Assert.Single(missing);
+            output.SetProgramTableChoice(missing, supplement ? ProgramTablesChoice.Supplement : ProgramTablesChoice.Keep);
+            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = files.Output, Ranges = ranges });
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
             Assert.True(output.DialogResult);
             Assert.Equal((supplement ? 10 : 8) * 188, new FileInfo(files.Output).Length);
+        });
+    }
+
+    [Fact]
+    public async Task RawByteRangeMergeIsNotCheckedForProgramTables()
+    {
+        using var files = new TableProbeData.Files([.. TableProbeData.Section(0, TableProbeData.Pat()),
+            .. TableProbeData.Section(0x1000, TableProbeData.Pmt()),
+            .. Enumerable.Range(0, 12).SelectMany(_ => TableProbeData.Padding())]);
+        await RunAsync(async () =>
+        {
+            // TS 原始流截取原样复制所选字节，起点缺少节目表也不提示。
+            var output = new OutputWindowViewModel { IsRawByteRange = true };
+            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = files.Output,
+                Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)] });
+            Assert.Empty(await output.FindMissingProgramTablesAsync(null, CancellationToken.None));
         });
     }
 
@@ -549,9 +570,9 @@ public class ProgramTableDialogManager : DispatchProxy
             Assert.False(File.Exists(OutputPath));
             warning.Select(Mode switch
             {
-                "cancel" => TsProgramTableExportChoice.Cancel,
-                "supplement" => TsProgramTableExportChoice.Supplement,
-                _ => TsProgramTableExportChoice.Original
+                "cancel" => ProgramTablesChoice.Cancel,
+                "supplement" => ProgramTablesChoice.Supplement,
+                _ => ProgramTablesChoice.Keep
             });
             return Task.FromResult(warning.DialogResult);
         }
