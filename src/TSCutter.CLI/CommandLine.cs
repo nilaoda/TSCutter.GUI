@@ -79,7 +79,7 @@ internal sealed partial class CLICommands
         var remux = AddRemuxCommand(text);
         var (repair, timeline) = AddRepairCommands(text);
         var filter = AddFilterCommand(text);
-        var (cut, export) = AddCutCommands(text);
+        var (cut, export, project) = AddCutCommands(text);
         var edit = AddEditCommand();
         var snapshot = AddSnapshotCommand(text);
         var mcp = AddMcpCommand(text);
@@ -90,7 +90,7 @@ internal sealed partial class CLICommands
                 (audio, text.String_Audio_Summary), (check, text.String_Check_Summary),
                 (snapshot, text.String_Snapshot_Summary)]),
             (text.String_Help_GroupEdit, [(cut, text.String_Cut_Summary), (export, text.String_Export_Summary),
-                (concat, text.String_Concat_Summary), (remux, text.String_Remux_Summary), (mcp, text.String_Mcp_Summary)]),
+                (project, text.String_Project_Summary),                 (concat, text.String_Concat_Summary), (remux, text.String_Remux_Summary), (mcp, text.String_Mcp_Summary)]),
             (text.String_Help_GroupTransport, [(filter, text.String_Filter_Summary), (extract, text.String_Extract_Summary),
                 (copy, text.String_CopyRange_Summary), (merge, text.String_Merge_Summary), (edit, text.String_Edit_Summary)]),
             (text.String_Help_GroupRepair, [(repair, text.String_Repair_Summary), (timeline, text.String_Timeline_Summary)])

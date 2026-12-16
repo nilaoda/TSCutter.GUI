@@ -17,7 +17,6 @@ using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Editing;

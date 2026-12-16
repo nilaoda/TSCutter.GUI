@@ -54,11 +54,11 @@ public sealed class CutExportCommandTests : IDisposable
     [InlineData("Use either --range or --points.", "cut", "{source}", "-o", "{out}", "--remove")]
     [InlineData("--remove only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}", "--remove")]
     [InlineData("--range needs -o/--output.", "cut", "{source}", "--range", "1:2")]
-    [InlineData("Use either -o/--output or --queue, not both.", "export", "{project}", "-o", "{out}", "--queue")]
-    [InlineData("--output-dir only applies to --queue.", "export", "{project}", "-o", "{out}", "--output-dir", "{dir}")]
+    [InlineData("Use only one of -o/--output, --queue, --separate and --by-name.", "export", "{project}", "-o", "{out}", "--queue")]
+    [InlineData("--output-dir only applies to --queue, --separate and --by-name.", "export", "{project}", "-o", "{out}", "--output-dir", "{dir}")]
     [InlineData("--remove", "export", "{project}", "-o", "{out}", "--remove")]
     [InlineData("--remove-null-packets needs -o/--output.", "cut", "{source}", "--remove-null-packets")]
-    [InlineData("--zero-start-time needs -o/--output or --queue.", "export", "{project}", "--zero-start-time")]
+    [InlineData("--zero-start-time needs -o/--output, --queue, --separate or --by-name.", "export", "{project}", "--zero-start-time")]
     [InlineData("--zero-start-time only applies to TS and M2TS output.", "cut", "{source}", "-o", "{out}.mkv", "--range", "1:2",
         "--zero-start-time", "--remove-null-packets")]
     [InlineData("--remove-stuffing-packets only applies to 188-byte TS output", "cut", "{source}", "-o", "{out}.m2ts",
@@ -195,7 +195,7 @@ public sealed class CutExportCommandTests : IDisposable
     [Theory]
     [InlineData("--overwrite needs -o/--output.", "cut", "{source}", "--overwrite")]
     [InlineData("--overwrite needs -o/--output.", "copy-range", "{source}", "--overwrite")]
-    [InlineData("--overwrite needs -o/--output or --queue.", "export", "{project}", "--overwrite")]
+    [InlineData("--overwrite needs -o/--output, --queue, --separate or --by-name.", "export", "{project}", "--overwrite")]
     [InlineData("--overwrite only applies to -o/--output.", "remux", "-i", "{source}", "--overwrite")]
     public async Task OverwriteWithoutAnOutputIsRejected(string message, params string[] args)
     {

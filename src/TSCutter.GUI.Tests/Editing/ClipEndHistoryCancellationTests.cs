@@ -7,7 +7,6 @@ using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils;
-using TSCutter.GUI.Utils.Editing;
 
 namespace TSCutter.GUI.Tests.Editing;
 

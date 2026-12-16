@@ -8,7 +8,6 @@ using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels;
 
@@ -19,11 +18,11 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOutputTemplateValid), nameof(OutputNamePreview))]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(OkCommand))]
-    private string _clipOutputTemplate = Utils.Editing.ClipOutputNaming.DefaultTemplate;
+    private string _clipOutputTemplate = ClipOutputNaming.DefaultTemplate;
 
-    public bool IsOutputTemplateValid => Utils.Editing.ClipOutputNaming.IsValidTemplate(ClipOutputTemplate);
+    public bool IsOutputTemplateValid => ClipOutputNaming.IsValidTemplate(ClipOutputTemplate);
     public string OutputNamePreview => IsOutputTemplateValid
-        ? Utils.Editing.ClipOutputNaming.Generate(ClipOutputTemplate, "Recording.ts", "Highlight", 1, 10, 20, "ts")
+        ? ClipOutputNaming.Generate(ClipOutputTemplate, "Recording.ts", "Highlight", 1, 10, 20, "ts")
         : "";
 
     private readonly IConfigurationService _configService;
@@ -235,8 +234,8 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         _configService = configurationService;
         _locService = localizationService;
         _strings = new LocalizationManager(localizationService);
-        ClipOutputTemplate = Utils.Editing.ClipOutputNaming.IsValidTemplate(_configService.CurrentConfig.ClipOutputTemplate)
-            ? _configService.CurrentConfig.ClipOutputTemplate : Utils.Editing.ClipOutputNaming.DefaultTemplate;
+        ClipOutputTemplate = ClipOutputNaming.IsValidTemplate(_configService.CurrentConfig.ClipOutputTemplate)
+            ? _configService.CurrentConfig.ClipOutputTemplate : ClipOutputNaming.DefaultTemplate;
         AutoDetectLanguage = _configService.CurrentConfig.AutoDetectLanguage;
         AutoCheckForUpdates = _configService.CurrentConfig.AutoCheckForUpdates;
         EnableInPlaceUpdates = _configService.CurrentConfig.EnableInPlaceUpdates;

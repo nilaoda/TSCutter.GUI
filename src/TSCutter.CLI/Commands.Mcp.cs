@@ -58,7 +58,7 @@ internal static partial class Commands
         2. Call contact_sheet over the whole recording (about one frame every 30-60 seconds; interval sets the spacing directly) to tell main content from ads, openings, endings and previews. One image holds at most 60 frames, which covers 30-60 minutes at that spacing, so split a longer recording into several calls. Call black_frames over the recording (up to 30 minutes per call) to list the black frames, next to which programmes and breaks usually meet.
         3. Narrow each boundary with contact_sheet over shorter ranges, starting from the black frames near it. Finish every boundary with frames_around: pick the exact frame (or keyframe) there and pass its pts back in the clip, rather than a rounded time.
         4. Call write_clip_points (or write_project for a TSCutter project) with the clips to keep. The result includes a boundary check image with the frames on both sides of every boundary: look at each row, and if a boundary is wrong, fix it and write again with overwrite true. Then tell the user to review them in TSCutter (File > Import cut points, or open the project) before exporting; the result is a suggestion, not a final cut.
-        5. Call export only when the user asks for it.
+        5. Call export only when the user asks for it. read_project lists the clips of an existing project with their numbers and names, which export can choose from.
         Rules:
         - Use only this server's tools for the whole job, from viewing frames to writing clips. Its times and pts are on this server's video timeline (0 is the first frame); times or frame numbers from other video tools, such as ffmpeg-based ones, usually count from somewhere else and must not be mixed in.
         - Each image is limited to about 1.2 megapixels, so tiles get smaller as frames are added: with 16:9 video, 24 frames give tiles about 290 px wide, where large on-screen text such as air-time captions is just legible, and 60 frames about 180 px, where only shapes and colours can be told apart. For more frames, split the time range into several calls.
@@ -67,6 +67,7 @@ internal static partial class Commands
         - frames_around shows at most 24 frames on each side (about one second at 25 fps). For a longer transition, use contact_sheet over a range of a few seconds.
         - Times are seconds on the video timeline (0 is the first frame), or HH:MM:SS.mmm. Tools list every frame with its seconds and its pts (presentation timestamp, an integer in the video stream's time base). To select exactly a listed frame, pass its pts back (frames_around pts, or start_pts/end_pts of a clip) instead of a time.
         - A clip keeps both its start frame and its end frame, like the in and out marks in TSCutter. With frame precision, a start time selects the first frame at or after it and an end time the last frame at or before it; a time copied from a tile label selects that tile's frame.
+        - For a recording with several episodes or programmes, give every clip of one episode the same name in write_project (e.g. "Episode 3"); export with mode by_name then writes one file per episode.
         - With keyframe precision, cuts can only happen at keyframes: start and end move back to the keyframe at or before the given time or pts, and both keyframes are kept. Use frames_around with keyframes_only and choose a keyframe; do not try to locate exact frames.
         """;
 
@@ -136,13 +137,20 @@ internal static partial class Commands
             "TSCutter: writes the clips to keep as a TSCutter project (.tscut) that the desktop app opens with File > Open Project, with default export settings. Every clip is marked for review. Returns the actual boundaries and a boundary check image: one row per boundary with two frames on each side, kept frames in green and cut frames in red.",
             ClipsSchema("Absolute path of the .tscut file to write."),
             readOnly: false),
+        McpTool("read_project", "Read TSCutter project",
+            "TSCutter: lists a TSCutter project (.tscut) without changing it, the same as tscutter project: its source, keep or remove mode, cut precision and export queue, and every timeline clip with its number, name, start and end, notes, whether it is selected and whether its boundaries still need checking. export takes these numbers and names.",
+            """{"type":"object","properties":{"file":{"type":"string","description":"Absolute path of the project (.tscut)."}},"required":["file"]}""",
+            readOnly: true),
         McpTool("export", "Export with TSCutter",
-            "TSCutter: exports the selected clips of a clip point file or project as one video file, joined in timeline order, the same as tscutter cut --points and tscutter export. Clips written by this server are marked for review: export only when the user asks, normally after checking them in TSCutter. Returns the written file and the kept ranges.",
+            "TSCutter: exports clips of a clip point file or project, the same as tscutter cut --points and tscutter export. By default the selected clips are joined in timeline order into one video file; for a project, clips and names choose other clips, and mode writes one file per clip or per clip name. Clips written by this server are marked for review: export only when the user asks, normally after checking them in TSCutter. Returns the written files and the kept ranges.",
             """
             {"type":"object","properties":{
               "file":{"type":"string","description":"Absolute path of a clip point file (.tscutpoints) or project (.tscut)."},
-              "output":{"type":"string","description":"Absolute path of the video file to write. The extension sets the format: .ts or .m2ts (only the same as a TS or M2TS source), .mkv or .mp4."},
-              "overwrite":{"type":"boolean","description":"Replace an existing file. Default false."}},
+              "output":{"type":"string","description":"Absolute path of the video file to write; the extension sets the format: .ts or .m2ts (only the same as a TS or M2TS source), .mkv or .mp4. With mode separate or by_name, the absolute path of an existing folder instead, and the format follows the project."},
+              "clips":{"type":"string","description":"Project only: clips to export by the numbers read_project lists, e.g. \"3\", \"1,3\" or \"2-5\". Together with names, clips matching either are exported. Default: the selected clips with mode merge, every clip with separate and by_name."},
+              "names":{"type":"array","items":{"type":"string"},"description":"Project only: export the clips with these names; a name selects every clip that has it."},
+              "mode":{"type":"string","enum":["merge","separate","by_name"],"description":"Project only. merge (default): one file. separate: one file per clip. by_name: one file per clip name, joining the clips with the same name (e.g. the parts of one episode) and named after it; each clip without a name gets its own file. separate and by_name only apply to projects that keep their clips."},
+              "overwrite":{"type":"boolean","description":"Replace existing files. Default false."}},
              "required":["file","output"]}
             """,
             readOnly: false)
@@ -158,7 +166,7 @@ internal static partial class Commands
             "start_pts":{"type":"integer","description":"pts of the first frame to keep, as listed by contact_sheet or frames_around. With keyframe precision the clip starts at the keyframe at or before it."},
             "end":{"type":["number","string"],"description":"Last frame to keep, in seconds or HH:MM:SS.mmm: the last frame at or before this time. With keyframe precision the clip ends at the keyframe at or before it. Give either end or end_pts; omit both to keep until the end of the file."},
             "end_pts":{"type":"integer","description":"pts of the last frame to keep, as listed by contact_sheet or frames_around. With keyframe precision the clip ends at the keyframe at or before it."},
-            "name":{"type":"string","description":"Clip name, e.g. the episode title."},
+            "name":{"type":"string","description":"Clip name, e.g. the episode title. In a project, export with mode by_name joins the clips with the same name into one file."},
             "notes":{"type":"string","description":"Why the boundaries were chosen."}},
             "additionalProperties":false}},
           "precision":{"type":"string","enum":["frame","keyframe"],"description":"Cut precision. Default: frame when supported, otherwise keyframe."},
@@ -259,6 +267,7 @@ internal static partial class Commands
                 "audio_waveform" => McpAudioWaveform(args, token),
                 "write_clip_points" => McpWriteClipsAsync(args, project: false, token).GetAwaiter().GetResult(),
                 "write_project" => McpWriteClipsAsync(args, project: true, token).GetAwaiter().GetResult(),
+                "read_project" => McpReadProjectAsync(args, token).GetAwaiter().GetResult(),
                 "export" => McpExportAsync(args, token).GetAwaiter().GetResult(),
                 _ => throw new McpToolException($"Unknown tool: {name}")
             }, token).ConfigureAwait(false);
@@ -539,8 +548,42 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// 按剪辑点文件或工程导出，与 cut --points 和 export 相同，导出设置都取默认值。这两条命令把说明与告警写到控制台，
-    /// 这里在导出期间改为收集，随结果返回；工具只在子进程中执行，改动控制台不影响协议消息。
+    /// 执行一个命令，把它写到控制台的文字收集起来返回。工具只在子进程中执行，改动控制台不影响协议消息。
+    /// </summary>
+    private static async Task<(int Code, string Output)> McpCaptureAsync(Func<Task<int>> run)
+    {
+        var messages = new StringWriter(CultureInfo.InvariantCulture);
+        var (standardOutput, standardError) = (Console.Out, Console.Error);
+        Console.SetOut(messages);
+        Console.SetError(messages);
+        try
+        {
+            return (await run().ConfigureAwait(false), messages.ToString().Trim());
+        }
+        finally
+        {
+            Console.SetOut(standardOutput);
+            Console.SetError(standardError);
+        }
+    }
+
+    /// <summary>read_project：与 tscutter project 相同的工程内容，以英文文字返回。</summary>
+    private static async Task<CallToolResult> McpReadProjectAsync(McpArguments args, CancellationToken token)
+    {
+        var file = args.ExistingFile("file");
+        if (!string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase))
+            throw new McpToolException($"file must be a project ({ProjectExtension}).");
+        var (code, output) = await McpCaptureAsync(() =>
+            DescribeProjectAsync(CLIText.For(CLILanguage.English), file, null, token)).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return code == ExitCodes.Success
+            ? McpText(output)
+            : McpError(output.Length > 0 ? output : $"The project could not be read (exit code {code}).");
+    }
+
+    /// <summary>
+    /// 按剪辑点文件或工程导出，与 cut --points 和 export 相同，导出设置都取默认值；工程可以按序号或名称选择片段，
+    /// 也可以每个片段或每个名称各写一个文件到 output 指定的文件夹。这两条命令把说明与告警写到控制台，导出期间改为收集，随结果返回。
     /// 进度照常按 --progress 报告，不经控制台。
     /// </summary>
     private static async Task<CallToolResult> McpExportAsync(McpArguments args, CancellationToken token)
@@ -548,8 +591,26 @@ internal static partial class Commands
         var file = args.ExistingFile("file");
         var output = args.AbsolutePath("output");
         var overwrite = args.Boolean("overwrite", false);
+        var clips = args.String("clips") is { } clipText ? [clipText] : Array.Empty<string>();
+        var names = args.Strings("names");
+        if (names.Any(string.IsNullOrWhiteSpace))
+            throw new McpToolException("names must not contain an empty name.");
+        var mode = args.String("mode") switch
+        {
+            null or "merge" => TimelineExportMode.Merge,
+            "separate" => TimelineExportMode.Separate,
+            "by_name" => TimelineExportMode.ByName,
+            var other => throw new McpToolException($"mode must be merge, separate or by_name, not {other}.")
+        };
+        if (clips.Length > 0 && !TryParseClipNumbers(clips[0], out _))
+            throw new McpToolException($"clips must be numbers from 1 separated by commas, or ranges such as 2-5, not {clips[0]}.");
         var project = string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase);
         string? source = null;
+        if (!project && (clips.Length > 0 || names.Count > 0 || mode != TimelineExportMode.Merge))
+            throw new McpToolException("clips, names and mode only apply to a project (.tscut).");
+        var files = mode != TimelineExportMode.Merge;
+        if (files && !Directory.Exists(output))
+            throw new McpToolException($"With mode {args.String("mode")}, output must be an existing folder: {output}");
         if (!project)
         {
             if (!string.Equals(Path.GetExtension(file), ClipPointExtension, StringComparison.OrdinalIgnoreCase))
@@ -568,30 +629,20 @@ internal static partial class Commands
 
         var text = CLIText.For(CLILanguage.English);
         var json = new JsonObject();
-        var messages = new StringWriter(CultureInfo.InvariantCulture);
-        var (standardOutput, standardError) = (Console.Out, Console.Error);
-        Console.SetOut(messages);
-        Console.SetError(messages);
-        int code;
-        try
-        {
-            code = project
-                ? await ExportAsync(text, file, output, queue: false, null, TsOutputProcessing.None, null, json, token,
-                    overwrite).ConfigureAwait(false)
-                : await CutAsync(text, source!, output, [], remove: false, file, frameAccurate: false, null, null, [], 0,
-                    DolbyERequest.None, null, TsOutputProcessing.None, null, json, token, overwrite).ConfigureAwait(false);
-        }
-        finally
-        {
-            Console.SetOut(standardOutput);
-            Console.SetError(standardError);
-        }
+        var selection = new ExportClipSelection(clips, names, mode);
+        var (code, notes) = await McpCaptureAsync(() => project
+            ? ExportAsync(text, file, files ? null : output, queue: false, files ? output : null, TsOutputProcessing.None,
+                null, json, token, overwrite, selection: selection)
+            : CutAsync(text, source!, output, [], remove: false, file, frameAccurate: false, null, null, [], 0,
+                DolbyERequest.None, null, TsOutputProcessing.None, null, json, token, overwrite)).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        var notes = messages.ToString().Trim();
         if (code != ExitCodes.Success)
             return McpError(notes.Length > 0 ? notes : $"The export failed (exit code {code}).");
         var report = new StringBuilder();
-        report.AppendLine(CultureInfo.InvariantCulture, $"Exported to {output}.");
+        if (files)
+            report.AppendLine(CultureInfo.InvariantCulture, $"Exported {(json["items"] as JsonArray)?.Count ?? 0} file(s) to {output}.");
+        else
+            report.AppendLine(CultureInfo.InvariantCulture, $"Exported to {output}.");
         if (notes.Length > 0)
             report.AppendLine(notes);
         report.Append(json.ToJsonString(new JsonSerializerOptions
@@ -847,6 +898,14 @@ internal static partial class Commands
             { ValueKind: JsonValueKind.True } => true,
             { ValueKind: JsonValueKind.False } => false,
             _ => throw new McpToolException($"{name} must be true or false.")
+        };
+
+        public IReadOnlyList<string> Strings(string name) => Get(name) switch
+        {
+            null => [],
+            { ValueKind: JsonValueKind.Array } array when array.EnumerateArray().All(item => item.ValueKind == JsonValueKind.String) =>
+                array.EnumerateArray().Select(item => item.GetString()!).ToArray(),
+            _ => throw new McpToolException($"{name} must be an array of strings.")
         };
 
         public double? Time(string name) => Get(name) is { } value ? ParseTime(name, value) : null;

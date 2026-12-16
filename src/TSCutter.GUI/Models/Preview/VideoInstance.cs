@@ -14,7 +14,6 @@ using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Discs;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.Core.Editing;

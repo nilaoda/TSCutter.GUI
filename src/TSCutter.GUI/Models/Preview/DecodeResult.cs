@@ -2,7 +2,6 @@
 using Avalonia;
 using Avalonia.Media.Imaging;
 using TSCutter.GUI.Rendering;
-using TSCutter.GUI.Utils.Editing;
 
 namespace TSCutter.GUI.Models.Preview;
 

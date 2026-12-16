@@ -3,7 +3,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Input;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels;

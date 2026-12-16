@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Utils.Editing;
 
 namespace TSCutter.GUI.Models.Application;
 
@@ -85,7 +84,7 @@ public class AppConfig : ObservableObject
         get => _showTimelineSegments;
         set => SetProperty(ref _showTimelineSegments, value);
     }
-    public string ClipOutputTemplate { get; set; } = Utils.Editing.ClipOutputNaming.DefaultTemplate;
+    public string ClipOutputTemplate { get; set; } = ClipOutputNaming.DefaultTemplate;
     public bool TsBatchCheckSaveLogs { get; set; }
     public bool ExportCurrentProgramOnly { get; set; }
     // 上次选择的剪辑模式；默认关键帧剪辑。

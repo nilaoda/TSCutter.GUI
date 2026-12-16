@@ -1,5 +1,4 @@
 using TSCutter.GUI.Utils;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
 
