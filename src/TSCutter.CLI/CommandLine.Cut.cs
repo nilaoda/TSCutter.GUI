@@ -3,6 +3,7 @@ using System.CommandLine;
 using System.Linq;
 using TSCutter.Core.Media;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 
 namespace TSCutter.CLI;
 
@@ -179,7 +180,7 @@ internal sealed partial class CLICommands
             Arity = ArgumentArity.ZeroOrMore
         };
         export.Options.Add(exportClips);
-        _checks.Add(exportClips, (value => Commands.TryParseClipNumbers(value, out _) ? null : text.String_Export_InvalidClip(value),
+        _checks.Add(exportClips, (value => ProjectExportPlanner.TryParseClipNumbers(value, out _) ? null : text.String_Export_InvalidClip(value),
             false, true));
         var exportNames = new Option<string[]>("--name")
         {

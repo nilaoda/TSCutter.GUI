@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using TSCutter.Core.IO;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Processing;
+using TSCutter.FFmpeg.Editing.Export;
 using System.Text.Json.Nodes;
 
 namespace TSCutter.CLI;
@@ -199,7 +200,8 @@ internal static partial class Commands
     internal static async Task<T> WritePathThroughTemporaryAsync<T>(CLIText text, string temporary, string outputPath,
         Func<string, Task<T>> write, bool overwrite = false)
     {
-        using var access = new OwnedOutputAccess(text);
+        using var access = new ExportOutputOwnership(OutputAccess(false),
+            path => CLIConsole.Notice(text.String_Common_OutputRetained(path)));
         var previous = MediaFileAccessHost.Current;
         MediaFileAccessHost.Current = access;
         access.TakeOverCleanup(temporary);

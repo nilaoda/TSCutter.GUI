@@ -9,6 +9,7 @@ using TSCutter.Core.Media;
 using TSCutter.Core.TransportStream.Packets;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Editing.Export;
+using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 using TSCutter.FFmpeg.Editing.AudioRebuild;
 using TSCutter.FFmpeg.Media;
 using TSCutter.FFmpeg.Media.DolbyE;
@@ -20,10 +21,6 @@ namespace TSCutter.CLI;
 
 /// <summary>手输的一个区间 [Start, End)，单位为相对所选视频播放起点的秒数；End 为 null 表示到素材结尾。</summary>
 internal readonly record struct ManualRange(double Start, double? End);
-
-/// <summary>剪辑计划：执行的任务、请求的区间与实际采用的保留段。</summary>
-internal sealed record CutPlan(ClipTask Task, bool Remove, bool FrameAccurate, IReadOnlyList<ClipSpan> Requested,
-    IReadOnlyList<ClipSpan> Kept, IReadOnlyList<ClipSpan> Removed);
 
 /// <summary>
 /// 剪辑输出的轨道与音频设置，与桌面端导出设置相同：不输出的 TS 轨道（PID，不含所剪视频）与音频延迟。
@@ -130,7 +127,7 @@ internal static partial class Commands
                 throw new ClipPlanException(sourceTs is null ? text.String_Cut_KeyFrameRemuxContainer
                     : text.String_Cut_FrameAccurateTsContainer, ExitCodes.InvalidArguments);
             var remuxAfter = sourceTs is not null && container is "mkv" or "mp4";
-            var cutOutput = remuxAfter ? TemporaryCutPath(outputPath, sourceTs!) : outputPath;
+            var cutOutput = remuxAfter ? ClipExportTask.TemporaryCutPath(outputPath, sourceTs!) : outputPath;
             var cutContainer = remuxAfter ? sourceTs! : container;
 
             // TS 来源选择轨道或改写音频时先读取节目清单，要排除的 PID 在读取帧索引之前检查。
@@ -154,7 +151,7 @@ internal static partial class Commands
                     prepared = PrepareRebuild(text, inputPath, layout.PacketOffset, catalog!, excludedPids, dolbyE, merge,
                         programId, token);
                 if (!bytePoints)
-                    index = OpenIndex(text, inputPath, points?.PreviewSelection, videoPid, programId, token);
+                    index = OpenIndex(inputPath, points?.PreviewSelection, videoPid, programId, token);
                 // 来源的大小与内容已在上面核对；这里不一致说明同一文件的时间轴起点或时间基与保存时不同。
                 if (index is not null && points is not null && (index.OriginPts != points.FirstFramePts ||
                                            index.TimeBase.num != points.TimeBaseNumerator ||
@@ -172,7 +169,7 @@ internal static partial class Commands
                 options = FinishRebuild(text, inputPath, layout.PacketOffset, catalog!, options, prepared, merge, programId,
                     cutVideoPid, index?.ProgramId, token);
             if (remuxAfter && options.Rebuild is { } rebuild)
-                CheckPcmContainer(text, rebuild, container, cutContainer);
+                CheckPcmContainer(rebuild, container, cutContainer);
             if (processing != TsOutputProcessing.None)
                 options = options with { Processing = processing };
 
@@ -192,7 +189,7 @@ internal static partial class Commands
                         index?.ProgramId ?? points?.PreviewSelection?.ProgramId, token)
                 };
             if (remuxAfter)
-                plan = plan with { Task = RemuxedTask(text, plan.Task, outputPath, container) };
+                plan = plan with { Task = plan.Task.ThenRemux(outputPath, container) };
             index?.Dispose();
             index = null;
 
@@ -220,23 +217,6 @@ internal static partial class Commands
         finally
         {
             index?.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// 打开所选视频流以按时间定位剪辑点。与桌面端相同，不读取整个文件：只读开头的关键包确定时间轴原点，
-    /// 之后每个剪辑点只读取其附近的包。
-    /// </summary>
-    private static MediaClipIndex OpenIndex(CLIText text, string inputPath, PreviewStreamSelection? selection, int? videoPid,
-        int? programId, CancellationToken token)
-    {
-        try
-        {
-            return MediaClipIndex.Open(inputPath, selection, videoPid, programId, token);
-        }
-        catch (InvalidDataException exception) when (!token.IsCancellationRequested)
-        {
-            throw new ClipPlanException(text.String_Cut_VideoUnavailable(exception.Message), ExitCodes.InvalidInput);
         }
     }
 
@@ -405,18 +385,6 @@ internal static partial class Commands
         };
     }
 
-    /// <summary>重建的 PCM 在中间 TS 中为 S302M，转封装时必须能原样复制该编码。</summary>
-    private static void CheckPcmContainer(CLIText text, AudioRebuildPlan rebuild, string container, string sourceTs)
-    {
-        var mergePcm = rebuild.Merges.Any(merge => merge.Outputs.Any(output => output.Enabled && output.Codec == AudioOutputCodec.Pcm));
-        var dolbyPcm = rebuild.Tracks.Any(track => track.Outputs.Any(output => output.Enabled && output.Codec == AudioOutputCodec.Pcm));
-        if ((!mergePcm && !dolbyPcm) || MediaMuxService.SupportsCodec(container, AudioOutputChain.PcmCarrier))
-            return;
-        var options = mergePcm && dolbyPcm ? "--merge-output, --dolby-e-output" :
-            mergePcm ? "--merge-output" : "--dolby-e-output";
-        throw new ClipPlanException(text.String_Cut_PcmContainer(options, container, sourceTs), ExitCodes.InvalidArguments);
-    }
-
     /// <summary>合并结果是一条 5.1 音轨，合并输出按 6 个声道的来源检查。</summary>
     private const int MergedChannels = 6;
 
@@ -513,7 +481,8 @@ internal static partial class Commands
 
         if (frameAccurate)
         {
-            var settings = FrameAccurateSettings(inputPath, index, container, sourceTs, programId, options);
+            var settings = FrameAccurateSettings(inputPath, index, container, sourceTs, programId, options.ExcludedPids,
+                options.AudioDelayMs);
             var segments = new List<FrameAccurateExportSegment>();
             var intervals = remove ? KeptIntervals(removedUnion) : ranges;
             foreach (var interval in intervals)
@@ -550,7 +519,7 @@ internal static partial class Commands
             if (segments.Count == 0)
                 throw new ClipPlanException(text.String_Cut_NothingLeft, ExitCodes.InvalidInput);
             var request = await PrepareFrameAccurateAsync(text, new FrameAccurateExportRequest(outputPath, segments), token);
-            return new CutPlan(FrameAccurateTask(label, request, options.Rebuild, options.ExcludedPids, options.Processing), remove, true, requested, kept,
+            return new CutPlan(ClipExportTask.FrameAccurate(label, request, options.Rebuild, options.ExcludedPids, options.Processing), remove, true, requested, kept,
                 removedApplied);
         }
 
@@ -568,7 +537,7 @@ internal static partial class Commands
         {
             var mergeRanges = new List<TsClipMergeRange>();
             var remuxSegments = new List<RemuxExportSegment>();
-            var remuxSettings = sourceTs is null ? RemuxSettings(inputPath, index, container, programId, options) : null;
+            var remuxSettings = sourceTs is null ? RemuxSettings(inputPath, index, container, programId, options.AudioDelayMs) : null;
             foreach (var range in ranges)
             {
                 var (start, end) = Align(range);
@@ -588,7 +557,7 @@ internal static partial class Commands
             if (remuxSettings is not null)
             {
                 var segments = ClipSegmentMerger.Merge(remuxSegments);
-                return new CutPlan(RemuxTask(label, new RemuxExportRequest(outputPath, segments)), false, false, requested,
+                return new CutPlan(ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, segments)), false, false, requested,
                     RemuxSpans(segments), removedApplied);
             }
             var finalRanges = FinalTsRanges(inputPath, mergeRanges);
@@ -612,8 +581,8 @@ internal static partial class Commands
         kept.AddRange(keptRanges.Select(range => new ClipSpan(range.Start.Time, range.End?.Time)));
         if (sourceTs is null)
         {
-            var settings = RemuxSettings(inputPath, index, container, programId, options);
-            return new CutPlan(RemuxTask(label, new RemuxExportRequest(outputPath, keptRanges.Select(range =>
+            var settings = RemuxSettings(inputPath, index, container, programId, options.AudioDelayMs);
+            return new CutPlan(ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, keptRanges.Select(range =>
                     ClipExportSegments.Remux(inputPath, range, settings, endExclusive: true)).ToArray())),
                 true, false, requested, kept, MergeSpans(removedApplied));
         }
@@ -646,14 +615,15 @@ internal static partial class Commands
 
         if (frameAccurate)
         {
-            var settings = FrameAccurateSettings(inputPath, index!, container, sourceTs, programId, options);
+            var settings = FrameAccurateSettings(inputPath, index!, container, sourceTs, programId, options.ExcludedPids,
+                options.AudioDelayMs);
             var segments = keptRanges is not null
                 ? keptRanges.Select(range => ClipExportSegments.FrameAccurate(inputPath, AlignFieldBoundaries(range, index!),
                     settings, endExclusive: true)).ToList()
                 : FrameAccurateClipSegments(inputPath, clips, origin, settings, index);
             var kept = FrameAccurateSpans(index!, segments);
             var request = await PrepareFrameAccurateAsync(text, new FrameAccurateExportRequest(outputPath, segments), token);
-            return new CutPlan(FrameAccurateTask(label, request, options.Rebuild, options.ExcludedPids, options.Processing), remove, true, requested, kept,
+            return new CutPlan(ClipExportTask.FrameAccurate(label, request, options.Rebuild, options.ExcludedPids, options.Processing), remove, true, requested, kept,
                 removedApplied);
         }
 
@@ -661,11 +631,11 @@ internal static partial class Commands
         {
             if (sourceTs is not null)
                 throw new ClipPlanException(text.String_Merge_PointsTimeBased, ExitCodes.InvalidInput);
-            var settings = RemuxSettings(inputPath, index!, container, programId, options);
+            var settings = RemuxSettings(inputPath, index!, container, programId, options.AudioDelayMs);
             IReadOnlyList<RemuxExportSegment> segments = keptRanges is not null
                 ? keptRanges.Select(range => ClipExportSegments.Remux(inputPath, range, settings, endExclusive: true)).ToArray()
                 : MergedRemuxSegments(inputPath, clips, settings);
-            return new CutPlan(RemuxTask(label, new RemuxExportRequest(outputPath, segments)), remove, false, requested,
+            return new CutPlan(ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, segments)), remove, false, requested,
                 RemuxSpans(segments), removedApplied);
         }
 
@@ -689,12 +659,12 @@ internal static partial class Commands
     /// TS 关键帧剪辑任务：单个保留片段与桌面端逐项导出相同（原样复制或按节目筛选），多个片段或删除后剩余的片段合并为一个连续输出。
     /// 选择轨道和音频延迟在写出时应用，与桌面端导出相同。
     /// </summary>
-    private static async Task<ClipTask> TsKeyFrameTaskAsync(CLIText text, string label, string inputPath, string outputPath,
+    private static async Task<ClipExportTask> TsKeyFrameTaskAsync(CLIText text, string label, string inputPath, string outputPath,
         int videoPid, int? programId, IReadOnlyList<TsClipMergeRange> ranges, CutOutputOptions options, CancellationToken token,
         Core.TransportStream.Analysis.TsCheckResult? catalog = null, bool forceMerge = false)
     {
         if (ranges.Count == 1 && !forceMerge)
-            return TsSingleTask(label, inputPath, outputPath, ranges[0].StartPosition, ranges[0].EndPosition, programId,
+            return ClipExportTask.TsSingle(label, inputPath, outputPath, ranges[0].StartPosition, ranges[0].EndPosition, programId,
                 options.AudioDelayMs, options.AudioDelayProgramId, options.Rebuild, options.ExcludedPids, options.Processing);
         catalog ??= await ReadTsCatalogAsync(inputPath, token);
         if (programId is { } program && !catalog.Programs.ContainsKey(program))
@@ -705,98 +675,8 @@ internal static partial class Commands
             AudioPids = AudioPids(catalog, programId), Ranges = ranges,
             AudioOffset90k = AudioDelay.To90k(options.AudioDelayMs), AudioDelayProgramId = options.AudioDelayProgramId
         };
-        return TsMergeTask(label, request, options.Rebuild, options.ExcludedPids, options.Processing);
+        return ClipExportTask.TsMerge(label, request, options.Rebuild, options.ExcludedPids, options.Processing);
     }
-
-    private static RemuxExportSettings RemuxSettings(string inputPath, MediaClipIndex index, string container, int? programId,
-        CutOutputOptions options)
-    {
-        using var input = TSCutter.FFmpeg.Media.MediaInputFile.Open(inputPath, () => false);
-        input.LoadStreamInfo();
-        var settings = ClipExportSettings.CreateRemux(input, index.VideoIndex, index.OriginPts, index.TimeBase, container);
-        if (programId is { } id && input.Programs.FirstOrDefault(program => program.Id == id) is { } selected)
-            settings.StreamIndices = settings.StreamIndices.Where(selected.ContainsStream).ToList();
-        settings.AudioDelayMs = options.AudioDelayMs;
-        return settings;
-    }
-
-    private static FrameAccurateExportSettings FrameAccurateSettings(string inputPath, MediaClipIndex index, string container,
-        string? sourceTs, int? programId, CutOutputOptions options) =>
-        FrameAccurateSettings(inputPath, index, container, sourceTs, programId, options.ExcludedPids, options.AudioDelayMs);
-
-    private static FrameAccurateExportSettings FrameAccurateSettings(string inputPath, MediaClipIndex index, string container,
-        string? sourceTs, int? programId, IReadOnlyCollection<int>? excludedPids = null, int audioDelayMs = 0)
-    {
-        using var input = TSCutter.FFmpeg.Media.MediaInputFile.Open(inputPath, () => false);
-        input.LoadStreamInfo();
-        // MP4/MKV 来源沿用封装导出的轨道；TS 来源取视频所属节目的轨道，输出容器由目标扩展名决定。
-        var remux = sourceTs is null ? RemuxSettings(inputPath, index, container, programId, CutOutputOptions.None) : null;
-        var settings = ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, remux, container, null, excludedPids);
-        settings.Container = container;
-        settings.AudioDelayMs = audioDelayMs;
-        return settings;
-    }
-
-    /// <summary>保存的片段（保留模式）按桌面端合并导出的规则整理为重封装片段：端点画面保留，排序后合并重叠或相接的片段。</summary>
-    private static IReadOnlyList<RemuxExportSegment> MergedRemuxSegments(string inputPath, IEnumerable<ProjectClip> clips,
-        RemuxExportSettings settings) =>
-        ClipSegmentMerger.Merge(clips.Select(clip =>
-            ClipExportSegments.Remux(inputPath, ClipExportSegments.FromClip(clip), settings, endExclusive: false)));
-
-    /// <summary>
-    /// 保存的片段（保留模式）按桌面端帧精确合并导出的规则整理：起点早于时间轴原点时按原点处理（此时不再按起点签名定位），
-    /// 端点画面保留，排序后合并重叠或相接的片段。
-    /// </summary>
-    private static List<FrameAccurateExportSegment> FrameAccurateClipSegments(string inputPath, IEnumerable<ProjectClip> clips,
-        long origin, FrameAccurateExportSettings settings, MediaClipIndex? index = null) =>
-        ClipSegmentMerger.Merge(clips.Select(clip =>
-            ClipExportSegments.FrameAccurate(inputPath, AlignFieldBoundaries(ClipExportSegments.FromClip(clip), index),
-                settings, endExclusive: false, origin)));
-
-    private static KeptRange AlignFieldBoundaries(KeptRange range, MediaClipIndex? index)
-    {
-        if (index is null)
-            return range;
-
-        KeptBoundary Align(KeptBoundary boundary)
-        {
-            var pts = index.ResolveFramePts(boundary.Pts);
-            return pts == boundary.Pts ? boundary : boundary with { Pts = pts, Signature = null };
-        }
-
-        return new KeptRange(Align(range.Start), range.End is { } end ? Align(end) : null);
-    }
-
-    /// <summary>
-    /// TS 关键帧片段的最终计划：与写出时相同，按 TS 包对齐、按起点字节位置排序并合并重叠或相接的区间
-    /// （<see cref="TsClipMerger.NormalizeRanges"/>）。包含开放到结尾片段的段仍记为到结尾。
-    /// </summary>
-    private static IReadOnlyList<TsClipMergeRange> FinalTsRanges(string inputPath, IReadOnlyList<TsClipMergeRange> ranges)
-    {
-        var layout = TsPacketLayout.Detect(inputPath);
-        var length = new FileInfo(inputPath).Length;
-        var openStarts = ranges.Where(range => range.EndPosition <= 0)
-            .Select(range => range.StartPosition == 0 ? layout.PacketOffset : range.StartPosition).ToArray();
-        return TsClipMerger.NormalizeRanges(ranges, length, layout).Select(segment => new TsClipMergeRange(
-            segment.StartPosition,
-            openStarts.Any(start => start >= segment.StartPosition && start <= segment.EndPosition) ? -1 : segment.EndPosition,
-            segment.StartTimeSeconds, segment.EndTimeSeconds)).ToArray();
-    }
-
-    private static ClipSpan[] TsSpans(IEnumerable<TsClipMergeRange> ranges) =>
-        ranges.Select(range => new ClipSpan(range.StartTimeSeconds, range.EndPosition < 0 ? null : range.EndTimeSeconds)).ToArray();
-
-    private static ClipSpan[] RemuxSpans(IEnumerable<RemuxExportSegment> segments) =>
-        segments.Select(segment => new ClipSpan(segment.StartSeconds, segment.EndSeconds)).ToArray();
-
-    /// <summary>成品中的保留段：终点是保留的最后一帧，与关键帧剪辑和桌面端的出点相同；片段终点排除时取它的前一帧。</summary>
-    private static ClipSpan[] FrameAccurateSpans(MediaClipIndex index, IEnumerable<FrameAccurateExportSegment> segments) =>
-        segments.Select(segment =>
-        {
-            long? last = segment.EndPts is not { } end ? null
-                : segment.EndExclusive ? index.FrameAtOrBefore(end - 1)?.Pts ?? end : end;
-            return new ClipSpan(index.Seconds(segment.StartPts), last is { } pts ? index.Seconds(pts) : null, segment.StartPts, last);
-        }).ToArray();
 
     /// <summary>删除范围按时间排序并合并重叠或相接的部分；开放到结尾的范围吸收其后的全部范围。</summary>
     private static List<ManualRange> MergeRemoved(IEnumerable<ManualRange> ranges)
@@ -832,10 +712,6 @@ internal static partial class Commands
             result.Add(new ManualRange(last, null));
         return result;
     }
-
-    private static List<ClipSpan> MergeSpans(IEnumerable<ClipSpan> spans) =>
-        MergeRemoved(spans.Select(span => new ManualRange(span.Start, span.End)))
-            .Select(range => new ClipSpan(range.Start, range.End)).ToList();
 
     private static string TsTime(double seconds) => Core.TransportStream.Analysis.TsCheckEvent.FormatTime(seconds);
 
