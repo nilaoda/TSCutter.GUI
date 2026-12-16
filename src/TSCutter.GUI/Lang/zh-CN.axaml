@@ -66,6 +66,7 @@
     <x:String x:Key="String.SaveYourClip">保存片段</x:String>
     <x:String x:Key="String.Menu.File">文件(_F)</x:String>
     <x:String x:Key="String.Menu.Edit">编辑(_E)</x:String>
+    <x:String x:Key="String.Menu.Export">导出(_X)</x:String>
     <x:String x:Key="String.Menu.Undo">撤销</x:String>
     <x:String x:Key="String.Menu.Redo">重做</x:String>
     <x:String x:Key="String.Menu.OpenVideo">打开视频(_O)...</x:String>
@@ -335,6 +336,7 @@
     <x:String x:Key="String.AddToQueue">加入队列...</x:String>
     <x:String x:Key="String.AddToQueueTip">将当前片段加入导出队列</x:String>
     <x:String x:Key="String.MergeClips.Menu">合并选中剪辑...</x:String>
+    <x:String x:Key="String.ExportAll.Menu">分别导出...</x:String>
     <x:String x:Key="String.ExportByName.Menu">按名称导出...</x:String>
     <x:String x:Key="String.ExportByName.Confirm">按名称将 {0} 个剪辑导出为 {1} 个文件？同名的剪辑合并为一个以名称命名的文件，未命名的剪辑分别导出。&#10;&#10;输出目录：{2}</x:String>
     <x:String x:Key="String.ExportByName.InvalidGroup">名为“{0}”的剪辑无法合并导出：有剪辑的终点不在起点之后，或范围无效。</x:String>

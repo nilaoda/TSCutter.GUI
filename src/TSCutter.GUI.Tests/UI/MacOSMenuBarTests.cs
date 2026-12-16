@@ -202,7 +202,8 @@ public sealed class MacOSMenuBarTests
             var theme = new MenuItem { Header = "macOS", ToggleType = MenuItemToggleType.Radio };
             var themeClicks = 0;
             theme.Click += (_, _) => themeClicks++;
-            var group = new MenuItem { Header = "File", Items = { action, new Separator(), theme } };
+            var separator = new Separator();
+            var group = new MenuItem { Header = "File", Items = { action, separator, theme } };
             var source = new Menu { Items = { group } };
             var window = new ClassicWindow { Content = source };
             try
@@ -213,7 +214,12 @@ public sealed class MacOSMenuBarTests
                 var nativeGroup = Assert.IsType<NativeMenuItem>(Assert.Single(projection.Menu.Items));
                 var nativeAction = Assert.IsType<NativeMenuItem>(nativeGroup.Menu!.Items[0]);
                 var nativeTheme = Assert.IsType<NativeMenuItem>(nativeGroup.Menu.Items[2]);
-                Assert.IsType<NativeMenuItemSeparator>(nativeGroup.Menu.Items[1]);
+                var nativeSeparator = Assert.IsType<NativeMenuItemSeparator>(nativeGroup.Menu.Items[1]);
+                Assert.True(nativeSeparator.IsVisible);
+                separator.IsVisible = false;
+                Assert.False(nativeSeparator.IsVisible);
+                separator.IsVisible = true;
+                Assert.True(nativeSeparator.IsVisible);
                 Assert.Equal("打开视频...", nativeAction.Header);
                 Assert.Equal("打开视频(_O)...", action.Header);
                 Assert.Equal(action.InputGesture, nativeAction.Gesture);
