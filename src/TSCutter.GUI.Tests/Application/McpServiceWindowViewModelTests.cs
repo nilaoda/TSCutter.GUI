@@ -1,10 +1,16 @@
 using System.Net;
 using System.Net.Sockets;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Interactivity;
+using Splat;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Mcp;
+using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Application;
+using TSCutter.GUI.Views.Application;
 using TSCutter.GUI.Web;
 using Xunit;
 
@@ -14,8 +20,43 @@ namespace TSCutter.GUI.Tests.Application;
 /// 本机 MCP 服务窗口：打开窗口不会启动服务；按钮启动时按窗口中的端口和局域网设置运行并保存这些设置，
 /// 运行期间不能修改，也不会把窗口中的改动写回配置；再按一次停止服务。
 /// </summary>
+[Collection("Avalonia UI")]
 public sealed class McpServiceWindowViewModelTests
 {
+    [Fact]
+    public async Task FirstStartListensWhileTheTokenDialogIsOpen()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var localization = new LocalizationService();
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+            localization.SwitchLanguage("en-US");
+            var configuration = new MemoryConfiguration();
+            configuration.CurrentConfig.McpServicePort = FreePort();
+            await using var service = new DesktopMcpService(() => configuration.CurrentConfig);
+            var viewModel = new McpServiceWindowViewModel(configuration, localization, service);
+            var window = new McpServiceWindow { DataContext = viewModel };
+            window.Show();
+            try
+            {
+                window.StartStopButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while (!window.OwnedWindows.Any(dialog => dialog.IsVisible))
+                    await Task.Delay(10, timeout.Token);
+
+                Assert.True(viewModel.HasMcpToken);
+                Assert.Equal(DesktopMcpState.Running, service.Status.State);
+                using var client = new TcpClient();
+                await client.ConnectAsync(IPAddress.Loopback, configuration.CurrentConfig.McpServicePort, timeout.Token);
+                return true;
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
     [Fact]
     public async Task TheButtonStartsAndStopsTheServiceAndSavesTheEndpointOnStart()
     {
