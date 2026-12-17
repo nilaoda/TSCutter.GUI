@@ -251,6 +251,39 @@ public sealed class WebUiCommandLineTests
         }
     }
 
+    [Fact]
+    public async Task TokenCommandsShowATokenOnceAndOnlyPersistItsDigest()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--password-stdin");
+        await files.Command("token-add", "alice", "claude");
+        var printed = files.Output.ToString();
+        var secret = printed.Split('\n').Select(line => line.Trim()).Single(line => line.StartsWith(WebUiMcpTokens.Prefix, StringComparison.Ordinal));
+        var token = Assert.Single(Assert.Single(files.Store.Read().Accounts).McpTokens!);
+        Assert.Equal("claude", token.Name);
+        Assert.Equal(WebUiMcpTokens.Digest(secret), token.Hash);
+        Assert.DoesNotContain(secret, File.ReadAllText(files.Store.PathName));
+        var logins = new WebUiLoginStore();
+        logins.UpdateAccounts(files.Store.Read().Accounts);
+        Assert.Equal("alice", logins.AuthenticateMcp(secret)?.UserName);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-add", "alice", "CLAUDE"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-add", "alice", "bad name"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-add", "missing", "claude"));
+        using (var listing = new StringWriter())
+        {
+            await WebUiCommandLine.RunUsersAsync(["--web-user", "token-list", "alice", "--config", files.Store.PathName], StringReader.Null, listing);
+            Assert.Contains("claude", listing.ToString());
+            Assert.DoesNotContain(secret, listing.ToString());
+            Assert.DoesNotContain(token.Hash, listing.ToString());
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-revoke", "alice", "other"));
+        await files.Command("token-revoke", "alice", "Claude");
+        Assert.Empty(Assert.Single(files.Store.Read().Accounts).McpTokens!);
+        logins.UpdateAccounts(files.Store.Read().Accounts);
+        Assert.Null(logins.AuthenticateMcp(secret));
+    }
+
     private sealed class AccountFiles : IDisposable
     {
         internal DirectoryInfo Root { get; } = Directory.CreateTempSubdirectory("tscutter-cli-accounts-");

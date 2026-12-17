@@ -60,6 +60,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
             throw new ArgumentOutOfRangeException(nameof(options));
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
+        AddMcp(builder);
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.AddServerHeader = false;
@@ -102,6 +103,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
         server.MapPost("/login", (RequestDelegate)(async context => await (await LoginAsync(context)).ExecuteAsync(context)));
         server.MapPost("/logout", (RequestDelegate)(context => Logout(context).ExecuteAsync(context)));
         server.MapGet("/connect", (RequestDelegate)ConnectAsync);
+        MapMcp(server);
         try
         {
             await server.StartAsync(token);
@@ -136,7 +138,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
                     await StopWorkerUnderLockAsync(id, WebSocketCloseStatus.PolicyViolation);
             }
         }
-        finally { management.Release(); UsersChanged?.Invoke(); }
+        finally { management.Release(); CancelRevokedMcpCalls(); UsersChanged?.Invoke(); }
     }
 
     internal IReadOnlyList<WebUiUserStatus> GetUserStatus(IEnumerable<WebUiAccount> accounts) => accounts.Select(account =>

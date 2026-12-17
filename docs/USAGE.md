@@ -118,6 +118,26 @@ The commands share the desktop's `remote-editing.json` account configuration. Wh
 
 Without `--accounts`, `TSCutterGUI --web-ui <port> <media-folder> <export-folder> [--lan [--ipv6]]` starts a single-user service using the pairing code printed in the terminal. It does not use desktop accounts. Enter `pair` to generate a new code, revoke paired browser access and disconnect the current browser.
 
+### AI assistants (MCP)
+
+With accounts, the service also offers the tools of `tscutter mcp` (see the CLI guide) at `/mcp` on the same address, so an AI assistant on another computer can view frames, write clip point files and projects, and export them in an account's folders. Under **User accounts**, select the account, choose **New token…** and name the token after the client that will use it. The token is shown once, together with the address and a client configuration example; only its digest is saved. An account can have up to eight tokens. **Revoke** disconnects the client that uses the token; disabling or deleting the account stops all of its tokens. Calls already running or waiting stop as well, and an export stopped this way leaves no partial file; changing the account's folders stops its running calls in the same way. Clients send the token as `Authorization: Bearer <token>`, for example in Claude Code:
+
+```sh
+claude mcp add --transport http tscutter http://192.168.1.10:5360/mcp --header "Authorization: Bearer <token>"
+```
+
+The tools can only read and write files in the account's two folders. A path outside them is refused without saying whether a file exists there, and clip point files and projects must refer to sources inside the folders too. `list_files` without a folder lists the two folders, so the assistant can find the recordings. Each account runs one tool call at a time and further calls wait; all accounts together run at most as many calls as the workspace process limit. Tool calls run in their own processes, apart from the account's browser workspace, so the browser can be used at the same time. Wrong tokens count towards the same limit as failed logins. The token travels in plain text over HTTP; put the service behind an HTTPS reverse proxy if it can be reached from the internet.
+
+On a headless service, manage tokens with `--web-user`; a running service applies the change like other account changes:
+
+```sh
+TSCutterGUI --web-user token-add alice claude-code
+TSCutterGUI --web-user token-list alice
+TSCutterGUI --web-user token-revoke alice claude-code
+```
+
+The single-user service with a pairing code has no accounts, so its `/mcp` accepts no token.
+
 ## Remove mode
 
 1. Turn on **Remove** in the toolbar, to the left of **Smart cut**. The setting is remembered across launches.

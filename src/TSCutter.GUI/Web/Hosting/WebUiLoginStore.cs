@@ -54,6 +54,49 @@ internal static class WebUiPassword
     }
 }
 
+/// <summary>
+/// MCP 访问令牌：每个账号可以有几个，用于 MCP 客户端以该账号的身份访问 <c>/mcp</c>，与网页端登录口令互不影响，可以单独吊销。
+/// 令牌是 256 位随机数，只保存其 SHA-256 摘要。
+/// </summary>
+internal static class WebUiMcpTokens
+{
+    internal const string Prefix = "tscutter_";
+    internal const int MaxPerAccount = 8;
+
+    /// <summary>令牌名称的规则与用户名相同。</summary>
+    internal static bool ValidName(string? name) => WebUiPassword.ValidUserName(name);
+
+    /// <summary>生成一个令牌：返回保存用的记录和只显示一次的令牌本身。</summary>
+    internal static (WebUiMcpToken Token, string Secret) Create(string name)
+    {
+        if (!ValidName(name))
+            throw new ArgumentException("Invalid MCP token name.");
+        var secret = Prefix + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        return (new WebUiMcpToken { Name = name, Hash = Digest(secret) }, secret);
+    }
+
+    internal static bool ValidSecret(string? secret) =>
+        secret is { Length: 73 } && secret.StartsWith(Prefix, StringComparison.Ordinal);
+
+    internal static string Digest(string secret) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+
+    internal static bool ValidHash(string? hash) => hash is { Length: 64 } && hash.All(Uri.IsHexDigit) && hash.ToUpperInvariant() == hash;
+
+    internal static void Validate(IEnumerable<WebUiAccount> accounts)
+    {
+        var hashes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var account in accounts)
+        {
+            var tokens = account.McpTokens ?? [];
+            if (tokens.Length > MaxPerAccount || tokens.Any(token => token is null || !Guid.TryParseExact(token.Id, "N", out var id) ||
+                    id.ToString("N") != token.Id || !ValidName(token.Name) || !ValidHash(token.Hash) || !hashes.Add(token.Hash)) ||
+                tokens.Select(token => token.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != tokens.Length ||
+                tokens.Select(token => token.Id).Distinct(StringComparer.Ordinal).Count() != tokens.Length)
+                throw new ArgumentException("Invalid or duplicate MCP access tokens.");
+        }
+    }
+}
+
 internal sealed record WebUiLogin(string UserId, string UserName, string SessionId);
 
 internal sealed class WebUiLoginStore
@@ -101,6 +144,7 @@ internal sealed class WebUiLoginStore
             next.Select(account => account.Id).Distinct(StringComparer.Ordinal).Count() != next.Length ||
             next.Select(account => account.UserName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != next.Length)
             throw new ArgumentException("Invalid or duplicate Web UI accounts.");
+        WebUiMcpTokens.Validate(next);
     }
 
     internal WebUiAccount? FindAccount(string id)
@@ -183,6 +227,17 @@ internal sealed class WebUiLoginStore
                 return null;
             return new WebUiLogin(account.Id, account.UserName, digest);
         }
+    }
+
+    /// <summary>按 MCP 访问令牌找到启用的账号；令牌无效、已吊销或账号已停用时返回 null。</summary>
+    internal WebUiAccount? AuthenticateMcp(string? secret)
+    {
+        if (!WebUiMcpTokens.ValidSecret(secret))
+            return null;
+        var digest = WebUiMcpTokens.Digest(secret!);
+        lock (gate)
+            return accounts.Values.FirstOrDefault(account => account.Enabled &&
+                (account.McpTokens ?? []).Any(token => token.Hash == digest));
     }
 
     internal void Logout(string sessionId)

@@ -66,6 +66,7 @@ internal static partial class WebUiLauncher
         var updating = false;
         var directoryError = string.Empty;
         string? selectAfterRefresh = null;
+        string? renderedTokens = null;
         WebUiUserStatus[] shown = [];
         var drafts = new System.Collections.Generic.Dictionary<string, DirectoryDraft>();
         var rows = new System.Collections.Generic.Dictionary<string, WebUiAccountRow>();
@@ -133,6 +134,15 @@ internal static partial class WebUiLauncher
                 window.SaveUserDirectory.IsEnabled = !busy && changed && !selected.Exporting;
                 window.DirectoryError.Text = directoryError;
                 window.DirectoryError.IsVisible = directoryError.Length != 0;
+                var tokens = account.McpTokens ?? [];
+                window.AddMcpToken.IsEnabled = !busy && tokens.Length < WebUiMcpTokens.MaxPerAccount;
+                // 状态刷新很频繁，令牌没有变化时不重建列表，避免打断正在点击的按钮。
+                var tokenView = $"{account.Id}:{busy}:{string.Join(',', tokens.Select(token => token.Id))}";
+                if (tokenView != renderedTokens)
+                {
+                    renderedTokens = tokenView;
+                    RenderMcpTokens(window.McpTokenList, account, busy, RevokeMcpToken);
+                }
                 if (rows.TryGetValue(account.Id, out var row))
                     row.HasChanges = changed;
             }
@@ -191,6 +201,36 @@ internal static partial class WebUiLauncher
             window.Status.Text = message ?? strings.String_WebUi_DirectoryAuthorityHint;
             window.Status.IsVisible = true;
             window.Status.Classes.Set("error", error);
+        }
+
+        // 令牌对话框中的地址：服务运行时用选中的链接，否则按当前设置推算。
+        string McpAddress()
+        {
+            var link = IsRunning ? window.Addresses.SelectedItem as string ?? links.FirstOrDefault() : null;
+            if (link is null)
+            {
+                var addresses = WebUiHttp.GetAddresses(config.WebUiAllowLan, config.WebUiEnableIpv6)
+                    .Select(address => new UriBuilder("http", address.ToString(), config.WebUiPort).Uri.AbsoluteUri).ToArray();
+                link = config.WebUiAllowLan && addresses.Length > 1 ? addresses[1] : addresses.FirstOrDefault() ?? $"http://127.0.0.1:{config.WebUiPort}/";
+            }
+            return new Uri(new Uri(link), WebUiServer.McpPath.TrimStart('/')).AbsoluteUri;
+        }
+
+        async void RevokeMcpToken(WebUiMcpToken token)
+        {
+            if (Selected() is not { } selected || busy || !await ConfirmRevokeMcpTokenAsync(window, token.Name))
+                return;
+            await RunAsync(async () =>
+            {
+                var index = config.WebUiAccounts.FindIndex(account => account.Id == selected.Id);
+                if (index < 0)
+                    return;
+                config.WebUiAccounts[index] = config.WebUiAccounts[index] with
+                {
+                    McpTokens = [.. (config.WebUiAccounts[index].McpTokens ?? []).Where(item => item.Id != token.Id)]
+                };
+                await SaveAccountsAsync();
+            });
         }
 
         async Task SaveAccountsAsync()
@@ -460,6 +500,30 @@ internal static partial class WebUiLauncher
                 selectAfterRefresh = account.Id;
                 await SaveAccountsAsync();
             });
+        };
+        window.AddMcpToken.Click += async (_, _) =>
+        {
+            if (Selected() is not { } selected || busy || Account(selected.Id) is not { } account)
+                return;
+            var name = await AskMcpTokenNameAsync(window, account.UserName, (account.McpTokens ?? []).Select(token => token.Name).ToArray());
+            if (name is null)
+                return;
+            string? secret = null;
+            await RunAsync(async () =>
+            {
+                var index = config.WebUiAccounts.FindIndex(item => item.Id == account.Id);
+                if (index < 0)
+                    return;
+                var current = config.WebUiAccounts[index].McpTokens ?? [];
+                if (current.Length >= WebUiMcpTokens.MaxPerAccount || current.Any(token => string.Equals(token.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    return;
+                var created = WebUiMcpTokens.Create(name);
+                config.WebUiAccounts[index] = config.WebUiAccounts[index] with { McpTokens = [.. current, created.Token] };
+                await SaveAccountsAsync();
+                secret = created.Secret;
+            });
+            if (secret is not null)
+                await ShowMcpTokenAsync(window, account.UserName, name, secret, McpAddress());
         };
         window.ResetPassword.Click += async (_, _) =>
         {
