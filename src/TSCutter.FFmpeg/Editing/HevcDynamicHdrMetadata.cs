@@ -18,7 +18,6 @@ internal static unsafe class HevcDynamicHdrMetadata
     {
         var messages = new List<byte>();
         byte flags = 0;
-        Span<byte> prefix = stackalloc byte[7];
         foreach (var range in VideoBitstream.EnumerateNals(packet, lengthSize))
         {
             var nal = packet[range];
@@ -26,40 +25,22 @@ internal static unsafe class HevcDynamicHdrMetadata
                 continue;
             if ((nal[0] & 0x80) != 0 || (nal[1] & 7) == 0)
                 throw new InvalidDataException("Invalid HEVC SEI.");
-            if (nal.Length < 3 || nal[^1] != 0x80)
+            if (nal.Length < 3)
                 throw new InvalidDataException("Invalid HEVC SEI trailing bits.");
-            // 无关 SEI 可以很大，逐字节跳过，不为整条 NAL 分配解包缓冲。
-            var reader = new RbspReader(nal[2..^1]);
-            while (!reader.End)
+            var count = messages.Count;
+            try
             {
-                var type = reader.ReadValue();
-                var size = reader.ReadValue();
-                if (type != 4)
-                {
-                    reader.Skip(size);
-                    continue;
-                }
-                var header = prefix[..Math.Min(size, prefix.Length)];
-                for (var index = 0; index < header.Length; index++)
-                    header[index] = reader.ReadByte();
-                var kind = header.Length >= 7 && header[..6].SequenceEqual((ReadOnlySpan<byte>)[0xb5, 0, 0x3c, 0, 1, 4])
-                    ? 1 : header.Length >= 6 && header[..5].SequenceEqual((ReadOnlySpan<byte>)[0x26, 0, 4, 0, 5]) ? 2 : 0;
-                if (kind == 0)
-                {
-                    reader.Skip(size - header.Length);
-                    continue;
-                }
-                if (size > MaximumBytes - messages.Count)
-                    throw new InvalidDataException("HEVC dynamic HDR metadata exceeds the limit.");
-                flags |= (byte)kind;
-                WriteValue(messages, 4);
-                WriteValue(messages, size);
-                foreach (var value in header)
-                    messages.Add(value);
-                for (var index = header.Length; index < size; index++)
-                    messages.Add(reader.ReadByte());
-                if (messages.Count > MaximumBytes)
-                    throw new InvalidDataException("HEVC dynamic HDR metadata exceeds the limit.");
+                if (nal[^1] != 0x80)
+                    throw new InvalidDataException("Invalid HEVC SEI trailing bits.");
+                // 无关 SEI 可以很大，逐字节跳过，不为整条 NAL 分配解包缓冲。
+                flags |= ReadMessages(new RbspReader(nal[2..^1]), messages, untilStopByte: false);
+            }
+            catch (InvalidDataException)
+            {
+                // 有的编码器在停止位之后还附加字节，按语法读不到结尾。此时与解码器一样，
+                // 读完第一条消息后在消息边界遇到 0x80 即结束；仍读不通时拒绝。
+                messages.RemoveRange(count, messages.Count - count);
+                flags |= ReadMessages(new RbspReader(nal[2..]), messages, untilStopByte: true);
             }
         }
         if (flags == 0)
@@ -81,6 +62,46 @@ internal static unsafe class HevcDynamicHdrMetadata
         if (sei.Count > MaximumBytes)
             throw new InvalidDataException("HEVC dynamic HDR metadata exceeds the limit.");
         return new Metadata(flags, sei.ToArray());
+    }
+
+    private static byte ReadMessages(RbspReader reader, List<byte> messages, bool untilStopByte)
+    {
+        byte flags = 0;
+        Span<byte> prefix = stackalloc byte[7];
+        var first = true;
+        while (untilStopByte ? first || !reader.AtStopByte : !reader.End)
+        {
+            first = false;
+            var type = reader.ReadValue();
+            var size = reader.ReadValue();
+            if (type != 4)
+            {
+                reader.Skip(size);
+                continue;
+            }
+            var header = prefix[..Math.Min(size, prefix.Length)];
+            for (var index = 0; index < header.Length; index++)
+                header[index] = reader.ReadByte();
+            var kind = header.Length >= 7 && header[..6].SequenceEqual((ReadOnlySpan<byte>)[0xb5, 0, 0x3c, 0, 1, 4])
+                ? 1 : header.Length >= 6 && header[..5].SequenceEqual((ReadOnlySpan<byte>)[0x26, 0, 4, 0, 5]) ? 2 : 0;
+            if (kind == 0)
+            {
+                reader.Skip(size - header.Length);
+                continue;
+            }
+            if (size > MaximumBytes - messages.Count)
+                throw new InvalidDataException("HEVC dynamic HDR metadata exceeds the limit.");
+            flags |= (byte)kind;
+            WriteValue(messages, 4);
+            WriteValue(messages, size);
+            foreach (var value in header)
+                messages.Add(value);
+            for (var index = header.Length; index < size; index++)
+                messages.Add(reader.ReadByte());
+            if (messages.Count > MaximumBytes)
+                throw new InvalidDataException("HEVC dynamic HDR metadata exceeds the limit.");
+        }
+        return flags;
     }
 
     internal static AVPacket* Attach(AVPacket* source, Packet destination, int lengthSize)
@@ -150,6 +171,7 @@ internal static unsafe class HevcDynamicHdrMetadata
         private int position;
         private int zeros;
         internal readonly bool End => position == bytes.Length;
+        internal readonly bool AtStopByte => position < bytes.Length && bytes[position] == 0x80;
 
         internal byte ReadByte()
         {

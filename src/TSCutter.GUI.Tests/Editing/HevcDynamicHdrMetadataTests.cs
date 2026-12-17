@@ -40,6 +40,22 @@ public sealed class HevcDynamicHdrMetadataTests
     }
 
     [Fact]
+    public void ReadsSeiWithBytesAppendedAfterTheStopBit()
+    {
+        // 有的编码器在每个 NAL 的停止位之后再附加 4 个字节，附加的末字节也可能恰好是 0x80。
+        byte[] vivid = [0x26, 0, 4, 0, 5, 1, .. new byte[7]];
+        var expected = Sei((4, vivid));
+        foreach (byte[] appended in new byte[][] { [0x64, 0x3c, 0xcb, 0xf2], [0xf9, 0x36, 0xe9, 0x80] })
+        {
+            Assert.Equal(expected, HevcDynamicHdrMetadata.Read([.. Sei((1, [5, 1, 0xa0, 0]), (4, vivid)), .. appended], 0)!.Sei);
+            Assert.Equal(expected, HevcDynamicHdrMetadata.Read([.. Sei((128, []), (4, vivid)), .. appended], 0)!.Sei);
+            Assert.Null(HevcDynamicHdrMetadata.Read([.. Sei((1, [5, 1, 0xa0, 0])), .. appended], 0));
+        }
+        // 附加字节不能掩盖被截断的动态元数据。
+        Assert.Throws<InvalidDataException>(() => HevcDynamicHdrMetadata.Read([0, 0, 1, 0x4e, 1, 4, 200, 0x26, 0, 4, 0x80, 0x64], 0));
+    }
+
+    [Fact]
     public void RefusesTruncatedMetadataInsteadOfQuietlyDroppingIt()
     {
         Assert.Throws<InvalidDataException>(() => HevcDynamicHdrMetadata.Read([0, 0, 1, 0x4e, 1, 4, 200, 0x80], 0));
