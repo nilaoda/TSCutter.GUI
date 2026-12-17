@@ -192,12 +192,13 @@ public sealed class TsClipMergeProgramParityTests : IDisposable
         var layout = TsPacketLayout.FromPacketOffset(stride, 0);
         var extension = Path.GetExtension(source);
 
-        // 全节目输出：命令行与桌面端服务在相同设置下逐字节一致。
+        // 全节目输出：命令行与桌面端服务在相同设置下逐字节一致。桌面端服务不补充节目表，
+        // 命令行默认会补，这里指定保持原样。
         var outputs = new Dictionary<int, byte[]>();
         foreach (var delayMs in new[] { 0, DelayMs })
         {
             var cli = Path.Combine(_directory, $"cli-{delayMs}{extension}");
-            string[] args = ["cut", source, "-o", cli, "--points", points];
+            string[] args = ["cut", source, "-o", cli, "--points", points, "--missing-tables", "keep"];
             Assert.Equal(0, await RunCLIAsync(delayMs == 0 ? args : [.. args, "--audio-delay-ms", "120"]));
             var desktop = Path.Combine(_directory, $"desktop-{delayMs}{extension}");
             await new TsClipMergeService().MergeAsync(new TsClipMergeRequest
