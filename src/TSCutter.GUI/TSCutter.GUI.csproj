@@ -84,6 +84,7 @@
         <Using Include="TSCutter.FFmpeg.Editing.AudioRebuild" />
         <Using Include="TSCutter.FFmpeg.Editing.ChannelMerge" />
         <Using Include="TSCutter.FFmpeg.Editing.DolbyE" />
+        <Using Include="TSCutter.FFmpeg.Editing.Joiner" />
         <Using Include="TSCutter.FFmpeg.Media.DolbyE" />
         <Using Include="TSCutter.FFmpeg.Discs" />
     </ItemGroup>

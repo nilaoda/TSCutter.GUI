@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 /// <summary>只转码用户已确认的输出轨道。切点处理、其余轨道的压缩包复制和文件写入仍由封装服务负责。</summary>
 internal sealed partial class JoinerTranscodeService : IDisposable

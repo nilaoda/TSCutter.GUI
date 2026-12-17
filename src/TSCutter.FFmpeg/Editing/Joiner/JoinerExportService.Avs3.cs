@@ -4,9 +4,9 @@ using System.IO;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg.Media;
-using static TSCutter.FFmpeg.Editing.JoinerExportFailure;
+using static TSCutter.FFmpeg.Editing.Joiner.JoinerExportFailure;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 internal static partial class JoinerExportService
 {

@@ -9,9 +9,9 @@ using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Media;
 using TSCutter.FFmpeg.Muxing;
 using FF = TSCutter.FFmpeg.NativeMethods;
-using static TSCutter.FFmpeg.Editing.JoinerExportFailure;
+using static TSCutter.FFmpeg.Editing.Joiner.JoinerExportFailure;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 internal static partial class JoinerExportService
 {
