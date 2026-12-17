@@ -124,6 +124,9 @@ def main():
            root / "open-gop-mbaff.ts")
     ffmpeg(*inputs(25, 4, "320x192"), *encode("-g", 25, "-flags", "+ildct+ilme", "-x264-params", "tff=1"),
            "-output_ts_offset", 20, root / "interlaced.ts")
+    # 同样的隔行素材，SPS 声明固定帧率（与常见广播一致）。
+    ffmpeg(*inputs(25, 4, "320x192"), *encode("-g", 25, "-flags", "+ildct+ilme", "-x264-params", "tff=1:force-cfr=1"),
+           "-output_ts_offset", 20, root / "interlaced-fixed-rate.ts")
     # 场编码（PAFF）：一帧的两个场同在一个 PES，第二场在解复用后没有时间戳（部分广播录像如此）。
     field_pair_pes(ffmpeg, root)
     # MPEG-2：开放 GOP（I 后的前导 B 帧参考上一 GOP）、隔行上场优先、序列头带 VBV 参数，与常见广播一致。
