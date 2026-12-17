@@ -330,7 +330,8 @@ public sealed class UpdateService
             ReplaceWithRetry(stagedExe, targetExe);
             replaced = true;
             var notice = Path.Combine(payloadDirectory, NoticeFileName);
-            if (File.Exists(notice))
+            // Portable installations may contain just the executable.
+            if (File.Exists(noticeTarget) && File.Exists(notice))
             {
                 TryDelete(noticeBackup);
                 ReplaceWithRetry(notice, noticeTarget);
@@ -507,6 +508,9 @@ public sealed class UpdateService
                 }
                 else
                 {
+                    // As on Windows, only update notices that were installed alongside the executable.
+                    if (relative == NoticeFileName)
+                        continue;
                     created.Add(target);
                 }
 

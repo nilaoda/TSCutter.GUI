@@ -334,9 +334,10 @@ public class UpdateServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("TSCutterGUI")]
-    [InlineData("剪辑 工具")]
-    public void ApplyUnixUpdate_ReplacesOnlyPackageFilesAndCleansUpDefaultBackup(string executableName)
+    [InlineData("TSCutterGUI", true)]
+    [InlineData("剪辑 工具", true)]
+    [InlineData("TSCutterGUI", false)]
+    public void ApplyUnixUpdate_ReplacesOnlyPackageFilesAndCleansUpDefaultBackup(string executableName, bool hasNotices)
     {
         var root = Directory.CreateTempSubdirectory("tscutter-linux-apply-");
         try
@@ -349,7 +350,9 @@ public class UpdateServiceTests : IDisposable
             File.WriteAllText(Path.Combine(install, executableName), "old exe");
             if (executableName != "TSCutterGUI")
                 File.WriteAllText(Path.Combine(install, "TSCutterGUI"), "unrelated file");
-            File.WriteAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt"), "old notices");
+            var notices = Path.Combine(install, "THIRD_PARTY_NOTICES.txt");
+            if (hasNotices)
+                File.WriteAllText(notices, "old notices");
             File.WriteAllText(Path.Combine(install, "other-tool"), "keep me");
             File.WriteAllText(Path.Combine(install, "notes", "todo.txt"), "keep me too");
             File.WriteAllText(Path.Combine(payload, "TSCutterGUI"), "new exe");
@@ -361,7 +364,10 @@ public class UpdateServiceTests : IDisposable
             Assert.Equal("new exe", File.ReadAllText(Path.Combine(install, executableName)));
             if (executableName != "TSCutterGUI")
                 Assert.Equal("unrelated file", File.ReadAllText(Path.Combine(install, "TSCutterGUI")));
-            Assert.Equal("new notices", File.ReadAllText(Path.Combine(install, "THIRD_PARTY_NOTICES.txt")));
+            if (hasNotices)
+                Assert.Equal("new notices", File.ReadAllText(notices));
+            else
+                Assert.False(File.Exists(notices));
             Assert.Equal("keep me", File.ReadAllText(Path.Combine(install, "other-tool")));
             Assert.Equal("keep me too", File.ReadAllText(Path.Combine(install, "notes", "todo.txt")));
             Assert.False(Directory.Exists(Path.Combine(package, "rollback")));
