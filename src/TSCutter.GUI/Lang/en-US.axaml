@@ -1967,6 +1967,10 @@
     <x:String x:Key="String.Shortcuts.StripClick">Keyframe strip: go to that frame</x:String>
     <x:String x:Key="String.Shortcuts.StripWheel">Keyframe strip: move {0} per notch</x:String>
     <x:String x:Key="String.Shortcuts.StripWheelFrames">Keyframe strip: move {0} per notch in smart cut mode, keyframes otherwise</x:String>
+    <x:String x:Key="String.Shortcuts.StripExpand">Keyframe strip: expand to three rows (button at the right end); Esc collapses</x:String>
+    <x:String x:Key="String.Shortcuts.StripExpandedWheel">Expanded strip: move one row per notch</x:String>
+    <x:String x:Key="String.KeyFrameStrip.Expand">Expand to three rows, adding one row above and one below.&#10;Click a frame to go there and collapse; scroll to move one row per notch.&#10;Click elsewhere or press Esc to collapse.</x:String>
+    <x:String x:Key="String.KeyFrameStrip.Collapse">Collapse</x:String>
     <x:String x:Key="String.Shortcuts.PreviewZoom">Preview: zoom</x:String>
     <x:String x:Key="String.Shortcuts.PreviewNavigate">Preview: wheel seeking</x:String>
     <x:String x:Key="String.Shortcuts.PreviewPan">Preview: pan (when zoomed in)</x:String>

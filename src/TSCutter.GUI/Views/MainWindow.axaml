@@ -1211,26 +1211,69 @@
                         </Grid>
                         <!-- 时间刻度、剪辑范围、播放头、总览与缩放共用同一套坐标换算。 -->
                         <StackPanel Grid.Row="1">
-                            <controls:KeyFrameStripControl Name="KeyFrameStripView" Items="{Binding KeyFrameStrip.Items}"
-                                                          RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
-                                                          Ranges="{Binding KeyFrameStripRanges}"
-                                                          ClipBrush="{DynamicResource AppStatusSuccessForegroundBrush}"
-                                                          TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
-                                                          BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
-                                                          AccentBrush="{DynamicResource AppRepairMapSelectionBrush}"
-                                                          IsVisible="{Binding IsKeyFrameStripVisible}"
-                                                          IsEnabled="{Binding IsVideoInitialized}"
-                                                          WheelStep="{Binding ViewerPreferences.Input.WheelStep}"
-                                                          ShiftWheelStep="{Binding ViewerPreferences.Input.ShiftWheelStep}"
-                                                          ReverseWheel="{Binding ViewerPreferences.Input.ReverseWheel}"
-                                                          ThumbnailSize="{Binding KeyFrameStripThumbnailSize}"
-                                                          Waveform="{Binding KeyFrameStripWaveform}"
-                                                          ShowWaveform="{Binding KeyFrameStripWaveform.IsAvailable}"
-                                                          WaveformVersion="{Binding KeyFrameStripWaveform.Version}"
-                                                          WaveformBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
-                                                          SizeChanged="KeyFrameStrip_OnSizeChanged"
-                                                          SeekRequested="KeyFrameStrip_OnSeekRequested"
-                                                          WheelStepRequested="KeyFrameStrip_OnWheelStepRequested" />
+                            <!-- 右端按钮把导航条原地展开成三行：上方、下方各多一行，按阅读顺序连续排列。 -->
+                            <Grid ColumnDefinitions="*, Auto" IsVisible="{Binding IsKeyFrameStripVisible}">
+                                <controls:KeyFrameStripControl Name="KeyFrameStripView" Items="{Binding KeyFrameStrip.Items}"
+                                                              RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
+                                                              Ranges="{Binding KeyFrameStripRanges}"
+                                                              ClipBrush="{DynamicResource AppStatusSuccessForegroundBrush}"
+                                                              TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
+                                                              BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                                              AccentBrush="{DynamicResource AppRepairMapSelectionBrush}"
+                                                              IsVisible="{Binding IsKeyFrameStripVisible}"
+                                                              IsEnabled="{Binding IsVideoInitialized}"
+                                                              WheelStep="{Binding ViewerPreferences.Input.WheelStep}"
+                                                              ShiftWheelStep="{Binding ViewerPreferences.Input.ShiftWheelStep}"
+                                                              ReverseWheel="{Binding ViewerPreferences.Input.ReverseWheel}"
+                                                              ThumbnailSize="{Binding KeyFrameStripThumbnailSize}"
+                                                              Waveform="{Binding KeyFrameStripWaveform}"
+                                                              ShowWaveform="{Binding KeyFrameStripWaveform.IsAvailable}"
+                                                              WaveformVersion="{Binding KeyFrameStripWaveform.Version}"
+                                                              WaveformBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                                              SizeChanged="KeyFrameStrip_OnSizeChanged"
+                                                              SeekRequested="KeyFrameStrip_OnSeekRequested"
+                                                              WheelStepRequested="KeyFrameStrip_OnWheelStepRequested" />
+                                <Button Grid.Column="1" Name="KeyFrameStripExpandButton" Width="20" MinWidth="0" MinHeight="0"
+                                        Padding="0" Margin="0,3,2,3" VerticalAlignment="Stretch"
+                                        IsEnabled="{Binding IsVideoInitialized}"
+                                        Click="KeyFrameStripExpand_OnClick">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.KeyFrameStrip.Expand}" />
+                                    </ToolTip.Tip>
+                                    <Path Width="10" Height="14" Stretch="Uniform" StrokeThickness="1.5"
+                                          Stroke="{Binding $parent[Button].Foreground}" Data="M 1,5 L 5,1 L 9,5 M 1,9 L 5,13 L 9,9" />
+                                </Button>
+                                <Popup Name="KeyFrameStripPopup" PlacementTarget="{Binding #KeyFrameStripView}"
+                                       Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="BottomRight"
+                                       IsLightDismissEnabled="True" Closed="KeyFrameStripPopup_OnClosed">
+                                    <Border Name="KeyFrameStripPopupFrame"
+                                            Background="{DynamicResource {x:Static commonControls:SystemColors.ControlBrushKey}}"
+                                            BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                            BorderThickness="1">
+                                        <Grid ColumnDefinitions="*, Auto">
+                                            <controls:KeyFrameStripControl Name="KeyFrameStripExpandedView" Rows="3"
+                                                                          Items="{Binding KeyFrameStrip.Items}"
+                                                                          RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
+                                                                          Ranges="{Binding KeyFrameStripRanges}"
+                                                                          ClipBrush="{DynamicResource AppStatusSuccessForegroundBrush}"
+                                                                          TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
+                                                                          BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                                                          AccentBrush="{DynamicResource AppRepairMapSelectionBrush}"
+                                                                          ThumbnailSize="{Binding KeyFrameStripThumbnailSize}"
+                                                                          ReverseWheel="{Binding ViewerPreferences.Input.ReverseWheel}"
+                                                                          SeekRequested="KeyFrameStripExpanded_OnSeekRequested"
+                                                                          WheelStepRequested="KeyFrameStripExpanded_OnWheelStepRequested" />
+                                            <Button Grid.Column="1" Width="20" MinWidth="0" MinHeight="0" Padding="0"
+                                                    Margin="0,3,2,3" VerticalAlignment="Stretch"
+                                                    ToolTip.Tip="{DynamicResource String.KeyFrameStrip.Collapse}"
+                                                    Click="KeyFrameStripCollapse_OnClick">
+                                                <Path Width="10" Height="14" Stretch="Uniform" StrokeThickness="1.5"
+                                                      Stroke="{Binding $parent[Button].Foreground}" Data="M 1,1 L 5,5 L 9,1 M 1,13 L 5,9 L 9,13" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </Popup>
+                            </Grid>
                             <!-- 节目带：章节或 EPG 节目，与时间轴主轨道共用横向坐标，有分段时才显示。 -->
                             <controls:TimelineSegmentBandControl Name="TimelineSegmentBand" Height="18" Margin="0,2,0,0"
                                                                  IsVisible="{Binding HasTimelineSegments}"

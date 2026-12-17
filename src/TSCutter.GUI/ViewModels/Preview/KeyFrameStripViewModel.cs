@@ -18,8 +18,13 @@ public sealed record KeyFrameStripItem(long Pts, TimeSpan Timestamp, Bitmap? Bit
 /// <summary>在 UI 线程复用相邻帧，只调度一个后台解码工作流。</summary>
 public sealed class KeyFrameStripViewModel : ObservableObject
 {
-    private const int CacheLimit = 64;
-    internal const int MaximumVisibleCount = 48;
+    /// <summary>一行最多显示的画面数。</summary>
+    internal const int MaximumRowCount = 48;
+    /// <summary>展开后显示的行数：原来的一行加上方、下方各一行。</summary>
+    internal const int ExpandedRows = 3;
+    internal const int MaximumVisibleCount = MaximumRowCount * ExpandedRows;
+    // 缓存至少容纳两屏，展开后也能沿导航方向预取，不会刚取到的画面又被挤出。
+    internal int CacheLimit => Math.Max(64, VisibleCount * 2);
 
     /// <summary>
     /// 非立即的请求（拖动、逐个跳转）停下多久才开始解码：停住后很快开始加载，连续操作时又不会反复启动和取消解码。

@@ -88,6 +88,7 @@ public partial class MainWindow : ClassicWindow
             Closed += (_, _) => WebUiLauncher.RunningChanged -= UpdateWebUiRunningNotice;
         }
         InitializeFullScreenPlayback();
+        InitializeExpandedKeyFrameStrip();
         // 缩略图大小改变时立即按新尺寸更新可见数量：主窗口随后按新尺寸重新解码，直接使用新数量，不必等到重新布局。
         KeyFrameStripView.PropertyChanged += (_, e) =>
         {
@@ -210,6 +211,7 @@ public partial class MainWindow : ClassicWindow
             previous.RecentItems.CollectionChanged -= OnRecentItemsChanged;
             previous.PropertyChanged -= FullScreenViewModelChanged;
             previous.PropertyChanged -= EditorViewModelChanged;
+            previous.PropertyChanged -= ExpandedKeyFrameStripViewModelChanged;
             if (previous.PlaybackTargetSizeProvider == GetPlaybackTargetSize)
                 previous.PlaybackTargetSizeProvider = null;
         }
@@ -223,6 +225,7 @@ public partial class MainWindow : ClassicWindow
         vm.RecentItems.CollectionChanged += OnRecentItemsChanged;
         vm.PropertyChanged += FullScreenViewModelChanged;
         vm.PropertyChanged += EditorViewModelChanged;
+        vm.PropertyChanged += ExpandedKeyFrameStripViewModelChanged;
         SyncJoinerEditMode();
         SyncCutModeButton();
         SyncKeyFrameStripCapacity();
@@ -309,7 +312,7 @@ public partial class MainWindow : ClassicWindow
             e.Handled = true;
             return;
         }
-        if (HandleFullScreenKey(e))
+        if (HandleExpandedKeyFrameStripKey(e) || HandleFullScreenKey(e))
             return;
         if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None)
             return;
@@ -585,7 +588,7 @@ public partial class MainWindow : ClassicWindow
     private void SyncKeyFrameStripCapacity()
     {
         if (DataContext is MainWindowViewModel vm && KeyFrameStripView.Bounds.Width >= 24)
-            vm.KeyFrameStrip.SetVisibleCount(KeyFrameStripView.VisibleCapacity);
+            vm.KeyFrameStrip.SetVisibleCount(KeyFrameStripView.VisibleCapacity * KeyFrameStripRows);
     }
 
     private async void KeyFrameStrip_OnSeekRequested(object? sender, KeyFrameStripItem frame)
