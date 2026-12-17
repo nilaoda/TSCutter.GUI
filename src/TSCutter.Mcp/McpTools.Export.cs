@@ -1,0 +1,450 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using ModelContextProtocol.Protocol;
+using TSCutter.Core.Editing;
+using TSCutter.Core.IO;
+using TSCutter.Core.TransportStream.Analysis;
+using TSCutter.FFmpeg;
+using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.AudioRebuild;
+using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.FFmpeg.Muxing;
+
+namespace TSCutter.Mcp;
+
+/// <summary>read_project 与 export：查看工程中的片段，按剪辑点文件或工程导出。说明与告警用英文，随结果返回给大模型。</summary>
+internal static partial class McpTools
+{
+    /// <summary>read_project：工程的源文件、模式、剪辑方式、时间线上的片段与导出队列，以英文文字返回。片段序号与 export 的 clips 一致。</summary>
+    private static async Task<CallToolResult> McpReadProjectAsync(McpArguments args, CancellationToken token)
+    {
+        var file = args.ExistingFile("file");
+        if (!string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase))
+            throw new McpToolException($"file must be a project ({ProjectExtension}).");
+        ProjectSummary summary;
+        try
+        {
+            summary = await ProjectSummary.LoadAsync(file, token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException)
+        {
+            throw new McpToolException($"The project file is invalid: {exception.Message}");
+        }
+
+        var text = new StringBuilder();
+        void Field(string label, string value) => text.AppendLine(CultureInfo.InvariantCulture, $"{label}: {value}");
+        Field("Project", summary.ProjectPath);
+        if (summary.SourcePath is not null)
+        {
+            Field("Source", summary.SourcePath);
+            Field("Source available", YesNo(summary.SourceAvailable));
+            Field("Mode", summary.Remove ? "remove ranges" : "keep ranges");
+            Field("Precision", summary.FrameAccurate ? "frame-accurate" : "keyframe");
+            Field("Clips", summary.Clips.Count.ToString(CultureInfo.InvariantCulture));
+            Field("Selected clips", summary.SelectedClips.ToString(CultureInfo.InvariantCulture));
+        }
+        Field("Joiner entries", summary.JoinerEntries.ToString(CultureInfo.InvariantCulture));
+        Field("Queue items", summary.Queue.Count.ToString(CultureInfo.InvariantCulture));
+        if (summary.Clips.Count > 0)
+        {
+            text.AppendLine("Timeline clips");
+            foreach (var clip in summary.Clips)
+            {
+                var flags = new List<string>();
+                if (clip.Selected)
+                    flags.Add("selected");
+                if (clip.NeedsReview)
+                    flags.Add("needs review");
+                var flagText = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : "";
+                text.AppendLine(CultureInfo.InvariantCulture,
+                    $"  {clip.Number}. {(clip.Name.Length > 0 ? clip.Name : "(no name)")}  {ClipTime(clip.Start)} – {ClipTime(clip.End)}{flagText}");
+                if (!string.IsNullOrWhiteSpace(clip.Notes))
+                    text.AppendLine(CultureInfo.InvariantCulture, $"      Notes: {clip.Notes.Trim().ReplaceLineEndings(" ")}");
+            }
+        }
+        foreach (var item in summary.Queue)
+        {
+            text.AppendLine(CultureInfo.InvariantCulture, $"Queue item {item.Number}");
+            Field("  Output", item.Output);
+            Field("  Source", item.SourcePath);
+            Field("  Source available", YesNo(item.SourceAvailable));
+            Field("  Frame-accurate", YesNo(item.FrameAccurate));
+        }
+        return McpText(text.ToString().TrimEnd());
+
+        static string YesNo(bool value) => value ? "Yes" : "No";
+        static string ClipTime(double? seconds) => seconds is { } value ? TsCheckEvent.FormatTime(value) : "end of file";
+    }
+
+    /// <summary>
+    /// 按剪辑点文件或工程导出，导出设置都取工程保存的值：剪辑点文件写成一个文件；工程可以按序号或名称选择片段，
+    /// 也可以每个片段或每个名称各写一个文件到 output 指定的文件夹。规划与执行和桌面端导出相同；
+    /// 剪辑起点附近缺少节目表时原样导出并在结果中说明。进度按文件报告。
+    /// </summary>
+    private static async Task<CallToolResult> McpExportAsync(McpArguments args, CancellationToken token)
+    {
+        var file = args.ExistingFile("file");
+        var output = args.AbsolutePath("output");
+        var overwrite = args.Boolean("overwrite", false);
+        var clips = args.String("clips") is { } clipText ? [clipText] : Array.Empty<string>();
+        var names = args.Strings("names");
+        if (names.Any(string.IsNullOrWhiteSpace))
+            throw new McpToolException("names must not contain an empty name.");
+        var mode = args.String("mode") switch
+        {
+            null or "merge" => TimelineExportMode.Merge,
+            "separate" => TimelineExportMode.Separate,
+            "by_name" => TimelineExportMode.ByName,
+            var other => throw new McpToolException($"mode must be merge, separate or by_name, not {other}.")
+        };
+        if (clips.Length > 0 && !ProjectExportPlanner.TryParseClipNumbers(clips[0], out _))
+            throw new McpToolException($"clips must be numbers from 1 separated by commas, or ranges such as 2-5, not {clips[0]}.");
+        var project = string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase);
+        if (!project && (clips.Length > 0 || names.Count > 0 || mode != TimelineExportMode.Merge))
+            throw new McpToolException("clips, names and mode only apply to a project (.tscut).");
+        var files = mode != TimelineExportMode.Merge;
+        if (files && !Directory.Exists(output))
+            throw new McpToolException($"With mode {args.String("mode")}, output must be an existing folder: {output}");
+        ClipPointFile? points = null;
+        if (!project)
+        {
+            if (!string.Equals(Path.GetExtension(file), ClipPointExtension, StringComparison.OrdinalIgnoreCase))
+                throw new McpToolException($"file must be a clip point file ({ClipPointExtension}) or a project ({ProjectExtension}).");
+            try
+            {
+                points = CutterProjectFile.LoadClipPoints(file);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or JsonException)
+            {
+                throw new McpToolException($"The clip point file is invalid: {exception.Message}");
+            }
+            if (!File.Exists(points.Source.Path))
+                throw new McpToolException($"The source video of the clip point file was not found: {points.Source.Path}");
+        }
+
+        var notes = new List<string>();
+        var options = new ProjectExportOptions
+        {
+            TimestampsNormalized = path =>
+                notes.Add($"{Path.GetFileName(path)}: the source timestamps jump, so this export normalizes them."),
+            Prepare = (task, currentProgram) => NoteMissingTablesAsync(task, currentProgram, files, notes, token)
+        };
+        IReadOnlyList<ClipExportTask> tasks;
+        IReadOnlyList<CutPlan> plans;
+        IReadOnlyList<int[]> groups = [];
+        IReadOnlyList<string> protectedPaths = [file];
+        try
+        {
+            if (points is not null)
+                plans = [await ClipPointExportPlanner.PlanFileAsync(points, output, options, token).ConfigureAwait(false)];
+            else
+            {
+                var loaded = LoadProject(file, notes);
+                var selection = new ExportClipSelection(clips, names, mode);
+                var outputs = files
+                    ? ProjectExportPlanner.TimelineFileOutputs(loaded, output, selection, token)
+                    : [new TimelineOutput(output, ProjectExportPlanner.SelectTimelineClips(loaded, selection))];
+                var review = outputs.Sum(timeline => timeline.Clips.Count(clip => clip.NeedsBoundaryReview));
+                if (review > 0)
+                    notes.Add($"{review} selected clips have boundaries that were placed by time and not yet checked in the desktop app; " +
+                              "they are exported as saved.");
+                groups = outputs.Select(timeline => timeline.Clips.Select(clip => loaded.Clips.IndexOf(clip) + 1).ToArray()).ToArray();
+                protectedPaths = ProjectExportPlanner.ProtectedPaths(file, loaded);
+                plans = await ProjectExportPlanner.PlanTimelineAsync(loaded, outputs, options, token).ConfigureAwait(false);
+            }
+            tasks = plans.Select(plan => plan.Task).ToArray();
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested &&
+                                           DescribeExportFailure(exception, files ? "" : ClipCutPlanning.ContainerOf(output)) is { } failure)
+        {
+            return McpError(failure);
+        }
+
+        var flac = new List<string>[tasks.Count];
+        using var status = McpProgress.Open();
+        ClipExportBatchResult result;
+        try
+        {
+            result = await ClipExportRunner.RunAsync(tasks, new ClipExportRunOptions
+            {
+                Overwrite = overwrite,
+                ProtectedPaths = protectedPaths,
+                Progress = index => new ImmediateProgress<double>(percent => status.Report("export",
+                    $"[{index + 1}/{tasks.Count}] {Path.GetFileName(tasks[index].OutputPath)}", percent)),
+                ItemEnded = _ => status.End(),
+                Completed = (index, _, published) => flac[index] = [.. published],
+                Retained = path => notes.Add($"An unfinished output could not be removed and was left at {path}.")
+            }, token).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested &&
+                                           DescribeExportFailure(exception, files ? "" : ClipCutPlanning.ContainerOf(output)) is { } failure)
+        {
+            return McpError(failure);
+        }
+        if (result.Cancelled)
+            throw new OperationCanceledException(token);
+        var failed = result.Items.ToList().FindIndex(item => item.Status == ClipExportItemStatus.Failed);
+        if (failed >= 0 && result.Items[failed].Error is { } error)
+        {
+            var report = new StringBuilder(DescribeExportFailure(error, ClipCutPlanning.ContainerOf(tasks[failed].OutputPath))
+                                           ?? $"The export failed: {error.Message}");
+            if (tasks.Count > 1)
+                for (var index = 0; index < tasks.Count; index++)
+                    report.Append(CultureInfo.InvariantCulture, $"\n{index + 1}. {result.Items[index].Status switch
+                    {
+                        ClipExportItemStatus.Succeeded => "done",
+                        ClipExportItemStatus.Failed => "failed",
+                        _ => "skipped"
+                    }}: {tasks[index].OutputPath}");
+            foreach (var note in notes)
+                report.Append('\n').Append(note);
+            return McpError(report.ToString());
+        }
+
+        var json = new JsonObject();
+        var text = new StringBuilder();
+        if (files)
+        {
+            text.AppendLine(CultureInfo.InvariantCulture, $"Exported {tasks.Count} file(s) to {output}.");
+            json["items"] = new JsonArray([.. tasks.Select((task, index) => (JsonNode)new JsonObject
+            {
+                ["index"] = index + 1,
+                ["output"] = task.OutputPath,
+                ["output_bytes"] = new FileInfo(task.OutputPath).Length,
+                ["clips"] = new JsonArray([.. groups[index].Select(number => (JsonNode)number)]),
+                ["kept"] = Spans(plans[index].Kept)
+            })]);
+        }
+        else
+        {
+            text.AppendLine(CultureInfo.InvariantCulture, $"Exported to {output}.");
+            var plan = plans[0];
+            json["output"] = output;
+            json["output_bytes"] = new FileInfo(output).Length;
+            json["mode"] = plan.Remove ? "remove" : "keep";
+            json["precision"] = plan.FrameAccurate ? "frame-accurate" : "keyframe";
+            if (groups.Count > 0)
+                json["clips"] = new JsonArray([.. groups[0].Select(number => (JsonNode)number)]);
+            json["kept"] = Spans(plan.Kept);
+        }
+        var published = flac.Where(list => list is not null).SelectMany(list => list).ToArray();
+        if (published.Length > 0)
+            json["output_flac"] = new JsonArray([.. published.Select(path => (JsonNode)path)]);
+        foreach (var note in notes)
+            text.AppendLine(note);
+        text.Append(json.ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        }));
+        return McpText(text.ToString());
+
+        static JsonArray Spans(IReadOnlyList<ClipSpan> spans) => new([.. spans.Select(span => (JsonNode)new JsonObject
+        {
+            ["start"] = double.IsFinite(span.Start) ? span.Start : null,
+            ["end"] = span.End is { } end && double.IsFinite(end) ? end : null,
+            ["start_pts"] = span.StartPts,
+            ["end_pts"] = span.EndPts
+        })]);
+    }
+
+    /// <summary>读取工程；来源不在原位置而在工程文件夹中时改用那里的同名文件（仍须通过指纹核对），并在结果中说明。</summary>
+    private static CutterProject LoadProject(string file, List<string> notes)
+    {
+        try
+        {
+            var project = CutterProjectFile.LoadNearSources(file, out var relocated);
+            foreach (var (original, moved) in relocated)
+                notes.Add($"Source {original} was found in the project folder: {moved}");
+            return project;
+        }
+        catch (FileNotFoundException missing) when (missing.FileName is { } path && !MediaFileUtil.PathsEqual(path, file))
+        {
+            throw new McpToolException($"A project source file is missing: {path}. Put it next to the project file or at its saved location.");
+        }
+        catch (ProjectSourceChangedException changed)
+        {
+            throw new McpToolException($"The source does not match the one saved in the project: {changed.SourcePath}");
+        }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException)
+        {
+            throw new McpToolException($"The project file is invalid: {exception.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 与桌面端导出前的检查相同：写出 TS 或 M2TS、且不是按节目导出时，检查剪辑起点附近有没有完整的节目表（PAT/PMT）。
+    /// 缺少时照常导出（与桌面端选择原样导出相同），在结果中说明桌面端还能怎样处理。
+    /// 多个文件时单项读取出错不中止导出：跳过检查并说明，该项的错误留给导出时报告。
+    /// </summary>
+    private static async Task<ClipExportTask> NoteMissingTablesAsync(ClipExportTask task, int? currentProgram, bool batch,
+        List<string> notes, CancellationToken token)
+    {
+        if (task.Job is not { ChecksProgramTables: true } job)
+            return task;
+        var name = Path.GetFileName(job.OutputPath);
+        var found = await new ClipExportPreflight().FindMissingProgramTablesAsync([job.WithCurrentProgram(currentProgram)], batch,
+            null, (_, exception) => notes.Add($"{name}: the program table check was skipped ({exception.Message}); any problem " +
+                                              "with this file is reported when it is exported."), token).ConfigureAwait(false);
+        if (found.Count == 0)
+            return task;
+        var recovery = found[0].Recovery;
+        notes.Add($"{name}: no complete program tables (PAT/PMT) were found near the start of the clip; the output keeps the " +
+                  "source packets unchanged. " + (recovery is null ? UnrecoverableTables
+                      : recovery.CanSupplement
+                          ? "Exporting it from the TSCutter desktop app can add the PAT/PMT found near the cut to the start of the " +
+                            "output; nothing is re-encoded."
+                          : recovery.CanExportCurrentProgram
+                              ? $"The source's program directory lists {recovery.ProgramCount} programs, but complete information was " +
+                                $"found for only {recovery.CompletePrograms.Count}; exporting it from the TSCutter desktop app can keep " +
+                                $"only program {recovery.CurrentProgramId!.Value} with rebuilt tables."
+                              : UnrecoverableTables));
+        return task;
+    }
+
+    private const string UnrecoverableTables =
+        "Complete tables could not be recovered near the cut; players or media information tools may not recognize every track.";
+
+    /// <summary>帧精确剪辑不可用的原因。</summary>
+    private static string SupportText(FrameAccurateSupport support) => support switch
+    {
+        FrameAccurateSupport.Codec => "the video codec is not supported",
+        FrameAccurateSupport.Interlaced => "interlaced video is not supported",
+        FrameAccurateSupport.PixelFormat => "the pixel format is not supported",
+        FrameAccurateSupport.Encoder => "no matching encoder is available",
+        FrameAccurateSupport.Container => "the output container cannot hold these tracks",
+        FrameAccurateSupport.GradualRefresh => "the video uses gradual refresh without full keyframes",
+        _ => support.ToString()
+    };
+
+    /// <summary>
+    /// 规划或写出时的错误说明；不属于导出的异常返回 null，交给通用处理。<paramref name="container"/> 是出错文件的输出格式，
+    /// 不确定时为空。
+    /// </summary>
+    private static string? DescribeExportFailure(Exception exception, string container) => exception switch
+    {
+        McpToolException tool => tool.Message,
+        ClipExportPlanException plan => DescribePlanFailure(plan),
+        OutputRetainedException retained =>
+            $"The output was left at {retained.Path} because its identity changed or safe removal is unavailable.",
+        MediaOutputConflictException conflict => conflict.SameAsSource ? "The output must be a different file from the input."
+            : Directory.Exists(conflict.Path) ? $"The output path is a folder: {conflict.Path}"
+            : $"The output already exists (pass overwrite true to replace it): {conflict.Path}",
+        OutputDirectoryNotFoundException missing => $"The output folder does not exist: {missing.OutputDirectory}",
+        AudioRebuildFailedException failed => $"The audio rebuild saved in the export settings failed: {failed.InnerException!.Message}",
+        FrameAccurateExportException frame => frame.Code switch
+        {
+            FrameAccurateExportError.Unsupported => $"Frame-accurate cutting is not available for this video: {SupportText(frame.Support)}",
+            FrameAccurateExportError.SourceChanged => "The source changed while it was being exported.",
+            FrameAccurateExportError.AudioRebuildWithDtsCorrection => "This source requires video DTS correction. Frame-accurate " +
+                                                                      "export cannot rebuild audio tracks while correcting DTS.",
+            FrameAccurateExportError.AudioRebuildRequiresNativeTs =>
+                "Frame-accurate audio rebuilding is unavailable with the selected TS writer.",
+            FrameAccurateExportError.SameFile => "The output must be a different file from the input.",
+            FrameAccurateExportError.FrameNotFound or FrameAccurateExportError.NoRandomAccessPoint =>
+                $"A cut frame cannot be located in the video: {frame.Detail}",
+            _ => $"The export failed: {frame.Message}"
+        },
+        RemuxExportException remux => remux.Code switch
+        {
+            RemuxExportError.SourceChanged => "The source changed while it was being exported.",
+            RemuxExportError.SameFile => "The output must be a different file from the input.",
+            _ => $"The export failed: {$"{remux.Code}: {remux.Message}".TrimEnd(' ', ':')}"
+        },
+        TsClipMergeException merge => merge.Code switch
+        {
+            TsClipMergeErrorCode.SourceChanged => "The source changed or lost packet sync while it was being exported.",
+            TsClipMergeErrorCode.OutputMatchesSource => "The output must be a different file from the input.",
+            TsClipMergeErrorCode.NoSync => "No valid TS packet layout was found.",
+            TsClipMergeErrorCode.AudioDelayTracksUnavailable => merge.Arguments is [int target]
+                ? $"Cannot tell which audio tracks belong to program {target}: neither the program tables near the cut point nor " +
+                  "those at the start of the file list its audio. No output was written."
+                : "Cannot tell which audio tracks to delay: audio near the cut point belongs to several programs, or no audio was " +
+                  "found. No output was written.",
+            _ => "The clip ranges are not usable in this file."
+        },
+        ProjectSourceChangedException changed => $"The source does not match the one saved in the project: {changed.SourcePath}",
+        MediaMuxException mux => mux.Code switch
+        {
+            MediaMuxError.SameFile => "The output must be a different file from the input.",
+            MediaMuxError.SourceChanged => "The source changed while it was being exported.",
+            MediaMuxError.UnsupportedTrack => $"The {(container.Length > 0 ? container : "output")} container cannot hold these " +
+                                              $"tracks without re-encoding: {mux.Message}. " +
+                                              "Choose another container, such as mkv.",
+            MediaMuxError.MissingTimestamp => $"Packets without timestamps cannot be remuxed without re-encoding: {mux.Message}",
+            MediaMuxError.NonMonotonicTimestamp => $"Timestamps go backwards; this cannot be remuxed without re-encoding: {mux.Message}",
+            MediaMuxError.NoPackets => "The input has no video, audio or subtitle tracks to export.",
+            _ => $"The input cannot be read as media: {mux.Message}"
+        },
+        MediaMuxFailureException failure => $"FFmpeg failed while {failure.Operation switch
+        {
+            MediaMuxOperation.OpenInput => "opening the input",
+            MediaMuxOperation.PrepareTracks => "preparing the tracks",
+            MediaMuxOperation.CreateOutput => "creating the output",
+            MediaMuxOperation.WriteHeader => "writing the container header",
+            MediaMuxOperation.WritePackets => "writing packets",
+            MediaMuxOperation.ConvertSubtitle => "converting subtitles",
+            _ => "finishing the output"
+        }} (track: {(failure.Track.Length == 0 ? "-" : failure.Track)}): " +
+                                             (failure.Diagnostic.Length == 0 ? failure.Message
+                                                 : failure.Diagnostic.ReplaceLineEndings(" ").Trim()),
+        FFmpegException ffmpeg => $"The export failed: {ffmpeg.Message}",
+        IOException or UnauthorizedAccessException or InvalidDataException => exception.Message,
+        _ => null
+    };
+
+    private static string DescribePlanFailure(ClipExportPlanException plan)
+    {
+        var arguments = plan.Arguments;
+        return plan.Code switch
+        {
+            ClipExportPlanError.NoTimeline => "The project has no timeline clips; it only has queued exports, which export does not run.",
+            ClipExportPlanError.NoClips => "The project timeline has no clips.",
+            ClipExportPlanError.NoSelection => "No clip is selected on the project timeline; choose clips with clips or names.",
+            ClipExportPlanError.InvalidClipNumbers =>
+                $"clips must be numbers from 1 separated by commas, or ranges such as 2-5, not {arguments[0]}.",
+            ClipExportPlanError.ClipNotFound => $"There is no clip {arguments[0]}; the project has {arguments[1]} clips.",
+            ClipExportPlanError.ClipNameNotFound => ((string)arguments[1]).Length > 0
+                ? $"No clip is named \"{arguments[0]}\". Clip names in the project: {arguments[1]}"
+                : $"No clip is named \"{arguments[0]}\"; no clip in the project has a name.",
+            ClipExportPlanError.FilesNeedKeepMode =>
+                "mode separate and by_name only apply to projects that keep their clips, not ones that remove them.",
+            ClipExportPlanError.ContainerMismatch => $"The output extension \"{arguments[0]}\" does not match this project; use {arguments[1]}.",
+            ClipExportPlanError.NothingLeft => "Nothing is left after removing these ranges; no file was written.",
+            ClipExportPlanError.RemarkEnd => "A removal end does not record the packet where playback resumes (saved by an older " +
+                                             "version). Mark the end again in the TSCutter desktop app and save.",
+            ClipExportPlanError.PcmContainer => $"The export settings rebuild audio as PCM (S302M), which {arguments[2]} cannot hold " +
+                                                $"without re-encoding. Export to .{arguments[3]} instead, or change the audio output in " +
+                                                "the TSCutter desktop app.",
+            ClipExportPlanError.VideoUnavailable => $"The video track cannot be used: {arguments[0]}",
+            ClipExportPlanError.FrameAccurateUnsupported =>
+                $"Frame-accurate cutting is not available for this video: {SupportText((FrameAccurateSupport)arguments[0])}",
+            ClipExportPlanError.UnsupportedTracks => $"The {arguments[0]} container cannot hold these tracks without re-encoding: " +
+                                                     $"{arguments[1]}. Choose another container, such as mkv.",
+            ClipExportPlanError.DuplicateOutput => $"Two files would be written to the same path: {arguments[0]}",
+            ClipExportPlanError.UnsupportedContainer =>
+                $"The output extension \"{arguments[0]}\" is not supported. Use .ts, .m2ts, .mkv or .mp4.",
+            ClipExportPlanError.TsOutputNeedsTsSource => ((string)arguments[0]).Length == 0
+                ? "This source can only be cut to .mkv or .mp4."
+                : "TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).",
+            ClipExportPlanError.PointsOtherSource => "These clip points were exported from a different file (its size or content " +
+                                                    "differs). Open this file in the desktop app to relocate them.",
+            ClipExportPlanError.PointsOtherTimeline => "These clip points were saved for this file, but its timeline now starts at a " +
+                                                      "different frame (they come from an earlier version or another video track). " +
+                                                      "Open this file in the desktop app to relocate them.",
+            ClipExportPlanError.PointsTimeBased =>
+                "These clip points were made for a time-based source and have no usable byte offsets.",
+            ClipExportPlanError.PointsTrackMissing => $"The saved video track {arguments[0]} is not in the input.",
+            ClipExportPlanError.ProgramNotFound => $"Program {arguments[0]} was not found in the input or lists no streams.",
+            _ => plan.Message
+        };
+    }
+}

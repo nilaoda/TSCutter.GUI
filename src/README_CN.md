@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-`TSCutter.GUI` 是桌面应用，`TSCutter.Core` 存放不依赖界面和 FFmpeg 的共用传输流算法，`TSCutter.FFmpeg` 存放桌面端与命令行共用的 FFmpeg 绑定、运行库加载、媒体信息报告、带 HDR 色调映射的画面转换和混流引擎，`TSCutter.CLI` 是使用 `TSCutter.Core`、`TSCutter.FFmpeg` 和 System.CommandLine 的命令行工具 `tscutter`（`probe`、`mediainfo`、`audio`、`check`、`snapshot`、`copy-range`、`merge`、`concat`、`extract`、`filter`、`remux`、`repair`、`timeline`、`cut`、`export`），`TSCutter.GUI.Generators` 提供桌面语言字典和 CLI 资源的源码生成器，`TSCutter.GUI.Tests` 保存测试，`TSCutter.CLI.Tests` 覆盖 CLI 的语言选择、翻译完整性和在进程内运行的命令。
+`TSCutter.GUI` 是桌面应用，`TSCutter.Core` 存放不依赖界面和 FFmpeg 的共用传输流算法，`TSCutter.FFmpeg` 存放桌面端与命令行共用的 FFmpeg 绑定、运行库加载、媒体信息报告、带 HDR 色调映射的画面转换和混流引擎，`TSCutter.CLI` 是使用 `TSCutter.Core`、`TSCutter.FFmpeg` 和 System.CommandLine 的命令行工具 `tscutter`（`probe`、`mediainfo`、`audio`、`check`、`snapshot`、`copy-range`、`merge`、`concat`、`extract`、`filter`、`remux`、`repair`、`timeline`、`cut`、`export`），`TSCutter.Mcp` 存放 MCP 工具以及执行每次工具调用的子进程协议，不依赖命令行和界面（目前由 `tscutter mcp` 承载），`TSCutter.GUI.Generators` 提供桌面语言字典和 CLI 资源的源码生成器，`TSCutter.GUI.Tests` 保存测试，`TSCutter.CLI.Tests` 覆盖 CLI 的语言选择、翻译完整性和在进程内运行的命令。
 
 `tscutter` 的用法见[命令行工具说明](../docs/CLI_CN.md)。
 

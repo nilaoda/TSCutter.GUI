@@ -13,39 +13,33 @@ using System.Threading.Tasks;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
-namespace TSCutter.CLI;
+namespace TSCutter.Mcp;
 
 /// <summary>
-/// 执行工具调用的子进程：可执行文件和它的参数（经 dotnet 运行时为程序集路径，之后是 mcp 及语言、运行库目录）。
-/// 每次调用另起一个进程，读取请求、写出结果后退出；服务关闭它的标准输入表示取消。
+/// 执行工具调用的子进程：可执行文件和它的参数，由宿主给出。服务在这些参数之后加上 <see cref="McpTools.ToolResultOption"/>
+/// 和结果文件，要进度时再加上 <see cref="McpTools.ToolProgressOption"/> 和进度文件；宿主收到这两个选项时加载 FFmpeg，
+/// 再调用 <see cref="McpTools.RunWorkerAsync"/>。每次调用另起一个进程，读取请求、写出结果后退出；服务关闭它的标准输入表示取消。
 /// </summary>
-internal sealed record McpWorker(string Executable, IReadOnlyList<string> Arguments)
-{
-    /// <summary>当前程序作为子进程，沿用服务收到的语言与 FFmpeg 运行库目录。</summary>
-    internal static McpWorker Current(string? language, string? ffmpegRoot)
-    {
-        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("The path of tscutter is unknown.");
-        List<string> arguments = [];
-        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
-            arguments.Add(Path.Combine(AppContext.BaseDirectory, typeof(McpWorker).Assembly.GetName().Name + ".dll"));
-        arguments.Add("mcp");
-        if (language is not null)
-            arguments.AddRange(["--lang", language]);
-        if (ffmpegRoot is not null)
-            arguments.AddRange(["--ffmpeg-root", Path.GetFullPath(ffmpegRoot)]);
-        return new McpWorker(executable, arguments);
-    }
-}
+internal sealed record McpWorker(string Executable, IReadOnlyList<string> Arguments);
 
 /// <summary>
 /// 工具在子进程中执行：标准输出只能传送协议消息，而解码器等原生库可能直接往标准输出或标准错误写日志（例如 AVS2 解码器），
 /// 托管代码拦不住，各平台的 C 运行库也各不相同。子进程的标准输出和标准错误都由服务读取，碰不到协议；
 /// 调用失败时附上其中最后几行。解码崩溃也只结束这一次调用，服务继续运行。
-/// 客户端要求进度时，子进程按 --progress json 把进度写到单独的临时文件，服务边读边转为 MCP 进度通知。
+/// 客户端要求进度时，子进程把进度写到单独的临时文件（见 <see cref="McpProgress"/>），服务边读边转为 MCP 进度通知。
 /// </summary>
-internal static partial class Commands
+internal static partial class McpTools
 {
-    private const string McpToolResultOption = "--tool-result";
+    /// <summary>子进程写出结果的文件。</summary>
+    internal const string ToolResultOption = "--tool-result";
+
+    /// <summary>子进程写出进度的文件；不给出时不报告进度。</summary>
+    internal const string ToolProgressOption = "--tool-progress";
+
+    /// <summary>子进程的退出码：写出了结果、收到取消。其他退出码由宿主决定（例如 FFmpeg 不可用）。</summary>
+    internal const int WorkerSucceeded = 0;
+    internal const int WorkerCancelled = 130;
+
     private const int MaximumWorkerOutput = 4000;
 
     /// <summary>取消时等待子进程自行停止、删除本次半成品的时限，超过后强制结束。</summary>
@@ -59,7 +53,7 @@ internal static partial class Commands
     /// 取消时先关闭标准输入，让子进程按取消处理（导出会删除本次的半成品），限时内没有退出才强制结束。
     /// 给出 <paramref name="progress"/> 时，子进程的进度依次交给它，见 <see cref="FollowWorkerProgressAsync"/>。
     /// </summary>
-    internal static async Task<CallToolResult> CallMcpToolInWorkerAsync(McpWorker worker, string name,
+    internal static async Task<CallToolResult> CallToolInWorkerAsync(McpWorker worker, string name,
         IDictionary<string, JsonElement>? arguments, CancellationToken token,
         Func<ProgressNotificationValue, Task>? progress = null)
     {
@@ -88,18 +82,12 @@ internal static partial class Commands
         };
         foreach (var argument in worker.Arguments)
             start.ArgumentList.Add(argument);
-        start.ArgumentList.Add(McpToolResultOption);
+        start.ArgumentList.Add(ToolResultOption);
         start.ArgumentList.Add(resultPath);
-        // 不要进度时明确关闭，不受继承的 TSCUTTER_PROGRESS 影响；子进程的标准错误只用来说明失败原因。
         if (progressPath is not null)
         {
-            foreach (var argument in new[] { "--progress", "json", "--progress-output", progressPath })
-                start.ArgumentList.Add(argument);
-        }
-        else
-        {
-            start.ArgumentList.Add("--progress");
-            start.ArgumentList.Add("never");
+            start.ArgumentList.Add(ToolProgressOption);
+            start.ArgumentList.Add(progressPath);
         }
 
         Process process;
@@ -164,14 +152,14 @@ internal static partial class Commands
                 }
                 await reading.ConfigureAwait(false);
                 await FinishWorkerProgressAsync(following).ConfigureAwait(false);
-                if (process.ExitCode == ExitCodes.Success && File.Exists(resultPath))
+                if (process.ExitCode == WorkerSucceeded && File.Exists(resultPath))
                 {
                     await using var stream = File.OpenRead(resultPath);
                     return await JsonSerializer.DeserializeAsync(stream, CallToolResultInfo, token).ConfigureAwait(false)
                            ?? McpError("The tool process returned no result.");
                 }
                 var detail = output.Text;
-                var reason = process.ExitCode == ExitCodes.Success
+                var reason = process.ExitCode == WorkerSucceeded
                     ? "The tool process returned no result"
                     : $"The tool process exited with code {process.ExitCode}";
                 return McpError(reason + (detail.Length == 0 ? "." : $". Its last output:\n{detail}"));
@@ -234,7 +222,7 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// 跟随读取子进程写出的 JSON 进度行（见 --progress json），转为 MCP 进度：每个阶段 0–100，阶段结束（state 为 end）后
+    /// 跟随读取子进程写出的 JSON 进度行（见 <see cref="McpProgress"/>），转为 MCP 进度：每个阶段 0–100，阶段结束（state 为 end）后
     /// 累加 100，使进度值只增不减；进度值不增加的行不转发。子进程退出后读完剩余内容即结束。
     /// </summary>
     private static async Task FollowWorkerProgressAsync(string path, Func<ProgressNotificationValue, Task> progress, Task exited)
@@ -320,17 +308,16 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// 子进程一侧：从标准输入读取一行工具名和参数，执行后把结果写到指定文件。之后标准输入读到结尾表示服务要求取消
-    /// （服务退出时同样如此），按取消处理。
+    /// 子进程一侧：从标准输入读取一行工具名和参数，执行后把结果写到 <paramref name="resultPath"/>，进度写到
+    /// <paramref name="progressPath"/>（为 null 时不报告）。之后标准输入读到结尾表示服务要求取消（服务退出时同样如此），按取消处理。
+    /// FFmpeg 由宿主在调用前加载。返回 <see cref="WorkerSucceeded"/> 或 <see cref="WorkerCancelled"/>。
     /// </summary>
-    private static async Task<int> McpToolProcessAsync(CLIText text, string? ffmpegRoot, string resultPath,
-        CancellationToken token)
+    internal static async Task<int> RunWorkerAsync(string resultPath, string? progressPath, CancellationToken token)
     {
-        if (LoadFFmpeg(text, ffmpegRoot) is { } unavailable)
-            return unavailable;
+        using var progress = McpProgress.Attach(progressPath);
         var reader = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8);
         if (await reader.ReadLineAsync(token).ConfigureAwait(false) is not { } line)
-            return ExitCodes.Cancelled;
+            return WorkerCancelled;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token);
         _ = Task.Run(async () =>
         {
@@ -353,16 +340,16 @@ internal static partial class Commands
         CallToolResult result;
         try
         {
-            result = await CallMcpToolAsync(name, arguments, cancellation.Token).ConfigureAwait(false);
+            result = await CallToolAsync(name, arguments, cancellation.Token).ConfigureAwait(false);
         }
         catch (Exception) when (cancellation.IsCancellationRequested)
         {
             // 取消可能以 FFmpeg 的中断错误等形式出现，收到取消后的失败都按取消处理。
-            return ExitCodes.Cancelled;
+            return WorkerCancelled;
         }
         await using var stream = new FileStream(resultPath, FileMode.CreateNew, FileAccess.Write);
         await JsonSerializer.SerializeAsync(stream, result, CallToolResultInfo, CancellationToken.None).ConfigureAwait(false);
-        return ExitCodes.Success;
+        return WorkerSucceeded;
     }
 
     private static CallToolResult McpError(string text) =>

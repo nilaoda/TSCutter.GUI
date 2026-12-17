@@ -10,14 +10,14 @@ using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
 
-namespace TSCutter.CLI;
+namespace TSCutter.Mcp;
 
 /// <summary>
 /// 写出片段后的边界核对图：每个边界一行，片段外两帧、片段内两帧，保留的画面画绿框、剪掉的画红框。
 /// 大模型选定边界时常只看了黑场或过渡的一端；写出结果直接附上每个边界两侧的画面，不必靠它记得再去查看。
 /// 每张图最多 <see cref="ReviewRowsPerImage"/> 行，片段更多时分成几张。
 /// </summary>
-internal static partial class Commands
+internal static partial class McpTools
 {
     private const int ReviewRowsPerImage = 8;
     private const int ReviewFramesPerSide = 2;
@@ -110,7 +110,7 @@ internal static partial class Commands
             text.AppendLine("With keyframe precision this file is cut as a run of bytes, so frames next to a keyframe are kept or cut " +
                             "by where they are stored, which can differ from the order they are shown in; the borders follow the bytes.");
 
-        var status = new ProgressLine(CLIText.For(CLILanguage.English));
+        using var status = McpProgress.Open();
         try
         {
             using var reader = new FrameSnapshotReader(index, token);

@@ -9,6 +9,7 @@ using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.ViewModels;
+using TSCutter.Mcp;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Editing;
@@ -71,7 +72,7 @@ public sealed class McpClipPointParityTests
                     // 终点参数与桌面端的出点相同，是保留的最后一帧（关键帧剪辑时为关键帧）。
                     using var index = MediaClipIndex.Open(source);
                     var end = marked.EndTime;
-                    var (generated, results) = await Commands.BuildClipPointsAsync(source,
+                    var (generated, results) = await McpTools.BuildClipPointsAsync(source,
                         [new ClipPointRequest(marked.StartTime, end, "Episode", "Checked")], frameAccurate,
                         CancellationToken.None);
                     var clip = Assert.Single(generated.Clips);
@@ -85,7 +86,7 @@ public sealed class McpClipPointParityTests
 
                     // 写出后在桌面端导入：来源一致，按保存的边界直接恢复，并保持待核对标记。
                     dialogs.Path = Path.Combine(directory.FullName, "mcp.tscutpoints");
-                    await Commands.WriteClipPointsAsync(generated, dialogs.Path, overwrite: false, CancellationToken.None);
+                    await McpTools.WriteClipPointsAsync(generated, dialogs.Path, overwrite: false, CancellationToken.None);
                     await vm.ImportClipPointsCommand.ExecuteAsync(null);
                     var imported = Assert.Single(vm.Clips);
                     Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
@@ -100,7 +101,7 @@ public sealed class McpClipPointParityTests
                     dialogs.Path = Path.Combine(directory.FullName, "desktop.tscut");
                     await vm.SaveProjectAsCommand.ExecuteAsync(null);
                     var saved = await CutterProjectService.LoadAsync(dialogs.Path);
-                    var project = Commands.ProjectOf(generated);
+                    var project = McpTools.ProjectOf(generated);
                     Assert.Equal(ProjectHeader(saved), ProjectHeader(project));
                     var savedClip = Assert.Single(saved.Clips);
                     var projectClip = Assert.Single(project.Clips);
@@ -108,7 +109,7 @@ public sealed class McpClipPointParityTests
                     Assert.Equal((savedClip.Name, savedClip.Notes, savedClip.NeedsBoundaryReview),
                         (projectClip.Name, projectClip.Notes, projectClip.NeedsBoundaryReview));
                     var written = Path.Combine(directory.FullName, "mcp.tscut");
-                    await Commands.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None);
+                    await McpTools.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None);
                     await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                         .Invoke(vm, [written])!;
                     var opened = Assert.Single(vm.Clips);

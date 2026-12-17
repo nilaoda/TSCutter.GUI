@@ -12,6 +12,7 @@ using TSCutter.Core.TransportStream.Psi;
 using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
+using TSCutter.Mcp;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
@@ -130,7 +131,7 @@ public sealed class McpServerTests : IDisposable
         {
             ["path"] = JsonSerializer.SerializeToElement(FFmpegMediaFactAttribute.Sample)
         };
-        var silent = await Commands.CallMcpToolInWorkerAsync(new McpWorker(McpProcess.Executable, ["--version"]), "media_info",
+        var silent = await McpTools.CallToolInWorkerAsync(new McpWorker(McpProcess.Executable, ["--version"]), "media_info",
             arguments, CancellationToken.None);
         Assert.True(silent.IsError);
         Assert.StartsWith("The tool process returned no result. Its last output:\ntscutter ", Text(silent));
@@ -138,7 +139,7 @@ public sealed class McpServerTests : IDisposable
         var pending = Directory.GetFiles(Path.GetTempPath(), "tscutter-mcp-*.json").Length;
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Commands.CallMcpToolInWorkerAsync(
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => McpTools.CallToolInWorkerAsync(
             new McpWorker(McpProcess.Executable, ["mcp", "--lang", "en-US"]), "contact_sheet", arguments, cancelled.Token));
         Assert.Equal(pending, Directory.GetFiles(Path.GetTempPath(), "tscutter-mcp-*.json").Length);
 
@@ -176,7 +177,7 @@ public sealed class McpServerTests : IDisposable
         LoadFFmpeg();
         var worker = new McpWorker(McpProcess.Executable, ["mcp", "--lang", "en-US"]);
         List<ModelContextProtocol.ProgressNotificationValue> sheet = [];
-        var result = await Commands.CallMcpToolInWorkerAsync(worker, "contact_sheet", Arguments(new
+        var result = await McpTools.CallToolInWorkerAsync(worker, "contact_sheet", Arguments(new
         {
             path = FFmpegMediaFactAttribute.Sample, count = 4, tile_width = 96
         }), CancellationToken.None, value =>
@@ -195,7 +196,7 @@ public sealed class McpServerTests : IDisposable
             path = FFmpegMediaFactAttribute.Sample, output = points, clips = new[] { new { start = 1.5, end = 4.2 } }
         })).IsError != true);
         List<ModelContextProtocol.ProgressNotificationValue> export = [];
-        var exported = await Commands.CallMcpToolInWorkerAsync(worker, "export", Arguments(new
+        var exported = await McpTools.CallToolInWorkerAsync(worker, "export", Arguments(new
         {
             file = points, output = Path.Combine(_directory, "progress.ts")
         }), CancellationToken.None, value =>
@@ -373,10 +374,10 @@ public sealed class McpServerTests : IDisposable
             frames.Add(index.FrameAtOrAfter(frames[^1].Pts + 1)!.Value);
         var step = frames[1].Pts - frames[0].Pts;
         // 第 1 帧到第 10 帧：起止两帧都保留，时长是 10 帧，到第 10 帧显示结束。
-        var length = Commands.KeptSeconds(index, new ClipPointResult(0, 0, frames[0].Pts, frames[^1].Pts))!.Value;
+        var length = McpTools.KeptSeconds(index, new ClipPointResult(0, 0, frames[0].Pts, frames[^1].Pts))!.Value;
         Assert.Equal(10 * step * index.TimeBase.num / (double)index.TimeBase.den, length, 9);
         // 到文件结尾的片段算到最后一帧，时长与整段视频相差不到两帧。
-        var whole = Commands.KeptSeconds(index, new ClipPointResult(0, null, frames[0].Pts, null))!.Value;
+        var whole = McpTools.KeptSeconds(index, new ClipPointResult(0, null, frames[0].Pts, null))!.Value;
         Assert.InRange(whole, index.Duration - 2 * step * index.TimeBase.num / (double)index.TimeBase.den,
             index.Duration + 2 * step * index.TimeBase.num / (double)index.TimeBase.den);
     }
@@ -392,8 +393,8 @@ public sealed class McpServerTests : IDisposable
         var start = frames[10];
         var end = frames[30];
         // 字节范围止于终点帧自己的包：按字节剪辑时终点帧不在范围内，即使按显示顺序它是保留的最后一帧。
-        var rows = Commands.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)],
-            [new Commands.ByteRange(start.Position, end.Position)]);
+        var rows = McpTools.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)],
+            [new McpTools.ByteRange(start.Position, end.Position)]);
         Assert.Equal(2, rows.Count);
         foreach (var row in rows)
             Assert.All(row.Frames.Select((frame, i) => (frame!.Value, row.Borders[i])), cell =>
@@ -402,7 +403,7 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal(TileBorder.Removed, rows[1].Borders[1]);
         // 没有字节范围时按显示顺序：终点帧保留。
         Assert.Equal(TileBorder.Kept,
-            Commands.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)])[1].Borders[1]);
+            McpTools.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)])[1].Borders[1]);
     }
 
     [FFmpegMediaFact]
@@ -411,7 +412,7 @@ public sealed class McpServerTests : IDisposable
         LoadFFmpeg();
         using var index = MediaClipIndex.Open(FFmpegMediaFactAttribute.Sample);
         var first = index.FrameAtOrAfter(index.OriginPts)!.Value;
-        var rows = Commands.BoundaryRows(index, [new ClipPointResult(0, null, first.Pts, null)]);
+        var rows = McpTools.BoundaryRows(index, [new ClipPointResult(0, null, first.Pts, null)]);
         // 从第一帧开始、到文件结尾的片段只有起点一行，起点之前没有画面的两格留空。
         var row = Assert.Single(rows);
         Assert.True(row.Start);
@@ -527,27 +528,27 @@ public sealed class McpServerTests : IDisposable
     public void BlackStretchesJoinConsecutiveBlackFrames()
     {
         Assert.Equal(
-            [new Commands.BlackStretch(1, 1, 1, null, 2), new Commands.BlackStretch(3, 4, 2, 2, 5), new Commands.BlackStretch(6, 6, 1, 5, null)],
-            Commands.BlackStretches([new(1, true), new(2, false), new(3, true), new(4, true), new(5, false), new(6, true)]));
-        Assert.Empty(Commands.BlackStretches([new(1, false), new(2, false)]));
+            [new McpTools.BlackStretch(1, 1, 1, null, 2), new McpTools.BlackStretch(3, 4, 2, 2, 5), new McpTools.BlackStretch(6, 6, 1, 5, null)],
+            McpTools.BlackStretches([new(1, true), new(2, false), new(3, true), new(4, true), new(5, false), new(6, true)]));
+        Assert.Empty(McpTools.BlackStretches([new(1, false), new(2, false)]));
     }
 
     [Fact]
     public void FramesThatCannotBeDecodedAreSkippedButOtherErrorsAreNot()
     {
-        Assert.Null(Commands.TryCapture(() => throw new InvalidDataException("The frame at PTS 1 could not be decoded.")));
-        Assert.Null(Commands.TryCapture(() => throw new FFmpegException("Invalid data found when processing input", -1094995529)));
-        Assert.Throws<McpToolException>(() => Commands.TryCapture(() => throw new McpToolException("too many frames")));
-        Assert.Throws<OperationCanceledException>(() => Commands.TryCapture(() => throw new OperationCanceledException()));
+        Assert.Null(McpTools.TryCapture(() => throw new InvalidDataException("The frame at PTS 1 could not be decoded.")));
+        Assert.Null(McpTools.TryCapture(() => throw new FFmpegException("Invalid data found when processing input", -1094995529)));
+        Assert.Throws<McpToolException>(() => McpTools.TryCapture(() => throw new McpToolException("too many frames")));
+        Assert.Throws<OperationCanceledException>(() => McpTools.TryCapture(() => throw new OperationCanceledException()));
     }
 
     [Fact]
     public void OnlyAnUndecodableLastFrameIsDescribedAsTheUsualIncompleteEnding()
     {
-        var ending = Commands.UndecodableNote(1, onlyLastFrame: true);
+        var ending = McpTools.UndecodableNote(1, onlyLastFrame: true);
         Assert.Contains("last frame of the recording", ending);
         Assert.DoesNotContain("may be damaged", ending);
-        var damaged = Commands.UndecodableNote(2, onlyLastFrame: false);
+        var damaged = McpTools.UndecodableNote(2, onlyLastFrame: false);
         Assert.StartsWith("2 frame(s) could not be decoded", damaged);
         Assert.Contains("may be damaged", damaged);
     }
@@ -756,7 +757,7 @@ public sealed class McpServerTests : IDisposable
     [InlineData(4, null, 960, 3840, 2160)]
     public void SheetLayoutsStayWithinTheImageBudget(int count, int? columns, int preferred, int width, int height)
     {
-        var layout = Assert.NotNull(Commands.PlanSheet(count, columns, preferred, width, height));
+        var layout = Assert.NotNull(McpTools.PlanSheet(count, columns, preferred, width, height));
         var (sheetWidth, sheetHeight) = ContactSheet.Size(count, layout.Columns, layout.TileWidth, layout.TileHeight);
         Assert.True(sheetWidth <= 1568 && sheetHeight <= 1568, $"{sheetWidth}x{sheetHeight}");
         Assert.True((sheetWidth + 27) / 28 * ((sheetHeight + 27) / 28) <= 1568, $"{sheetWidth}x{sheetHeight}");
@@ -770,11 +771,11 @@ public sealed class McpServerTests : IDisposable
                 var (w, h) = ContactSheet.Size(count, candidate, wider, (int)Math.Round(wider * height / (double)width));
                 Assert.False(w <= 1568 && h <= 1568 && (w + 27) / 28 * ((h + 27) / 28) <= 1568, $"{candidate} columns fit {wider}");
             }
-        Assert.Null(Commands.PlanSheet(60, 1, 480, 1920, 1080));
+        Assert.Null(McpTools.PlanSheet(60, 1, 480, 1920, 1080));
         // 格子一样大时取列数多的：10 个 320×180 的格子排成每行 4 个，而不是每行 2 个。
-        Assert.Equal(new Commands.SheetLayout(4, 320, 180), Commands.PlanSheet(10, null, 320, 1920, 1080));
+        Assert.Equal(new McpTools.SheetLayout(4, 320, 180), McpTools.PlanSheet(10, null, 320, 1920, 1080));
         // 单张画面可以放大到 960 像素宽，看清角标、台标等小字。
-        Assert.Equal(new Commands.SheetLayout(1, 960, 540), Commands.PlanSheet(1, null, 960, 1920, 1080));
+        Assert.Equal(new McpTools.SheetLayout(1, 960, 540), McpTools.PlanSheet(1, null, 960, 1920, 1080));
     }
 
     [FFmpegMediaFact]
@@ -919,11 +920,11 @@ public sealed class McpServerTests : IDisposable
         var none = float.NaN;
         float[] peaks = [0.5f, 0.001f, 0.001f, 0.001f, 0.5f, none, none, 0.001f];
         static bool Quiet(float peak) => !float.IsNaN(peak) && peak < 0.01f;
-        Assert.Equal(new[] { (1, 4) }, Commands.WaveformRuns(peaks, Quiet, 3));
-        Assert.Equal(new[] { (1, 4), (7, 8) }, Commands.WaveformRuns(peaks, Quiet, 1));
-        Assert.Equal(new[] { (5, 7) }, Commands.WaveformRuns(peaks, float.IsNaN, 2));
-        Assert.Equal([0.5f, 0.001f, 0.5f, 0.001f], Commands.WaveformColumnPeaks(peaks, 2));
-        Assert.Equal([none, 0.2f], Commands.WaveformColumnPeaks([none, none, 0.2f, none], 2));
+        Assert.Equal(new[] { (1, 4) }, McpTools.WaveformRuns(peaks, Quiet, 3));
+        Assert.Equal(new[] { (1, 4), (7, 8) }, McpTools.WaveformRuns(peaks, Quiet, 1));
+        Assert.Equal(new[] { (5, 7) }, McpTools.WaveformRuns(peaks, float.IsNaN, 2));
+        Assert.Equal([0.5f, 0.001f, 0.5f, 0.001f], McpTools.WaveformColumnPeaks(peaks, 2));
+        Assert.Equal([none, 0.2f], McpTools.WaveformColumnPeaks([none, none, 0.2f, none], 2));
     }
 
     [FFmpegMediaFact]
@@ -1002,7 +1003,7 @@ public sealed class McpServerTests : IDisposable
     }
 
     private static Task<CallToolResult> CallAsync(string tool, object arguments) =>
-        Commands.CallMcpToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
+        McpTools.CallToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
             .ToDictionary(property => property.Name, property => property.Value.Clone()), CancellationToken.None);
 
     private static string Text(CallToolResult result) => string.Join('\n',

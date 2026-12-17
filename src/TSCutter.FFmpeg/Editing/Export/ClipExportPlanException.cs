@@ -63,7 +63,28 @@ internal enum ClipExportPlanError
     QueueProcessingUnused,
 
     /// <summary>两个任务写到同一个文件。参数：路径。</summary>
-    DuplicateOutput
+    DuplicateOutput,
+
+    /// <summary>剪辑不能写出这种格式。参数：输出扩展名。</summary>
+    UnsupportedContainer,
+
+    /// <summary>TS 或 M2TS 输出需要包长相同的 TS 来源。参数：来源的 TS 格式，来源不是 TS 时为空。</summary>
+    TsOutputNeedsTsSource,
+
+    /// <summary>剪辑点来自另一个文件（大小或内容不同）。</summary>
+    PointsOtherSource,
+
+    /// <summary>剪辑点保存时的时间轴起点或时间基与这个文件不同。</summary>
+    PointsOtherTimeline,
+
+    /// <summary>剪辑点按时间来源保存，没有可用的字节位置。</summary>
+    PointsTimeBased,
+
+    /// <summary>剪辑点保存的视频轨不在输入中（或不在所选节目中）。参数：PID（0x 开头的十六进制）。</summary>
+    PointsTrackMissing,
+
+    /// <summary>输入中没有这个节目，或节目没有列出任何轨道。参数：节目号。</summary>
+    ProgramNotFound
 }
 
 /// <summary>剪辑或工程导出在写出前无法执行；由调用方把 <see cref="Code"/> 与 <see cref="Arguments"/> 转为说明。</summary>

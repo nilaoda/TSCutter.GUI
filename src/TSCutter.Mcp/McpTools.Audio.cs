@@ -11,13 +11,13 @@ using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
 
-namespace TSCutter.CLI;
+namespace TSCutter.Mcp;
 
 /// <summary>
 /// MCP 的音频波形：读取一条音轨在一段时间内的峰值，画成波形图，并列出安静与没有音频数据的片段。
 /// 每次最多读取 <see cref="MaximumWaveformSeconds"/> 秒，只读这段时间前后的数据，不读取整个文件。
 /// </summary>
-internal static partial class Commands
+internal static partial class McpTools
 {
     private const double MaximumWaveformSeconds = 600;
     private const double DefaultWaveformSeconds = 60;
