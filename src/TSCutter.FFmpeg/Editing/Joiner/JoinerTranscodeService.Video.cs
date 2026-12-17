@@ -5,7 +5,7 @@ using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg.Media.Colors;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 internal sealed partial class JoinerTranscodeService
 {

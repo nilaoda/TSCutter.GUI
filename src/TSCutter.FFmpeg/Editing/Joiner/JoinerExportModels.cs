@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using FFmpeg.AutoGen.Abstractions;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 /// <summary>同一源文件中要保留的区间。终点为最后保留的一帧，null 表示保留到文件末尾。</summary>
 internal sealed record JoinerEntry(string SourcePath, IReadOnlyList<KeptRange> Ranges, int? ProgramId = null,

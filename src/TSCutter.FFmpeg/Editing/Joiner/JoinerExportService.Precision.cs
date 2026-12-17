@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.Core.Media;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 internal sealed record JoinerSourceInfo(string Container, JoinerPrecision DefaultPrecision, double Duration,
     string VideoCodec, int Width, int Height, double FrameRate, (string Codec, int Channels)[] Audio);

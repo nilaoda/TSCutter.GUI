@@ -10,10 +10,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg.Media;
-using static TSCutter.FFmpeg.Editing.JoinerExportFailure;
+using static TSCutter.FFmpeg.Editing.Joiner.JoinerExportFailure;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
-namespace TSCutter.FFmpeg.Editing;
+namespace TSCutter.FFmpeg.Editing.Joiner;
 
 internal sealed record JoinerVideoSlice(int SpanIndex, TsJoinSpan Span, long StartPosition, long EndPosition,
     long StartPts90k, long EndPts90k, long ReferenceStartPosition, long ReferenceEndPosition, IReadOnlyList<long> ExpectedPts90k,
