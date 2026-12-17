@@ -126,7 +126,7 @@ With accounts, the service also offers the tools of `tscutter mcp` (see the CLI 
 claude mcp add --transport http tscutter http://192.168.1.10:5360/mcp --header "Authorization: Bearer <token>"
 ```
 
-The tools can only read and write files in the account's two folders. A path outside them is refused without saying whether a file exists there, and clip point files and projects must refer to sources inside the folders too. `list_files` without a folder lists the two folders, so the assistant can find the recordings. Each account runs one tool call at a time and further calls wait; all accounts together run at most as many calls as the workspace process limit. Tool calls run in their own processes, apart from the account's browser workspace, so the browser can be used at the same time. Wrong tokens count towards the same limit as failed logins. The token travels in plain text over HTTP; put the service behind an HTTPS reverse proxy if it can be reached from the internet.
+The tools can only read and write files in the account's two folders. A path outside them is refused without saying whether a file exists there, and clip point files and projects must refer to sources inside the folders too. `list_files` without a folder lists the two folders, so the assistant can find the recordings. Each account runs one tool call at a time and further calls wait, sending progress notifications while they wait; all accounts together run at most as many calls as the workspace process limit. Tool calls run in their own processes, apart from the account's browser workspace, so the browser can be used at the same time. Wrong tokens count towards the same limit as failed logins. The token travels in plain text over HTTP; put the service behind an HTTPS reverse proxy if it can be reached from the internet.
 
 On a headless service, manage tokens with `--web-user`; a running service applies the change like other account changes:
 
@@ -137,6 +137,16 @@ TSCutterGUI --web-user token-revoke alice claude-code
 ```
 
 The single-user service with a pairing code has no accounts, so its `/mcp` accepts no token.
+
+## AI assistants on this computer (MCP service)
+
+Under **Settings → MCP**, **Enable the MCP service for AI assistants** offers the tools of `tscutter mcp` over HTTP while TSCutter is running, at `http://127.0.0.1:5361/mcp` by default. Turning it on without an access token creates one; the token is shown once, together with a client configuration example, and only its digest is saved. **Regenerate** replaces the token: clients that use the old one are disconnected, and their running or waiting calls stop (an export stopped this way leaves no partial file). The port and **Allow access from the local network** take effect when you click **OK** or **Apply**. The tab shows the addresses clients connect to, or why the service could not start, for example when the port is in use. Clients send the token as `Authorization: Bearer <token>`, for example in Claude Code:
+
+```sh
+claude mcp add --transport http tscutter http://127.0.0.1:5361/mcp --header "Authorization: Bearer <token>"
+```
+
+As with `tscutter mcp`, the tools can read and write any file your account can access. Up to four calls run at the same time and further calls wait. A waiting call sends progress notifications that say how many calls are ahead of it, so clients that give up on calls without progress keep waiting. Requests from web pages in a browser are refused, and wrong tokens are limited per address. On the local network the token travels in plain text over HTTP. Closing TSCutter stops the service and any running call. For an assistant on the same computer that can start programs, `tscutter mcp` needs neither the app nor a token.
 
 ## Remove mode
 

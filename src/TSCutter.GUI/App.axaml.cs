@@ -17,6 +17,7 @@ using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.FrameSearch;
+using TSCutter.GUI.Services.Mcp;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Web;
@@ -167,6 +168,18 @@ public partial class App : Application
         {
             SystemProgressService.Initialize(progressDesktop, () => configService.CurrentConfig.ShowSystemProgress);
             progressDesktop.Exit += (_, _) => WebUiLauncher.StopWithOwner();
+            // 本机 MCP 服务只在桌面端进程中运行，网页端编辑进程不会到达这里。
+            var mcp = new DesktopMcpService(() => configService.CurrentConfig);
+            DesktopMcpService.Current = mcp;
+            var settings = configService.CurrentConfig;
+            if (settings.McpServiceEnabled)
+                _ = mcp.ApplyAsync(true, settings.McpServicePort, settings.McpServiceAllowLan);
+            progressDesktop.Exit += (_, _) =>
+            {
+                // 退出时停止服务，正在执行的工具调用及其子进程随之结束。在线程池上等候，避免续体排回被阻塞的界面线程。
+                if (!Task.Run(() => mcp.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(6)))
+                    Console.Error.WriteLine("The MCP service did not stop in time.");
+            };
         }
 
         // Clean copies left behind by an earlier update, then report its result.

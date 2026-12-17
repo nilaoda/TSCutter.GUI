@@ -112,6 +112,30 @@ public sealed class WebUiMcpTests : IDisposable
     }
 
     [Fact]
+    public async Task AfterTooManyWrongTokensEvenTheRightTokenIsRefused()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        var input = _root.CreateSubdirectory("input").FullName;
+        var output = _root.CreateSubdirectory("output").FullName;
+        var (saved, secret) = WebUiMcpTokens.Create("assistant");
+        var store = new WebUiLoginStore();
+        store.UpdateAccounts([new WebUiAccount { UserName = "alice", PasswordHash = WebUiPassword.Hash("test-password"), McpTokens = [saved] }]);
+        await using var server = new WebUiServer(new WebUiServerOptions(new MediaWorkspace(input, output), 0, false, 2, null,
+            "Standard", "en-US", false, "unused-worker"), store);
+        await server.StartAsync(token);
+        var endpoint = new Uri($"http://127.0.0.1:{server.Port}{WebUiServer.McpPath}");
+        using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            using var wrong = await PostAsync(http, endpoint, WebUiMcpTokens.Create("guess").Secret, null, token);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        }
+        using var right = await PostAsync(http, endpoint, secret, null, token);
+        Assert.Equal(HttpStatusCode.TooManyRequests, right.StatusCode);
+    }
+
+    [Fact]
     public async Task WithdrawingAccessStopsRunningAndQueuedCalls()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -147,9 +171,12 @@ public sealed class WebUiMcpTests : IDisposable
         // 撤销令牌：正在执行的调用和排在它后面的调用都停止。
         await using (var client = await Connect(endpoint, firstSecret, token))
         {
-            var calls = Enumerable.Range(0, 2).Select(_ => client.CallToolAsync("media_info", arguments, cancellationToken: token).AsTask()).ToArray();
+            // 同一账号的调用依次执行，排队的调用收到进度通知。
+            var logs = new[] { new ProgressLog(), new ProgressLog() };
+            var calls = logs.Select(log => client.CallToolAsync("media_info", arguments, log, cancellationToken: token).AsTask()).ToArray();
             await WaitForAsync(() => File.Exists(started), token);
-            await Task.Delay(300, token);
+            await WaitForAsync(() => logs.Any(log => log.Values.Any(value =>
+                value.Message?.StartsWith("Waiting to start", StringComparison.Ordinal) == true)), token);
             await server.UpdateAccountsAsync([alice with { McpTokens = [second] }]);
             foreach (var result in await Task.WhenAll(calls))
             {

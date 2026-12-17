@@ -128,6 +128,11 @@ public class AppConfig : ObservableObject
     public int WebUiMaxWorkers { get; set; } = 4;
     [JsonIgnore]
     public List<WebUiAccount> WebUiAccounts { get; set; } = [];
+    // 桌面端本机 MCP 服务：随桌面端运行，供本机或局域网的 AI 助手调用剪辑工具。令牌只保存摘要。
+    public bool McpServiceEnabled { get; set; }
+    public int McpServicePort { get; set; } = DefaultMcpServicePort;
+    public bool McpServiceAllowLan { get; set; }
+    public WebUiMcpToken? McpServiceToken { get; set; }
     public ThumbnailSheetPreferences ThumbnailSheetPreferences { get; set; } = new();
     // 最近打开的视频、光盘和工程；关闭记录时同时清空。
     public bool RememberRecentItems { get; set; } = true;
@@ -173,6 +178,7 @@ public class AppConfig : ObservableObject
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
     public const int DefaultAutoSaveIntervalSeconds = 60;
+    public const int DefaultMcpServicePort = 5361;
     public const int MinAutoSaveIntervalSeconds = 15;
     public const int MaxAutoSaveIntervalSeconds = 3600;
 
