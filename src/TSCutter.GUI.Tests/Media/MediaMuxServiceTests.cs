@@ -14,6 +14,25 @@ public sealed class MediaMuxServiceTests
     private static MediaMuxTrack Select(MediaMuxSource source, int index, decimal offset = 0, string language = "eng", string title = "") =>
         new(source, source.Streams.Single(stream => stream.Index == index), language, title, offset, true, false);
 
+    [FFmpeg.NativeMediaFact("frameaccurate")]
+    public async Task RemuxesFieldPairsSharingOnePes()
+    {
+        // 一帧两个场同在一个 PES 的 TS 重新封装为 MP4/MKV：第二场补上时间戳后可直接复制，保留每一帧。
+        using var directory = new TemporaryDirectory();
+        var service = new MediaMuxService();
+        var path = Path.Combine(FFmpeg.NativeTestEnvironment.FixtureDirectory("frameaccurate"), "field-pair-pes.ts");
+        var source = await service.ProbeAsync(path);
+        var count = FrameAccurateExportTests.DecodeNumbers(path).Count;
+        foreach (var container in new[] { "mp4", "mkv" })
+        {
+            var output = Path.Combine(directory.Path, "out." + container);
+            await service.ExportAsync(new(output, container, [Select(source, 0)]));
+            Assert.Equal(Enumerable.Range(0, count), FrameAccurateExportTests.DecodeNumbers(output));
+            FrameAccurateExportTests.Decode(output, out var errors);
+            Assert.Equal(0, errors);
+        }
+    }
+
     [Fact]
     public void ValidationProtectsSourcesAndRescalingKeepsLongFractionalTimestamps()
     {

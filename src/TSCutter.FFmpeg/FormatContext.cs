@@ -22,6 +22,7 @@ public unsafe class FormatContext : SafeHandle
         => value is null ? null : (AVFormatContext*)value.handle;
     private Packet? reusablePacket;
     private TsHevcTimestampRecovery?[]? timestampRecovery;
+    private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
     private bool readingPackets;
     private AVFormatContext* Raw => (AVFormatContext*)handle;
     public IReadOnlyList<MediaStream> Streams { get; private set; } = [];
@@ -52,6 +53,7 @@ public unsafe class FormatContext : SafeHandle
         for (var i = 0; i < streams.Length; i++) streams[i] = new MediaStream(Raw->streams[i]);
         Streams = streams;
         timestampRecovery = this is MediaInputFile file ? TsHevcTimestampRecovery.Create(file) : null;
+        fieldTimestampRecovery = H264FieldTimestampRecovery.Create(Raw);
         var programs = new MediaProgram[Raw->nb_programs];
         for (var i = 0; i < programs.Length; i++) programs[i] = new MediaProgram(Raw->programs[i]);
         Programs = programs;
@@ -68,6 +70,9 @@ public unsafe class FormatContext : SafeHandle
     {
         if (timestampRecovery is not null)
             foreach (var recovery in timestampRecovery)
+                recovery?.Reset();
+        if (fieldTimestampRecovery is not null)
+            foreach (var recovery in fieldTimestampRecovery)
                 recovery?.Reset();
     }
 
@@ -102,6 +107,9 @@ public unsafe class FormatContext : SafeHandle
             recovery.Observe(packet);
             RecoveredHevcPesPosition = recovery.PicturePesPosition;
         }
+        // TS 中一帧的两个场同在一个 PES 时，给第二场补上时间戳，各处都按两个场各占一个 PES 处理。
+        if (result >= 0 && fieldTimestampRecovery is not null && (uint)packet.StreamIndex < fieldTimestampRecovery.Length)
+            fieldTimestampRecovery[packet.StreamIndex]?.Observe(packet);
         return result;
     }
 
