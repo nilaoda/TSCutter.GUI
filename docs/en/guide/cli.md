@@ -116,7 +116,7 @@ tscutter repair damaged.ts --donor backup.ts --analyze-only
 | `remux` | Select tracks from one or more sources and mux them into a new container |
 | `timeline` | Analyze or repair the clock of one 188-byte TS recording |
 | `repair` | Repair an 188-byte TS using other recordings of the same program, with optional combined coverage |
-| `extract`, `edit` | Extract raw elementary streams, or edit TS programs, PIDs, languages and other fields |
+| `extract`, `edit` | Extract raw elementary streams, or edit TS programs, PIDs, languages and other fields; `edit --detect-codecs` checks codec declarations and `--fix-codecs` corrects them from the detection |
 | `copy-range`, `merge` | Copy a byte range, or join several ranges from the same TS file |
 
 Give every `remux` source with `-i`. When writing from multiple sources, select tracks with `--track source:stream`, using the stream indices from `probe`. **Stream indices and TS PIDs are different**: `extract --pid`, `filter --keep-pid` and similar options use PIDs. Check each command's help for supported packet formats and options.

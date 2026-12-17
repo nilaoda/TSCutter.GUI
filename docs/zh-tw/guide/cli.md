@@ -116,7 +116,7 @@ tscutter repair damaged.ts --donor backup.ts --analyze-only
 | `remux` | 選擇一個或多個來源的軌道，混流為新容器 |
 | `timeline` | 分析或修復單份 188 位元組 TS 的時間軸 |
 | `repair` | 用同一節目的其他錄製修復 188 位元組 TS，可選合併覆蓋範圍 |
-| `extract`、`edit` | 提取原始 ES，或編輯 TS 的節目、PID、語言等資訊 |
+| `extract`、`edit` | 提取原始 ES，或編輯 TS 的節目、PID、語言等資訊；`edit --detect-codecs` 檢查編碼宣告，`--fix-codecs` 依偵測結果修正 |
 | `copy-range`、`merge` | 按位元組複製區間，或合併同一 TS 檔案內的多個區間 |
 
 `remux` 的每個來源都用 `-i` 指定。多來源寫出時，使用 `--track 來源:串流` 選擇軌道；串流索引來自 `probe`。**串流索引與 TS PID 不同**，`extract --pid`、`filter --keep-pid` 等選項使用 PID。各命令支援的封包格式和參數見命令說明。
