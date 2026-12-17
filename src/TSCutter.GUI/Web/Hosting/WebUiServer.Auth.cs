@@ -12,8 +12,7 @@ namespace TSCutter.GUI.Web;
 internal sealed partial class WebUiServer
 {
     private readonly SemaphoreSlim loginSlots = new(2, 2);
-    private readonly object attemptsGate = new();
-    private readonly Dictionary<string, (DateTimeOffset Since, int Count)> attempts = [];
+    private readonly WebUiAttemptLimiter attempts = new();
 
     private WebUiLogin? Authenticate(HttpContext context) =>
         context.Request.Cookies.TryGetValue(WebUiHttp.CookieName(context.Request), out var cookie)
@@ -29,26 +28,7 @@ internal sealed partial class WebUiServer
         return Results.Text("remembered");
     }
 
-    private bool AllowLogin(string address)
-    {
-        lock (attemptsGate)
-        {
-            var now = DateTimeOffset.UtcNow;
-            foreach (var key in attempts.Where(pair => now - pair.Value.Since >= TimeSpan.FromMinutes(1)).Select(pair => pair.Key).ToArray())
-                attempts.Remove(key);
-            if (!attempts.TryGetValue(address, out var previous))
-            {
-                if (attempts.Count >= 1024)
-                    return false;
-                attempts[address] = (now, 1);
-                return true;
-            }
-            if (previous.Count >= 8)
-                return false;
-            attempts[address] = (previous.Since, previous.Count + 1);
-            return true;
-        }
-    }
+    private bool AllowLogin(string address) => attempts.Allow(address);
 
     private async Task<IResult> LoginAsync(HttpContext context)
     {

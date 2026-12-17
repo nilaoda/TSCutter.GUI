@@ -22,14 +22,14 @@ namespace TSCutter.GUI.Web;
 /// <summary>
 /// 网页端在同一端口的 <c>/mcp</c> 上提供 MCP 服务（Streamable HTTP，不保存会话）：客户端用账号的 MCP 访问令牌认证，
 /// 只能读写该账号的输入、输出目录。每次工具调用在单独的子进程中执行；同一账号的调用依次执行，
-/// 所有账号同时执行的调用不超过编辑进程的上限。令牌被撤销、账号被停用或目录被修改后，该令牌正在执行和排队的调用随即停止。
+/// 所有账号同时执行的调用不超过编辑进程的上限，排队期间发送进度通知。令牌被撤销、账号被停用或目录被修改后，该令牌正在执行和排队的调用随即停止。
 /// </summary>
 internal sealed partial class WebUiServer
 {
     internal const string McpPath = "/mcp";
     private static readonly object McpCallerKey = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> mcpTurns = [];
-    private readonly SemaphoreSlim mcpSlots = new(Math.Clamp(options.MaxWorkers, 1, 16), Math.Clamp(options.MaxWorkers, 1, 16));
+    private readonly ConcurrentDictionary<string, McpCallQueue> mcpTurns = [];
+    private readonly McpCallQueue mcpSlots = new(Math.Clamp(options.MaxWorkers, 1, 16));
     private readonly string? ffmpegPath = ReadFFmpegPath(options.Preferences);
     private readonly ConcurrentDictionary<McpCall, byte> mcpCalls = [];
 
@@ -64,12 +64,19 @@ internal sealed partial class WebUiServer
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
+        // 无效的令牌与输错口令一样计入同一地址的尝试次数；已达上限的地址在核对令牌之前就拒绝，猜中也不能通过。
+        var address = context.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
+        if (attempts.IsBlocked(address))
+        {
+            context.Response.Headers.RetryAfter = "60";
+            context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            return;
+        }
         var authorization = context.Request.Headers.Authorization.ToString();
         var secret = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? authorization[7..].Trim() : null;
         if (logins.AuthenticateMcp(secret) is not { } account)
         {
-            // 无效的令牌与输错口令一样计入同一地址的尝试次数。
-            if (!AllowLogin(context.Connection.RemoteIpAddress?.ToString() ?? string.Empty))
+            if (!AllowLogin(address))
             {
                 context.Response.Headers.RetryAfter = "60";
                 context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -116,7 +123,8 @@ internal sealed partial class WebUiServer
                     // 认证之后、排队期间令牌也可能被撤销，开始执行前再核对一次。
                     if (!McpCallerAllowed(caller))
                         return McpRevoked();
-                    using var turn = await WaitForMcpTurnAsync(caller.AccountId, revoked.Token);
+                    using var turn = await WaitForMcpTurnAsync(caller.AccountId,
+                        ahead => McpTools.ReportQueuedAsync(request, ahead, revoked.Token), revoked.Token);
                     if (!McpCallerAllowed(caller))
                         return McpRevoked();
                     return await call(request, revoked.Token);
@@ -163,32 +171,27 @@ internal sealed partial class WebUiServer
     };
 
     // 同一账号的工具调用依次执行，客户端同时发出的调用排队等候；所有账号同时执行的调用不超过上限。
-    private async Task<IDisposable> WaitForMcpTurnAsync(string accountId, CancellationToken token)
+    // 排队期间（先在账号内，再等空闲位置）通过 report 报告前面有几个调用在等。
+    private async Task<IDisposable> WaitForMcpTurnAsync(string accountId, Func<int, Task> report, CancellationToken token)
     {
-        var own = mcpTurns.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
-        await own.WaitAsync(token);
+        var own = await mcpTurns.GetOrAdd(accountId, _ => new McpCallQueue(1)).EnterAsync(report, token);
         try
         {
-            await mcpSlots.WaitAsync(token);
+            return new McpTurn(own, await mcpSlots.EnterAsync(report, token));
         }
         catch
         {
-            own.Release();
+            own.Dispose();
             throw;
         }
-        return new McpTurn(own, mcpSlots);
     }
 
-    private sealed class McpTurn(SemaphoreSlim own, SemaphoreSlim slots) : IDisposable
+    private sealed class McpTurn(IDisposable own, IDisposable slot) : IDisposable
     {
-        private int released;
-
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref released, 1) != 0)
-                return;
-            slots.Release();
-            own.Release();
+            slot.Dispose();
+            own.Dispose();
         }
     }
 

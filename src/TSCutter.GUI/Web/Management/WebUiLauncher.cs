@@ -523,7 +523,7 @@ internal static partial class WebUiLauncher
                 secret = created.Secret;
             });
             if (secret is not null)
-                await ShowMcpTokenAsync(window, account.UserName, name, secret, McpAddress());
+                await ShowMcpTokenAsync(window, $"{LocalizationManager.Instance.String_WebUi_McpTokens} - {account.UserName}", name, secret, McpAddress());
         };
         window.ResetPassword.Click += async (_, _) =>
         {

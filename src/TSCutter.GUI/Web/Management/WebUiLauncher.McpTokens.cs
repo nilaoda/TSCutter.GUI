@@ -106,7 +106,8 @@ internal static partial class WebUiLauncher
         return await dialog.ShowDialog<string?>(owner);
     }
 
-    private static Task ShowMcpTokenAsync(Window owner, string userName, string tokenName, string secret, string address)
+    /// <summary>显示新建的令牌（只显示这一次）、服务地址和客户端配置示例。<paramref name="plainHttpNotice"/> 为 true 时提醒令牌经 HTTP 明文传输。</summary>
+    internal static Task ShowMcpTokenAsync(Window owner, string title, string heading, string secret, string address, bool plainHttpNotice = true)
     {
         var strings = LocalizationManager.Instance;
         var configuration = McpClientConfiguration(address, secret);
@@ -122,7 +123,7 @@ internal static partial class WebUiLauncher
         var close = new Button { Content = strings.String_Window_Close, IsDefault = true, IsCancel = true, MinWidth = 80 };
         var dialog = new ClassicWindow
         {
-            Title = $"{strings.String_WebUi_McpTokens} - {userName}",
+            Title = title,
             Width = 540,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
@@ -136,7 +137,7 @@ internal static partial class WebUiLauncher
                 Spacing = 12,
                 Children =
                 {
-                    new TextBlock { Text = tokenName, FontWeight = FontWeight.SemiBold },
+                    new TextBlock { Text = heading, FontWeight = FontWeight.SemiBold },
                     new TextBlock { Text = strings.String_WebUi_McpTokenShownOnce, TextWrapping = TextWrapping.Wrap },
                     new StackPanel { Spacing = 5, Children = { new TextBlock { Text = strings.String_WebUi_McpAddress }, Field(address, strings.String_WebUi_McpAddress) } },
                     new StackPanel { Spacing = 5, Children = { new TextBlock { Text = strings.String_WebUi_McpToken }, Field(secret, strings.String_WebUi_McpToken) } },
@@ -145,7 +146,11 @@ internal static partial class WebUiLauncher
                         new TextBlock { Text = strings.String_WebUi_McpClientConfig },
                         Field(configuration, strings.String_WebUi_McpClientConfig)
                     }},
-                    new TextBlock { Classes = { "hint" }, FontSize = 12, Text = strings.String_WebUi_McpHttpNotice, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock
+                    {
+                        Classes = { "hint" }, FontSize = 12, Text = strings.String_WebUi_McpHttpNotice, TextWrapping = TextWrapping.Wrap,
+                        IsVisible = plainHttpNotice
+                    },
                     new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { copyToken, copyConfiguration, close } }
                 }
             }

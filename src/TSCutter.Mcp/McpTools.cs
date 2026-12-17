@@ -209,12 +209,18 @@ internal static partial class McpTools
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, stopping);
         var cancel = linked.Token;
+        // 客户端在请求中给出进度标记时才发送进度通知。
+        var progress = McpProgressSender.For(request);
         return await CallToolInWorkerAsync(worker, request.Params?.Name ?? "", request.Params?.Arguments, cancel,
-            // 客户端在请求中给出进度标记时才发送进度通知。
-            request.Params?.ProgressToken is { } progressToken
-                ? value => request.Server.NotifyProgressAsync(progressToken, value, cancellationToken: cancel)
-                : null, scope).ConfigureAwait(false);
+            progress is null ? null : value => progress.ReportAsync(value, cancel), scope).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 调用还在排队时发送进度通知，说明前面有几个调用在等；客户端没有给出进度标记时不发送。
+    /// 与执行时的进度共用同一个只增不减的进度值。
+    /// </summary>
+    internal static Task ReportQueuedAsync(RequestContext<CallToolRequestParams> request, int ahead, CancellationToken token) =>
+        McpProgressSender.For(request)?.QueuedAsync(ahead, token) ?? Task.CompletedTask;
 
     /// <summary>
     /// 执行一个工具：参数错误和无法完成的请求作为工具错误返回，说明文字交给大模型；取消照常传播。

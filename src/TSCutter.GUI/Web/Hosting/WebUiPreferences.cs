@@ -31,6 +31,10 @@ internal static class WebUiPreferences
         snapshot.WebUiEnableIpv6 = false;
         snapshot.WebUiAccounts = [];
         snapshot.WebUiMaxWorkers = 4;
+        snapshot.McpServiceEnabled = false;
+        snapshot.McpServicePort = AppConfig.DefaultMcpServicePort;
+        snapshot.McpServiceAllowLan = false;
+        snapshot.McpServiceToken = null;
         snapshot.AutoSaveRecovery = false;
         snapshot.ShowSystemProgress = false;
         return JsonSerializer.Serialize(snapshot, format);
