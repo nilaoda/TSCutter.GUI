@@ -6,7 +6,7 @@ Start remote editing from the desktop settings, or run TSCutter.GUI from the com
 
 1. On the host, open **Tools → Remote Editing**. Select existing default open and save folders. They can be the same or contain one another.
 2. Add usernames and passwords under **User accounts**. Each account can use the global default folders or have its own.
-3. Start the service, copy an access link, and give it to the user along with their account credentials. Users open the link in a browser and sign in. Each account allows one controlling browser at a time.
+3. Start the service, copy an access link, and give it to the user along with their account credentials. Users open the link in a browser and sign in. Each account allows one controlling browser at a time. When another browser is already connected, for example a page left open elsewhere or one whose network dropped, **Continue here** disconnects it and moves the workspace to this browser with its editing state; the other page shows that the workspace is in use elsewhere.
 
 **Allow access from this local network** is on by default; turn it off to accept connections only from this computer. The host's local editor is locked while the service runs. Closing the remote settings window keeps the service running; **Stop remote editing**, or confirming that you want to close the host, stops all its workspaces.
 
@@ -144,4 +144,4 @@ The running headless account service applies account changes through filesystem 
 
 ### Single-user pairing mode
 
-Without `--accounts`, sign in with the pairing code printed in the terminal; desktop accounts are not used. Enter `pair` to generate a new code, revoke paired browser access and disconnect the current browser.
+Without `--accounts`, sign in with the pairing code printed in the terminal; desktop accounts are not used. Enter `pair` to generate a new code, revoke paired browser access and disconnect the current browser. A new browser can pair while another one is connected, and a paired browser can take over with **Continue here** as well.
