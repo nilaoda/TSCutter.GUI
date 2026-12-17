@@ -1442,6 +1442,33 @@ public sealed class FrameAccurateExportTests
         }
     }
 
+    [NativeMediaFact("frameaccurate")]
+    public async Task CutsFieldPairsSharingOnePes()
+    {
+        // 场编码（PAFF）的一帧两个场同在一个 PES，第二场解复用后没有时间戳：
+        // 起点在 GOP 中间（片头重新编码后复制到末尾）、恰好一个完整 GOP（全部复制）、首尾都重新编码且中间复制。
+        var source = Fixture("field-pair-pes.ts");
+        var frames = DecodeFrames(source);
+        foreach (var (start, end) in new (int, int?)[] { (30, null), (25, 49), (10, 60) })
+        {
+            var output = Temporary("field-pair-pes.ts");
+            try
+            {
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[start], end is { } e ? frames[e] : null, Settings(source))]));
+                Assert.Equal(Enumerable.Range(start, (end ?? frames.Count - 1) - start + 1), DecodeNumbers(output));
+                var report = Assert.Single(service.Reports);
+                Assert.True(report.CopiedPackets > 0);
+                Assert.Equal(start % 25 == 0 && end is { } last && (last + 1) % 25 == 0, report.EncodedFrames == 0);
+                AssertSlicesCopied(source, output, report.CopyStartPts!.Value, report.CopyEndPts);
+                AssertTimestamps(output);
+                AssertFieldFlags(output, FieldFlags(source).Single());
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
     /// <summary>输出每一帧的隔行/场序标志（AV_FRAME_FLAG_INTERLACED、TOP_FIELD_FIRST）都与源一致。</summary>
     private static void AssertFieldFlags(string path, int expected)
     {

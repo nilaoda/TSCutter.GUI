@@ -69,6 +69,34 @@ public sealed class JoinerExportServiceTests
         }
     }
 
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task JoinsFieldPairsSharingOnePesAtKeyframesWithoutEncoding(bool keyFrame)
+    {
+        // 一帧两个场同在一个 PES 的 TS：在 GOP 边界拼接时与两个场各占一个 PES 一样直接复制，不需要重新编码。
+        var precision = keyFrame ? JoinerPrecision.KeyFrame : JoinerPrecision.FrameAccurate;
+        var source = Fixture("field-pair-pes.ts");
+        var output = Temporary("ts");
+        using var index = MediaClipIndex.Open(source);
+        var frames = FrameAccurateExportTests.Decode(source, out _);
+        JoinerEntry[] entries = [new(source, [Range(index, frames, 25, 49)]), new(source, [Range(index, frames, 0, 24)])];
+        try
+        {
+            var inspection = await JoinerExportService.InspectAsync(entries, precision, "ts");
+            Assert.False(inspection.RequiresTranscode);
+            Assert.Empty(inspection.Notices);
+            await JoinerExportService.ExportAsync(output, entries, precision, allowTranscode: false, approvedInspection: inspection);
+            Assert.Equal(Enumerable.Range(25, 25).Concat(Enumerable.Range(0, 25)), FrameAccurateExportTests.DecodeNumbers(output));
+            FrameAccurateExportTests.Decode(output, out var errors);
+            Assert.Equal(0, errors);
+        }
+        finally
+        {
+            File.Delete(output);
+        }
+    }
+
     [NativeMediaFact("frameaccurate", requiredFiles: new[] { "h264.ts", "joiner-mpeg2.ts" })]
     public async Task VideoRepairUsesKeptDurationAndRequiresApproval()
     {
