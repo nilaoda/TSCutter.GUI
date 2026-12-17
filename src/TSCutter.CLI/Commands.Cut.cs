@@ -66,7 +66,7 @@ internal static partial class Commands
         bool remove, string? pointsPath, bool frameAccurate, int? programId, int? videoPid, IReadOnlyList<int> excludedPids,
         int audioDelayMs, DolbyERequest dolbyE, MergeRequest? merge, TsOutputProcessing processing, string? ffmpegRoot,
         JsonObject? json, CancellationToken token, bool overwrite = false,
-        MissingTablesMode missingTables = MissingTablesMode.Keep)
+        MissingTablesMode missingTables = MissingTablesMode.Auto)
     {
         var rebuildRequested = dolbyE.TranscodedPids.Count > 0 || merge is not null;
         inputPath = Path.GetFullPath(inputPath);
@@ -86,7 +86,7 @@ internal static partial class Commands
             CLIConsole.Error(processingError);
             return ExitCodes.InvalidArguments;
         }
-        if (missingTables != MissingTablesMode.Keep && container is not ("ts" or "m2ts"))
+        if (missingTables is not (MissingTablesMode.Auto or MissingTablesMode.Keep) && container is not ("ts" or "m2ts"))
         {
             CLIConsole.Error(text.String_Cut_MissingTablesNeedsTs);
             return ExitCodes.InvalidArguments;

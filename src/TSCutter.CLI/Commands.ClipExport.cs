@@ -18,10 +18,11 @@ using System.Text.Json.Nodes;
 namespace TSCutter.CLI;
 
 /// <summary>
-/// TS 剪辑起点附近缺少完整节目表（PAT/PMT）时的处理，对应桌面端导出前的四个选择：
+/// TS 剪辑起点附近缺少完整节目表（PAT/PMT）时的处理。Auto 与桌面端提示的默认按钮相同：能补充时补充节目表，
+/// 否则能仅导出当前节目时这样导出，都不行时原样导出；其余四个对应桌面端导出前的选择：
 /// 原样导出、补充节目表、仅导出当前节目、取消。
 /// </summary>
-internal enum MissingTablesMode { Keep, Supplement, CurrentProgram, Stop }
+internal enum MissingTablesMode { Auto, Keep, Supplement, CurrentProgram, Stop }
 
 internal static partial class Commands
 {
@@ -265,6 +266,8 @@ internal static partial class Commands
     /// 缺少时在切点前后查找可用的节目表，再按 <paramref name="mode"/> 处理：原样导出时在标准错误上说明可用的处理方式；
     /// 补充节目表时把切点附近的 PAT/PMT 补到输出开头；仅导出当前节目时只写出该节目并重建节目表；
     /// 选择停止，或所选方式在这份素材上不可用时，报告并且不写出任何文件。
+    /// 自动处理时选这份素材可用的方式（先补充，再仅导出当前节目，都不行时原样导出），并在标准错误上说明。
+    /// 节目表完整时不做任何改动。
     /// <paramref name="currentProgram"/> 是剪辑视频所在的节目（帧精确剪辑由导出准备确定）。
     /// 批量导出（<paramref name="batch"/>）与桌面端相同，单项读取出错时不中止整批：尚未确认缺表时跳过检查并提示，
     /// 该项的错误留给导出时报告；已确认缺表但查找节目表出错时按找不回节目表处理。
@@ -281,6 +284,16 @@ internal static partial class Commands
         if (found.Count == 0)
             return task;
         var recovery = found[0].Recovery;
+        if (mode == MissingTablesMode.Auto)
+        {
+            mode = recovery is { CanSupplement: true } ? MissingTablesMode.Supplement
+                : recovery is { CanExportCurrentProgram: true } ? MissingTablesMode.CurrentProgram
+                : MissingTablesMode.Keep;
+            if (mode == MissingTablesMode.Supplement)
+                CLIConsole.Warning(text.String_Cut_TablesSupplemented(name));
+            else if (mode == MissingTablesMode.CurrentProgram)
+                CLIConsole.Warning(text.String_Cut_TablesCurrentProgramUsed(name, recovery!.CurrentProgramId!.Value));
+        }
         switch (mode)
         {
             case MissingTablesMode.Keep:

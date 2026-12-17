@@ -88,7 +88,7 @@ internal static partial class McpTools
     /// <summary>
     /// 按剪辑点文件或工程导出，导出设置都取工程保存的值：剪辑点文件写成一个文件；工程可以按序号或名称选择片段，
     /// 也可以每个片段或每个名称各写一个文件到 output 指定的文件夹。规划与执行和桌面端导出相同；
-    /// 剪辑起点附近缺少节目表时原样导出并在结果中说明。进度按文件报告。
+    /// 剪辑起点附近缺少节目表时按 missing_tables 处理，与桌面端导出前的选择相同，默认按提示的默认按钮处理并在结果中说明。进度按文件报告。
     /// </summary>
     private static async Task<CallToolResult> McpExportAsync(McpArguments args, CancellationToken token)
     {
@@ -111,6 +111,16 @@ internal static partial class McpTools
         var project = string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase);
         if (!project && (clips.Length > 0 || names.Count > 0 || mode != TimelineExportMode.Merge))
             throw new McpToolException("clips, names and mode only apply to a project (.tscut).");
+        var tables = args.String("missing_tables") switch
+        {
+            null or "auto" => MissingTables.Auto,
+            "keep" => MissingTables.Keep,
+            "supplement" => MissingTables.Supplement,
+            "current-program" => MissingTables.CurrentProgram,
+            "stop" => MissingTables.Stop,
+            var other => throw new McpToolException(
+                $"missing_tables must be auto, keep, supplement, current-program or stop, not {other}.")
+        };
         var files = mode != TimelineExportMode.Merge;
         if (files && !Directory.Exists(output))
             throw new McpToolException($"With mode {args.String("mode")}, output must be an existing folder: {output}");
@@ -136,7 +146,9 @@ internal static partial class McpTools
         {
             TimestampsNormalized = path =>
                 notes.Add($"{Path.GetFileName(path)}: the source timestamps jump, so this export normalizes them."),
-            Prepare = (task, currentProgram) => NoteMissingTablesAsync(task, currentProgram, files, notes, token)
+            // 指定了 auto、keep 以外的处理时只能写出 TS 或 M2TS，与命令行的 --missing-tables 相同。
+            RequireTsOutput = tables is not (MissingTables.Auto or MissingTables.Keep),
+            Prepare = (task, currentProgram) => ApplyMissingTablesAsync(task, currentProgram, tables, files, notes, token)
         };
         IReadOnlyList<ClipExportTask> tasks;
         IReadOnlyList<CutPlan> plans;
@@ -281,12 +293,19 @@ internal static partial class McpTools
     }
 
     /// <summary>
+    /// missing_tables 的取值。Auto 与桌面端提示的默认按钮相同：能补充时补充，否则能仅导出当前节目时这样导出，
+    /// 都不行时原样导出；其余与桌面端导出前缺少节目表时的选择相同。
+    /// </summary>
+    private enum MissingTables { Auto, Keep, Supplement, CurrentProgram, Stop }
+
+    /// <summary>
     /// 与桌面端导出前的检查相同：写出 TS 或 M2TS、且不是按节目导出时，检查剪辑起点附近有没有完整的节目表（PAT/PMT）。
-    /// 缺少时照常导出（与桌面端选择原样导出相同），在结果中说明桌面端还能怎样处理。
+    /// 缺少时按 <paramref name="mode"/> 处理：原样导出并在结果中说明可用的处理、补充节目表、仅导出当前节目，或停止导出；
+    /// 选择的处理对这个文件不可用时停止，一个文件都不写；自动处理时选这个文件可用的方式。节目表完整时不做任何改动。
     /// 多个文件时单项读取出错不中止导出：跳过检查并说明，该项的错误留给导出时报告。
     /// </summary>
-    private static async Task<ClipExportTask> NoteMissingTablesAsync(ClipExportTask task, int? currentProgram, bool batch,
-        List<string> notes, CancellationToken token)
+    private static async Task<ClipExportTask> ApplyMissingTablesAsync(ClipExportTask task, int? currentProgram, MissingTables mode,
+        bool batch, List<string> notes, CancellationToken token)
     {
         if (task.Job is not { ChecksProgramTables: true } job)
             return task;
@@ -297,18 +316,43 @@ internal static partial class McpTools
         if (found.Count == 0)
             return task;
         var recovery = found[0].Recovery;
-        notes.Add($"{name}: no complete program tables (PAT/PMT) were found near the start of the clip; the output keeps the " +
-                  "source packets unchanged. " + (recovery is null ? UnrecoverableTables
-                      : recovery.CanSupplement
-                          ? "Exporting it from the TSCutter desktop app can add the PAT/PMT found near the cut to the start of the " +
-                            "output; nothing is re-encoded."
-                          : recovery.CanExportCurrentProgram
-                              ? $"The source's program directory lists {recovery.ProgramCount} programs, but complete information was " +
-                                $"found for only {recovery.CompletePrograms.Count}; exporting it from the TSCutter desktop app can keep " +
-                                $"only program {recovery.CurrentProgramId!.Value} with rebuilt tables."
-                              : UnrecoverableTables));
-        return task;
+        var missing = $"{name}: no complete program tables (PAT/PMT) were found near the start of the clip";
+        if (mode == MissingTables.Auto)
+            mode = recovery is { CanSupplement: true } ? MissingTables.Supplement
+                : recovery is { CanExportCurrentProgram: true } ? MissingTables.CurrentProgram
+                : MissingTables.Keep;
+        switch (mode)
+        {
+            case MissingTables.Keep:
+                notes.Add($"{missing}; the output keeps the source packets unchanged. {TablesHint(recovery)}");
+                return task;
+            case MissingTables.Stop:
+                throw new McpToolException($"{missing}, and missing_tables is stop; nothing was written. {TablesHint(recovery)}");
+            case MissingTables.Supplement when recovery is not { CanSupplement: true }:
+                throw new McpToolException($"{missing}, and complete tables for every program were not found near the cut " +
+                                           $"either, so they cannot be supplemented; nothing was written. {TablesHint(recovery)}");
+            case MissingTables.CurrentProgram when recovery is not { CanExportCurrentProgram: true }:
+                throw new McpToolException($"{missing}, and the complete mapping of the video's program was not found near the " +
+                                           $"cut either; nothing was written. {TablesHint(recovery)}");
+        }
+        notes.Add(mode == MissingTables.Supplement
+            ? $"{missing}; the PAT/PMT found near the cut are added to the start of the output."
+            : $"{missing}{(recovery!.CanSupplement ? "" : ", and complete tables for every program were not found near the cut either")}; " +
+              $"only program {recovery.CurrentProgramId!.Value} is exported, with rebuilt tables, and the other programs are dropped.");
+        return task.WithJob(job.WithProgramTables(
+            mode == MissingTables.Supplement ? ProgramTablesChoice.Supplement : ProgramTablesChoice.CurrentProgram, recovery));
     }
+
+    /// <summary>缺少节目表时可用的处理：能补充时只提补充，否则提仅导出当前节目；都不行时说明找不回节目表。</summary>
+    private static string TablesHint(TsProgramTableRecovery? recovery) =>
+        recovery is null ? UnrecoverableTables
+        : recovery.CanSupplement
+            ? "missing_tables supplement adds the PAT/PMT found near the cut to the start of the output; nothing is re-encoded."
+            : recovery.CanExportCurrentProgram
+                ? $"The source's program directory lists {recovery.ProgramCount} programs, but complete information was found " +
+                  $"for only {recovery.CompletePrograms.Count}; missing_tables current-program exports only program " +
+                  $"{recovery.CurrentProgramId!.Value} with rebuilt tables, dropping the others; nothing is re-encoded."
+                : UnrecoverableTables;
 
     private const string UnrecoverableTables =
         "Complete tables could not be recovered near the cut; players or media information tools may not recognize every track.";
@@ -430,6 +474,7 @@ internal static partial class McpTools
             ClipExportPlanError.UnsupportedTracks => $"The {arguments[0]} container cannot hold these tracks without re-encoding: " +
                                                      $"{arguments[1]}. Choose another container, such as mkv.",
             ClipExportPlanError.DuplicateOutput => $"Two files would be written to the same path: {arguments[0]}",
+            ClipExportPlanError.TsOutputRequired => "missing_tables other than auto and keep only applies to TS or M2TS output.",
             ClipExportPlanError.UnsupportedContainer =>
                 $"The output extension \"{arguments[0]}\" is not supported. Use .ts, .m2ts, .mkv or .mp4.",
             ClipExportPlanError.TsOutputNeedsTsSource => ((string)arguments[0]).Length == 0

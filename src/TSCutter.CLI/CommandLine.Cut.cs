@@ -238,7 +238,7 @@ internal sealed partial class CLICommands
     /// <summary>缺少节目表时的处理方式在命令行中的写法，与 <see cref="MissingTablesMode"/> 一一对应。</summary>
     private static readonly (string Name, MissingTablesMode Mode)[] MissingTablesModes =
     [
-        ("keep", MissingTablesMode.Keep), ("supplement", MissingTablesMode.Supplement),
+        ("auto", MissingTablesMode.Auto), ("keep", MissingTablesMode.Keep), ("supplement", MissingTablesMode.Supplement),
         ("current-program", MissingTablesMode.CurrentProgram), ("stop", MissingTablesMode.Stop)
     ];
 
