@@ -774,17 +774,23 @@ internal sealed unsafe class RemuxExportService
                     source->start_time != FF.AV_NOPTS_VALUE && Ticks(first.Start, source->time_base) >= source->start_time)
                     RemoveCopiedMatroskaAudioPriming(stream->codecpar);
             }
-            FFmpegException.Check(FF.av_dict_copy(&stream->metadata, source->metadata, 0));
-            // MOV 将 trak/udta/name 读取为 name，写入同一节点时却使用 title。
-            // 统一两种封装在读取和写入时使用的轨道名称。
-            var title = GetTrackTitle(new NativeMetadata(source->metadata));
-            if (!string.IsNullOrEmpty(title))
-                FFmpegException.Check(FF.av_dict_set(&stream->metadata, "title", title, 0));
-            RemoveDurationTags(&stream->metadata);
+            CopyTrackMetadata(stream, source);
             if ((source->disposition & 1024) != 0)
                 FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
         }
         RemoveDurationTags(&output->metadata);
+    }
+
+    /// <summary>复制轨道元数据：轨道名统一写为 title，并去掉剪辑后不再准确的时长与统计标签。</summary>
+    internal static void CopyTrackMetadata(AVStream* target, AVStream* source)
+    {
+        FFmpegException.Check(FF.av_dict_copy(&target->metadata, source->metadata, 0));
+        // MOV 将 trak/udta/name 读取为 name，写入同一节点时却使用 title。
+        // 统一两种封装在读取和写入时使用的轨道名称。
+        var title = GetTrackTitle(new NativeMetadata(source->metadata));
+        if (!string.IsNullOrEmpty(title))
+            FFmpegException.Check(FF.av_dict_set(&target->metadata, "title", title, 0));
+        RemoveDurationTags(&target->metadata);
     }
 
     // Matroska 会把 AAC 的 initial_padding 写成全轨 CodecDelay。若原始预滚已丢弃，不能再跳过第一包真实音频。

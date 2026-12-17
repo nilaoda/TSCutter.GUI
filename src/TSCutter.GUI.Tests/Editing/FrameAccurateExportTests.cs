@@ -442,6 +442,33 @@ public sealed class FrameAccurateExportTests
         }
     }
 
+    [NativeMediaFact("remux")]
+    public async Task KeepsTrackNamesInMp4AndMkv()
+    {
+        foreach (var container in new[] { "mp4", "mkv" })
+        {
+            var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "multi." + container);
+            var frames = SourceFramePts(source, 1, 7);
+            var output = Temporary("." + container);
+            try
+            {
+                var settings = Settings(source);
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[5], frames[^5], settings)]));
+                Assert.True(Assert.Single(service.Reports).EncodedFrames > 0);
+                using var input = FormatContext.OpenInputUrl(output);
+                input.LoadStreamInfo();
+                // MP4 把轨道名读作 name，MKV 读作 title。
+                var titles = input.Streams.Select(stream =>
+                    stream.Metadata.TryGetValue("title", out var title) || stream.Metadata.TryGetValue("name", out title)
+                        ? title : null).ToArray();
+                Assert.Equal([null, "English", "Japanese", "简体中文字幕"], titles);
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
     private static async Task MergeDolbyVision(string source, byte profile, byte compatibility)
     {
         var pts = SourceFramePts(source, 2, 12);
