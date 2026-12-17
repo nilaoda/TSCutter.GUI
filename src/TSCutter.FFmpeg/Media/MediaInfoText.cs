@@ -149,6 +149,7 @@ internal static partial class MediaInfoText
                     AppendSection(sb, "Subtitle");
                     AppendField(sb, "ID", FormatId(stream.Id));
                     AppendValues(sb, "Format", stream.Formats);
+                    WriteTitle(sb, stream);
                     if (stream.Language is { } language) AppendField(sb, "Language", language);
                     break;
                 default:
@@ -210,6 +211,7 @@ internal static partial class MediaInfoText
         if (stream.BitsPerPixelFrame is { } bitsPerPixel)
             AppendField(sb, "Bits/(Pixel*Frame)", bitsPerPixel.ToString("F3"));
         WriteStreamSize(sb, stream, fileSize);
+        WriteTitle(sb, stream);
         WriteMetadata(sb, stream);
     }
 
@@ -237,6 +239,7 @@ internal static partial class MediaInfoText
         if (stream.CompressionMode is { } compression) AppendField(sb, "Compression mode", compression);
         if (stream.DelayRelativeToVideo is { } delay) AppendField(sb, "Delay relative to video", delay + " ms");
         WriteStreamSize(sb, stream, fileSize);
+        WriteTitle(sb, stream);
         if (stream.Languages.Count > 0)
             AppendValues(sb, "Language", stream.Languages.Select(LanguageName), stream.LanguagesChanged);
         else if (stream.Language is { } language)
@@ -256,6 +259,12 @@ internal static partial class MediaInfoText
     {
         if (stream.StreamSize is { } size && fileSize is > 0 and var total)
             AppendField(sb, "Stream size", ToSize(size) + " (" + (100.0 * size / total).ToString("F0") + "%)");
+    }
+
+    private static void WriteTitle(StringBuilder sb, MediaInfoStream stream)
+    {
+        if (stream.Title is { } title)
+            AppendField(sb, "Title", title.ReplaceLineEndings(" "));
     }
 
     private static void WriteMetadata(StringBuilder sb, MediaInfoStream stream)
