@@ -312,7 +312,8 @@ public sealed class CutExportCommandTests : IDisposable
         Assert.Equal("existing", File.ReadAllText(nested));
 
         File.Delete(nested);
-        var done = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue");
+        // 合成素材只在开头有节目表，第 2 项原样导出才能与源字节对比。
+        var done = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue", "--missing-tables", "keep");
         var source = File.ReadAllBytes(Source);
         Assert.Equal(source.AsSpan(0, 188 * 20).ToArray(), File.ReadAllBytes(Output("a.ts")));
         Assert.Equal(source.AsSpan(188 * 20, 188 * 20).ToArray(), File.ReadAllBytes(nested));

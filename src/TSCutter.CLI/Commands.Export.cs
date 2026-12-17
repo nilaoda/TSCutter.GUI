@@ -24,7 +24,7 @@ internal static partial class Commands
     /// </summary>
     internal static async Task<int> ExportAsync(CLIText text, string projectPath, string? outputPath, bool queue,
         string? outputDirectory, TsOutputProcessing processing, string? ffmpegRoot, JsonObject? json,
-        CancellationToken token, bool overwrite = false, MissingTablesMode missingTables = MissingTablesMode.Keep,
+        CancellationToken token, bool overwrite = false, MissingTablesMode missingTables = MissingTablesMode.Auto,
         ExportClipSelection? selection = null)
     {
         projectPath = Path.GetFullPath(projectPath);
@@ -126,7 +126,7 @@ internal static partial class Commands
         CancellationToken token, bool overwrite, MissingTablesMode missingTables)
     {
         var ffmpeg = new FFmpegLoader(text, ffmpegRoot);
-        // 与桌面端批量导出相同，一种处理方式用于全部缺少节目表的项目；任何一项不能这样处理时一项都不写。
+        // 指定的处理方式用于全部缺少节目表的项目，任何一项不能这样处理时一项都不写；自动处理时每项各选可用的方式。
         var tasks = await ProjectExportPlanner.PlanQueueAsync(project, outputDirectory,
             ExportOptions(text, processing, missingTables, ffmpeg, batch: true, token), token);
 
@@ -143,13 +143,14 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// 工程导出的规划选项：按 --missing-tables 处理缺少的节目表（要求写出 TS），帧精确的时间戳归一化在标准错误上说明。
+    /// 工程导出的规划选项：按 --missing-tables 处理缺少的节目表（指定 auto、keep 以外的处理时要求写出 TS），
+    /// 帧精确的时间戳归一化在标准错误上说明。
     /// </summary>
     private static ProjectExportOptions ExportOptions(CLIText text, TsOutputProcessing processing, MissingTablesMode missingTables,
         FFmpegLoader ffmpeg, bool batch, CancellationToken token) => new()
     {
         Processing = processing,
-        RequireTsOutput = missingTables != MissingTablesMode.Keep,
+        RequireTsOutput = missingTables is not (MissingTablesMode.Auto or MissingTablesMode.Keep),
         EnsureFFmpeg = ffmpeg.Ensure,
         TimestampsNormalized = _ => CLIConsole.Warning(text.String_Cut_TimestampsNormalized),
         Prepare = (task, currentProgram) => ApplyMissingTablesAsync(text, task, missingTables, currentProgram, token, batch)

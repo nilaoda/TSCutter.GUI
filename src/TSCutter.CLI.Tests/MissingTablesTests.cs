@@ -1,12 +1,17 @@
+using System.Text.Json;
+using ModelContextProtocol.Protocol;
+using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.Mcp;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
 
 /// <summary>
 /// cut --missing-tables：片段起点附近缺少节目表时，与桌面端导出前的四个选择相同——原样导出并提示、补充节目表、
-/// 仅导出当前节目、停止。素材是 tools/prepare-test-media.py --group frameaccurate 生成的 H.264 TS，
+/// 仅导出当前节目、停止；默认 auto 与提示的默认按钮相同，这份素材能补充，所以补充节目表。素材是 tools/prepare-test-media.py --group frameaccurate 生成的 H.264 TS，
 /// 开头 64 KiB 之后的 PAT 与 PMT 包改为空包，剪辑起点附近只能从文件开头找回节目表。
+/// MCP 的 export 工具用 missing_tables 参数提供同样的选择。
 /// </summary>
 [Collection(nameof(ConsoleCollection))]
 public sealed class MissingTablesTests : IDisposable
@@ -29,12 +34,25 @@ public sealed class MissingTablesTests : IDisposable
     }
 
     [FFmpegMediaFact]
+    public async Task DefaultSupplementsTheTablesAndSaysSo()
+    {
+        foreach (var frameAccurate in new[] { false, true })
+        {
+            var output = Output($"auto-{frameAccurate}.ts");
+            var result = await CutAsync(ExitCodes.Success, output, frameAccurate);
+            Assert.Contains("the PAT/PMT found near the cut are added to the start of the output", result.Error);
+            var first = FirstPids(output, 4);
+            Assert.True(first.IndexOf(0) is >= 0 and < 3 && first.Contains(PmtPid), string.Join(',', first));
+        }
+    }
+
+    [FFmpegMediaFact]
     public async Task KeepWritesThePacketsUnchangedAndNamesTheFix()
     {
         foreach (var frameAccurate in new[] { false, true })
         {
             var output = Output($"keep-{frameAccurate}.ts");
-            var result = await CutAsync(ExitCodes.Success, output, frameAccurate);
+            var result = await CutAsync(ExitCodes.Success, output, frameAccurate, "--missing-tables", "keep");
             Assert.Contains("no complete program tables (PAT/PMT) were found near the start of the clip", result.Error);
             Assert.Contains("Use --missing-tables supplement", result.Error);
             Assert.Equal(0, CountPackets(output, 0));
@@ -75,6 +93,14 @@ public sealed class MissingTablesTests : IDisposable
             "--missing-tables", "stop");
         Assert.DoesNotContain("program tables", result.Error);
         Assert.True(File.Exists(output));
+
+        // 节目表完整时默认处理不做任何改动，与原样导出逐字节相同。
+        var automatic = Output("complete-auto.ts");
+        var kept = Output("complete-keep.ts");
+        await RunAsync(ExitCodes.Success, "cut", FFmpegMediaFactAttribute.Sample, "--range", "4:6", "-o", automatic);
+        await RunAsync(ExitCodes.Success, "cut", FFmpegMediaFactAttribute.Sample, "--range", "4:6", "-o", kept,
+            "--missing-tables", "keep");
+        Assert.Equal(File.ReadAllBytes(kept), File.ReadAllBytes(automatic));
     }
 
     /// <summary>
@@ -117,7 +143,91 @@ public sealed class MissingTablesTests : IDisposable
         Assert.False(File.Exists(Output(output)));
     }
 
+    /// <summary>
+    /// MCP 导出：默认补充节目表并说明；keep 原样导出并说明可用的参数；补充或仅导出当前节目时开头写入节目表；
+    /// 停止时不写出文件。
+    /// </summary>
+    [FFmpegMediaFact]
+    public async Task McpExportFollowsMissingTables()
+    {
+        LoadFFmpeg();
+        var source = Output("source.ts");
+        WriteSourceWithoutLaterTables(source);
+        foreach (var precision in new[] { "keyframe", "frame" })
+        {
+            var points = Output($"{precision}.tscutpoints");
+            var written = await CallAsync("write_clip_points", new
+            {
+                path = source, output = points, precision,
+                clips = new[] { new { start = precision == "frame" ? 4.2 : 4, end = 6 } }
+            });
+            Assert.True(written.IsError != true, Text(written));
+
+            var automatic = Output($"mcp-auto-{precision}.ts");
+            var result = await CallAsync("export", new { file = points, output = automatic });
+            Assert.True(result.IsError != true, Text(result));
+            Assert.Contains("the PAT/PMT found near the cut are added to the start of the output", Text(result));
+            var start = FirstPids(automatic, 4);
+            Assert.True(start.IndexOf(0) is >= 0 and < 3 && start.Contains(PmtPid), string.Join(',', start));
+
+            var kept = Output($"mcp-keep-{precision}.ts");
+            result = await CallAsync("export", new { file = points, output = kept, missing_tables = "keep" });
+            Assert.True(result.IsError != true, Text(result));
+            Assert.Contains("no complete program tables (PAT/PMT) were found near the start of the clip", Text(result));
+            Assert.Contains("missing_tables supplement adds the PAT/PMT", Text(result));
+            Assert.Equal(0, CountPackets(kept, 0));
+
+            foreach (var mode in new[] { "supplement", "current-program" })
+            {
+                var output = Output($"mcp-{mode}-{precision}.ts");
+                result = await CallAsync("export", new { file = points, output, missing_tables = mode });
+                Assert.True(result.IsError != true, Text(result));
+                var first = FirstPids(output, 4);
+                Assert.True(first.IndexOf(0) is >= 0 and < 3 && first.Contains(PmtPid), $"{mode}: {string.Join(',', first)}");
+            }
+
+            var stopped = Output($"mcp-stop-{precision}.ts");
+            result = await CallAsync("export", new { file = points, output = stopped, missing_tables = "stop" });
+            Assert.True(result.IsError);
+            Assert.Contains("missing_tables is stop; nothing was written", Text(result));
+            Assert.False(File.Exists(stopped));
+        }
+
+        var mkv = Output("mcp-supplement.mkv");
+        var invalid = await CallAsync("export",
+            new { file = Output("keyframe.tscutpoints"), output = mkv, missing_tables = "supplement" });
+        Assert.True(invalid.IsError);
+        Assert.Equal("missing_tables other than auto and keep only applies to TS or M2TS output.", Text(invalid));
+        Assert.False(File.Exists(mkv));
+
+        // 默认处理不限制输出格式：TS 来源导出 MKV 照常写出。
+        var automaticMkv = Output("mcp-auto.mkv");
+        var exported = await CallAsync("export", new { file = Output("keyframe.tscutpoints"), output = automaticMkv });
+        Assert.True(exported.IsError != true, Text(exported));
+        Assert.True(File.Exists(automaticMkv));
+    }
+
     private string Output(string name) => Path.Combine(_directory, name);
+
+    private static Task<CallToolResult> CallAsync(string tool, object arguments) =>
+        McpTools.CallToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value.Clone()), CancellationToken.None);
+
+    private static string Text(CallToolResult result) => string.Join('\n',
+        result.Content.OfType<TextContentBlock>().Select(block => block.Text));
+
+    private static void LoadFFmpeg()
+    {
+        FFmpegNativeBootstrapper.Configure(null, exclusive: false);
+        try
+        {
+            FFmpegNativeBootstrapper.Initialize();
+        }
+        catch (FFmpegRuntimeException)
+        {
+        }
+        Assert.Null(FFmpegNativeBootstrapper.Failure);
+    }
 
     private async Task<CLIRun> CutAsync(int expected, string output, bool frameAccurate, params string[] args)
     {
