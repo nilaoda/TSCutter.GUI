@@ -53,7 +53,7 @@ Clear **Replace the current clips** to append to the list. When the modes cannot
 
 1. On the host, open **Tools → Remote Editing**. Select existing default open and save folders. They can be the same or contain one another.
 2. Add usernames and passwords under **User accounts**. Each account can use the default folders or have its own locations.
-3. Start the service, copy an access link, and give it to the user along with their account credentials. Users open the link in a browser and sign in. Each account allows one controlling browser at a time.
+3. Start the service, copy an access link, and give it to the user along with their account credentials. Users open the link in a browser and sign in. Each account allows one controlling browser at a time. When another browser is already connected, for example a page left open elsewhere or one whose network dropped, **Continue here** disconnects it and moves the workspace to this browser; the other page shows that the workspace is in use elsewhere.
 
 **Allow access from this local network** is enabled by default. Turn it off to accept connections only from this computer. The host's local editor is locked while the service runs. Closing the remote settings window keeps the service running; **Stop remote editing** or confirming that you want to close the host stops all its workspaces.
 

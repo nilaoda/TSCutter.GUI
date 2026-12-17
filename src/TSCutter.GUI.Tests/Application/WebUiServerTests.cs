@@ -159,6 +159,62 @@ public sealed class WebUiServerTests
     }
 
     [Fact]
+    public async Task AnotherBrowserOfTheSameAccountCanTakeOverTheWorkspace()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var token = timeout.Token;
+        var root = Directory.CreateTempSubdirectory("tscutter-take-over-");
+        try
+        {
+            var workspace = new MediaWorkspace(root.CreateSubdirectory("input").FullName, root.CreateSubdirectory("output").FullName);
+            var alice = new WebUiAccount { UserName = "alice", PasswordHash = WebUiPassword.Hash("test-password") };
+            var store = new WebUiLoginStore();
+            store.UpdateAccounts([alice]);
+            var preferences = WebUiPreferences.CreateSnapshot(new AppConfig { Language = "en-US" });
+            await using var server = new WebUiServer(new WebUiServerOptions(workspace, 0, false, 1, preferences, "Standard", "en-US", false,
+                Environment.GetEnvironmentVariable("TSCUTTER_WEB_TEST_EXECUTABLE") ?? Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+                typeof(App).Assembly.Location), store);
+            await server.StartAsync(token);
+            var origin = $"http://127.0.0.1:{server.Port}";
+            using var first = new Browser(origin);
+            using var second = new Browser(origin);
+            await first.LoginAsync("alice", token);
+            await second.LoginAsync("alice", token);
+            using var stale = await first.ConnectAsync(token);
+            Assert.Equal("ready", Encoding.UTF8.GetString((await ReceiveAsync(stale, token)).Bytes));
+            await WaitForPictureAsync(stale, token);
+            var process = server.GetUserStatus([alice]).Single().ProcessId;
+
+            using (var refused = await second.ConnectAsync(token))
+            {
+                Assert.Equal(WebSocketMessageType.Close, (await ReceiveAsync(refused, token)).Type);
+                Assert.Equal(WebUiSession.EditorAlreadyConnected, refused.CloseStatus);
+            }
+
+            // 旧页面不再读取，相当于网络中断后没有关闭的页面；接管仍要成功，并沿用同一个编辑进程。
+            using var current = await second.ConnectAsync(token, takeOver: true);
+            Assert.Equal("ready", Encoding.UTF8.GetString((await ReceiveAsync(current, token)).Bytes));
+            await WaitForPictureAsync(current, token);
+            var status = server.GetUserStatus([alice]).Single();
+            Assert.True(status.Connected);
+            Assert.Equal(process, status.ProcessId);
+
+            try
+            {
+                while ((await ReceiveAsync(stale, token)).Type != WebSocketMessageType.Close)
+                {
+                }
+                Assert.Equal(WebUiHttp.TakenOver, stale.CloseStatus);
+            }
+            catch (WebSocketException)
+            {
+                // 旧页面没有及时回应关闭时由服务直接断开，读不到关闭原因。
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task ChangingWorkspaceFoldersOnlyRestartsThatAccountAndKeepsItsLogin()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -309,7 +365,7 @@ public sealed class WebUiServerTests
             response.EnsureSuccessStatusCode();
             Assert.Equal("remembered", await response.Content.ReadAsStringAsync(token));
         }
-        internal async Task<ClientWebSocket> ConnectAsync(CancellationToken token, bool explicitMedia = false)
+        internal async Task<ClientWebSocket> ConnectAsync(CancellationToken token, bool explicitMedia = false, bool takeOver = false)
         {
             var socket = new ClientWebSocket();
             try
@@ -317,7 +373,8 @@ public sealed class WebUiServerTests
                 socket.Options.Proxy = null;
                 socket.Options.Cookies = cookies;
                 socket.Options.SetRequestHeader("Origin", origin);
-                await socket.ConnectAsync(new UriBuilder(origin) { Scheme = "ws", Path = "/connect", Query = explicitMedia ? "media=explicit" : string.Empty }.Uri, token);
+                await socket.ConnectAsync(new UriBuilder(origin) { Scheme = "ws", Path = "/connect", Query = string.Join('&',
+                    new[] { explicitMedia ? "media=explicit" : null, takeOver ? "takeover=1" : null }.Where(item => item is not null)) }.Uri, token);
                 await socket.SendAsync("remembered"u8.ToArray().AsMemory(), WebSocketMessageType.Text, true, token);
                 return socket;
             }

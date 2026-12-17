@@ -90,28 +90,7 @@ internal sealed partial class WebUiServer
 
     private async Task CloseForDirectoryChangeAsync(string id)
     {
-        if (!connections.TryGetValue(id, out var connection))
-            return;
-        Volatile.Write(ref connection.Closing, 1);
-        connection.CloseStatus = WorkspaceUpdated;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        var acquired = false;
-        try
-        {
-            await connection.Output.WaitAsync(timeout.Token);
-            acquired = true;
-            await connection.Socket.CloseOutputAsync(WorkspaceUpdated, "Workspace folders changed", timeout.Token);
-        }
-        catch (Exception error) when (error is OperationCanceledException or System.Net.WebSockets.WebSocketException or InvalidOperationException) { }
-        finally
-        {
-            if (acquired)
-                connection.Output.Release();
-        }
-        try
-        {
-            await connection.Finished.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        }
-        catch (TimeoutException) { Disconnect(id, WorkspaceUpdated); }
+        if (connections.TryGetValue(id, out var connection))
+            await CloseConnectionAsync(connection, WorkspaceUpdated, "Workspace folders changed");
     }
 }
