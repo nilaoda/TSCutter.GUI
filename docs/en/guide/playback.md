@@ -58,6 +58,14 @@ Next to the audio track selector above the preview, check **Delay** and enter mi
 
 In **Tools → Settings → Preview**, choose Small, Medium (default) or Large thumbnails for the navigation strip. Larger thumbnails make the strip taller and fit fewer frames across the same width; the change applies immediately.
 
+### Expanding the navigation strip
+
+Click the button at the right end of the navigation strip to expand it in place to three rows, adding one row above and one below. Read from top left to bottom right, the rows form one continuous run of frames, and the middle row is the original strip. In smart cut mode the rows show every frame, which helps find a boundary; in keyframe mode they show more keyframes.
+
+- Click a frame to go there and collapse.
+- Scrolling over the expanded strip moves one row per notch.
+- Click the collapse button, click elsewhere or press <kbd>Esc</kbd> to collapse; starting playback also collapses it.
+
 ### Mouse wheel
 
 In **Tools → Settings → Preview**, choose the wheel step unit (keyframes, frames or seconds), how many units each notch moves, the step while holding <kbd>Shift</kbd> (10 by default, like <kbd>Shift</kbd>+arrow keys) and the scroll direction.
