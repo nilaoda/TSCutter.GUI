@@ -2120,7 +2120,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             // TS 输出沿用原始 PID，便于与源节目对照。
             if (settings.Container is "ts" or "m2ts" && source->id is > 0x0F and < 0x1FFF)
                 stream->id = source->id;
-            FFmpegException.Check(FF.av_dict_copy(&stream->metadata, raw->streams[index]->metadata, 0));
+            RemuxExportService.CopyTrackMetadata(stream, raw->streams[index]);
             if (cover)
                 FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
             map[index] = stream->index;
