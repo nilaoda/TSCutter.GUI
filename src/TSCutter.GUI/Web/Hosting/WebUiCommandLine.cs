@@ -215,6 +215,21 @@ internal static class WebUiCommandLine
             Command.Subcommands.Add(TokenCommand("token-add", "Create an MCP access token; it is shown only once.", named: true));
             Command.Subcommands.Add(TokenCommand("token-list", "List the MCP access tokens of the account.", named: false));
             Command.Subcommands.Add(TokenCommand("token-revoke", "Revoke an MCP access token; calls using it stop.", named: true));
+            var state = new Argument<string>("state") { Description = "on or off." };
+            state.AcceptOnlyFromAmong("on", "off");
+            var selfService = new Command("mcp-self-service",
+                "Allow (on) or stop (off) accounts creating and revoking their own MCP tokens in the Web UI. Existing tokens stay valid.") { state };
+            selfService.SetAction((result, _) => SetMcpSelfServiceAsync(result, result.GetValue(state) == "on"));
+            Command.Subcommands.Add(selfService);
+        }
+
+        private async Task<int> SetMcpSelfServiceAsync(ParseResult result, bool allowed)
+        {
+            Store(result).Update(config => config.McpSelfService = allowed);
+            await result.InvocationConfiguration.Output.WriteLineAsync(allowed
+                ? "Accounts can create and revoke their own MCP tokens in the Web UI."
+                : "Accounts can no longer manage their own MCP tokens; existing tokens stay valid.");
+            return 0;
         }
 
         private static Argument<string> UserName() => Named("username", "The account's username.", WebUiPassword.ValidUserName, "Invalid username");

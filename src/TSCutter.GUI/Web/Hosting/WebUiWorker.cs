@@ -27,6 +27,7 @@ internal sealed class WebUiWorker : IAsyncDisposable
     private readonly TaskCompletionSource<Uri> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Action changed;
     private readonly Action<string> preferencesChanged;
+    private readonly Action<string>? mcpTokensRequested;
     private string? error;
     private int started;
     private int stopping;
@@ -49,11 +50,12 @@ internal sealed class WebUiWorker : IAsyncDisposable
     internal Task<Uri> Ready => ready.Task;
 
     internal WebUiWorker(MediaWorkspace workspace, string? preferences, string? theme, Action changed,
-        Action<string> preferencesChanged, string? executable = null, string? assembly = null)
+        Action<string> preferencesChanged, string? executable = null, string? assembly = null, Action<string>? mcpTokensRequested = null)
     {
         Workspace = workspace;
         this.changed = changed;
         this.preferencesChanged = preferencesChanged;
+        this.mcpTokensRequested = mcpTokensRequested;
         executable ??= Environment.ProcessPath ?? throw new InvalidOperationException("The application executable is unavailable.");
         var info = new ProcessStartInfo(executable)
         {
@@ -133,6 +135,8 @@ internal sealed class WebUiWorker : IAsyncDisposable
             }
             catch (JsonException) { }
         }
+        else if (line.StartsWith(WebUiMcpTokensProtocol.Request, StringComparison.Ordinal))
+            mcpTokensRequested?.Invoke(line[WebUiMcpTokensProtocol.Request.Length..]);
         else if (line.StartsWith(PreferencesMessage, StringComparison.Ordinal))
         {
             try

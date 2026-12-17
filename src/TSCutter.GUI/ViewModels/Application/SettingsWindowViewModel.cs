@@ -267,7 +267,6 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         ShiftWheelStepValues = WithCurrent(ShiftWheelStepPresets, ShiftWheelStep);
         RefreshWheelStepTexts();
         RefreshAutoSaveIntervalTexts();
-        LoadMcpSettings();
         SelectedTheme = _configService.CurrentConfig.ThemeModel;
         SelectedDarkTheme = _configService.CurrentConfig.DarkThemeModel;
         SelectedThemeVariantMode = _configService.CurrentConfig.ThemeVariantMode;
@@ -448,7 +447,6 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         // 两套配色都需保存，即使其中一套当前未启用。
         _configService.CurrentConfig.ThemeName = SelectedTheme.Name;
         _configService.CurrentConfig.DarkThemeName = SelectedDarkTheme.Name;
-        CommitMcpSettings();
 
         // 应用主题
         switch (SelectedThemeVariantMode)
@@ -472,11 +470,9 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         RefreshAutoSaveIntervalTexts();
         OnPropertyChanged(nameof(ShortcutGroups));
         OnPropertyChanged(nameof(HasNoShortcutMatch));
-        RefreshMcpTexts();
 
         // 保存
         _configService.Save();
-        ApplyMcpSettings();
     }
 }
 

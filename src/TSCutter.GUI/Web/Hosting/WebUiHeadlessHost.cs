@@ -37,10 +37,15 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
         this.owner = owner;
         accounts = logins.GetAccounts();
         server.PreferencesChanged += SavePreferences;
+        server.McpTokensEditor = EditMcpTokensAsync;
     }
 
     internal int Port => server.Port;
     internal IReadOnlyList<WebUiAccount> Accounts => Volatile.Read(ref accounts);
+
+    /// <summary>按账号网页端的请求列出、新建或撤销其令牌，与编辑进程发来的请求走同一流程。</summary>
+    internal Task<WebUiMcpTokensReply> AnswerMcpTokensAsync(string accountId, WebUiMcpTokensRequest request) =>
+        server.AnswerMcpTokensAsync(accountId, request);
 
     internal static async Task<WebUiHeadlessHost> StartAsync(WebUiLaunchOptions options, CancellationToken token = default)
     {
@@ -72,7 +77,10 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
             logins.UpdateAccounts(config.Accounts);
             server = new WebUiServer(new WebUiServerOptions(workspace, options.Port, options.AllowLan, workers,
                 WebUiPreferences.CreateSnapshot(preferences), dark ? preferences.DarkThemeName : preferences.ThemeName,
-                preferences.Language, dark, EnableIpv6: options.EnableIpv6), logins);
+                preferences.Language, dark, EnableIpv6: options.EnableIpv6), logins)
+            {
+                McpSelfService = config.McpSelfService
+            };
             host = new WebUiHeadlessHost(store, logins, server, owner);
             host.RestartWatching();
             await server.StartAsync(token);
@@ -107,11 +115,26 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
 
     private async Task RefreshAccountsAsync()
     {
-        var next = store.Read().Accounts.ToArray();
+        var config = store.Read();
+        server.McpSelfService = config.McpSelfService;
+        var next = config.Accounts.ToArray();
         if (next.SequenceEqual(accounts))
             return;
         await server.UpdateAccountsAsync(next);
         Volatile.Write(ref accounts, next);
+    }
+
+    // 账号在网页端自行修改令牌：按配置文件中最新的账号修改并保存，再立即更新服务中的账号，不等待文件监听。
+    private async Task EditMcpTokensAsync(string id, Func<WebUiMcpToken[], WebUiMcpToken[]> change)
+    {
+        await Task.Run(() => store.Update(config =>
+        {
+            var index = config.Accounts.FindIndex(account => account.Id == id);
+            if (index < 0)
+                throw new InvalidOperationException("The account no longer exists.");
+            config.Accounts[index] = config.Accounts[index] with { McpTokens = change(config.Accounts[index].McpTokens ?? []) };
+        }));
+        await RefreshAccountsAsync();
     }
 
     private void SavePreferences(string id, string preferences)

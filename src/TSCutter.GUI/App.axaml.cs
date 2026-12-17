@@ -88,6 +88,7 @@ public partial class App : Application
         SplatRegistrations.Register<JumpTimeViewModel>();
         SplatRegistrations.Register<MediainfoWindowViewModel>();
         SplatRegistrations.Register<SettingsWindowViewModel>();
+        SplatRegistrations.Register<McpServiceWindowViewModel>();
         SplatRegistrations.Register<ExportRecordsWindowViewModel>();
         SplatRegistrations.Register<UpdatesInfoWindowViewModel>();
         SplatRegistrations.Register<CaptureFrameViewModel>();

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -17,12 +18,11 @@ namespace TSCutter.GUI.Web;
 // 账号的 MCP 访问令牌：列出、新建（只显示一次）和撤销。
 internal static partial class WebUiLauncher
 {
-    private static void RenderMcpTokens(StackPanel list, WebUiAccount account, bool busy, Action<WebUiMcpToken> revoke)
+    private static void RenderMcpTokens(StackPanel list, IReadOnlyList<WebUiMcpTokenInfo> tokens, bool busy, Action<WebUiMcpTokenInfo> revoke)
     {
         var strings = LocalizationManager.Instance;
         list.Children.Clear();
-        var tokens = account.McpTokens ?? [];
-        if (tokens.Length == 0)
+        if (tokens.Count == 0)
         {
             list.Children.Add(new TextBlock { Classes = { "hint" }, FontSize = 12, Text = strings.String_WebUi_NoMcpTokens });
             return;
@@ -49,7 +49,7 @@ internal static partial class WebUiLauncher
         }
     }
 
-    private static async Task<string?> AskMcpTokenNameAsync(Window owner, string userName, string[] existingNames)
+    internal static async Task<string?> AskMcpTokenNameAsync(Window owner, string userName, string[] existingNames)
     {
         var strings = LocalizationManager.Instance;
         var name = new TextBox { MaxLength = 32, MinWidth = 280 };
@@ -189,7 +189,7 @@ internal static partial class WebUiLauncher
             """;
     }
 
-    private static Task<bool> ConfirmRevokeMcpTokenAsync(Window owner, string tokenName)
+    internal static Task<bool> ConfirmRevokeMcpTokenAsync(Window owner, string tokenName)
     {
         var strings = LocalizationManager.Instance;
         var revoke = new Button { Content = strings.String_WebUi_RevokeMcpToken, MinWidth = 80 };

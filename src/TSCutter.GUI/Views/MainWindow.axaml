@@ -366,6 +366,14 @@
                                   ToggleType="CheckBox" IsChecked="{Binding ShowTimelineSegments, Mode=TwoWay}" />
                         <MenuItem Header="{DynamicResource String.Menu.Theme}" ItemsSource="{Binding ThemeMenuItems}" />
                     </MenuItem>
+                    <MenuItem x:Name="McpMenu" Header="{DynamicResource String.Mcp.Menu}">
+                        <MenuItem x:Name="McpServiceMenu" Header="{DynamicResource String.Mcp.LocalService}"
+                                  Command="{Binding ShowMcpServiceCommand}" />
+                        <MenuItem x:Name="McpAccountTokensMenu" Header="{DynamicResource String.Mcp.AccountTokens}"
+                                  Click="McpAccountTokensMenu_OnClick" />
+                        <MenuItem x:Name="McpOwnTokensMenu" Header="{DynamicResource String.Mcp.OwnTokens}"
+                                  Click="McpOwnTokensMenu_OnClick" />
+                    </MenuItem>
                     <MenuItem Header="{DynamicResource String.Menu.Help}">
                         <MenuItem Header="{DynamicResource String.Menu.CheckUpdate}"
                                   Command="{Binding CheckUpdateCommand}"/>

@@ -1726,6 +1726,16 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         var dialogViewModel = _dialogService.CreateViewModel<AboutWindowViewModel>();
         await _dialogService.ShowDialogAsync(this, dialogViewModel);
     }
+
+    /// <summary>打开本机 MCP 服务窗口；网页端编辑进程不提供本机服务。</summary>
+    [RelayCommand]
+    private async Task ShowMcpServiceAsync()
+    {
+        if (WebUiSession.Current is not null)
+            return;
+        var dialogViewModel = _dialogService.CreateViewModel<McpServiceWindowViewModel>();
+        await _dialogService.ShowDialogAsync(this, dialogViewModel);
+    }
     
     [RelayCommand(CanExecute = nameof(CanLoadVideo))]
     private async Task LoadVideoClickAsync()

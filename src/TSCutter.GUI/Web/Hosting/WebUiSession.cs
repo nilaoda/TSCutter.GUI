@@ -108,6 +108,8 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                         await Dispatcher.UIThread.InvokeAsync(() => PrepareWorkspaceChange(command[WebUiWorkspaceProtocol.Prepare.Length..], lifetime, mainWindow, desktop), DispatcherPriority.Send);
                     else if (managed && command.StartsWith(WebUiWorkspaceProtocol.Resume, StringComparison.Ordinal))
                         await Dispatcher.UIThread.InvokeAsync(() => ResumeWorkspaceInput(command[WebUiWorkspaceProtocol.Resume.Length..]), DispatcherPriority.Send);
+                    else if (managed && command.StartsWith(WebUiMcpTokensProtocol.Response, StringComparison.Ordinal))
+                        ReceiveMcpTokens(command[WebUiMcpTokensProtocol.Response.Length..]);
                     else if (command == WebUiPairing.PairCommand)
                         pairing.Rotate();
                     else if (command.StartsWith(WebUiPairing.RevokeCommand, StringComparison.Ordinal))
