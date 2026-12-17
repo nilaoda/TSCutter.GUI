@@ -1280,6 +1280,7 @@
     <x:String x:Key="String.TsRemux.Codec.NoSubtitle">No subtitle data found</x:String>
     <x:String x:Key="String.TsRemux.Codec.NoTeletext">No teletext data found</x:String>
     <x:String x:Key="String.TsRemux.Codec.PageUnknown">{0} · unknown page</x:String>
+    <x:String x:Key="String.TsRemux.Codec.MpegAudio">{0} (MPEG-{1} Audio Layer {2})</x:String>
     <x:String x:Key="String.TsRemux.Error.MissingSubtitlePage">Page number unavailable for PID {0}. Detect codecs or select “Keep source”.</x:String>
     <x:String x:Key="String.TsRemux.Codec.NoPayload">No track data found</x:String>
     <x:String x:Key="String.TsRemux.Codec.Unknown">Unknown codec</x:String>

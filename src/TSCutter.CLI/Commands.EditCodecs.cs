@@ -58,8 +58,9 @@ internal static partial class Commands
             {
                 if (detected is not null)
                 {
+                    // 以层名开头，括号里写出 MPEG-1 或 MPEG-2，对应输出声明中可声明的两种 MPEG 音频。
                     var name = layer is null ? CodecDisplay(detected)
-                        : $"{layer.ToUpperInvariant()} ({(detected == "mpeg1audio" ? "MPEG-1" : "MPEG-2")})";
+                        : $"{layer.ToUpperInvariant()} (MPEG-{(detected == "mpeg1audio" ? 1 : 2)} Audio Layer {LayerNumeral(layer)})";
                     description = status == "match" ? name : $"{description} → {name}";
                 }
                 description += $" · {label}";
@@ -69,6 +70,13 @@ internal static partial class Commands
             WriteTextField($"{text.String_Probe_ProgramHeading(program)} / PID {Pid(pid)}", description);
         }
     }
+
+    private static string LayerNumeral(string layer) => layer switch
+    {
+        "mp1" => "I",
+        "mp2" => "II",
+        _ => "III"
+    };
 
     private static string CodecDisplay(string key) => key switch
     {
