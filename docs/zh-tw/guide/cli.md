@@ -97,7 +97,7 @@ tscutter export editing.tscut --queue --output-dir exports
 
 ### 片段開頭缺少節目表
 
-寫出 TS 或 M2TS 時，`cut` 和 `export` 與桌面端匯出一樣，檢查片段開頭有沒有完整的節目表（PAT/PMT）。缺少時預設原樣寫出，並在標準錯誤中提示可用的處理方式。`--missing-tables supplement` 將切點附近的節目表補到開頭，`current-program` 只匯出目前節目並重建節目表，`stop` 不寫出檔案（結束代碼 `3`）。這些處理都不重新編碼。
+寫出 TS 或 M2TS 時，`cut` 和 `export` 與桌面端匯出一樣，檢查片段開頭有沒有完整的節目表（PAT/PMT）。缺少時預設與桌面端提示的預設按鈕相同：能補充就將切點附近的節目表補到開頭，否則只匯出目前節目並重建節目表，都不行時原樣寫出，並在標準錯誤中說明採用了哪種處理。節目表完整的片段照常原樣寫出，不做多餘處理。也可以用 `--missing-tables` 指定：`keep` 原樣寫出，`supplement` 補充節目表，`current-program` 只匯出目前節目，`stop` 不寫出檔案（結束代碼 `3`）。這些處理都不重新編碼。
 
 ## 常用 TS 處理與混流
 

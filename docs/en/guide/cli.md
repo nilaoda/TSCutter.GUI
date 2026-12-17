@@ -97,7 +97,7 @@ tscutter export editing.tscut --queue --output-dir exports
 
 ### Clips without program tables at the start
 
-When writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the clip starts with complete program tables (PAT/PMT). If not, the packets are written unchanged by default, with a note on standard error about the available fixes. `--missing-tables supplement` adds the tables found near the cut to the start, `current-program` exports only the current program with rebuilt tables, and `stop` writes nothing (exit code `3`). None of these re-encode anything.
+When writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the clip starts with complete program tables (PAT/PMT). If not, the default does what the desktop warning's default button does: it adds the tables found near the cut to the start when it can, otherwise exports only the current program with rebuilt tables, otherwise writes the packets unchanged, and a note on standard error says which was done. Clips with complete tables are written unchanged as before. `--missing-tables` picks a fix instead: `keep` writes the packets unchanged, `supplement` adds the tables, `current-program` exports only the current program, and `stop` writes nothing (exit code `3`). None of these re-encode anything.
 
 ## Common TS processing and muxing
 
