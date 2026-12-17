@@ -628,7 +628,7 @@ claude mcp add tscutter -- tscutter mcp
 | `streams` | `obj[]` | 媒体流，加扰源使用 TS 节目表 |
 | `streams[].stream_index`, `.pid` | `int?` | FFmpeg 流索引、TS PID |
 | `streams[].type`, `.codec` | `str`, `str?` | 流类型、编码名 |
-| `streams[].language`, `.title` | `str?` | 原始语言和标题元数据 |
+| `streams[].language`, `.title` | `str?` | 原始语言，以及轨道标题：取标题元数据或 MP4 轨道名，MP4 还可取 `SoundHandler` 等封装工具默认值以外的处理器名称 |
 | `streams[].duration`, `.frame_rate` | `num?` | 秒数和每秒帧数 |
 | `streams[].bit_rate`, `.width`, `.height`, `.sample_rate`, `.channels` | `int?` | bit/s、视频像素宽高、采样率（Hz）、音频声道数 |
 | `streams[].channel_layout`, `.objects` | `str?`, `int?` | 音频声道布局，以及菁彩声（AV3A）的对象数 |

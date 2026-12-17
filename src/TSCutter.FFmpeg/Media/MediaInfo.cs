@@ -122,6 +122,7 @@ public sealed record MediaInfoStream
     /// <summary>PMT 前后登记的语言不止一种。</summary>
     public bool LanguagesChanged { get; init; }
 
+    /// <summary>轨道标题：容器的标题或 MP4 轨道名，MP4 还可取自非默认的处理器名称。</summary>
     public string? Title { get; init; }
 
     /// <summary>AC-3 的服务类型。</summary>

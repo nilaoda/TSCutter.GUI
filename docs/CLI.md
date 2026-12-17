@@ -619,7 +619,7 @@ Each table lists fields across the command’s result modes. `int` means integer
 | `streams` | `obj[]` | Media streams, or TS table entries for encrypted input |
 | `streams[].stream_index`, `.pid` | `int?` | FFmpeg index and TS PID |
 | `streams[].type`, `.codec` | `str`, `str?` | Stream type and codec name |
-| `streams[].language`, `.title` | `str?` | Original language and title metadata |
+| `streams[].language`, `.title` | `str?` | Original language, and the track title: the title metadata or MP4 track name, or for MP4 a handler name other than a muxer default such as `SoundHandler` |
 | `streams[].duration`, `.frame_rate` | `num?` | Seconds and frames per second |
 | `streams[].bit_rate`, `.width`, `.height`, `.sample_rate`, `.channels` | `int?` | Bit/s, video size in pixels, Hz and audio channel count |
 | `streams[].channel_layout`, `.objects` | `str?`, `int?` | Audio channel layout, and the object count of Audio Vivid (AV3A) |
