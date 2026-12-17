@@ -1443,6 +1443,51 @@ public sealed class FrameAccurateExportTests
     }
 
     [NativeMediaFact("frameaccurate")]
+    public async Task ReencodedSpsDeclaresTheSourceFrameRate()
+    {
+        // 有的播放器只按码流开头的 SPS 确定帧率：重编码段与源一样声明固定或可变帧率，固定帧率时帧率与源相同。
+        foreach (var name in new[] { "interlaced.ts", "interlaced-fixed-rate.ts" })
+        {
+            var source = Fixture(name);
+            var expected = Assert.Single(DeclaredFrameDurations(source));
+            var frames = DecodeFrames(source);
+            var output = Temporary(name);
+            try
+            {
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[10], frames[80], Settings(source))]));
+                Assert.True(Assert.Single(service.Reports).EncodedFrames > 0);
+                Assert.Equal(expected, Assert.Single(DeclaredFrameDurations(output)));
+            }
+            finally { File.Delete(output); }
+        }
+        Assert.Null(Assert.Single(DeclaredFrameDurations(Fixture("interlaced.ts"))));
+        Assert.NotNull(Assert.Single(DeclaredFrameDurations(Fixture("interlaced-fixed-rate.ts"))));
+    }
+
+    /// <summary>码流中各 SPS 声明的固定帧时长（秒）；没有声明固定帧率的 SPS 记为 null。</summary>
+    private static unsafe HashSet<double?> DeclaredFrameDurations(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        var result = new HashSet<double?>();
+        foreach (var packet in input.ReadPackets())
+        {
+            if (packet.StreamIndex != stream->index)
+                continue;
+            AVPacket* raw = packet;
+            var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+            foreach (var range in VideoBitstream.SplitNals(data, 0))
+                if ((data[range][0] & 0x1F) == 7)
+                    result.Add(H264Splice.ReadTiming(data[range]) is { FixedFrameRate: true } timing
+                        ? 2.0 * timing.NumUnitsInTick / timing.TimeScale : null);
+        }
+        return result;
+    }
+
+    [NativeMediaFact("frameaccurate")]
     public async Task CutsFieldPairsSharingOnePes()
     {
         // 场编码（PAFF）的一帧两个场同在一个 PES，第二场解复用后没有时间戳：

@@ -513,65 +513,9 @@ internal static class H264Splice
         var rbsp = new byte[sps.Length];
         var length = Unescape(sps.AsSpan(1), rbsp);
         var r = new BitReader(rbsp.AsSpan(0, length));
-        var profile = (int)r.ReadBits(8);
-        r.Skip(16);
-        r.ReadUe();
-        if (profile is 100 or 110 or 122 or 244 or 44 or 83 or 86 or 118 or 128 or 138 or 139 or 134 or 135)
-        {
-            var chromaFormat = r.ReadUe();
-            if (chromaFormat == 3)
-                r.Skip(1);
-            r.ReadUe();
-            r.ReadUe();
-            r.Skip(1);
-            if (r.ReadBit())
-                for (var i = 0; i < (chromaFormat != 3 ? 8 : 12); i++)
-                    if (r.ReadBit())
-                        SkipScalingList(ref r, i < 6 ? 16 : 64);
-        }
-        r.ReadUe();
-        var pocType = r.ReadUe();
-        if (pocType == 0)
-            r.ReadUe();
-        else if (pocType == 1)
-        {
-            r.Skip(1);
-            r.ReadSe();
-            r.ReadSe();
-            var cycle = r.ReadUe();
-            if (cycle > 255)
-                return sps;
-            for (var i = 0; i < cycle; i++)
-                r.ReadSe();
-        }
-        r.ReadUe();
-        r.Skip(1);
-        r.ReadUe();
-        r.ReadUe();
-        if (!r.ReadBit())
-            r.Skip(1);
-        r.Skip(1);
-        if (r.ReadBit())
-            for (var i = 0; i < 4; i++)
-                r.ReadUe();
-        if (!r.ReadBit())
-            return sps;
         // VUI（E.1.1）：码流限制信息位于最后。
-        if (r.ReadBit() && r.ReadBits(8) == 255)
-            r.Skip(32);
-        if (r.ReadBit())
-            r.Skip(1);
-        if (r.ReadBit())
-        {
-            r.Skip(4);
-            if (r.ReadBit())
-                r.Skip(24);
-        }
-        if (r.ReadBit())
-        {
-            r.ReadUe();
-            r.ReadUe();
-        }
+        if (!SkipToTimingInfo(ref r))
+            return sps;
         if (r.ReadBit())
             r.Skip(65);
         var nalHrd = r.ReadBit();
@@ -623,6 +567,90 @@ internal static class H264Splice
             }
             r.Skip(20);
         }
+    }
+
+    /// <summary>
+    /// 读取 SPS 的 VUI 定时信息（每个时钟周期的单位数、时间刻度、是否声明固定帧率）；
+    /// 没有 VUI 或定时信息、语法截断或无效时返回 null。
+    /// </summary>
+    internal static (uint NumUnitsInTick, uint TimeScale, bool FixedFrameRate)? ReadTiming(ReadOnlySpan<byte> sps)
+    {
+        if (sps.Length < 2 || (sps[0] & 0x1F) != 7)
+            return null;
+        var rbsp = new byte[sps.Length];
+        var length = Unescape(sps[1..], rbsp);
+        try
+        {
+            var r = new BitReader(rbsp.AsSpan(0, length));
+            if (!SkipToTimingInfo(ref r) || !r.ReadBit())
+                return null;
+            return (r.ReadBits(32), r.ReadBits(32), r.ReadBit());
+        }
+        catch (InvalidDataException) { return null; }
+    }
+
+    /// <summary>从 SPS 的 RBSP 开头读到 VUI 的 timing_info_present_flag 之前；没有 VUI 或无法解析时返回 false。</summary>
+    private static bool SkipToTimingInfo(ref BitReader r)
+    {
+        var profile = (int)r.ReadBits(8);
+        r.Skip(16);
+        r.ReadUe();
+        if (profile is 100 or 110 or 122 or 244 or 44 or 83 or 86 or 118 or 128 or 138 or 139 or 134 or 135)
+        {
+            var chromaFormat = r.ReadUe();
+            if (chromaFormat == 3)
+                r.Skip(1);
+            r.ReadUe();
+            r.ReadUe();
+            r.Skip(1);
+            if (r.ReadBit())
+                for (var i = 0; i < (chromaFormat != 3 ? 8 : 12); i++)
+                    if (r.ReadBit())
+                        SkipScalingList(ref r, i < 6 ? 16 : 64);
+        }
+        r.ReadUe();
+        var pocType = r.ReadUe();
+        if (pocType == 0)
+            r.ReadUe();
+        else if (pocType == 1)
+        {
+            r.Skip(1);
+            r.ReadSe();
+            r.ReadSe();
+            var cycle = r.ReadUe();
+            if (cycle > 255)
+                return false;
+            for (var i = 0; i < cycle; i++)
+                r.ReadSe();
+        }
+        r.ReadUe();
+        r.Skip(1);
+        r.ReadUe();
+        r.ReadUe();
+        if (!r.ReadBit())
+            r.Skip(1);
+        r.Skip(1);
+        if (r.ReadBit())
+            for (var i = 0; i < 4; i++)
+                r.ReadUe();
+        if (!r.ReadBit())
+            return false;
+        if (r.ReadBit() && r.ReadBits(8) == 255)
+            r.Skip(32);
+        if (r.ReadBit())
+            r.Skip(1);
+        if (r.ReadBit())
+        {
+            r.Skip(4);
+            if (r.ReadBit())
+                r.Skip(24);
+        }
+        if (r.ReadBit())
+        {
+            r.ReadUe();
+            r.ReadUe();
+        }
+        return true;
     }
 
     private static void SkipScalingList(ref BitReader r, int size)

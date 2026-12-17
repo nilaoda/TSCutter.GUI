@@ -898,8 +898,9 @@ internal sealed unsafe partial class FrameAccurateExportService
             encoderStream.time_base = JoinedVideoTimeBase;
             source = &encoderStream;
         }
+        // 合并多个源时各段编码器的参数集必须相同，统一按时间基写定时信息，不随各源的帧率声明变化。
         return FrameAccurateVideoEncoder.Open(source, context.ParameterSetId, context.Hevc, context.HighTier,
-            context.FieldOrder, context.SourceBitrate, frame, refresh, context.Mpeg2Sequence);
+            context.FieldOrder, context.SourceBitrate, frame, refresh, context.Mpeg2Sequence, !context.Joined);
     }
 
     /// <summary>

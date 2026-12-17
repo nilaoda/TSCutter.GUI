@@ -70,18 +70,19 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     /// </summary>
     /// <param name="sourceBitrate">切点附近原视频的码率（bit/s，0 表示未知），用于限定重编码码率上限。</param>
     /// <param name="mpeg2Sequence">MPEG-2 源的序列头，low_delay 等按它设置；为空时取流参数中的附加数据。</param>
+    /// <param name="followSourceFrameRate">H.264 源 SPS 声明固定帧率时，重编码段同样声明。</param>
     public static FrameAccurateVideoEncoder Open(AVStream* stream, int parameterSetId, bool hevc, bool highTier,
         AVFieldOrder fieldOrder, long sourceBitrate, AVFrame* firstFrame = null, H264RefreshTarget? refresh = null,
-        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence = null)
+        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence = null, bool followSourceFrameRate = true)
     {
         if (refresh is null)
             return OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, null, 0,
-                mpeg2Sequence);
+                mpeg2Sequence, followSourceFrameRate);
         var chromaOffset = refresh.Pps.ChromaQpOffset;
         for (var attempt = 0; ; attempt++)
         {
             var encoder = OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, refresh,
-                chromaOffset, mpeg2Sequence);
+                chromaOffset, mpeg2Sequence, followSourceFrameRate);
             var sps = H264RefreshSplice.ParseSps(encoder.ParameterSets.Find(set => (set[0] & 0x1F) == 7)!);
             var pps = H264RefreshSplice.ParsePps(encoder.ParameterSets.Find(set => (set[0] & 0x1F) == 8)!);
             var mismatch = sps is null || pps is null ? "parameter sets"
@@ -104,7 +105,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
 
     private static FrameAccurateVideoEncoder OpenCore(AVStream* stream, int parameterSetId, bool hevc, bool highTier,
         AVFieldOrder fieldOrder, long sourceBitrate, AVFrame* firstFrame, H264RefreshTarget? refresh, int chromaOffset,
-        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence)
+        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence, bool followSourceFrameRate)
     {
         var codecId = stream->codecpar->codec_id;
         var codec = FF.avcodec_find_encoder_by_name(EncoderName(codecId));
@@ -159,7 +160,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
                 }
                 else
                     ConfigureH264(context, options, source, parameterSetId, fieldOrder, RelativeCap(stream, sourceBitrate, 4),
-                        refresh, chromaOffset);
+                        refresh, chromaOffset, followSourceFrameRate);
             }
             // 杜比视界：x265 由每帧解码出的杜比元数据重新生成 RPU。首帧元数据交给编码器推断配置，
             // 基础层兼容编号按上面传入的颜色描述推断（PQ 为 8.1，HLG 为 8.4），打开后核对推断出的配置与源一致。
@@ -236,12 +237,16 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     }
 
     private static void ConfigureH264(AVCodecContext* context, void* options, AVCodecParameters* source, int parameterSetId,
-        AVFieldOrder fieldOrder, int? cap, H264RefreshTarget? refresh, int chromaOffset)
+        AVFieldOrder fieldOrder, int? cap, H264RefreshTarget? refresh, int chromaOffset, bool followSourceFrameRate)
     {
         context->flags |= FF.AV_CODEC_FLAG_GLOBAL_HEADER;
         if (H264ProfileName(source->profile) is { } profile)
             Set(options, "profile", profile);
         var parameters = $"sps-id={parameterSetId}:bframes=0:keyint=infinite:scenecut=0:repeat-headers=0";
+        // 源 SPS 声明固定帧率时，重编码段也按帧率写定时信息并声明固定帧率（时间戳照旧取自源画面）。
+        // 有的播放器只按码流开头的 SPS 确定帧率，可变帧率的声明会被当作帧率未知，隔行素材按场时间戳推算后播放不匀。
+        if (followSourceFrameRate && DeclaresFixedFrameRate(source))
+            parameters += ":force-cfr=1";
         if (refresh is { } target)
         {
             // 逐行刷新衔接的头段沿用源参数集：熵编码、8x8 变换、色度量化偏移、受限帧内预测与源 PPS 一致，
@@ -280,6 +285,15 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             parameters += Vbv(value, value);
         Set(options, "forced-idr", "1");
         Set(options, "x264-params", parameters);
+    }
+
+    private static bool DeclaresFixedFrameRate(AVCodecParameters* source)
+    {
+        if (source->extradata == null || source->extradata_size <= 0)
+            return false;
+        var sets = new List<byte[]>();
+        VideoBitstream.ReadParameterSets(new ReadOnlySpan<byte>(source->extradata, source->extradata_size), false, sets);
+        return sets.Find(set => (set[0] & 0x1F) == 7) is { } sps && H264Splice.ReadTiming(sps) is { FixedFrameRate: true };
     }
 
     private static void ConfigureHevc(void* options, AVCodecParameters* source, bool highTier, AVFrame* frame, int? cap)
