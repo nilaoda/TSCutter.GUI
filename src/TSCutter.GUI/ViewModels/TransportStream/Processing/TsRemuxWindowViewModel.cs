@@ -331,15 +331,16 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         };
     }
 
+    // 与 TS 检查的层名写法相同，括号里另写出 MPEG-1 或 MPEG-2，对应输出编码中可声明的两种 MPEG 音频。
     private static string FormatMpegAudio(TsMpegAudioLayer layer, bool mpeg1)
     {
-        var name = layer switch
+        var (name, layerName) = layer switch
         {
-            TsMpegAudioLayer.LayerI => "MP1",
-            TsMpegAudioLayer.LayerII => "MP2",
-            _ => "MP3"
+            TsMpegAudioLayer.LayerI => ("MP1", "I"),
+            TsMpegAudioLayer.LayerII => ("MP2", "II"),
+            _ => ("MP3", "III")
         };
-        return mpeg1 ? $"{name} (MPEG-1)" : $"{name} (MPEG-2)";
+        return string.Format(LocalizationManager.Instance.String_TsRemux_Codec_MpegAudio, name, mpeg1 ? 1 : 2, layerName);
     }
 
     private static string FormatTrackRole(TsStreamDefinition definition, bool isPcrSource)

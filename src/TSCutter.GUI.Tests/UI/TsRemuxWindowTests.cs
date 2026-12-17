@@ -126,6 +126,16 @@ public sealed class TsRemuxWindowTests
                 Assert.Equal(TsRemuxStreamCodec.Ac3, audio.SelectedOutputCodec!.Value);
                 Assert.Equal("保持原样", viewModel.CodecOptions[0].DisplayName);
                 Assert.Contains("AC-3 · 声明不符", audio.DetectedCodecText);
+                // MPEG 音频以层名开头，括号里写出 MPEG-1 或 MPEG-2，并随界面语言切换。
+                audio.CodecDetection = new(TsCodecDetectionStatus.Detected, TsRemuxStreamCodec.Mpeg1Audio,
+                    TsMpegAudioLayer.LayerII);
+                locale.SwitchLanguage("en-US");
+                Flush(window);
+                Assert.StartsWith("MP2 (MPEG-1 Audio Layer II) · ", audio.DetectedCodecText);
+                locale.SwitchLanguage("zh-CN");
+                Flush(window);
+                Assert.Equal("MP2（MPEG-1 音频层 II） · 声明不符", audio.DetectedCodecText);
+                Assert.Contains(viewModel.CodecOptions, option => option.DisplayName == "MPEG-1 音频");
                 Assert.Contains("1 处编码声明修改", viewModel.ChangeSummaryText);
                 viewModel.SelectedTrack = video;
                 video.SelectedTransferCharacteristic = viewModel.TransferOptions.Single(option =>

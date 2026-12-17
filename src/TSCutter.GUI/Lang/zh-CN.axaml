@@ -1280,6 +1280,7 @@
     <x:String x:Key="String.TsRemux.Codec.NoSubtitle">未检测到字幕数据</x:String>
     <x:String x:Key="String.TsRemux.Codec.NoTeletext">未检测到图文数据</x:String>
     <x:String x:Key="String.TsRemux.Codec.PageUnknown">{0} · 页号未知</x:String>
+    <x:String x:Key="String.TsRemux.Codec.MpegAudio">{0}（MPEG-{1} 音频层 {2}）</x:String>
     <x:String x:Key="String.TsRemux.Error.MissingSubtitlePage">无法确定 PID {0} 的页号，请先检测编码或选择“保持原样”。</x:String>
     <x:String x:Key="String.TsRemux.Codec.NoPayload">未检测到轨道数据</x:String>
     <x:String x:Key="String.TsRemux.Codec.Unknown">无法识别编码</x:String>
