@@ -2304,6 +2304,7 @@ public sealed class FrameAccurateExportTests
         AVFormatContext* raw = input;
         var last = new Dictionary<int, long>();
         var first = new Dictionary<int, double>();
+        var skip = new Dictionary<int, int>();
         foreach (var packet in input.ReadPackets())
         {
             AVPacket* p = packet;
@@ -2312,7 +2313,17 @@ public sealed class FrameAccurateExportTests
             if (stream->codecpar->codec_type is not (AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO))
                 continue;
             var seconds = p->pts * (double)stream->time_base.num / stream->time_base.den;
+            var seen = first.ContainsKey(p->stream_index);
             first[p->stream_index] = first.TryGetValue(p->stream_index, out var value) ? Math.Min(value, seconds) : seconds;
+            // 音频 PES 与帧不对齐时，原样复制的首个 PES 以上一帧的后半截开头。解析器把这半帧拆成一个包并给它
+            // PES 的时间戳，其后一帧读回的时间戳因此与再下一帧相同；这两个包不参与递增检查，起点仍按 PES 的时间戳。
+            if (!seen && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && IsUndecodable(stream, p))
+                skip[p->stream_index] = 2;
+            if (skip.TryGetValue(p->stream_index, out var remaining) && remaining > 0)
+            {
+                skip[p->stream_index] = remaining - 1;
+                continue;
+            }
             // Matroska 不保存 DTS，读回的视频 DTS 由解复用器推测，不能据此判断；画面顺序由解码帧号核对。
             if (input.InputFormat!.Name.Contains("matroska") && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
                 continue;
@@ -2332,5 +2343,21 @@ public sealed class FrameAccurateExportTests
         foreach (var (index, start) in first)
             Assert.True(start - first[video] >= -0.0005 && start - first[video] < audioTolerance + 0.0005,
                 $"#{index} starts at {start}, video at {first[video]}");
+    }
+
+    /// <summary>解码器是否拒绝这个包（例如以上一帧的后半截开头的半帧）；没有解码器时视为可解码。</summary>
+    private static unsafe bool IsUndecodable(AVStream* stream, AVPacket* packet)
+    {
+        var codec = FF.avcodec_find_decoder(stream->codecpar->codec_id);
+        if (codec == null)
+            return false;
+        using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
+        decoder.FillParameters(new CodecParameters(stream->codecpar));
+        FFmpegException.Check(FF.avcodec_open2(decoder, codec, null));
+        using var frame = new Frame();
+        var result = FF.avcodec_send_packet(decoder, packet);
+        if (result >= 0)
+            result = FF.avcodec_receive_frame(decoder, frame);
+        return result < 0 && result != FF.AVERROR_EAGAIN;
     }
 }
