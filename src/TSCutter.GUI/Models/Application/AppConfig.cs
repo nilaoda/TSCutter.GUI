@@ -130,8 +130,7 @@ public class AppConfig : ObservableObject
     public List<WebUiAccount> WebUiAccounts { get; set; } = [];
     [JsonIgnore]
     public bool WebUiMcpSelfService { get; set; } = true;
-    // 桌面端本机 MCP 服务：随桌面端运行，供本机或局域网的 AI 助手调用剪辑工具。令牌只保存摘要。
-    public bool McpServiceEnabled { get; set; }
+    // 桌面端本机 MCP 服务：由用户手动启动，供本机或局域网的 AI 助手调用剪辑工具；这里只保存下次启动沿用的端口、局域网设置和令牌摘要。
     public int McpServicePort { get; set; } = DefaultMcpServicePort;
     public bool McpServiceAllowLan { get; set; }
     public WebUiMcpToken? McpServiceToken { get; set; }

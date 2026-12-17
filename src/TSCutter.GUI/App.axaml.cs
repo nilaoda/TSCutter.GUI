@@ -171,10 +171,8 @@ public partial class App : Application
             progressDesktop.Exit += (_, _) => WebUiLauncher.StopWithOwner();
             // 本机 MCP 服务只在桌面端进程中运行，网页端编辑进程不会到达这里。
             var mcp = new DesktopMcpService(() => configService.CurrentConfig);
+            // 服务由用户在本机 MCP 服务窗口中手动启动，只在本次运行期间开启。
             DesktopMcpService.Current = mcp;
-            var settings = configService.CurrentConfig;
-            if (settings.McpServiceEnabled)
-                _ = mcp.ApplyAsync(true, settings.McpServicePort, settings.McpServiceAllowLan);
             progressDesktop.Exit += (_, _) =>
             {
                 // 退出时停止服务，正在执行的工具调用及其子进程随之结束。在线程池上等候，避免续体排回被阻塞的界面线程。

@@ -655,14 +655,18 @@ internal static partial class WebUiLauncher
         finally { UsersChanged -= RefreshUsers; panel = null; }
     }
 
-    public static Task<bool> ConfirmOwnerCloseAsync(Window owner)
+    public static Task<bool> ConfirmOwnerCloseAsync(Window owner) =>
+        ConfirmCloseAsync(owner, LocalizationManager.Instance.String_WebUi_Title, LocalizationManager.Instance.String_WebUi_ExitWarning);
+
+    /// <summary>退出会停止仍在工作的服务时询问，默认按钮是取消。</summary>
+    public static Task<bool> ConfirmCloseAsync(Window owner, string title, string message)
     {
         var strings = LocalizationManager.Instance;
         var exit = new Button { Content = strings.String_WebUi_ExitAndStop, MinWidth = 90 };
         var cancel = new Button { Content = strings.String_Cancel, MinWidth = 80, IsDefault = true, IsCancel = true };
         var dialog = new ClassicWindow
         {
-            Title = strings.String_WebUi_Title,
+            Title = title,
             Width = 420,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -676,7 +680,7 @@ internal static partial class WebUiLauncher
                 Spacing = 14,
                 Children =
                 {
-                    new TextBlock { Text = strings.String_WebUi_ExitWarning, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
