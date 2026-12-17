@@ -50,7 +50,9 @@ public static class ShortcutCatalog
             new(text.String_Shortcuts_StripClick, click, click),
             new(Format(stripWheel, StepText(text, input.WheelStepUnit, input.WheelStep)), wheel, wheel),
             new(Format(stripWheel, StepText(text, input.WheelStepUnit, input.ShiftWheelStep)),
-                "Shift+" + wheel, "⇧+" + wheel)
+                "Shift+" + wheel, "⇧+" + wheel),
+            new(text.String_Shortcuts_StripExpand, click, click),
+            new(text.String_Shortcuts_StripExpandedWheel, wheel, wheel)
         };
         if (input.PreviewWheelAction == PreviewWheelAction.Navigate)
         {

@@ -1967,6 +1967,10 @@
     <x:String x:Key="String.Shortcuts.StripClick">关键帧预览条：跳到该画面</x:String>
     <x:String x:Key="String.Shortcuts.StripWheel">关键帧预览条：每格移动 {0}</x:String>
     <x:String x:Key="String.Shortcuts.StripWheelFrames">关键帧预览条：智能剪辑模式下每格移动 {0}，其他模式按关键帧</x:String>
+    <x:String x:Key="String.Shortcuts.StripExpand">关键帧预览条：展开成三行（右端按钮），Esc 收起</x:String>
+    <x:String x:Key="String.Shortcuts.StripExpandedWheel">展开的预览条：每格移动一行</x:String>
+    <x:String x:Key="String.KeyFrameStrip.Expand">展开成三行：上方、下方各多显示一行。&#10;点击画面跳转并收起，滚轮每格移动一行；&#10;点击别处或按 Esc 收起。</x:String>
+    <x:String x:Key="String.KeyFrameStrip.Collapse">收起</x:String>
     <x:String x:Key="String.Shortcuts.PreviewZoom">预览画面：缩放</x:String>
     <x:String x:Key="String.Shortcuts.PreviewNavigate">预览画面：滚轮定位</x:String>
     <x:String x:Key="String.Shortcuts.PreviewPan">预览画面：平移（放大后）</x:String>

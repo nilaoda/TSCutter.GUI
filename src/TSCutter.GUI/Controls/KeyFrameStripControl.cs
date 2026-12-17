@@ -46,6 +46,10 @@ public sealed class KeyFrameStripControl : Control
         AvaloniaProperty.Register<KeyFrameStripControl, KeyFrameStripThumbnailSize>(nameof(ThumbnailSize),
             KeyFrameStripThumbnailSize.Medium);
 
+    /// <summary>行数：大于 1 时按阅读顺序分行排列，当前画面所在的一行居中。</summary>
+    public static readonly StyledProperty<int> RowsProperty =
+        AvaloniaProperty.Register<KeyFrameStripControl, int>(nameof(Rows), 1);
+
     /// <summary>缩略图下方的音频波形；为 null 或 <see cref="ShowWaveform"/> 为 false 时不显示波形条。</summary>
     public static readonly StyledProperty<StripWaveformViewModel?> WaveformProperty =
         AvaloniaProperty.Register<KeyFrameStripControl, StripWaveformViewModel?>(nameof(Waveform));
@@ -72,6 +76,7 @@ public sealed class KeyFrameStripControl : Control
     public int ShiftWheelStep { get => GetValue(ShiftWheelStepProperty); set => SetValue(ShiftWheelStepProperty, value); }
     public bool ReverseWheel { get => GetValue(ReverseWheelProperty); set => SetValue(ReverseWheelProperty, value); }
     public KeyFrameStripThumbnailSize ThumbnailSize { get => GetValue(ThumbnailSizeProperty); set => SetValue(ThumbnailSizeProperty, value); }
+    public int Rows { get => GetValue(RowsProperty); set => SetValue(RowsProperty, value); }
     internal KeyFrameStripLayout Layout { get; private set; } = KeyFrameStripLayout.Medium;
     public event EventHandler<KeyFrameStripItem>? SeekRequested;
     /// <summary>滚轮滚动的格数：正数前进，负数后退；已按每格步长与方向设置换算。</summary>
@@ -96,7 +101,7 @@ public sealed class KeyFrameStripControl : Control
     // 每两像素画一根峰值柱，不横向平滑，保留短促声音与静音的边界。
     private const int WaveformPointSpacing = 2;
 
-    static KeyFrameStripControl() => AffectsRender<KeyFrameStripControl>(ItemsProperty,
+    static KeyFrameStripControl() => AffectsRender<KeyFrameStripControl>(ItemsProperty, RowsProperty,
         TextBrushProperty, AccentBrushProperty, BorderBrushProperty, RangesProperty, ClipBrushProperty, RemovedBrushProperty,
         WaveformVersionProperty, WaveformBrushProperty);
 
@@ -107,10 +112,14 @@ public sealed class KeyFrameStripControl : Control
         Cursor = new Cursor(StandardCursorType.Hand);
     }
 
-    private bool HasWaveform => ShowWaveform && Waveform is not null;
+    // 分行显示时不画波形，各行之间直接相接。
+    private bool HasWaveform => ShowWaveform && Waveform is not null && RowCount == 1;
 
+    private int RowCount => Math.Max(1, Rows);
+
+    /// <summary>一行能放下的画面数。</summary>
     internal int VisibleCapacity => Math.Clamp((int)((Bounds.Width - 8) / Layout.Pitch),
-        1, KeyFrameStripViewModel.MaximumVisibleCount);
+        1, KeyFrameStripViewModel.MaximumRowCount);
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -118,23 +127,26 @@ public sealed class KeyFrameStripControl : Control
         if (change.Property == ThumbnailSizeProperty)
             // 可见数量立即按新尺寸计算（宽度不变）；各档高度不同，改变高度即触发重新布局与绘制。
             Layout = KeyFrameStripLayout.For(ThumbnailSize);
-        else if (change.Property != ShowWaveformProperty && change.Property != WaveformProperty)
+        else if (change.Property != ShowWaveformProperty && change.Property != WaveformProperty && change.Property != RowsProperty)
             return;
-        Height = Layout.Height + (HasWaveform ? WaveformHeight : 0);
+        Height = Layout.Height * RowCount + (HasWaveform ? WaveformHeight : 0);
     }
 
     internal IReadOnlyList<(KeyFrameStripItem Item, Rect Bounds)> GetTiles()
     {
         if (Items is not { Count: > 0 } frames || Bounds.Width < 24)
             return [];
-        var count = Math.Min(frames.Count, VisibleCapacity);
+        var perRow = Math.Min(frames.Count, VisibleCapacity);
+        var count = Math.Min(frames.Count, perRow * RowCount);
         var current = frames.Select((item, index) => (item, index)).FirstOrDefault(pair => pair.item.IsCurrent).index;
-        var start = Math.Clamp(current - count / 2, 0, frames.Count - count);
-        var width = Math.Min(Layout.MaxTileWidth, (Bounds.Width - 8) / count);
-        var left = (Bounds.Width - count * width) / 2;
+        // 与导航条视图模型一致，当前画面左侧放 (count - 1) / 2 张；分行时它落在中间一行的同一位置。
+        var start = Math.Clamp(current - (count - 1) / 2, 0, frames.Count - count);
+        var width = Math.Min(Layout.MaxTileWidth, (Bounds.Width - 8) / perRow);
+        var left = (Bounds.Width - perRow * width) / 2;
         var height = Layout.TileHeight;
         return Enumerable.Range(start, count).Select((index, offset) =>
-            (frames[index], new Rect(left + offset * width + 2, 3, width - 4, height))).ToArray();
+            (frames[index], new Rect(left + offset % perRow * width + 2, offset / perRow * Layout.Height + 3,
+                width - 4, height))).ToArray();
     }
 
     public override void Render(DrawingContext context)
@@ -174,7 +186,7 @@ public sealed class KeyFrameStripControl : Control
                 using var opacity = context.PushOpacity(0.16);
                 context.FillRectangle(retentionBrush,
                     new Rect(bounds.X - 2, imageArea.Bottom + 2, bounds.Width + 4,
-                        Layout.Height - imageArea.Bottom - 2));
+                        bounds.Y - 3 + Layout.Height - imageArea.Bottom - 2));
             }
             using (context.PushOpacity(item.IsCurrent ? 1 : 0.28))
                 context.DrawRectangle(null, new Pen(item.IsCurrent ? AccentBrush ?? Brushes.DodgerBlue

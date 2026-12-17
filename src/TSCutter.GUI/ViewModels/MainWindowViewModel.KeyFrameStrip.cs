@@ -143,7 +143,15 @@ public partial class MainWindowViewModel
     /// 滚轮定位：正数前进、负数后退，单位按设置为关键帧、帧（只在智能剪辑模式下逐帧，其他模式按关键帧）或秒。
     /// 定位期间继续滚动的格数累计起来，当前定位完成后一次处理。
     /// </summary>
-    public async Task ScrollKeyFrameStripAsync(int steps)
+    public Task ScrollKeyFrameStripAsync(int steps) => ScrollKeyFrameStripAsync(steps, byStripItems: false);
+
+    /// <summary>
+    /// 展开的导航条按行滚动：按导航条上的画面计数，智能剪辑模式下逐帧，其他模式按关键帧，与滚轮单位设置无关。
+    /// </summary>
+    public Task ScrollKeyFrameStripRowsAsync(int rows, int itemsPerRow) =>
+        ScrollKeyFrameStripAsync(rows * Math.Max(1, itemsPerRow), byStripItems: true);
+
+    private async Task ScrollKeyFrameStripAsync(int steps, bool byStripItems)
     {
         // 自己的滚轮定位进行中时累计格数；其他解码、加载进行中时忽略。
         if (!wheelNavigationRunning && !CanTogglePreviewOptions)
@@ -160,7 +168,9 @@ public partial class MainWindowViewModel
                 pendingWheelSteps = 0;
                 if (!IsVideoInitialized || IsDecoding || CurrentPts == long.MinValue)
                     break;
-                var unit = ViewerPreferences.Input.WheelStepUnit;
+                var unit = byStripItems
+                    ? UsesFrameAccurateCut ? WheelStepUnit.Frame : WheelStepUnit.KeyFrame
+                    : ViewerPreferences.Input.WheelStepUnit;
                 if (unit == WheelStepUnit.Frame && CanStepFrame)
                 {
                     if (!await StepFramesAsync(count))

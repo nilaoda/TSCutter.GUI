@@ -1967,6 +1967,10 @@
     <x:String x:Key="String.Shortcuts.StripClick">關鍵影格預覽列：跳至該畫面</x:String>
     <x:String x:Key="String.Shortcuts.StripWheel">關鍵影格預覽列：每格移動 {0}</x:String>
     <x:String x:Key="String.Shortcuts.StripWheelFrames">關鍵影格預覽列：智慧剪輯模式下每格移動 {0}，其他模式按關鍵影格</x:String>
+    <x:String x:Key="String.Shortcuts.StripExpand">關鍵影格預覽列：展開成三列（右端按鈕），Esc 收合</x:String>
+    <x:String x:Key="String.Shortcuts.StripExpandedWheel">展開的預覽列：每格移動一列</x:String>
+    <x:String x:Key="String.KeyFrameStrip.Expand">展開成三列：上方、下方各多顯示一列。&#10;按一下畫面即跳至該處並收合，滾輪每格移動一列；&#10;按一下其他地方或按 Esc 收合。</x:String>
+    <x:String x:Key="String.KeyFrameStrip.Collapse">收合</x:String>
     <x:String x:Key="String.Shortcuts.PreviewZoom">預覽畫面：縮放</x:String>
     <x:String x:Key="String.Shortcuts.PreviewNavigate">預覽畫面：滾輪定位</x:String>
     <x:String x:Key="String.Shortcuts.PreviewPan">預覽畫面：平移（放大後）</x:String>
