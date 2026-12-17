@@ -55,6 +55,10 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int avformat_find_stream_info(AVFormatContext* @ic, AVDictionary** @options);
 
+    [LibraryImport("tscutter.avformat")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial AVIndexEntry* avformat_index_get_entry(AVStream* stream, int index);
+
     [LibraryImport("tscutter.avformat", EntryPoint = "av_read_frame", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_read_frame(AVFormatContext* @s, AVPacket* @pkt);
