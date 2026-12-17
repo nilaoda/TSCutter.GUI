@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Media.Colors;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Editing;
@@ -26,6 +27,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     private AVCodecContext* context;
     private AVFieldOrder fieldOrder;
     private bool dolbyVision;
+    private bool inferredProfile8;
     private readonly Packet output = new();
     private readonly Dictionary<long, byte[]> dynamicHdr = [];
 
@@ -165,13 +167,27 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             // 杜比视界：x265 由每帧解码出的杜比元数据重新生成 RPU。首帧元数据交给编码器推断配置，
             // 基础层兼容编号按上面传入的颜色描述推断（PQ 为 8.1，HLG 为 8.4），打开后核对推断出的配置与源一致。
             var sourceDovi = DolbyVisionConfiguration(source);
+            var metadata = firstFrame == null ? null :
+                FF.av_frame_get_side_data(firstFrame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+            // 针对 VideoToolbox 的 HLG 编码输出：默认的 HDRMetadataInsertionMode.Auto 可逐帧
+            // 生成 RPU，而 FFmpeg 封装的 hvc1 可能没有 dvvC。仅凭兼容的单层 RPU 和 BT.2020
+            // 基础层共同推断边界编码参数，保留源封装标记，无需依赖编码器名称。
+            if (sourceDovi == null && hevc && source->color_primaries == AVColorPrimaries.AVCOL_PRI_BT2020 &&
+                source->color_space == AVColorSpace.AVCOL_SPC_BT2020_NCL && DolbyVisionMetadata.IsProfile8Rpu(metadata))
+            {
+                sourceDovi = source->color_trc switch
+                {
+                    AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67 => new DolbyVisionRecord(8, true, false, true, 4, 0),
+                    AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084 => new DolbyVisionRecord(8, true, false, true, 1, 0),
+                    _ => null
+                };
+                encoder.inferredProfile8 = sourceDovi != null;
+            }
             if (sourceDovi != null)
             {
                 Set(options, "dolbyvision", "1");
                 encoder.dolbyVision = true;
-                if (firstFrame != null &&
-                    FF.av_frame_get_side_data(firstFrame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA) is var metadata &&
-                    metadata != null)
+                if (metadata != null)
                     FFmpegException.Check(FF.av_frame_side_data_clone(&context->decoded_side_data,
                         &context->nb_decoded_side_data, metadata, 0));
             }
@@ -585,9 +601,10 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             if (frame->repeat_pict != 0)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.Pulldown);
             // 杜比视界素材的每一帧都必须带有可重新生成 RPU 的元数据；非杜比素材出现杜比元数据时不能静默丢弃。
-            var hasDolbyMetadata = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA) != null;
-            if (dolbyVision ? !hasDolbyMetadata
-                    : hasDolbyMetadata || FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_RPU_BUFFER) != null)
+            var metadata = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+            if (dolbyVision != (metadata != null) ||
+                (inferredProfile8 && !DolbyVisionMetadata.IsProfile8Rpu(metadata)) ||
+                (!dolbyVision && FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_RPU_BUFFER) != null))
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.DolbyVision);
             var hdr = HevcDynamicHdrMetadata.ReadFrame(frame, context->codec_id);
             if (!hdr.IsEmpty && !dynamicHdr.TryAdd(frame->pts, hdr.ToArray()))
