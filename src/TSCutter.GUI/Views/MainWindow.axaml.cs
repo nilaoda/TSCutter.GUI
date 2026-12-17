@@ -18,6 +18,7 @@ using TSCutter.GUI.Themes;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
+using TSCutter.GUI.Services.Mcp;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Web;
 using TSCutter.GUI.ViewModels;
@@ -451,7 +452,8 @@ public partial class MainWindow : ClassicWindow
         }
         HideDropMask();
         var remoteRunning = WebUiLauncher.IsRunning;
-        if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.IsEditingJoinerEntry || ViewModel.HasUnsavedProjectChanges))
+        var mcpRunning = DesktopMcpService.Current?.Status.State == DesktopMcpState.Running;
+        if (!_closeApproved && (_closePromptActive || remoteRunning || mcpRunning || ViewModel.IsEditingJoinerEntry || ViewModel.HasUnsavedProjectChanges))
         {
             e.Cancel = true;
             if (_closePromptActive)
@@ -460,6 +462,9 @@ public partial class MainWindow : ClassicWindow
             try
             {
                 if (remoteRunning && !await WebUiLauncher.ConfirmOwnerCloseAsync(this))
+                    return;
+                if (mcpRunning && !await WebUiLauncher.ConfirmCloseAsync(this, LocalizationManager.Instance.String_Mcp_ServiceTitle,
+                        LocalizationManager.Instance.String_Mcp_ExitWarning))
                     return;
                 if (!await ViewModel.ConfirmProjectReplacementAsync())
                     return;

@@ -1,8 +1,10 @@
 using System;
+using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
+using Splat;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Mcp;
@@ -11,27 +13,32 @@ using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.ViewModels.Application;
 
-// 本机 MCP 服务窗口：启用、端口和局域网访问随“确定”或“应用”生效；访问令牌在生成时立即保存。
+// 本机 MCP 服务窗口：服务由用户手动启动和停止，只在本次运行期间开启；端口和局域网访问在启动时生效并保存，访问令牌在生成时立即保存。
 public partial class McpServiceWindowViewModel : ViewModelBase, IModalDialogViewModel
 {
     private readonly IConfigurationService _configService;
     private readonly LocalizationManager _strings;
-    // 只有桌面端进程提供本机 MCP 服务；网页端编辑进程中不打开这个窗口，也不启动服务。
-    private readonly DesktopMcpService? _mcpService = WebUiSession.Current is null ? DesktopMcpService.Current : null;
-    private bool _loadingMcp;
+    private readonly DesktopMcpService? _mcpService;
+    private bool _busy;
 
+    // 只有桌面端进程提供本机 MCP 服务；网页端编辑进程中不打开这个窗口，也不启动服务。
+    [DependencyInjectionConstructor]
     public McpServiceWindowViewModel(IConfigurationService configurationService, ILocalizationService localizationService)
+        : this(configurationService, localizationService, WebUiSession.Current is null ? DesktopMcpService.Current : null)
+    {
+    }
+
+    internal McpServiceWindowViewModel(IConfigurationService configurationService, ILocalizationService localizationService,
+        DesktopMcpService? mcpService)
     {
         _configService = configurationService;
+        _mcpService = mcpService;
         _strings = new LocalizationManager(localizationService);
         LoadMcpSettings();
     }
 
     public bool? DialogResult { get; }
     public event Action? RequestClose;
-
-    [ObservableProperty]
-    private bool _mcpServiceEnabled;
 
     [ObservableProperty]
     private decimal? _mcpServicePort = AppConfig.DefaultMcpServicePort;
@@ -54,10 +61,19 @@ public partial class McpServiceWindowViewModel : ViewModelBase, IModalDialogView
     [ObservableProperty]
     private bool _hasMcpAddresses;
 
-    public bool IsMcpServiceAvailable => _mcpService is not null;
+    [ObservableProperty]
+    private string _startStopText = "";
 
-    /// <summary>勾选启用时还没有访问令牌：窗口随即生成一个并显示给用户。</summary>
-    internal event Action? McpTokenRequested;
+    /// <summary>服务运行或正在启动、停止时，端口和局域网访问不能修改。</summary>
+    [ObservableProperty]
+    private bool _canEditEndpoint = true;
+
+    [ObservableProperty]
+    private bool _canStartStop = true;
+
+    internal bool IsMcpServiceRunning => _mcpService?.Status.State == DesktopMcpState.Running;
+
+    public bool IsMcpServiceAvailable => _mcpService is not null;
 
     internal bool HasMcpToken => _configService.CurrentConfig.McpServiceToken is not null;
 
@@ -71,21 +87,9 @@ public partial class McpServiceWindowViewModel : ViewModelBase, IModalDialogView
     private void LoadMcpSettings()
     {
         var config = _configService.CurrentConfig;
-        _loadingMcp = true;
-        try
-        {
-            McpServiceEnabled = config.McpServiceEnabled;
-            McpServicePort = config.McpServicePort is >= 1024 and <= 65535 ? config.McpServicePort : AppConfig.DefaultMcpServicePort;
-            McpServiceAllowLan = config.McpServiceAllowLan;
-        }
-        finally { _loadingMcp = false; }
+        McpServicePort = config.McpServicePort is >= 1024 and <= 65535 ? config.McpServicePort : AppConfig.DefaultMcpServicePort;
+        McpServiceAllowLan = config.McpServiceAllowLan;
         RefreshMcpTexts();
-    }
-
-    partial void OnMcpServiceEnabledChanged(bool value)
-    {
-        if (value && !_loadingMcp && _mcpService is not null && !HasMcpToken)
-            McpTokenRequested?.Invoke();
     }
 
     /// <summary>
@@ -135,31 +139,51 @@ public partial class McpServiceWindowViewModel : ViewModelBase, IModalDialogView
         };
         McpAddressesText = string.Join(Environment.NewLine, status.Addresses);
         HasMcpAddresses = status.Addresses.Length > 0;
+        var running = status.State == DesktopMcpState.Running;
+        StartStopText = running ? _strings.String_Mcp_StopService : _strings.String_Mcp_StartService;
+        CanEditEndpoint = !_busy && !running;
+        CanStartStop = !_busy && _mcpService is not null;
     }
 
     [RelayCommand]
-    private void Apply() => CommitMcpSettings();
-
-    [RelayCommand]
-    private void Ok()
+    private void Close()
     {
-        CommitMcpSettings();
+        SaveEndpoint();
         RequestClose?.Invoke();
     }
 
-    [RelayCommand]
-    private void Cancel() => RequestClose?.Invoke();
-
-    // 先保存再应用：服务按已保存的设置启动、停止或重启，结果显示在状态中。
-    private void CommitMcpSettings()
+    /// <summary>保存端口和局域网访问，下次启动服务时沿用；服务运行时不能修改，也就不必保存。</summary>
+    internal void SaveEndpoint()
     {
-        if (_mcpService is null)
+        if (IsMcpServiceRunning)
             return;
         var config = _configService.CurrentConfig;
-        config.McpServiceEnabled = McpServiceEnabled;
+        if (config.McpServicePort == SelectedMcpPort && config.McpServiceAllowLan == McpServiceAllowLan)
+            return;
         config.McpServicePort = SelectedMcpPort;
         config.McpServiceAllowLan = McpServiceAllowLan;
         _configService.Save();
-        _ = _mcpService.ApplyAsync(config.McpServiceEnabled, config.McpServicePort, config.McpServiceAllowLan);
+    }
+
+    /// <summary>按窗口中的端口和局域网访问启动服务，或停止正在运行的服务；结果显示在状态中。</summary>
+    internal async Task StartOrStopAsync()
+    {
+        if (_mcpService is null || _busy)
+            return;
+        var start = !IsMcpServiceRunning;
+        if (start)
+            SaveEndpoint();
+        _busy = true;
+        RefreshMcpTexts();
+        try
+        {
+            var config = _configService.CurrentConfig;
+            await _mcpService.ApplyAsync(start, config.McpServicePort, config.McpServiceAllowLan);
+        }
+        finally
+        {
+            _busy = false;
+            RefreshMcpTexts();
+        }
     }
 }

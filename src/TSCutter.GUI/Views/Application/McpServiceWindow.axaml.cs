@@ -33,7 +33,8 @@ public partial class McpServiceWindow : ClassicWindow
 
     protected override void OnClosed(EventArgs e)
     {
-        // 关闭或更换上下文时解除旧订阅，避免视图模型和服务继续持有窗口。
+        // 用标题栏关闭时同样保存端口和局域网访问；关闭或更换上下文时解除旧订阅，避免视图模型和服务继续持有窗口。
+        _source?.SaveEndpoint();
         UpdateSource(null);
         base.OnClosed(e);
     }
@@ -45,20 +46,25 @@ public partial class McpServiceWindow : ClassicWindow
         if (_source != null)
         {
             _source.RequestClose -= Close;
-            _source.McpTokenRequested -= OnMcpTokenRequested;
             _source.DetachMcpStatus();
         }
         _source = source;
         if (_source != null)
         {
             _source.RequestClose += Close;
-            _source.McpTokenRequested += OnMcpTokenRequested;
             _source.AttachMcpStatus();
         }
     }
 
-    // 勾选启用 MCP 服务时还没有令牌：生成一个并显示，客户端需要它才能连接。
-    private async void OnMcpTokenRequested() => await ShowNewMcpTokenAsync();
+    // 第一次启动服务时还没有令牌：先生成并显示一个，客户端需要它才能连接。
+    private async void StartStopButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not McpServiceWindowViewModel viewModel)
+            return;
+        if (!viewModel.IsMcpServiceRunning && !viewModel.HasMcpToken)
+            await ShowNewMcpTokenAsync();
+        await viewModel.StartOrStopAsync();
+    }
 
     private async void McpTokenButton_OnClick(object? sender, RoutedEventArgs e)
     {
