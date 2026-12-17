@@ -186,14 +186,14 @@ Boundaries from an AI are suggestions, and every clip it writes is marked as not
 
 ### MCP service in the desktop app
 
-Under **Tools → Settings → MCP**, **Enable the MCP service for AI assistants** offers the same tools over HTTP while TSCutter is running, at `http://127.0.0.1:5361/mcp` by default; you can change the port or **Allow access from the local network**. Clients connect with an access token. It is created the first time you turn the service on and shown only once, together with a client configuration example. For example, in Claude Code:
+In **MCP → Local MCP Service…**, **Start service** offers the same tools over HTTP, at `http://127.0.0.1:5361/mcp` by default; you can change the port or **Allow access from the local network**. The service runs until you stop it or quit TSCutter, and has to be started again after reopening; the port and network setting take effect when it starts and cannot be changed while it runs. Clients connect with an access token. It is created the first time you start the service and shown only once, together with a client configuration example; all clients on this computer share it. For example, in Claude Code:
 
 ```sh
 claude mcp add --transport http tscutter http://127.0.0.1:5361/mcp --header "Authorization: Bearer <token>"
 ```
 
 - As with `tscutter mcp`, the tools can read and write any file your account can access. Requests from web pages in a browser are refused, and wrong tokens are limited per address.
-- **Regenerate** replaces the token: clients that use the old one are disconnected, and their running and waiting calls stop; an export stopped this way leaves no partial file. Closing TSCutter also stops the service and any running call.
+- **Regenerate** replaces the token: clients that use the old one are disconnected, and their running and waiting calls stop; an export stopped this way leaves no partial file. Closing TSCutter also stops the service and any running call; while the service is running, it asks before quitting.
 - Up to four tool calls run at the same time and further calls wait. A waiting call sends progress notifications, so clients do not give up on it while it waits.
 - On the local network the token travels in plain text over HTTP. For an assistant on the same computer that can start programs, `tscutter mcp` needs neither TSCutter open nor a token.
 

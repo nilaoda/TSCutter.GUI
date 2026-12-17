@@ -73,17 +73,19 @@ The service uses HTTP. Allow inbound TCP traffic on the web port for other devic
 
 ## AI assistants (MCP)
 
-In account mode, the service also offers the tools of [`tscutter mcp`](./cli#use-with-ai-assistants-mcp) at `/mcp` on the same address, so an AI assistant on another computer can view frames, write clip point files and projects, and export them in an account's folders. Under **User accounts**, select the account, choose **New token…** and name the token after the client that will use it. The token is shown once, together with the address and a client configuration example; only its digest is saved, and an account can have up to eight tokens. For example, in Claude Code:
+In account mode, the service also offers the tools of [`tscutter mcp`](./cli#use-with-ai-assistants-mcp) at `/mcp` on the same address, so an AI assistant on another computer can view frames, write clip point files and projects, and export them in an account's folders. Under **User accounts**, select the account, choose **New token…** and give the token a name to tell it apart; **MCP → Remote Editing Account Tokens…** in the main menu opens the same page. The token is shown once, together with the address and a client configuration example; only its digest is saved, so it cannot be viewed again, and an account can have up to eight tokens. One token can be set up in several assistants; create a separate token for an assistant you may want to disconnect on its own. For example, in Claude Code:
 
 ```sh
 claude mcp add --transport http tscutter http://192.168.1.10:5360/mcp --header "Authorization: Bearer <token>"
 ```
 
 - The tools can only read and write the account's two folders. Paths outside them are refused, and clip point files and projects must refer to sources inside them too; `list_files` without a folder lists the two folders, so the assistant can find the recordings.
-- **Revoke** disconnects the client that uses the token; disabling or deleting the account stops all of its tokens. Running and waiting calls stop as well, and an export stopped this way leaves no partial file; changing the account's folders stops its running calls in the same way.
+- **Revoke** disconnects every client that uses the token; disabling or deleting the account stops all of its tokens. Running and waiting calls stop as well, and an export stopped this way leaves no partial file; changing the account's folders stops its running calls in the same way.
 - Each account runs one tool call at a time, and further calls wait while sending progress notifications; all accounts together run at most as many calls as the worker process limit. Tool calls run in their own processes, so the browser can be used at the same time.
 - Wrong tokens count towards the same limit as failed sign-ins. The token travels in plain text over HTTP; put the service behind an HTTPS reverse proxy if it can be reached from the internet.
-- The single-user service with a pairing code has no accounts, so its `/mcp` accepts no token.
+- The single-user service with a pairing code has no accounts, so its `/mcp` accepts no token and its Web UI has no **MCP** menu.
+
+Signed-in users can also manage their own tokens under **MCP → My MCP Tokens…** in the Web UI: the window shows the `/mcp` address as the browser reaches the service, lists the account's tokens, and creates or revokes them. A token created there works like one created by the administrator and can only use the account's folders. **Let accounts create their own MCP tokens in the Web UI** under **Connection**, on by default, turns this off without affecting existing tokens.
 
 A headless account service manages tokens with `--web-user`, and a running service applies them like other account changes:
 
@@ -91,7 +93,10 @@ A headless account service manages tokens with `--web-user`, and a running servi
 TSCutterGUI --web-user token-add alice claude-code
 TSCutterGUI --web-user token-list alice
 TSCutterGUI --web-user token-revoke alice claude-code
+TSCutterGUI --web-user mcp-self-service off
 ```
+
+`mcp-self-service on|off` decides whether accounts can manage their own tokens in the Web UI.
 
 When the assistant runs on the same computer as TSCutter, the desktop app's [MCP service](./cli#mcp-service-in-the-desktop-app) is another option; the two use different ports and tokens and can run at the same time.
 
