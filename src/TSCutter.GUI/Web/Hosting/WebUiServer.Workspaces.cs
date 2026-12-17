@@ -83,6 +83,7 @@ internal sealed partial class WebUiServer
         {
             worker?.CancelDirectoryChange();
             management.Release();
+            CancelRevokedMcpCalls();
             UsersChanged?.Invoke();
         }
     }

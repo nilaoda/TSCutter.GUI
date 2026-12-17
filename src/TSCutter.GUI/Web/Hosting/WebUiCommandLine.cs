@@ -22,9 +22,13 @@ internal static class WebUiCommandLine
           list
           password <username> [--password-stdin]
           enable|disable|delete <username>
+          token-add <username> <token-name>
+          token-list <username>
+          token-revoke <username> <token-name>
         All commands accept --config <path>; the default is the desktop remote-editing.json.
         Passwords are prompted without echo. Use --password-stdin to read one line from standard input.
         Account changes take effect in a running --web-ui --accounts service within a few seconds.
+        MCP clients send an access token as "Authorization: Bearer <token>" to /mcp on the Web UI address.
         """;
 
     internal static WebUiLaunchOptions ParseLaunch(string[] args)
@@ -59,9 +63,11 @@ internal static class WebUiCommandLine
         if (args.Length < 2 || args[0] != "--web-user")
             throw new ArgumentException(UserUsage);
         var command = args[1];
-        if (command is not ("add" or "list" or "password" or "enable" or "disable" or "delete") ||
+        if (command is not ("add" or "list" or "password" or "enable" or "disable" or "delete" or "token-add" or "token-list" or "token-revoke") ||
             command != "list" && (args.Length < 3 || !WebUiPassword.ValidUserName(args[2])))
             throw new ArgumentException(UserUsage);
+        if (command is "token-add" or "token-list" or "token-revoke")
+            return await RunTokensAsync(args, command, output);
         var flags = ParseOptions(args[(command == "list" ? 2 : 3)..],
             command is "add" or "password" ? ["--password-stdin"] : [],
             command == "add" ? ["--config", "--input", "--output"] : ["--config"]);
@@ -110,6 +116,62 @@ internal static class WebUiCommandLine
                     : config.Accounts[index] with { Enabled = command == "enable" };
         });
         await output.WriteLineAsync($"Account {name}: {command} completed.");
+        return 0;
+    }
+
+    private static async Task<int> RunTokensAsync(string[] args, string command, TextWriter output)
+    {
+        var named = command != "token-list";
+        if (named && (args.Length < 4 || !WebUiMcpTokens.ValidName(args[3])))
+            throw new ArgumentException(UserUsage);
+        var flags = ParseOptions(args[(named ? 4 : 3)..], [], ["--config"]);
+        var store = new WebUiAccountStore(flags.GetValueOrDefault("--config") ?? WebUiAccountStore.DefaultPath);
+        var name = args[2];
+        CheckAccount(store.Read(), command, name);
+        if (command == "token-list")
+        {
+            var account = store.Read().Accounts.First(item => string.Equals(item.UserName, name, StringComparison.OrdinalIgnoreCase));
+            await output.WriteLineAsync("TOKEN\tCREATED");
+            foreach (var token in account.McpTokens ?? [])
+                await output.WriteLineAsync($"{token.Name}\t{token.Created.ToLocalTime():yyyy-MM-dd HH:mm}");
+            return 0;
+        }
+        var tokenName = args[3];
+        string? secret = null;
+        store.Update(config =>
+        {
+            CheckAccount(config, command, name);
+            var index = config.Accounts.FindIndex(account => string.Equals(account.UserName, name, StringComparison.OrdinalIgnoreCase));
+            var tokens = config.Accounts[index].McpTokens ?? [];
+            var exists = tokens.Any(token => string.Equals(token.Name, tokenName, StringComparison.OrdinalIgnoreCase));
+            if (command == "token-add")
+            {
+                if (exists)
+                    throw new ArgumentException("The token already exists.");
+                if (tokens.Length >= WebUiMcpTokens.MaxPerAccount)
+                    throw new ArgumentException($"An account can have at most {WebUiMcpTokens.MaxPerAccount} MCP tokens.");
+                var created = WebUiMcpTokens.Create(tokenName);
+                secret = created.Secret;
+                config.Accounts[index] = config.Accounts[index] with { McpTokens = [.. tokens, created.Token] };
+            }
+            else
+            {
+                if (!exists)
+                    throw new ArgumentException("The token does not exist.");
+                config.Accounts[index] = config.Accounts[index] with
+                {
+                    McpTokens = [.. tokens.Where(token => !string.Equals(token.Name, tokenName, StringComparison.OrdinalIgnoreCase))]
+                };
+            }
+        });
+        if (secret is null)
+            await output.WriteLineAsync($"MCP token {tokenName} of {name}: revoked.");
+        else
+        {
+            await output.WriteLineAsync($"MCP token {tokenName} of {name}:");
+            await output.WriteLineAsync(secret);
+            await output.WriteLineAsync("The token is shown only once. MCP clients send it as \"Authorization: Bearer <token>\" to /mcp on the Web UI address.");
+        }
         return 0;
     }
 

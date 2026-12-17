@@ -525,7 +525,7 @@ The cut precision is decided as when the desktop app loads the video: a file tha
 
 The clip points are the same as marking the same frames in the desktop app and exporting them, and the project is the same as saving those clips as a project in the desktop app; every clip is marked for review. Import the clip points with **File → Import cut points…** or open the project with **File → Open Project...**, check each clip, and then export. Boundaries chosen by an AI assistant are suggestions and should be checked before exporting.
 
-`tscutter mcp` can read and write any file the user can, as the other commands do, so `list_files` needs the folder to list.
+`tscutter mcp` can read and write any file the user can, as the other commands do, so `list_files` needs the folder to list. For an assistant on another computer, the Remote Editing service offers the same tools over HTTP at `/mcp`, with a token per account and only inside that account's folders; see "AI assistants (MCP)" in the user guide.
 
 `read_project` returns the same text as `tscutter project`, so an assistant can see which clips an existing project has before exporting them. When a recording holds several episodes, the server instructions ask the assistant to give every clip of one episode the same name in `write_project`.
 

@@ -98,6 +98,8 @@
 
     <ItemGroup>
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <!-- 网页端在同一端口上以 Streamable HTTP 提供 MCP 服务 -->
+        <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
         <EmbeddedResource Include="Web/Client/*" LogicalName="TSCutter.GUI.Web.Client.%(Filename)%(Extension)" />
         <EmbeddedResource Include="Assets/logo.ico" LogicalName="TSCutter.GUI.Web.Client.favicon.ico" />
         <EmbeddedResource Include="Web/Client/locales/*.json" LogicalName="TSCutter.GUI.Web.Client.Locales.%(Filename)%(Extension)" />
