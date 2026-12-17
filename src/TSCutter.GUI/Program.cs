@@ -63,11 +63,8 @@ sealed class Program
             if (args is ["--web-user", ..])
                 return WebUiCommandLine.RunUsersAsync(args, Console.In, Console.Out,
                     Console.IsInputRedirected ? null : WebUiCommandLine.ReadPassword).GetAwaiter().GetResult();
-            if (args is ["--web-ui", "--help"])
-            {
-                Console.WriteLine(WebUiCommandLine.LaunchUsage);
+            if (WebUiCommandLine.WriteLaunchHelp(args, Console.Out))
                 return 0;
-            }
             var options = WebUiCommandLine.ParseLaunch(args);
             if (options.Accounts)
                 return WebUiHeadlessHost.RunAsync(options).GetAwaiter().GetResult();
