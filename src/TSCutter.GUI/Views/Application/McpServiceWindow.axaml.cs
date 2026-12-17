@@ -56,14 +56,14 @@ public partial class McpServiceWindow : ClassicWindow
         }
     }
 
-    // 第一次启动服务时还没有令牌：先生成并显示一个，客户端需要它才能连接。
     private async void StartStopButton_OnClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not McpServiceWindowViewModel viewModel)
             return;
-        if (!viewModel.IsMcpServiceRunning && !viewModel.HasMcpToken)
-            await ShowNewMcpTokenAsync();
         await viewModel.StartOrStopAsync();
+        // 首次启动成功后再显示令牌，用户复制配置时客户端就能连接，无需先关闭对话框。
+        if (_source == viewModel && viewModel.IsMcpServiceRunning && !viewModel.HasMcpToken)
+            await ShowNewMcpTokenAsync();
     }
 
     private async void McpTokenButton_OnClick(object? sender, RoutedEventArgs e)
