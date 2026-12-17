@@ -128,6 +128,8 @@ public class AppConfig : ObservableObject
     public int WebUiMaxWorkers { get; set; } = 4;
     [JsonIgnore]
     public List<WebUiAccount> WebUiAccounts { get; set; } = [];
+    [JsonIgnore]
+    public bool WebUiMcpSelfService { get; set; } = true;
     // 桌面端本机 MCP 服务：随桌面端运行，供本机或局域网的 AI 助手调用剪辑工具。令牌只保存摘要。
     public bool McpServiceEnabled { get; set; }
     public int McpServicePort { get; set; } = DefaultMcpServicePort;

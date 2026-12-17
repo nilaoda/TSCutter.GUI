@@ -420,46 +420,6 @@
                     </Border>
                 </DockPanel>
             </TabItem>
-            <!-- 本机 MCP 服务放在最后一页，网页端编辑进程中不显示。 -->
-            <TabItem Header="{DynamicResource String.Settings.Mcp}" IsVisible="{Binding IsMcpServiceAvailable}">
-                <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="10,12" Spacing="10">
-                        <CheckBox IsChecked="{Binding McpServiceEnabled}"
-                                  Content="{DynamicResource String.Settings.McpEnable}">
-                            <ToolTip.Tip>
-                                <TextBlock MaxWidth="320" TextWrapping="Wrap"
-                                           Text="{DynamicResource String.Settings.McpEnableTip}" />
-                            </ToolTip.Tip>
-                        </CheckBox>
-                        <Grid ColumnDefinitions="100, *">
-                            <TextBlock Name="McpPortLabel" VerticalAlignment="Center"
-                                       Text="{DynamicResource String.Settings.McpPort}" />
-                            <NumericUpDown Grid.Column="1" HorizontalAlignment="Left" MinWidth="120"
-                                           Value="{Binding McpServicePort}"
-                                           Minimum="1024" Maximum="65535" Increment="1" FormatString="0" ParsingNumberStyle="Integer"
-                                           AutomationProperties.LabeledBy="{Binding #McpPortLabel}" />
-                        </Grid>
-                        <CheckBox IsChecked="{Binding McpServiceAllowLan}"
-                                  Content="{DynamicResource String.Settings.McpAllowLan}">
-                            <ToolTip.Tip>
-                                <TextBlock MaxWidth="320" TextWrapping="Wrap"
-                                           Text="{DynamicResource String.Settings.McpAllowLanTip}" />
-                            </ToolTip.Tip>
-                        </CheckBox>
-                        <TextBlock Text="{DynamicResource String.Settings.McpApplyHint}"
-                                   TextWrapping="Wrap" Foreground="{DynamicResource AppSecondaryTextBrush}" />
-                        <TextBlock Text="{DynamicResource String.Settings.McpToken}" FontWeight="Bold" Margin="0,6,0,0" />
-                        <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
-                            <TextBlock Text="{Binding McpTokenText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Name="McpTokenButton" MinWidth="80" VerticalAlignment="Center"
-                                    Content="{Binding McpTokenButtonText}" Click="McpTokenButton_OnClick" />
-                        </Grid>
-                        <TextBlock Text="{DynamicResource String.Settings.McpStatus}" FontWeight="Bold" Margin="0,6,0,0" />
-                        <TextBlock Text="{Binding McpStatusText}" TextWrapping="Wrap" />
-                        <SelectableTextBlock Text="{Binding McpAddressesText}" IsVisible="{Binding HasMcpAddresses}" TextWrapping="Wrap" />
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
         </TabControl>
     </DockPanel>
 </Window>

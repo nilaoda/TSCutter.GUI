@@ -71,6 +71,17 @@
                                     </Grid>
                                 </StackPanel>
                             </Border>
+                            <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AppBorderBrush}" Padding="0,14,0,0" Margin="0,4,0,0">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Classes="section-title" Text="MCP"/>
+                                    <CheckBox Name="McpSelfService" MinHeight="32" VerticalContentAlignment="Center">
+                                        <TextBlock Text="{DynamicResource String.WebUi.McpSelfService}" TextWrapping="Wrap"/>
+                                        <ToolTip.Tip>
+                                            <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.WebUi.McpSelfServiceTip}"/>
+                                        </ToolTip.Tip>
+                                    </CheckBox>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                         <StackPanel Name="Sharing" IsVisible="False" Spacing="8">
                             <TextBlock Classes="section-title" Text="{DynamicResource String.WebUi.BrowserAccess}"/>

@@ -75,6 +75,10 @@ public partial class MainWindow : ClassicWindow
         InitializeComponent();
         WebUiMenu.IsVisible = WebUiSession.Current is null;
         ExitMenu.IsEnabled = WebUiMenu.IsVisible;
+        // 桌面端管理本机服务和远程剪辑账号的令牌；网页端只有多用户账号模式能管理本账号的令牌，单用户配对模式不提供 MCP。
+        McpServiceMenu.IsVisible = McpAccountTokensMenu.IsVisible = WebUiMenu.IsVisible;
+        McpOwnTokensMenu.IsVisible = WebUiSession.HasAccountTokens;
+        McpMenu.IsVisible = WebUiMenu.IsVisible || McpOwnTokensMenu.IsVisible;
         Classes.Set("web-ui-main-window", !WebUiMenu.IsVisible);
         if (WebUiMenu.IsVisible)
         {
@@ -182,6 +186,14 @@ public partial class MainWindow : ClassicWindow
         if (WebUiSession.Current is null)
             await WebUiLauncher.ShowAsync(this);
     }
+
+    private async void McpAccountTokensMenu_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (WebUiSession.Current is null)
+            await WebUiLauncher.ShowAsync(this, accounts: true);
+    }
+
+    private async void McpOwnTokensMenu_OnClick(object? sender, RoutedEventArgs e) => await WebUiLauncher.ShowOwnMcpTokensAsync(this);
 
     private Avalonia.PixelSize GetPlaybackTargetSize() => new(
         Math.Max(1, (int)Math.Ceiling(ImageViewer.Bounds.Width * RenderScaling)),

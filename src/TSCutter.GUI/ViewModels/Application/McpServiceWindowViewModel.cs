@@ -1,18 +1,34 @@
 using System;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using HanumanInstitute.MvvmDialogs;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Mcp;
+using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.ViewModels.Application;
 
-// 本机 MCP 服务的设置：启用、端口和局域网访问随“确定”或“应用”生效；访问令牌在生成时立即保存。
-public partial class SettingsWindowViewModel
+// 本机 MCP 服务窗口：启用、端口和局域网访问随“确定”或“应用”生效；访问令牌在生成时立即保存。
+public partial class McpServiceWindowViewModel : ViewModelBase, IModalDialogViewModel
 {
-    // 只有桌面端进程提供本机 MCP 服务；网页端编辑进程中隐藏这一页，也不启动服务。
+    private readonly IConfigurationService _configService;
+    private readonly LocalizationManager _strings;
+    // 只有桌面端进程提供本机 MCP 服务；网页端编辑进程中不打开这个窗口，也不启动服务。
     private readonly DesktopMcpService? _mcpService = WebUiSession.Current is null ? DesktopMcpService.Current : null;
     private bool _loadingMcp;
+
+    public McpServiceWindowViewModel(IConfigurationService configurationService, ILocalizationService localizationService)
+    {
+        _configService = configurationService;
+        _strings = new LocalizationManager(localizationService);
+        LoadMcpSettings();
+    }
+
+    public bool? DialogResult { get; }
+    public event Action? RequestClose;
 
     [ObservableProperty]
     private bool _mcpServiceEnabled;
@@ -121,6 +137,20 @@ public partial class SettingsWindowViewModel
         HasMcpAddresses = status.Addresses.Length > 0;
     }
 
+    [RelayCommand]
+    private void Apply() => CommitMcpSettings();
+
+    [RelayCommand]
+    private void Ok()
+    {
+        CommitMcpSettings();
+        RequestClose?.Invoke();
+    }
+
+    [RelayCommand]
+    private void Cancel() => RequestClose?.Invoke();
+
+    // 先保存再应用：服务按已保存的设置启动、停止或重启，结果显示在状态中。
     private void CommitMcpSettings()
     {
         if (_mcpService is null)
@@ -129,14 +159,7 @@ public partial class SettingsWindowViewModel
         config.McpServiceEnabled = McpServiceEnabled;
         config.McpServicePort = SelectedMcpPort;
         config.McpServiceAllowLan = McpServiceAllowLan;
-    }
-
-    // 保存之后再应用：服务按已保存的设置启动、停止或重启，结果显示在状态中。
-    private void ApplyMcpSettings()
-    {
-        if (_mcpService is null)
-            return;
-        var config = _configService.CurrentConfig;
+        _configService.Save();
         _ = _mcpService.ApplyAsync(config.McpServiceEnabled, config.McpServicePort, config.McpServiceAllowLan);
     }
 }

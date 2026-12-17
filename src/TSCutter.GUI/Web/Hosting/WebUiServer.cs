@@ -37,7 +37,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
     private string? theme = options.Theme;
     private int dark = options.Dark ? 1 : 0;
     private int disposed;
-    private sealed record Connection(string SessionId, CancellationTokenSource Cancellation, WebSocket Socket)
+    private sealed record Connection(string SessionId, string Origin, CancellationTokenSource Cancellation, WebSocket Socket)
     {
         internal int Closing;
         internal SemaphoreSlim Output { get; } = new(1, 1);
@@ -203,7 +203,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
                     {
                         logins.SetPreferences(id, preferences);
                         PreferencesChanged?.Invoke(id, preferences);
-                    }, options.Executable, options.Assembly);
+                    }, options.Executable, options.Assembly, request => _ = ReplyMcpTokensAsync(id, request));
                 workers[id] = worker;
                 try
                 {
@@ -243,7 +243,9 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
             return;
         }
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping.Token);
-        var connection = new Connection(login.SessionId, cancellation, socket);
+        // 同源检查已确认浏览器给出的来源与本服务一致，令牌窗口按它给出 MCP 地址。
+        var origin = new Uri(context.Request.Headers.Origin.ToString()).GetLeftPart(UriPartial.Authority);
+        var connection = new Connection(login.SessionId, origin, cancellation, socket);
         if (!connections.TryAdd(login.UserId, connection))
         {
             await CloseAsync(socket, WebUiHttp.EditorAlreadyConnected, "This account is already connected");

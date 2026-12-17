@@ -1,0 +1,69 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:viewModels="clr-namespace:TSCutter.GUI.ViewModels.Application"
+        mc:Ignorable="d"
+        d:DesignWidth="420" d:DesignHeight="420"
+        Width="420" SizeToContent="Height"
+        MinWidth="380"
+        x:Class="TSCutter.GUI.Views.Application.McpServiceWindow"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        x:DataType="viewModels:McpServiceWindowViewModel"
+        Title="{DynamicResource String.Mcp.ServiceTitle}">
+    <DockPanel Margin="6">
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    DockPanel.Dock="Bottom"
+                    Margin="0,6,0,0"
+                    Spacing="6">
+            <Button Content="{DynamicResource String.Ok}"
+                    Command="{Binding OkCommand}"
+                    Width="70"
+                    IsDefault="True"/>
+            <Button Content="{DynamicResource String.Cancel}"
+                    Command="{Binding CancelCommand}"
+                    Width="70"
+                    IsCancel="True"/>
+            <Button Content="{DynamicResource String.Apply}"
+                    Command="{Binding ApplyCommand}"
+                    Width="70"/>
+        </StackPanel>
+        <StackPanel Margin="10,12" Spacing="10">
+            <CheckBox IsChecked="{Binding McpServiceEnabled}"
+                      Content="{DynamicResource String.Settings.McpEnable}">
+                <ToolTip.Tip>
+                    <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                               Text="{DynamicResource String.Settings.McpEnableTip}" />
+                </ToolTip.Tip>
+            </CheckBox>
+            <Grid ColumnDefinitions="100, *">
+                <TextBlock Name="McpPortLabel" VerticalAlignment="Center"
+                           Text="{DynamicResource String.Settings.McpPort}" />
+                <NumericUpDown Grid.Column="1" HorizontalAlignment="Left" MinWidth="120"
+                               Value="{Binding McpServicePort}"
+                               Minimum="1024" Maximum="65535" Increment="1" FormatString="0" ParsingNumberStyle="Integer"
+                               AutomationProperties.LabeledBy="{Binding #McpPortLabel}" />
+            </Grid>
+            <CheckBox IsChecked="{Binding McpServiceAllowLan}"
+                      Content="{DynamicResource String.Settings.McpAllowLan}">
+                <ToolTip.Tip>
+                    <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                               Text="{DynamicResource String.Settings.McpAllowLanTip}" />
+                </ToolTip.Tip>
+            </CheckBox>
+            <TextBlock Text="{DynamicResource String.Settings.McpApplyHint}"
+                       TextWrapping="Wrap" Foreground="{DynamicResource AppSecondaryTextBrush}" />
+            <TextBlock Text="{DynamicResource String.Settings.McpToken}" FontWeight="Bold" Margin="0,6,0,0" />
+            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding McpTokenText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Name="McpTokenButton" MinWidth="80" VerticalAlignment="Center"
+                        Content="{Binding McpTokenButtonText}" Click="McpTokenButton_OnClick" />
+            </Grid>
+            <TextBlock Text="{DynamicResource String.Settings.McpStatus}" FontWeight="Bold" Margin="0,6,0,0" />
+            <TextBlock Text="{Binding McpStatusText}" TextWrapping="Wrap" />
+            <SelectableTextBlock Text="{Binding McpAddressesText}" IsVisible="{Binding HasMcpAddresses}" TextWrapping="Wrap" />
+        </StackPanel>
+    </DockPanel>
+</Window>
