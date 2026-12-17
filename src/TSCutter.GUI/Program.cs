@@ -7,6 +7,7 @@ using System.Threading;
 using Classic.CommonControls;
 using Avalonia.Headless;
 using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Services.Mcp;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.Web;
@@ -35,6 +36,9 @@ sealed class Program
         if (args.Length > 0 && args[0] == "--verify-static-ffmpeg")
             return args.Length == 2 ? FFmpeg.FFmpegStaticSmokeTest.Run(args[1]) : 2;
 #endif
+        // 网页端或桌面端提供 MCP 服务时，每次工具调用以这个隐藏参数另起本程序执行，不显示界面。
+        if (args is [McpWorkerHost.Option, ..])
+            return McpWorkerHost.Run(args);
         if (args is ["--web-ui", ..] or ["--web-user", ..])
         {
 #if TSCUTTER_MUSL

@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace TSCutter.GUI.Utils.Files;
+namespace TSCutter.Core.IO;
 
 internal enum MediaWorkspaceError
 {
@@ -14,6 +14,10 @@ internal sealed class MediaWorkspaceException(MediaWorkspaceError error, string 
     internal MediaWorkspaceError Error { get; } = error;
 }
 
+/// <summary>
+/// 网页端账号和 MCP 服务允许访问的范围：输入、输出两个目录及其下的文件。目录本身和路径上的每一段都不能是符号链接或联接点，
+/// 路径必须是规范的绝对路径，按实际要打开的路径比对。
+/// </summary>
 internal sealed class MediaWorkspace
 {
     public MediaWorkspace(string inputDirectory, string outputDirectory)

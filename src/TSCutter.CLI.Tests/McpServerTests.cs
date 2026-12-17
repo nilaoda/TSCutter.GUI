@@ -62,9 +62,9 @@ public sealed class McpServerTests : IDisposable
 
         var tools = (await server.RequestAsync("tools/list", new JsonObject()))["tools"]!.AsArray();
         Assert.Equal(["media_info", "contact_sheet", "frames_around", "black_frames", "audio_waveform", "write_clip_points",
-                "write_project", "read_project", "export"],
+                "write_project", "read_project", "export", "list_files"],
             tools.Select(tool => (string?)tool!["name"]));
-        Assert.All(tools, tool => Assert.Equal(tools.IndexOf(tool) < 5 || (string?)tool!["name"] == "read_project",
+        Assert.All(tools, tool => Assert.Equal(tools.IndexOf(tool) < 5 || (string?)tool!["name"] is "read_project" or "list_files",
             (bool?)tool!["annotations"]!["readOnlyHint"]));
         // 名字较通用（media_info、export），与其他视频类 MCP 服务并存时靠描述开头认出是 TSCutter 的工具。
         Assert.All(tools, tool => Assert.StartsWith("TSCutter: ", (string?)tool!["description"]));

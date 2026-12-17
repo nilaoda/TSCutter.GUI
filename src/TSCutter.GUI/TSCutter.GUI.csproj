@@ -87,6 +87,8 @@
         <Using Include="TSCutter.FFmpeg.Editing.Joiner" />
         <Using Include="TSCutter.FFmpeg.Media.DolbyE" />
         <Using Include="TSCutter.FFmpeg.Discs" />
+        <!-- MCP 工具与子进程协议在共用库中，命令行同样使用；桌面端程序可充当工具调用的子进程。 -->
+        <ProjectReference Include="..\TSCutter.Mcp\TSCutter.Mcp.csproj" />
     </ItemGroup>
 
     <ItemGroup>
