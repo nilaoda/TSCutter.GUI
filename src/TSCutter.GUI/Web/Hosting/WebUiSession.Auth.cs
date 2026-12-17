@@ -43,8 +43,6 @@ internal sealed partial class WebUiSession
         var code = form["code"].ToString();
         if (code.Length != 6 || !code.All(char.IsAsciiDigit))
             return Results.BadRequest();
-        if (Volatile.Read(ref connected) != 0)
-            return Results.StatusCode(StatusCodes.Status409Conflict);
 
         var browser = new string(form["name"].ToString().Where(character => !char.IsControl(character)).Take(48).ToArray()).Trim();
         var status = pairing.TryPair(code, browser, Origin(request).GetLeftPart(UriPartial.Authority), out var credential);

@@ -54,6 +54,8 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
     private readonly byte[]? expectedKey = accessKey is null ? null : Encoding.UTF8.GetBytes(accessKey);
     private readonly WebUiPairing pairing = new(Environment.GetEnvironmentVariable("TSCUTTER_WEB_MANAGED") == "1");
     private int connected;
+    // 正在使用工作区的连接；新连接要求接管时取消它。
+    private CancellationTokenSource? activeConnection;
     private int audioRequested = 1;
     private WebUiAudioOutput? audioOutput;
 
@@ -247,17 +249,24 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                 return;
             }
             // 页面刷新时，旧连接可能还在结束编码和释放输入，短暂等待其完成再判定占用。
+            // 要求接管时断开旧连接（例如网络中断后没有关闭的旧页面），并等它释放工作区。
+            var takeOver = WebUiHttp.RequestsTakeOver(context.Request);
+            if (takeOver)
+                connection.CancelAfter(TimeSpan.FromSeconds(15));
             for (var retry = 0; Interlocked.CompareExchange(ref connected, 1, 0) != 0; ++retry)
             {
-                if (retry >= 10)
+                if (retry >= (takeOver ? 200 : 10))
                 {
                     await socket.CloseOutputAsync(EditorAlreadyConnected, "Another editor is connected", token);
                     return;
                 }
+                if (takeOver)
+                    CancelActiveConnection();
                 await Task.Delay(50, token);
             }
 
             ownsDesktop = true;
+            Volatile.Write(ref activeConnection, connection);
             // 新网页在 ready 后同步声音、画质和视频模式，等待选择可以省去未使用的首屏 JPEG。
             var explicitMedia = WebUiHttp.UsesExplicitMedia(context.Request);
             Volatile.Write(ref audioRequested, explicitMedia ? 0 : 1);
@@ -316,6 +325,7 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
             pairing.Detach(connection);
             if (ownsDesktop)
             {
+                Interlocked.CompareExchange(ref activeConnection, null, connection);
                 try
                 {
                     await Dispatcher.UIThread.InvokeAsync(() =>
@@ -332,6 +342,18 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                     Volatile.Write(ref connected, 0);
                 }
             }
+        }
+    }
+
+    private void CancelActiveConnection()
+    {
+        try
+        {
+            Volatile.Read(ref activeConnection)?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 旧连接刚好结束。
         }
     }
 
