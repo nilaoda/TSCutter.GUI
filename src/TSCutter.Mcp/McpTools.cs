@@ -156,7 +156,11 @@ internal static partial class McpTools
               "overwrite":{"type":"boolean","description":"Replace existing files. Default false."}},
              "required":["file","output"]}
             """,
-            readOnly: false)
+            readOnly: false),
+        McpTool("list_files", "List files for TSCutter",
+            "TSCutter: lists the subfolders and files of a folder with their sizes and modification times, to find recordings, projects (.tscut) and clip point files (.tscutpoints). When this server is limited to some folders, call it without folder to list them.",
+            """{"type":"object","properties":{"folder":{"type":"string","description":"Absolute path of the folder to list. Optional only when this server is limited to some folders; then it lists those folders."}}}""",
+            readOnly: true)
     ];
 
     /// <summary>write_clip_points 与 write_project 共用的参数，只有输出文件的说明不同。</summary>
@@ -180,23 +184,28 @@ internal static partial class McpTools
     /// <summary>MCP 服务的选项：列出工具，每次工具调用在 <paramref name="worker"/> 启动的子进程中执行。</summary>
     /// <param name="version">报告给客户端的服务版本。</param>
     /// <param name="stopping">服务停止时取消，正在执行的工具调用随之取消。</param>
-    internal static McpServerOptions ServerOptions(McpWorker worker, string version, CancellationToken stopping = default) => new()
+    /// <param name="scope">只允许读写这两个目录及其下的文件；为 null 时不限制（本机命令行）。</param>
+    internal static McpServerOptions ServerOptions(McpWorker worker, string version, CancellationToken stopping = default,
+        MediaWorkspace? scope = null) => new()
     {
         ServerInfo = new Implementation
         {
             Name = ServerName,
             Version = version
         },
-        ServerInstructions = McpInstructions,
+        ServerInstructions = scope is null ? McpInstructions
+            : McpInstructions + $"\n- This server only reads and writes files inside {ScopeFolders(scope)} " +
+              "and the folders under them. Call list_files to find recordings and projects there, and pass the paths it lists.",
         Handlers = new McpServerHandlers
         {
             ListToolsHandler = (_, _) => ValueTask.FromResult(new ListToolsResult { Tools = [.. McpToolList] }),
-            CallToolHandler = (request, token) => new ValueTask<CallToolResult>(CallMcpToolUntilStoppedAsync(worker, request, token, stopping))
+            CallToolHandler = (request, token) =>
+                new ValueTask<CallToolResult>(CallMcpToolUntilStoppedAsync(worker, request, token, stopping, scope))
         }
     };
 
     private static async Task<CallToolResult> CallMcpToolUntilStoppedAsync(McpWorker worker,
-        RequestContext<CallToolRequestParams> request, CancellationToken token, CancellationToken stopping)
+        RequestContext<CallToolRequestParams> request, CancellationToken token, CancellationToken stopping, MediaWorkspace? scope)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, stopping);
         var cancel = linked.Token;
@@ -204,17 +213,18 @@ internal static partial class McpTools
             // 客户端在请求中给出进度标记时才发送进度通知。
             request.Params?.ProgressToken is { } progressToken
                 ? value => request.Server.NotifyProgressAsync(progressToken, value, cancellationToken: cancel)
-                : null).ConfigureAwait(false);
+                : null, scope).ConfigureAwait(false);
     }
 
     /// <summary>
     /// 执行一个工具：参数错误和无法完成的请求作为工具错误返回，说明文字交给大模型；取消照常传播。
     /// 在子进程中执行时进度写到服务指定的文件（见 <see cref="McpProgress"/>）：网格图报告解码画面的阶段，导出报告每个文件的进度。
+    /// 给出 <paramref name="scope"/> 时，读写的文件（包括剪辑点文件和工程引用的来源）都必须在它的两个目录内。
     /// </summary>
     internal static async Task<CallToolResult> CallToolAsync(string name, IDictionary<string, JsonElement>? arguments,
-        CancellationToken token)
+        CancellationToken token, MediaWorkspace? scope = null)
     {
-        var args = new McpArguments(arguments);
+        var args = new McpArguments(arguments, scope);
         try
         {
             // 读取与解码是同步的，放到线程池执行，不阻塞协议消息的收发。
@@ -229,6 +239,7 @@ internal static partial class McpTools
                 "write_project" => McpWriteClipsAsync(args, project: true, token).GetAwaiter().GetResult(),
                 "read_project" => McpReadProjectAsync(args, token).GetAwaiter().GetResult(),
                 "export" => McpExportAsync(args, token).GetAwaiter().GetResult(),
+                "list_files" => McpListFiles(args),
                 _ => throw new McpToolException($"Unknown tool: {name}")
             }, token).ConfigureAwait(false);
         }
@@ -446,7 +457,7 @@ internal static partial class McpTools
     private static async Task<CallToolResult> McpWriteClipsAsync(McpArguments args, bool project, CancellationToken token)
     {
         var path = args.ExistingFile("path");
-        var output = args.AbsolutePath("output");
+        var output = args.OutputPath("output");
         var overwrite = args.Boolean("overwrite", false);
         var requests = args.Clips("clips");
         var precision = args.String("precision");
@@ -707,8 +718,11 @@ internal static partial class McpTools
     };
 
     /// <summary>工具参数的读取与检查：类型或取值不对时抛出 <see cref="McpToolException"/>，说明哪个参数有误。</summary>
-    private readonly struct McpArguments(IDictionary<string, JsonElement>? values)
+    private readonly struct McpArguments(IDictionary<string, JsonElement>? values, MediaWorkspace? scope)
     {
+        /// <summary>允许读写的范围；为 null 时不限制。</summary>
+        public MediaWorkspace? Scope => scope;
+
         private JsonElement? Get(string name) =>
             values is not null && values.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
 
@@ -731,7 +745,18 @@ internal static partial class McpTools
         public string ExistingFile(string name)
         {
             var path = AbsolutePath(name);
-            return File.Exists(path) ? path : throw new McpToolException($"File not found: {path}");
+            RequireInScope(scope, path, name);
+            if (!File.Exists(path))
+                throw new McpToolException($"File not found: {path}");
+            return path;
+        }
+
+        /// <summary>要写出的文件：绝对路径，有范围时必须在范围内。</summary>
+        public string OutputPath(string name)
+        {
+            var path = AbsolutePath(name);
+            RequireInScope(scope, path, name);
+            return path;
         }
 
         public int Integer(string name, int fallback, int minimum, int maximum) =>

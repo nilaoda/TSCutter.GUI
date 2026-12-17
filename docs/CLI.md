@@ -500,7 +500,7 @@ claude mcp add tscutter -- tscutter mcp
 
 Other clients set the command to `tscutter` and the argument to `mcp`; development builds that need the FFmpeg runtime also take `--ffmpeg-root`.
 
-The server has nine tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
+The server has ten tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
 
 | Tool | Purpose |
 |---|---|
@@ -513,6 +513,7 @@ The server has nine tools. They keep no state: each call opens the file at the g
 | `write_project` | Writes the clips to keep as a project (`.tscut`) with default export settings |
 | `read_project` | Lists a project's source, mode, precision, queue and timeline clips, the same as `project` |
 | `export` | Exports a clip point file or project, the same as `cut --points` and `export`: one video file, or for a project one file per clip or per clip name |
+| `list_files` | Lists the subfolders and files of a folder with their sizes and modification times |
 
 A video that TSCutter has no decoder for cannot be opened in the desktop app either: `media_info` says so, and the tools that show frames and the clip writers report that there is no decoder. An audio track without a decoder, such as Audio Vivid (AV3A), has no waveform.
 
@@ -523,6 +524,8 @@ The cut precision is decided as when the desktop app loads the video: a file tha
 `audio_waveform` reads only the requested range of one audio track, as the desktop app reads the waveform under the navigation strip: tracks are numbered in the order `media_info` lists them (those of the video's programme), and a track that carries Dolby E is decoded as Dolby E with all its programmes together. The waveform uses the same dB scale as the desktop app, from -60 dBFS at the bottom to 0 dBFS at the top; columns without audio data are gray. The text lists the loudest moment, the stretches that stay below -50 dBFS (adjustable with `quiet_db`) for at least 0.2 s, and the gaps without audio data, with their start and end times on the video timeline. Cut points are decided from the frames, and the tool description says so: the waveform is only supporting evidence. The server instructions do not mention it yet; it is available to assistants that choose to use it.
 
 The clip points are the same as marking the same frames in the desktop app and exporting them, and the project is the same as saving those clips as a project in the desktop app; every clip is marked for review. Import the clip points with **File → Import cut points…** or open the project with **File → Open Project...**, check each clip, and then export. Boundaries chosen by an AI assistant are suggestions and should be checked before exporting.
+
+`tscutter mcp` can read and write any file the user can, as the other commands do, so `list_files` needs the folder to list.
 
 `read_project` returns the same text as `tscutter project`, so an assistant can see which clips an existing project has before exporting them. When a recording holds several episodes, the server instructions ask the assistant to give every clip of one episode the same name in `write_project`.
 

@@ -30,6 +30,7 @@ internal static partial class McpTools
         var file = args.ExistingFile("file");
         if (!string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase))
             throw new McpToolException($"file must be a project ({ProjectExtension}).");
+        var scope = args.Scope;
         ProjectSummary summary;
         try
         {
@@ -46,7 +47,7 @@ internal static partial class McpTools
         if (summary.SourcePath is not null)
         {
             Field("Source", summary.SourcePath);
-            Field("Source available", YesNo(summary.SourceAvailable));
+            Field("Source available", Available(summary.SourcePath, summary.SourceAvailable));
             Field("Mode", summary.Remove ? "remove ranges" : "keep ranges");
             Field("Precision", summary.FrameAccurate ? "frame-accurate" : "keyframe");
             Field("Clips", summary.Clips.Count.ToString(CultureInfo.InvariantCulture));
@@ -76,12 +77,24 @@ internal static partial class McpTools
             text.AppendLine(CultureInfo.InvariantCulture, $"Queue item {item.Number}");
             Field("  Output", item.Output);
             Field("  Source", item.SourcePath);
-            Field("  Source available", YesNo(item.SourceAvailable));
+            Field("  Source available", Available(item.SourcePath, item.SourceAvailable));
             Field("  Frame-accurate", YesNo(item.FrameAccurate));
         }
         return McpText(text.ToString().TrimEnd());
 
         static string YesNo(bool value) => value ? "Yes" : "No";
+
+        // 有范围时，来源在原位置或工程文件夹中、且在范围内才算可用，与导出时的规则相同；
+        // 原位置在范围外时只说明在范围外，不查看那里有没有文件。
+        string Available(string source, bool available)
+        {
+            if (scope is null)
+                return YesNo(available);
+            var near = Path.Combine(Path.GetDirectoryName(file)!, CutterProjectFile.GetSourceFileName(source));
+            if (scope.AllowsInput(source) && File.Exists(source) || scope.AllowsInput(near) && File.Exists(near))
+                return "Yes";
+            return scope.AllowsInput(source) ? "No" : "No (it is outside the folders this server can use)";
+        }
         static string ClipTime(double? seconds) => seconds is { } value ? TsCheckEvent.FormatTime(value) : "end of file";
     }
 
@@ -122,8 +135,14 @@ internal static partial class McpTools
                 $"missing_tables must be auto, keep, supplement, current-program or stop, not {other}.")
         };
         var files = mode != TimelineExportMode.Merge;
+        if (files)
+            RequireFolderInScope(args.Scope, output, "output");
+        else
+            RequireInScope(args.Scope, output, "output");
         if (files && !Directory.Exists(output))
             throw new McpToolException($"With mode {args.String("mode")}, output must be an existing folder: {output}");
+        if (files)
+            RequireFolderInScope(args.Scope, output, "output", exists: true);
         ClipPointFile? points = null;
         if (!project)
         {
@@ -137,6 +156,7 @@ internal static partial class McpTools
             {
                 throw new McpToolException($"The clip point file is invalid: {exception.Message}");
             }
+            RequireInScope(args.Scope, points.Source.Path, "The source video of the clip point file");
             if (!File.Exists(points.Source.Path))
                 throw new McpToolException($"The source video of the clip point file was not found: {points.Source.Path}");
         }
@@ -160,7 +180,7 @@ internal static partial class McpTools
                 plans = [await ClipPointExportPlanner.PlanFileAsync(points, output, options, token).ConfigureAwait(false)];
             else
             {
-                var loaded = LoadProject(file, notes);
+                var loaded = LoadProject(file, notes, args.Scope);
                 var selection = new ExportClipSelection(clips, names, mode);
                 var outputs = files
                     ? ProjectExportPlanner.TimelineFileOutputs(loaded, output, selection, token)
@@ -269,11 +289,25 @@ internal static partial class McpTools
     }
 
     /// <summary>读取工程；来源不在原位置而在工程文件夹中时改用那里的同名文件（仍须通过指纹核对），并在结果中说明。</summary>
-    private static CutterProject LoadProject(string file, List<string> notes)
+    /// <summary>
+    /// 读取工程并核对其中的全部来源（时间线、导出队列与合并队列），与桌面端打开工程相同：原位置没有时改用工程文件夹中的同名文件。
+    /// 有范围时，核对之前先确定每个来源用哪个位置：原位置在范围内且存在就用原位置，否则用范围内工程文件夹中的同名文件；
+    /// 两者都不在范围内时不读取来源，直接报告，范围外的文件既不打开也不查看是否存在。
+    /// </summary>
+    private static CutterProject LoadProject(string file, List<string> notes, MediaWorkspace? scope)
     {
         try
         {
-            var project = CutterProjectFile.LoadNearSources(file, out var relocated);
+            IReadOnlyDictionary<string, string> relocated;
+            CutterProject project;
+            if (scope is null)
+                project = CutterProjectFile.LoadNearSources(file, out relocated);
+            else
+            {
+                var locations = ScopedSourceLocations(file, scope);
+                project = CutterProjectFile.Load(file, locations);
+                relocated = locations;
+            }
             foreach (var (original, moved) in relocated)
                 notes.Add($"Source {original} was found in the project folder: {moved}");
             return project;
@@ -290,6 +324,28 @@ internal static partial class McpTools
         {
             throw new McpToolException($"The project file is invalid: {exception.Message}");
         }
+    }
+
+    /// <summary>有范围时工程中各来源的位置：原路径 → 范围内工程文件夹中的同名文件；原位置可用的来源不列出。</summary>
+    private static Dictionary<string, string> ScopedSourceLocations(string file, MediaWorkspace scope)
+    {
+        if (new FileInfo(file).Length > CutterProjectFile.MaximumProjectBytes)
+            throw new InvalidDataException("The project file is too large.");
+        var saved = CutterProjectFile.Deserialize(File.ReadAllText(file), out _);
+        CutterProjectFile.Validate(saved, checkSourceFiles: false);
+        var folder = Path.GetDirectoryName(file)!;
+        var locations = new Dictionary<string, string>(MediaFileUtil.PathComparer);
+        foreach (var path in CutterProjectFile.EnumerateSources(saved).Select(source => source.Path).Distinct())
+        {
+            if (scope.AllowsInput(path) && File.Exists(path))
+                continue;
+            var near = Path.Combine(folder, CutterProjectFile.GetSourceFileName(path));
+            if (scope.AllowsInput(near) && File.Exists(near) && !MediaFileUtil.PathsEqual(near, path))
+                locations[path] = near;
+            else if (!scope.AllowsInput(path))
+                throw OutsideScope(scope, "A source of the project", path);
+        }
+        return locations;
     }
 
     /// <summary>

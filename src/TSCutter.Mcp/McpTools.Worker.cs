@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using TSCutter.Core.IO;
 
 namespace TSCutter.Mcp;
 
@@ -52,10 +53,11 @@ internal static partial class McpTools
     /// 服务一侧：启动子进程，经标准输入交给它一行工具名和参数，结果由它写到临时文件。标准输入保持打开到子进程退出；
     /// 取消时先关闭标准输入，让子进程按取消处理（导出会删除本次的半成品），限时内没有退出才强制结束。
     /// 给出 <paramref name="progress"/> 时，子进程的进度依次交给它，见 <see cref="FollowWorkerProgressAsync"/>。
+    /// 给出 <paramref name="scope"/> 时随请求交给子进程，子进程只允许读写它的两个目录。
     /// </summary>
     internal static async Task<CallToolResult> CallToolInWorkerAsync(McpWorker worker, string name,
         IDictionary<string, JsonElement>? arguments, CancellationToken token,
-        Func<ProgressNotificationValue, Task>? progress = null)
+        Func<ProgressNotificationValue, Task>? progress = null, MediaWorkspace? scope = null)
     {
         var resultPath = Path.Combine(Path.GetTempPath(), $"tscutter-mcp-{Guid.NewGuid():N}.json");
         var progressPath = progress is null ? null : Path.ChangeExtension(resultPath, ".progress");
@@ -122,6 +124,13 @@ internal static partial class McpTools
                             value.WriteTo(writer);
                         }
                         writer.WriteEndObject();
+                        if (scope is not null)
+                        {
+                            writer.WriteStartObject("scope");
+                            writer.WriteString("input", scope.InputDirectory);
+                            writer.WriteString("output", scope.OutputDirectory);
+                            writer.WriteEndObject();
+                        }
                         writer.WriteEndObject();
                     }
                     // 不缩进的 JSON 没有换行，请求恰好是一行。
@@ -340,7 +349,8 @@ internal static partial class McpTools
         CallToolResult result;
         try
         {
-            result = await CallToolAsync(name, arguments, cancellation.Token).ConfigureAwait(false);
+            result = ReadScope(request.RootElement, out var scope) is { } unusable ? unusable
+                : await CallToolAsync(name, arguments, cancellation.Token, scope).ConfigureAwait(false);
         }
         catch (Exception) when (cancellation.IsCancellationRequested)
         {
@@ -350,6 +360,27 @@ internal static partial class McpTools
         await using var stream = new FileStream(resultPath, FileMode.CreateNew, FileAccess.Write);
         await JsonSerializer.SerializeAsync(stream, result, CallToolResultInfo, CancellationToken.None).ConfigureAwait(false);
         return WorkerSucceeded;
+    }
+
+    /// <summary>
+    /// 读取请求中的范围：没有时不限制。目录已不存在或是符号链接、联接点时返回说明错误的结果，不执行工具，
+    /// 以免在范围无法确认时放开限制。
+    /// </summary>
+    private static CallToolResult? ReadScope(JsonElement request, out MediaWorkspace? scope)
+    {
+        scope = null;
+        if (!request.TryGetProperty("scope", out var value))
+            return null;
+        try
+        {
+            scope = new MediaWorkspace(value.GetProperty("input").GetString()!, value.GetProperty("output").GetString()!);
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException
+                                               or KeyNotFoundException or InvalidOperationException)
+        {
+            return McpError($"The folders this server can use are not available: {exception.Message}");
+        }
     }
 
     private static CallToolResult McpError(string text) =>
