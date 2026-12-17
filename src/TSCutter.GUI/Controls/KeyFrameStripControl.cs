@@ -90,6 +90,7 @@ public sealed class KeyFrameStripControl : Control
     private double preciseWheelPeak;
     private double preciseWheelTrough;
     private int preciseWheelReboundEvents;
+    private (IPointer Pointer, long Pts)? pendingExpandedClick;
     private static readonly IBrush TypeBadgeBrush = new SolidColorBrush(Color.FromArgb(190, 0, 0, 0)).ToImmutable();
 
     // 波形条：缩略图区域不变，加在下方；上留 2px 间距、条高 18px，与节目带一致。
@@ -383,10 +384,45 @@ public sealed class KeyFrameStripControl : Control
                 bounds.Width + 4, WaveformLaneHeight);
             if (item.IsPlaceholder || !(bounds.Contains(position) || HasWaveform && waveformBounds.Contains(position)))
                 continue;
-            SeekRequested?.Invoke(this, item);
             e.Handled = true;
+            if (RowCount > 1)
+            {
+                // 展开层在定位时会关闭，先让它接收完整的按下和释放，避免主窗口的下一次点击被吃掉。
+                e.Pointer.Capture(this);
+                pendingExpandedClick = (e.Pointer, item.Pts);
+            }
+            else
+                SeekRequested?.Invoke(this, item);
             break;
         }
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (pendingExpandedClick is not { } click || click.Pointer != e.Pointer || e.InitialPressMouseButton != MouseButton.Left)
+            return;
+
+        pendingExpandedClick = null;
+        e.Handled = true;
+        var position = e.GetPosition(this);
+        e.Pointer.Capture(null);
+        // 按住期间可能滚动了导航条，只有在同一画面上松开才定位。
+        foreach (var (item, bounds) in GetTiles())
+        {
+            if (!item.IsPlaceholder && item.Pts == click.Pts && bounds.Contains(position))
+            {
+                SeekRequested?.Invoke(this, item);
+                break;
+            }
+        }
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        if (pendingExpandedClick?.Pointer == e.Pointer)
+            pendingExpandedClick = null;
+        base.OnPointerCaptureLost(e);
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

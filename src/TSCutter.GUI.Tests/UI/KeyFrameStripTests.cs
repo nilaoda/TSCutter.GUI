@@ -739,11 +739,16 @@ public sealed class KeyFrameStripTests
                 var root = (TopLevel)expanded.GetVisualRoot()!;
                 var point = expanded.TranslatePoint(target.Bounds.Center, root)!.Value;
                 root.MouseDown(point, Avalonia.Input.MouseButton.Left);
+                Assert.True(popup.IsOpen);
                 root.MouseUp(point, Avalonia.Input.MouseButton.Left);
                 Assert.False(popup.IsOpen);
                 await SettleAsync();
                 Assert.Equal(target.Item.Pts, DisplayedPts());
                 Assert.Equal(perRow, vm.KeyFrameStrip.VisibleCount);
+
+                // 收起后的第一次点击就能再次展开，不需要额外点击来释放旧弹层的指针捕获。
+                Expand();
+                Assert.True(popup.IsOpen);
             }
             finally { window.Close(); vm.Close(); await vm.KeyFrameStrip.IdleTask; }
             return true;
