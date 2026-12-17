@@ -8,7 +8,7 @@ using ModelContextProtocol.Protocol;
 using TSCutter.Core.Editing;
 using TSCutter.FFmpeg.Media;
 
-namespace TSCutter.CLI;
+namespace TSCutter.Mcp;
 
 /// <summary>
 /// MCP 的黑场扫描：逐帧解码一段时间，列出连续的黑场，以及每段黑场之前最后一帧和之后第一帧有内容的画面。
@@ -16,7 +16,7 @@ namespace TSCutter.CLI;
 /// 每次最多扫描 <see cref="MaximumBlackScanSeconds"/> 秒。电影和老剧里常有大量一两帧的闪黑，可以只列不短于给定帧数的黑场；
 /// 插播交界处的黑场也常常只有几帧，所以默认全部列出。
 /// </summary>
-internal static partial class Commands
+internal static partial class McpTools
 {
     private const double MaximumBlackScanSeconds = 1800;
     private const int MaximumListedBlackStretches = 60;
@@ -60,7 +60,7 @@ internal static partial class Commands
             throw new McpToolException(
                 $"No frame is shown from {McpClock(start)} to {McpClock(end)}; the range is shorter than one frame. Use a longer range.");
 
-        var status = new ProgressLine(CLIText.For(CLILanguage.English));
+        using var status = McpProgress.Open();
         IReadOnlyList<ScannedFrame> frames;
         try
         {

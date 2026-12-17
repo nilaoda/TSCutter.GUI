@@ -534,7 +534,7 @@ claude mcp add tscutter -- tscutter mcp
 
 `read_project` 返回与 `tscutter project` 相同的文字，大模型导出前可以先查看已有工程中有哪些片段。录像中有多集时，服务说明请大模型在 `write_project` 中给同一集的所有片段起相同的名称。
 
-`export` 工具的参数是剪辑点文件或工程，以及输出路径（扩展名决定格式）。工程还可以用 `clips` 和 `names` 选择片段，与 `--clip`、`--name` 相同；`mode` 为 `separate` 或 `by_name` 时每个片段或每个名称各写一个文件到输出路径指定的文件夹，与 `--separate`、`--by-name` 相同。一次调用帧精确导出很多文件时，耗时可能超过一些客户端等待工具调用的时间，可以用 `clips` 或 `names` 分成几次调用。没有其他选项：剪辑点文件按 `cut --points` 的默认设置导出，工程按其中保存的设置导出，因此轨道、音频延迟等导出设置可以在桌面端设好后随工程保存。片段尚未核对等告警随结果返回，并附上 `cut` 或 `export` 的 JSON 结果。客户端请求进度时，`contact_sheet`、`frames_around`、`black_frames` 以及 `write_clip_points`、`write_project` 的边界核对图报告画面解码的百分比，`export` 报告当前阶段和百分比，与 `cut`、`export` 使用 `--progress json` 时输出的进度相同。取消调用会停止导出并删除写了一半的文件。不覆盖已有文件，除非调用时要求覆盖。
+`export` 工具的参数是剪辑点文件或工程，以及输出路径（扩展名决定格式）。工程还可以用 `clips` 和 `names` 选择片段，与 `--clip`、`--name` 相同；`mode` 为 `separate` 或 `by_name` 时每个片段或每个名称各写一个文件到输出路径指定的文件夹，与 `--separate`、`--by-name` 相同。一次调用帧精确导出很多文件时，耗时可能超过一些客户端等待工具调用的时间，可以用 `clips` 或 `names` 分成几次调用。没有其他选项：剪辑点文件按 `cut --points` 的默认设置导出，工程按其中保存的设置导出，因此轨道、音频延迟等导出设置可以在桌面端设好后随工程保存。片段尚未核对等告警随结果返回，后面附一段简短的 JSON 摘要：输出文件及其字节数、模式、精度和保留的区间；写出多个文件时列出每个文件、字节数和对应的片段序号。客户端请求进度时，`contact_sheet`、`frames_around`、`black_frames` 以及 `write_clip_points`、`write_project` 的边界核对图报告画面解码的百分比，`export` 报告每个文件的写出百分比。取消调用会停止导出并删除写了一半的文件。不覆盖已有文件，除非调用时要求覆盖。
 
 ## JSON 输出
 

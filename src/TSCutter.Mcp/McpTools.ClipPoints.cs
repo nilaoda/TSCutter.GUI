@@ -5,12 +5,14 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.Core.Editing;
+using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Packets;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 using TSCutter.FFmpeg.Media;
 
-namespace TSCutter.CLI;
+namespace TSCutter.Mcp;
 
 /// <summary>
 /// 要保留的一段：起止是相对所选视频播放起点的秒数，起点与终点的画面都保留，与桌面端的入点、出点相同；终点为 null 时到文件结尾。
@@ -28,7 +30,7 @@ internal sealed record ClipPointResult(double Start, double? End, long StartPts,
 /// <summary>剪辑来源：可按字节剪辑的 TS（<see cref="TsExtension"/> 为 ts 或 m2ts）或可重封装的 MP4/MKV；都不是时 <see cref="Container"/> 为 null。</summary>
 internal sealed record ClipSourceKind(string? TsExtension, string? Container);
 
-internal static partial class Commands
+internal static partial class McpTools
 {
     internal const string ClipPointExtension = ".tscutpoints";
     internal const string ProjectExtension = ".tscut";
@@ -196,20 +198,22 @@ internal static partial class Commands
         Clips = file.Clips
     };
 
+    private static string TsTime(double seconds) => TsCheckEvent.FormatTime(seconds);
+
     private static async Task WriteEditFileAsync(string outputPath, string extension, string kind, string sourcePath,
         Func<string> serialize, bool overwrite, CancellationToken token)
     {
         outputPath = Path.GetFullPath(outputPath);
         if (!string.Equals(Path.GetExtension(outputPath), extension, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException($"The {kind} must use the {extension} extension.");
-        CheckOutput(outputPath, [sourcePath], overwrite);
+        ClipExportRunner.CheckOutput(outputPath, [sourcePath], overwrite);
         var json = serialize();
         var temporary = Path.Combine(Path.GetDirectoryName(outputPath)!, $".tscutter-{Guid.NewGuid():N}.tmp");
         try
         {
             await File.WriteAllTextAsync(temporary, json, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
-            OutputAccess(overwrite).PublishOutput(temporary, outputPath, overwrite);
+            ClipExportRunner.OutputAccess(overwrite).PublishOutput(temporary, outputPath, overwrite);
         }
         finally
         {

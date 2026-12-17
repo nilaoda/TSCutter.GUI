@@ -37,5 +37,6 @@
         <InternalsVisibleTo Include="TSCutter.GUI.Tests" />
         <InternalsVisibleTo Include="tscutter" />
         <InternalsVisibleTo Include="TSCutter.CLI.Tests" />
+        <InternalsVisibleTo Include="TSCutter.Mcp" />
     </ItemGroup>
 </Project>

@@ -4,6 +4,7 @@ using System.Text.Json;
 using ModelContextProtocol.Protocol;
 using TSCutter.Core.Editing;
 using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.Mcp;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
@@ -291,7 +292,7 @@ public sealed class ExportClipSelectionTests : IDisposable
     }
 
     private static Task<CallToolResult> CallAsync(string tool, object arguments) =>
-        Commands.CallMcpToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
+        McpTools.CallToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
             .ToDictionary(property => property.Name, property => property.Value.Clone()), CancellationToken.None);
 
     private static string Text(CallToolResult result) => string.Join('\n',

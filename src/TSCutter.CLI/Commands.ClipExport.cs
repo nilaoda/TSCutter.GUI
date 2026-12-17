@@ -239,6 +239,15 @@ internal static partial class Commands
             ClipExportPlanError.QueueProcessingUnused => (text.String_Export_QueueProcessingUnused(
                 ProcessingOption((TsOutputProcessing)arguments[0])), ExitCodes.InvalidArguments),
             ClipExportPlanError.DuplicateOutput => (text.String_Export_DuplicateOutput((string)arguments[0]), ExitCodes.InvalidArguments),
+            ClipExportPlanError.UnsupportedContainer => (text.String_Cut_UnsupportedContainer((string)arguments[0]),
+                ExitCodes.InvalidArguments),
+            ClipExportPlanError.TsOutputNeedsTsSource => (((string)arguments[0]).Length == 0
+                ? text.String_Cut_KeyFrameRemuxContainer : text.String_Cut_FrameAccurateTsContainer, ExitCodes.InvalidArguments),
+            ClipExportPlanError.PointsOtherSource => (text.String_Merge_PointsOtherSource, ExitCodes.InvalidInput),
+            ClipExportPlanError.PointsOtherTimeline => (text.String_Cut_PointsOtherTimeline, ExitCodes.InvalidInput),
+            ClipExportPlanError.PointsTimeBased => (text.String_Merge_PointsTimeBased, ExitCodes.InvalidInput),
+            ClipExportPlanError.PointsTrackMissing => (text.String_Cut_PointsTrackMissing((string)arguments[0]), ExitCodes.InvalidInput),
+            ClipExportPlanError.ProgramNotFound => (text.String_Merge_ProgramNotFound((int)arguments[0]), ExitCodes.InvalidInput),
             _ => (plan.Message, ExitCodes.InvalidInput)
         };
     }

@@ -68,6 +68,12 @@ internal static class ClipCutPlanning
             ClipExportSegments.Remux(inputPath, ClipExportSegments.FromClip(clip), settings, endExclusive: false)));
 
     /// <summary>
+    /// 显示时间截断到毫秒后不晚于 <paramref name="seconds"/> 的最后一个 PTS，用于“不晚于该时刻”的取帧。桌面端和网格图把时间
+    /// 截断到毫秒显示，帧的实际时间常比显示的稍晚；照显示的时间给出终点或关键帧时，选中的就是显示该时间的那一帧。
+    /// </summary>
+    public static long ShownByPts(MediaClipIndex index, double seconds) => index.ToPts(seconds + 0.001) - 1;
+
+    /// <summary>
     /// 保存的片段（保留模式）按桌面端帧精确合并导出的规则整理：起点早于时间轴原点时按原点处理（此时不再按起点签名定位），
     /// 端点画面保留，排序后合并重叠或相接的片段。
     /// </summary>

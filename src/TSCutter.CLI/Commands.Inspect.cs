@@ -368,13 +368,10 @@ internal static partial class Commands
     {
         projectPath = Path.GetFullPath(projectPath);
         await OpenSource(projectPath).DisposeAsync();
-        CutterProject project;
+        ProjectSummary summary;
         try
         {
-            if (new FileInfo(projectPath).Length > CutterProjectFile.MaximumProjectBytes)
-                throw new InvalidDataException("The project file is too large.");
-            project = CutterProjectFile.Deserialize(await File.ReadAllTextAsync(projectPath, token).ConfigureAwait(false), out _);
-            CutterProjectFile.Validate(project, checkSourceFiles: false);
+            summary = await ProjectSummary.LoadAsync(projectPath, token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is InvalidDataException or System.Text.Json.JsonException)
         {
@@ -382,87 +379,76 @@ internal static partial class Commands
             return ExitCodes.InvalidInput;
         }
 
-        var joinerEntries = project.Joiner?.Entries.Count ?? 0;
-        var folder = Path.GetDirectoryName(projectPath)!;
-        bool Available(ProjectSource source) => File.Exists(source.Path) ||
-            File.Exists(Path.Combine(folder, Path.GetFileName(source.Path)));
-
+        var timeline = summary.SourcePath is not null;
         if (json is not null)
         {
             json["project"] = projectPath;
-            json["source"] = project.Source?.Path;
-            json["source_available"] = project.Source is { } source ? Available(source) : (bool?)null;
-            json["mode"] = project.Source is null ? null : project.ClipMode == ClipListMode.Remove ? "remove" : "keep";
-            json["precision"] = project.Source is null ? null : project.CutMode == ClipCutMode.FrameAccurate ? "frame-accurate" : "keyframe";
-            json["clips"] = project.Source is null ? (int?)null : project.Clips.Count;
-            json["selected_clips"] = project.Source is null ? (int?)null : project.Clips.Count(clip => clip.IsSelected);
-            json["joiner_entries"] = joinerEntries;
-            json["timeline_clips"] = project.Source is null ? null : JsonRows(project.Clips.Select((clip, index) => (clip, index)),
-                entry => new JsonObject
-                {
-                    ["clip"] = entry.index + 1,
-                    ["name"] = ProjectExportPlanner.ClipName(entry.clip),
-                    ["notes"] = entry.clip.Notes ?? "",
-                    ["start"] = JsonSeconds(entry.clip.StartTime),
-                    ["end"] = entry.clip.EndPosition < 0 ? null : JsonSeconds(entry.clip.EndTime),
-                    ["selected"] = entry.clip.IsSelected,
-                    ["needs_review"] = entry.clip.NeedsBoundaryReview
-                });
-            json["queue"] = JsonRows(project.Queue.Select((item, index) => (item, index)), entry => new JsonObject
+            json["source"] = summary.SourcePath;
+            json["source_available"] = timeline ? summary.SourceAvailable : (bool?)null;
+            json["mode"] = !timeline ? null : summary.Remove ? "remove" : "keep";
+            json["precision"] = !timeline ? null : summary.FrameAccurate ? "frame-accurate" : "keyframe";
+            json["clips"] = timeline ? summary.Clips.Count : (int?)null;
+            json["selected_clips"] = timeline ? summary.SelectedClips : (int?)null;
+            json["joiner_entries"] = summary.JoinerEntries;
+            json["timeline_clips"] = !timeline ? null : JsonRows(summary.Clips, clip => new JsonObject
             {
-                ["queue_item"] = entry.index + 1,
-                ["output"] = entry.item.OutputFilePath.Length > 0 ? entry.item.OutputFilePath : entry.item.GeneratedFileName,
-                ["source"] = entry.item.Source.Path,
-                ["source_available"] = Available(entry.item.Source),
-                ["frame_accurate"] = entry.item.FrameAccurate is not null
+                ["clip"] = clip.Number,
+                ["name"] = clip.Name,
+                ["notes"] = clip.Notes,
+                ["start"] = JsonSeconds(clip.Start),
+                ["end"] = clip.End is { } end ? JsonSeconds(end) : null,
+                ["selected"] = clip.Selected,
+                ["needs_review"] = clip.NeedsReview
+            });
+            json["queue"] = JsonRows(summary.Queue, item => new JsonObject
+            {
+                ["queue_item"] = item.Number,
+                ["output"] = item.Output,
+                ["source"] = item.SourcePath,
+                ["source_available"] = item.SourceAvailable,
+                ["frame_accurate"] = item.FrameAccurate
             });
             return ExitCodes.Success;
         }
 
         WriteTextField(text.String_Export_Project, projectPath);
-        if (project.Source is { } timelineSource)
+        if (timeline)
         {
-            WriteTextField(text.String_Inspect_Source, timelineSource.Path);
-            WriteTextField(text.String_Inspect_SourceAvailable, YesNo(text, Available(timelineSource)),
-                Available(timelineSource) ? null : Tone.Error);
-            var remove = project.ClipMode == ClipListMode.Remove;
-            WriteTextField(text.String_Cut_Mode, remove ? text.String_Cut_ModeRemove : text.String_Cut_ModeKeep);
-            var exact = project.CutMode == ClipCutMode.FrameAccurate;
-            WriteTextField(text.String_Cut_Precision, exact ? text.String_Cut_PrecisionFrame : text.String_Cut_PrecisionKeyFrame);
-            WriteTextField(text.String_Inspect_Clips, Invariant(project.Clips.Count));
-            WriteTextField(text.String_Inspect_SelectedClips, Invariant(project.Clips.Count(clip => clip.IsSelected)));
+            WriteTextField(text.String_Inspect_Source, summary.SourcePath!);
+            WriteTextField(text.String_Inspect_SourceAvailable, YesNo(text, summary.SourceAvailable),
+                summary.SourceAvailable ? null : Tone.Error);
+            WriteTextField(text.String_Cut_Mode, summary.Remove ? text.String_Cut_ModeRemove : text.String_Cut_ModeKeep);
+            WriteTextField(text.String_Cut_Precision,
+                summary.FrameAccurate ? text.String_Cut_PrecisionFrame : text.String_Cut_PrecisionKeyFrame);
+            WriteTextField(text.String_Inspect_Clips, Invariant(summary.Clips.Count));
+            WriteTextField(text.String_Inspect_SelectedClips, Invariant(summary.SelectedClips));
         }
-        WriteTextField(text.String_Inspect_JoinerEntries, Invariant(joinerEntries));
-        WriteTextField(text.String_Inspect_Queue, Invariant(project.Queue.Count));
-        if (project.Source is not null && project.Clips.Count > 0)
+        WriteTextField(text.String_Inspect_JoinerEntries, Invariant(summary.JoinerEntries));
+        WriteTextField(text.String_Inspect_Queue, Invariant(summary.Queue.Count));
+        if (summary.Clips.Count > 0)
         {
             CLIConsole.Heading(text.String_Inspect_ClipsHeading);
-            for (var index = 0; index < project.Clips.Count; index++)
+            foreach (var clip in summary.Clips)
             {
-                var clip = project.Clips[index];
                 var flags = new List<string>();
-                if (clip.IsSelected)
+                if (clip.Selected)
                     flags.Add(text.String_Inspect_ClipSelected);
-                if (clip.NeedsBoundaryReview)
+                if (clip.NeedsReview)
                     flags.Add(text.String_Inspect_ClipNeedsReview);
-                var name = ProjectExportPlanner.ClipName(clip);
-                Console.WriteLine(text.String_Inspect_ClipLine(index + 1, name.Length > 0 ? name : text.String_Inspect_ClipUnnamed,
-                    ClipTime(text, clip.StartTime), ClipTime(text, clip.EndPosition < 0 ? null : clip.EndTime),
-                    flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : ""));
+                Console.WriteLine(text.String_Inspect_ClipLine(clip.Number, clip.Name.Length > 0 ? clip.Name : text.String_Inspect_ClipUnnamed,
+                    ClipTime(text, clip.Start), ClipTime(text, clip.End), flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : ""));
                 if (!string.IsNullOrWhiteSpace(clip.Notes))
                     Console.WriteLine(text.String_Inspect_ClipNotes(clip.Notes.Trim().ReplaceLineEndings(" ")));
             }
         }
-        for (var index = 0; index < project.Queue.Count; index++)
+        foreach (var item in summary.Queue)
         {
-            var item = project.Queue[index];
-            CLIConsole.Heading(text.String_Inspect_QueueHeading(index + 1));
-            WriteTextField("  " + text.String_Merge_Output,
-                item.OutputFilePath.Length > 0 ? item.OutputFilePath : item.GeneratedFileName);
-            WriteTextField("  " + text.String_Inspect_Source, item.Source.Path);
-            WriteTextField("  " + text.String_Inspect_SourceAvailable, YesNo(text, Available(item.Source)),
-                Available(item.Source) ? null : Tone.Error);
-            WriteTextField("  " + text.String_Inspect_FrameAccurate, YesNo(text, item.FrameAccurate is not null));
+            CLIConsole.Heading(text.String_Inspect_QueueHeading(item.Number));
+            WriteTextField("  " + text.String_Merge_Output, item.Output);
+            WriteTextField("  " + text.String_Inspect_Source, item.SourcePath);
+            WriteTextField("  " + text.String_Inspect_SourceAvailable, YesNo(text, item.SourceAvailable),
+                item.SourceAvailable ? null : Tone.Error);
+            WriteTextField("  " + text.String_Inspect_FrameAccurate, YesNo(text, item.FrameAccurate));
         }
         return ExitCodes.Success;
     }
