@@ -71,6 +71,30 @@ TSCutter.GUI 可以从桌面设置启动远程服务，也可以通过命令行�
 这里的 `TSCutterGUI --web-ui` 用于启动浏览器编辑界面。在脚本中直接检查、剪辑或修复文件，请使用独立的 [`tscutter` 命令行工具](./cli)。
 :::
 
+## AI 助手（MCP）
+
+账号模式下，服务还在同一地址的 `/mcp` 上提供 [`tscutter mcp`](./cli#配合-ai-助手-mcp) 的工具，其他电脑上的 AI 助手可以在账号的目录中查看画面、写出剪辑点文件和工程并导出。在 **用户管理** 中选中账号，点 **新建令牌…**，按使用它的客户端为令牌命名。令牌只显示这一次，同时给出地址和客户端配置示例；配置中只保存令牌的摘要，每个账号最多 8 个令牌。例如在 Claude Code 中：
+
+```sh
+claude mcp add --transport http tscutter http://192.168.1.10:5360/mcp --header "Authorization: Bearer <令牌>"
+```
+
+- 工具只能读写账号的两个目录。目录外的路径会被拒绝，剪辑点文件和工程引用的来源也必须在这两个目录内；`list_files` 不指定文件夹时列出这两个目录，助手可以从这里找到录像。
+- **撤销** 令牌会断开使用它的客户端；禁用或删除账号后，该账号的令牌全部失效。正在执行和排队的调用同时停止，这样停止的导出不留半成品；修改账号的目录同样会停止它正在执行的调用。
+- 每个账号同一时间执行一个工具调用，其余排队，排队期间发送进度通知；所有账号合计同时执行的调用不超过工作进程上限。工具调用在单独的进程中执行，浏览器可以同时使用。
+- 错误的令牌与登录失败计入同一个频率限制。令牌经 HTTP 明文传输；服务能从公网访问时，请放在 HTTPS 反向代理之后。
+- 使用配对码的单用户服务没有账号，它的 `/mcp` 不接受任何令牌。
+
+无头账号服务用 `--web-user` 管理令牌，运行中的服务会像其他账号修改一样即时应用：
+
+```sh
+TSCutterGUI --web-user token-add alice claude-code
+TSCutterGUI --web-user token-list alice
+TSCutterGUI --web-user token-revoke alice claude-code
+```
+
+AI 助手和 TSCutter 在同一台电脑上时，可以改用桌面端的 [MCP 服务](./cli#桌面端的-mcp-服务)；两者使用不同的端口和令牌，可以同时开启。
+
 ## 命令行与无头部署
 
 Windows、macOS 和 Linux 都可以通过 `--web-ui` 启动远程服务，无需打开桌面窗口。Alpine、OpenWrt 等 musl 系统使用全静态 musl 包；musl 包仅支持无头 WebUI。下载选择见 [快速开始](./getting-started)。

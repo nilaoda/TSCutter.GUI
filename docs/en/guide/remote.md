@@ -71,6 +71,30 @@ The service uses HTTP. Allow inbound TCP traffic on the web port for other devic
 `TSCutterGUI --web-ui` starts the browser-based editor described here. To inspect, cut or repair files directly in scripts, use the standalone [`tscutter` command-line tool](./cli).
 :::
 
+## AI assistants (MCP)
+
+In account mode, the service also offers the tools of [`tscutter mcp`](./cli#use-with-ai-assistants-mcp) at `/mcp` on the same address, so an AI assistant on another computer can view frames, write clip point files and projects, and export them in an account's folders. Under **User accounts**, select the account, choose **New token…** and name the token after the client that will use it. The token is shown once, together with the address and a client configuration example; only its digest is saved, and an account can have up to eight tokens. For example, in Claude Code:
+
+```sh
+claude mcp add --transport http tscutter http://192.168.1.10:5360/mcp --header "Authorization: Bearer <token>"
+```
+
+- The tools can only read and write the account's two folders. Paths outside them are refused, and clip point files and projects must refer to sources inside them too; `list_files` without a folder lists the two folders, so the assistant can find the recordings.
+- **Revoke** disconnects the client that uses the token; disabling or deleting the account stops all of its tokens. Running and waiting calls stop as well, and an export stopped this way leaves no partial file; changing the account's folders stops its running calls in the same way.
+- Each account runs one tool call at a time, and further calls wait while sending progress notifications; all accounts together run at most as many calls as the worker process limit. Tool calls run in their own processes, so the browser can be used at the same time.
+- Wrong tokens count towards the same limit as failed sign-ins. The token travels in plain text over HTTP; put the service behind an HTTPS reverse proxy if it can be reached from the internet.
+- The single-user service with a pairing code has no accounts, so its `/mcp` accepts no token.
+
+A headless account service manages tokens with `--web-user`, and a running service applies them like other account changes:
+
+```sh
+TSCutterGUI --web-user token-add alice claude-code
+TSCutterGUI --web-user token-list alice
+TSCutterGUI --web-user token-revoke alice claude-code
+```
+
+When the assistant runs on the same computer as TSCutter, the desktop app's [MCP service](./cli#mcp-service-in-the-desktop-app) is another option; the two use different ports and tokens and can run at the same time.
+
 ## Command line and headless deployment
 
 Windows, macOS and Linux can all start the remote service with `--web-ui`, without opening a desktop window. Use the fully static musl packages on musl-based systems such as Alpine and OpenWrt; these packages support headless WebUI only. See [Getting started](./getting-started) for package selection.

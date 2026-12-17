@@ -168,7 +168,7 @@ Source media stays unchanged and results are written to new files. Existing targ
 claude mcp add tscutter -- tscutter mcp
 ```
 
-In other clients, set the command to `tscutter` (or its full path) and the argument to `mcp`.
+In other clients, set the command to `tscutter` (or its full path) and the argument to `mcp`. If the assistant cannot start programs itself, it can connect over HTTP to the desktop app's MCP service (see below); from another computer, it can use `/mcp` on the [Remote editing](./remote) service.
 
 | Tool | Purpose |
 | --- | --- |
@@ -178,9 +178,24 @@ In other clients, set the command to `tscutter` (or its full path) and the argum
 | `black_frames` | Black frames in a time span, decoded frame by frame, as candidate boundaries |
 | `audio_waveform` | A level waveform of one audio track, with quiet passages |
 | `write_clip_points`, `write_project` | Write the clips to keep as a clip point file or project, with check images of the frames on both sides of each boundary |
-| `export` | Export a video from a clip point file or project, like `cut --points` and `export` |
+| `read_project` | A project's source, mode and clips, like `project` |
+| `export` | Export a video from a clip point file or project, like `cut --points` and `export`; a project can also be exported as one file per clip or per name |
+| `list_files` | The subfolders and files of a folder, so the assistant can find recordings |
 
 Boundaries from an AI are suggestions, and every clip it writes is marked as not yet checked. Open the project in the desktop app, or import the clip points with **File → Import cut points…**, check each clip, then export. Files that cannot use Smart cut are cut only at keyframes. The tools do not overwrite existing files unless the call asks to, and cancelling an export deletes the partial file.
+
+### MCP service in the desktop app
+
+Under **Tools → Settings → MCP**, **Enable the MCP service for AI assistants** offers the same tools over HTTP while TSCutter is running, at `http://127.0.0.1:5361/mcp` by default; you can change the port or **Allow access from the local network**. Clients connect with an access token. It is created the first time you turn the service on and shown only once, together with a client configuration example. For example, in Claude Code:
+
+```sh
+claude mcp add --transport http tscutter http://127.0.0.1:5361/mcp --header "Authorization: Bearer <token>"
+```
+
+- As with `tscutter mcp`, the tools can read and write any file your account can access. Requests from web pages in a browser are refused, and wrong tokens are limited per address.
+- **Regenerate** replaces the token: clients that use the old one are disconnected, and their running and waiting calls stop; an export stopped this way leaves no partial file. Closing TSCutter also stops the service and any running call.
+- Up to four tool calls run at the same time and further calls wait. A waiting call sends progress notifications, so clients do not give up on it while it waits.
+- On the local network the token travels in plain text over HTTP. For an assistant on the same computer that can start programs, `tscutter mcp` needs neither TSCutter open nor a token.
 
 ## Full reference
 

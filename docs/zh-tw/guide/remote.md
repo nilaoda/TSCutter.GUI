@@ -71,6 +71,30 @@ TSCutter.GUI 可以從桌面設定啟動遠端服務，也可以透過命令列�
 這裡的 `TSCutterGUI --web-ui` 用於啟動瀏覽器編輯介面。在指令碼中直接檢查、剪輯或修復檔案，請使用獨立的 [`tscutter` 命令列工具](./cli)。
 :::
 
+## AI 助理（MCP）
+
+帳號模式下，服務還會在同一位址的 `/mcp` 上提供 [`tscutter mcp`](./cli#搭配-ai-助理-mcp) 的工具，其他電腦上的 AI 助理可以在帳號的資料夾中查看畫面、寫出剪輯點檔案和專案並匯出。在 **使用者管理** 中選取帳號，點選 **新增權杖…**，依使用它的用戶端為權杖命名。權杖只會顯示這一次，同時提供位址和用戶端設定範例；設定中只儲存權杖的摘要，每個帳號最多 8 個權杖。例如在 Claude Code 中：
+
+```sh
+claude mcp add --transport http tscutter http://192.168.1.10:5360/mcp --header "Authorization: Bearer <權杖>"
+```
+
+- 工具只能讀寫帳號的兩個資料夾。資料夾外的路徑會被拒絕，剪輯點檔案和專案引用的來源也必須在這兩個資料夾內；`list_files` 不指定資料夾時會列出這兩個資料夾，助理可以從這裡找到錄影。
+- **撤銷** 權杖會中斷使用它的用戶端；停用或刪除帳號後，該帳號的權杖全部失效。正在執行和排隊的呼叫同時停止，這樣停止的匯出不留半成品；修改帳號的資料夾同樣會停止它正在執行的呼叫。
+- 每個帳號同一時間執行一個工具呼叫，其餘排隊，排隊期間會傳送進度通知；所有帳號合計同時執行的呼叫不超過工作程序上限。工具呼叫在獨立的程序中執行，瀏覽器可以同時使用。
+- 錯誤的權杖與登入失敗計入同一個頻率限制。權杖以 HTTP 明文傳輸；服務可從網際網路存取時，請放在 HTTPS 反向代理之後。
+- 使用配對碼的單一使用者服務沒有帳號，它的 `/mcp` 不接受任何權杖。
+
+無頭帳號服務以 `--web-user` 管理權杖，執行中的服務會像其他帳號修改一樣立即套用：
+
+```sh
+TSCutterGUI --web-user token-add alice claude-code
+TSCutterGUI --web-user token-list alice
+TSCutterGUI --web-user token-revoke alice claude-code
+```
+
+AI 助理和 TSCutter 在同一台電腦上時，可以改用桌面版的 [MCP 服務](./cli#桌面版的-mcp-服務)；兩者使用不同的連接埠和權杖，可以同時開啟。
+
 ## 命令列與無頭部署
 
 Windows、macOS 和 Linux 都可以透過 `--web-ui` 啟動遠端服務，無需開啟桌面視窗。Alpine、OpenWrt 等 musl 系統使用全靜態 musl 包；musl 包僅支援無頭 WebUI。下載選擇見 [快速開始](./getting-started)。
