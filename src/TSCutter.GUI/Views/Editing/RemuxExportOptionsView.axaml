@@ -119,9 +119,11 @@
                 </TextBlock>
             </StackPanel>
         </StackPanel>
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" MinWidth="80" IsDefault="True" />
-            <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" MinWidth="80" IsCancel="True" />
-        </StackPanel>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Classes="dialog-action" Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" IsDefault="True" />
+                <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

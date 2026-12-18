@@ -68,12 +68,16 @@
             </ContentControl.ContentTemplate>
         </ContentControl>
 
-        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-            <Button MinWidth="80" Command="{Binding ResetCommand}" Content="{DynamicResource String.AudioOutput.Reset}" />
-            <Button Grid.Column="2" MinWidth="80" IsDefault="True" Command="{Binding ConfirmCommand}"
-                    Content="{DynamicResource String.Ok}" />
-            <Button Grid.Column="3" MinWidth="80" IsCancel="True" Command="{Binding CancelCommand}"
-                    Content="{DynamicResource String.Cancel}" />
-        </Grid>
+        <Border Classes="dialog-footer">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Button Classes="dialog-action" Command="{Binding ResetCommand}" Content="{DynamicResource String.AudioOutput.Reset}" />
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" IsDefault="True" Command="{Binding ConfirmCommand}"
+                            Content="{DynamicResource String.Ok}" />
+                    <Button Classes="dialog-action" IsCancel="True" Command="{Binding CancelCommand}"
+                            Content="{DynamicResource String.Cancel}" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </StackPanel>
 </Window>

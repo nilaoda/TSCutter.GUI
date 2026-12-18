@@ -22,16 +22,18 @@
         </ScrollViewer>
         <TextBlock Grid.Row="2" Text="{Binding Hint}"
                    TextWrapping="Wrap" Opacity="0.7" />
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Name="ReturnButton" Content="{DynamicResource String.TsExport.AdjustCut}"
-                    Click="ReturnClick" IsCancel="True" IsDefault="{Binding !HasRepair}" MinWidth="80" />
-            <Button Name="ContinueButton" Content="{DynamicResource String.TsExport.Continue}"
-                    Click="ContinueClick" MinWidth="100" />
-            <Button Name="SupplementButton" Content="{DynamicResource String.TsExport.Supplement}"
-                    Click="SupplementClick" IsVisible="{Binding CanSupplement}" IsDefault="{Binding CanSupplement}" MinWidth="160" />
-            <Button Name="CurrentProgramButton" Content="{DynamicResource String.TsExport.CurrentProgram}"
-                    Click="CurrentProgramClick" IsVisible="{Binding CanExportCurrentProgram}"
-                    IsDefault="{Binding CanExportCurrentProgram}" MinWidth="160" />
-        </StackPanel>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Name="ReturnButton" Classes="dialog-action" Content="{DynamicResource String.TsExport.AdjustCut}"
+                        Click="ReturnClick" IsCancel="True" IsDefault="{Binding !HasRepair}" />
+                <Button Name="ContinueButton" Classes="dialog-action" Content="{DynamicResource String.TsExport.Continue}"
+                        Click="ContinueClick" />
+                <Button Name="SupplementButton" Classes="dialog-action" Content="{DynamicResource String.TsExport.Supplement}"
+                        Click="SupplementClick" IsVisible="{Binding CanSupplement}" IsDefault="{Binding CanSupplement}" />
+                <Button Name="CurrentProgramButton" Classes="dialog-action" Content="{DynamicResource String.TsExport.CurrentProgram}"
+                        Click="CurrentProgramClick" IsVisible="{Binding CanExportCurrentProgram}"
+                        IsDefault="{Binding CanExportCurrentProgram}" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

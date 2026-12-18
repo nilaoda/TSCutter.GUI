@@ -114,12 +114,18 @@
             </Grid>
             <TextBlock Grid.Row="2" Text="{Binding StatusText}" TextWrapping="Wrap" />
         </Grid>
-        <Grid Grid.Row="5" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
-            <Button Content="{DynamicResource String.TsBatchCheck.ViewResult}" Command="{Binding ViewResultCommand}" MinWidth="90" />
-            <Button Grid.Column="1" Content="{DynamicResource String.TsBatchCheck.Export}" Command="{Binding ExportSummaryCommand}" MinWidth="100" />
-            <Button Grid.Column="3" Content="{DynamicResource String.TsBatchCheck.Start}" Command="{Binding StartCommand}" MinWidth="100" />
-            <Button Grid.Column="4" Content="{DynamicResource String.TsBatchCheck.Stop}" Command="{Binding StopCommand}" MinWidth="80" />
-            <Button Grid.Column="5" Content="{DynamicResource String.Window.Close}" Click="Close_OnClick" MinWidth="80" />
-        </Grid>
+        <Border Grid.Row="5" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.TsBatchCheck.ViewResult}" Command="{Binding ViewResultCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.TsBatchCheck.Export}" Command="{Binding ExportSummaryCommand}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.TsBatchCheck.Start}" Command="{Binding StartCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.TsBatchCheck.Stop}" Command="{Binding StopCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}" Click="Close_OnClick" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

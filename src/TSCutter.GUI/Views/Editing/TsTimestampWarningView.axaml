@@ -20,10 +20,12 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Name="CancelButton" Content="{DynamicResource String.Cancel}" IsCancel="True" MinWidth="100" Click="CancelClick" />
-            <Button Name="NormalizeButton" Content="{DynamicResource String.FrameAccurate.Timestamps.Continue}" IsDefault="True"
-                    MinWidth="160" Click="ContinueClick" />
-        </StackPanel>
+        <Border Grid.Row="2" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Name="CancelButton" Classes="dialog-action" Content="{DynamicResource String.Cancel}" IsCancel="True" Click="CancelClick" />
+                <Button Name="NormalizeButton" Classes="dialog-action" Content="{DynamicResource String.FrameAccurate.Timestamps.Continue}" IsDefault="True"
+                        Click="ContinueClick" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

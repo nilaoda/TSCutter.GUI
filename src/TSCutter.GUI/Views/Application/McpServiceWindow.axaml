@@ -12,18 +12,9 @@
         CanResize="False"
         x:DataType="viewModels:McpServiceWindowViewModel"
         Title="{DynamicResource String.Mcp.ServiceTitle}">
-    <DockPanel Margin="6">
-        <StackPanel Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    DockPanel.Dock="Bottom"
-                    Margin="0,6,0,0"
-                    Spacing="6">
-            <Button Content="{DynamicResource String.Window.Close}"
-                    Command="{Binding CloseCommand}"
-                    MinWidth="70"
-                    IsCancel="True"/>
-        </StackPanel>
-        <StackPanel Margin="10,12" Spacing="10">
+    <Grid RowDefinitions="Auto,Auto">
+        <!-- 内容区与底部操作栏使用相同的左右边距，右侧按钮上下对齐。 -->
+        <StackPanel Margin="16,16,16,12" Spacing="10">
             <TextBlock Text="{DynamicResource String.Settings.McpEnableTip}" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="100, *">
                 <TextBlock Name="McpPortLabel" VerticalAlignment="Center"
@@ -45,19 +36,25 @@
             <TextBlock Text="{DynamicResource String.Settings.McpToken}" FontWeight="Bold" Margin="0,6,0,0" />
             <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
                 <TextBlock Text="{Binding McpTokenText}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Name="McpTokenButton" MinWidth="80" VerticalAlignment="Center"
+                <Button Grid.Column="1" Name="McpTokenButton" Classes="dialog-action"
                         Content="{Binding McpTokenButtonText}" IsEnabled="{Binding CanStartStop}" Click="McpTokenButton_OnClick" />
             </Grid>
-            <TextBlock Text="{DynamicResource String.Settings.McpStatus}" FontWeight="Bold" Margin="0,6,0,0" />
-            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
-                <StackPanel Spacing="4" VerticalAlignment="Center">
+        </StackPanel>
+        <!-- 底部操作栏参考远程剪辑窗口：主操作靠左，状态居中，关闭靠右。 -->
+        <Border Grid.Row="1" Classes="dialog-footer" Padding="16,12,16,14">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                <Button Name="StartStopButton" Classes="dialog-action" MinWidth="100" HorizontalAlignment="Left"
+                        Content="{Binding StartStopText}" IsEnabled="{Binding CanStartStop}" IsDefault="{Binding CanEditEndpoint}"
+                        Click="StartStopButton_OnClick" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="{Binding McpStatusText}" TextWrapping="Wrap" />
                     <SelectableTextBlock Text="{Binding McpAddressesText}" IsVisible="{Binding HasMcpAddresses}" TextWrapping="Wrap" />
                 </StackPanel>
-                <Button Grid.Column="1" Name="StartStopButton" MinWidth="80" VerticalAlignment="Top"
-                        Content="{Binding StartStopText}" IsEnabled="{Binding CanStartStop}"
-                        Click="StartStopButton_OnClick" />
+                <Button Grid.Column="2" Classes="dialog-action"
+                        Content="{DynamicResource String.Window.Close}"
+                        Command="{Binding CloseCommand}"
+                        IsCancel="True" />
             </Grid>
-        </StackPanel>
-    </DockPanel>
+        </Border>
+    </Grid>
 </Window>

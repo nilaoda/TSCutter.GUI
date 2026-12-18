@@ -62,9 +62,11 @@
         <TextBlock Grid.Row="2" Text="{DynamicResource String.ClipDetails.Notes}" Margin="0,4,0,0" />
         <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Notes}" MaxLength="2000" AcceptsReturn="True"
                  TextWrapping="Wrap" Height="104" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="6" Margin="0,2,0,0">
-            <Button Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" MinWidth="70" IsDefault="True" />
-            <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" MinWidth="70" IsCancel="True" />
-        </StackPanel>
+        <Border Grid.Row="3" Grid.ColumnSpan="2" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Classes="dialog-action" Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" IsDefault="True" />
+                <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

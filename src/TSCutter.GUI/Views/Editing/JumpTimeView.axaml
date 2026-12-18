@@ -35,18 +35,15 @@
         </TextBox>
 
         <!-- 按钮区 -->
-        <StackPanel Grid.Row="1"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Spacing="6">
-            <Button Content="{DynamicResource String.Jump.Ok}"
-                    Width="70"
-                    Command="{Binding ConfirmCommand}"
-                    IsDefault="True"/>
-            <Button Content="{DynamicResource String.Jump.Cancel}"
-                    Width="70"
-                    Command="{Binding CancelCommand}"
-                    IsCancel="True"/>
-        </StackPanel>
+        <Border Grid.Row="1" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Classes="dialog-action" Content="{DynamicResource String.Jump.Ok}"
+                        Command="{Binding ConfirmCommand}"
+                        IsDefault="True"/>
+                <Button Classes="dialog-action" Content="{DynamicResource String.Jump.Cancel}"
+                        Command="{Binding CancelCommand}"
+                        IsCancel="True"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>
