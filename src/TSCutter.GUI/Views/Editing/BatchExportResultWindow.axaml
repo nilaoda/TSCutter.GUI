@@ -63,25 +63,24 @@
         </Grid>
 
         <!-- 底部：全部成功时可选择不再显示；操作按钮靠右，关闭为默认按钮。 -->
-        <StackPanel DockPanel.Dock="Bottom">
-            <TextBlock Classes="secondary" Text="{Binding StatusText}" TextWrapping="Wrap" Margin="0,8,0,0"
-                       IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-            <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SystemBaseLowColor}" />
-            <Grid ColumnDefinitions="*,Auto">
+        <Border DockPanel.Dock="Bottom" Classes="dialog-footer" Margin="0,10,0,0">
+            <StackPanel Spacing="8">
+                <TextBlock Classes="secondary" Text="{Binding StatusText}" TextWrapping="Wrap"
+                           IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <CheckBox Name="DontShowAgainBox" Content="{DynamicResource String.ExportResult.DontShowAgain}"
-                          IsChecked="{Binding DontShowAgain}" IsVisible="{Binding !HasFailures}" VerticalAlignment="Center" />
-                <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
-                    <Button Name="ViewRecordButton" Content="{DynamicResource String.BatchResult.ViewRecord}" Margin="6,0,0,0"
+                          IsChecked="{Binding DontShowAgain}" IsVisible="{Binding !HasFailures}" HorizontalAlignment="Left" />
+                <WrapPanel Classes="dialog-actions">
+                    <Button Name="ViewRecordButton" Content="{DynamicResource String.BatchResult.ViewRecord}" Classes="dialog-action"
                             Command="{Binding ViewRecordCommand}" />
-                    <Button Name="OpenFolderButton" Content="{DynamicResource String.Export_Records_OpenFolder}" Margin="6,0,0,0"
+                    <Button Name="OpenFolderButton" Content="{DynamicResource String.Export_Records_OpenFolder}" Classes="dialog-action"
                             Command="{Binding OpenFolderCommand}" IsVisible="{Binding CanOpenFolder}" />
-                    <Button Name="CopySummaryButton" Content="{DynamicResource String.Export_Records_CopySummary}" Margin="6,0,0,0"
+                    <Button Name="CopySummaryButton" Content="{DynamicResource String.Export_Records_CopySummary}" Classes="dialog-action"
                             Command="{Binding CopySummaryCommand}" />
-                    <Button Name="CloseButton" Content="{DynamicResource String.Window.Close}" Margin="6,0,0,0" MinWidth="80"
+                    <Button Name="CloseButton" Content="{DynamicResource String.Window.Close}" Classes="dialog-action"
                             Command="{Binding CloseCommand}" IsDefault="True" IsCancel="True" />
                 </WrapPanel>
-            </Grid>
-        </StackPanel>
+            </StackPanel>
+        </Border>
 
         <!-- 逐项结果：失败和检测有问题的项在前；双击打开导出记录中的对应记录。 -->
         <ListBox Name="ItemsList" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}">

@@ -18,11 +18,13 @@
             </ItemsControl>
         </ScrollViewer>
         <TextBlock Grid.Row="2" Text="{DynamicResource String.ExportSpace.Note}" TextWrapping="Wrap" Opacity="0.7" />
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Name="ContinueButton" Content="{DynamicResource String.ExportSpace.Continue}" MinWidth="120"
-                    Click="ContinueClick" />
-            <Button Name="CancelButton" Content="{DynamicResource String.Cancel}" IsDefault="True" IsCancel="True"
-                    MinWidth="100" Click="CancelClick" />
-        </StackPanel>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Name="ContinueButton" Classes="dialog-action" Content="{DynamicResource String.ExportSpace.Continue}"
+                        Click="ContinueClick" />
+                <Button Name="CancelButton" Classes="dialog-action" Content="{DynamicResource String.Cancel}" IsDefault="True" IsCancel="True"
+                        Click="CancelClick" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

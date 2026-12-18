@@ -1,0 +1,31 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 对话框底部操作栏：用顶部分隔线划出按钮区，和远程剪辑窗口保持一致。 -->
+    <Style Selector="Border.dialog-footer">
+        <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+        <Setter Property="BorderThickness" Value="0,1,0,0" />
+        <Setter Property="Padding" Value="0,10,0,0" />
+    </Style>
+    <!-- 底部按钮统一最小尺寸，文字更长时自然变宽，避免出现大小不一的固定宽度。 -->
+    <Style Selector="Button.dialog-action">
+        <Setter Property="MinWidth" Value="80" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- 底部右侧按钮组：右对齐，按钮间距统一为 8。 -->
+    <Style Selector="StackPanel.dialog-actions">
+        <Setter Property="Orientation" Value="Horizontal" />
+        <Setter Property="Spacing" Value="8" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="WrapPanel.dialog-actions">
+        <Setter Property="ItemSpacing" Value="8" />
+        <Setter Property="LineSpacing" Value="8" />
+        <Setter Property="ItemsAlignment" Value="End" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+</Styles>

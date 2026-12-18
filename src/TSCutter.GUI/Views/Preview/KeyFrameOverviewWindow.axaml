@@ -36,11 +36,13 @@
                                              SizeChanged="OverviewCanvas_OnSizeChanged" />
         </ScrollViewer>
 
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="{DynamicResource String.KeyFrameOverview.Hint}"
-                       Opacity="0.72" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="{DynamicResource String.Window.Close}" MinWidth="80"
-                    Command="{Binding CancelCommand}" IsCancel="True" />
-        </Grid>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{DynamicResource String.KeyFrameOverview.Hint}"
+                           Opacity="0.72" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                        Command="{Binding CancelCommand}" IsCancel="True" />
+            </Grid>
+        </Border>
     </Grid>
 </Window>

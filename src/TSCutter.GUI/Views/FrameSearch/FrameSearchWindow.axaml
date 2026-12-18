@@ -52,14 +52,17 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock Text="{DynamicResource String.FrameSearch.ResultHint}"
-                       VerticalAlignment="Center" TextWrapping="Wrap" />
-            <Button Grid.Column="1" Content="{DynamicResource String.FrameSearch.Continue}"
-                    Command="{Binding ContinueSearchCommand}" IsVisible="{Binding IsPaused}"
-                    MinWidth="100" />
-            <Button Grid.Column="2" Content="{DynamicResource String.Window.Close}"
-                    Command="{Binding CancelCommand}" MinWidth="80" IsCancel="True" />
-        </Grid>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{DynamicResource String.FrameSearch.ResultHint}"
+                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.FrameSearch.Continue}"
+                            Command="{Binding ContinueSearchCommand}" IsVisible="{Binding IsPaused}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                            Command="{Binding CancelCommand}" IsCancel="True" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

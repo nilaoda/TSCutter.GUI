@@ -181,26 +181,28 @@
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
             </Expander>
             <!-- 进度条与统计共用一行，只保留状态栏所需高度，任务切换不改变布局。 -->
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <Grid RowDefinitions="18,16" RowSpacing="4" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                               Classes.failure="{Binding IsFailure}" ToolTip.Tip="{Binding StatusText}" />
-                    <DockPanel Grid.Row="1" LastChildFill="True">
-                        <ProgressBar DockPanel.Dock="Left" Value="{Binding Percent}" Minimum="0" Maximum="100"
-                                     Width="100" Height="8" MinHeight="0" Margin="0,0,8,0" VerticalAlignment="Center"
-                                     ShowProgressText="False" IsVisible="{Binding IsBusy}" IsIndeterminate="{Binding !IsExporting}" />
-                        <TextBlock Text="{Binding ProgressText}" TextTrimming="CharacterEllipsis" FontSize="11"
-                                   Foreground="{DynamicResource AppSecondaryTextBrush}" VerticalAlignment="Center" />
-                    </DockPanel>
+            <Border Classes="dialog-footer">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid RowDefinitions="18,16" RowSpacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Classes.failure="{Binding IsFailure}" ToolTip.Tip="{Binding StatusText}" />
+                        <DockPanel Grid.Row="1" LastChildFill="True">
+                            <ProgressBar DockPanel.Dock="Left" Value="{Binding Percent}" Minimum="0" Maximum="100"
+                                         Width="100" Height="8" MinHeight="0" Margin="0,0,8,0" VerticalAlignment="Center"
+                                         ShowProgressText="False" IsVisible="{Binding IsBusy}" IsIndeterminate="{Binding !IsExporting}" />
+                            <TextBlock Text="{Binding ProgressText}" TextTrimming="CharacterEllipsis" FontSize="11"
+                                       Foreground="{DynamicResource AppSecondaryTextBrush}" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Classes="dialog-actions">
+                        <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" />
+                        <Button x:Name="StartMuxButton" Classes="dialog-action" Content="{DynamicResource String.MediaMux.Start}" Command="{Binding ExportCommand}" />
+                        <Button Classes="dialog-action" Content="{DynamicResource String.MediaMux.Reveal}" Command="{Binding RevealOutputCommand}" />
+                        <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                                Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
+                    </StackPanel>
                 </Grid>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
-                    <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" MinWidth="80" />
-                    <Button x:Name="StartMuxButton" Content="{DynamicResource String.MediaMux.Start}" Command="{Binding ExportCommand}" MinWidth="100" />
-                    <Button Content="{DynamicResource String.MediaMux.Reveal}" Command="{Binding RevealOutputCommand}" MinWidth="90" />
-                    <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
-                            Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
-                </StackPanel>
-            </Grid>
+            </Border>
         </StackPanel>
     </Grid>
 </Window>

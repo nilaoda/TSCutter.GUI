@@ -46,25 +46,8 @@
         </ControlTheme>
     </Window.Resources>
     
-    <DockPanel Margin="6">
-        <StackPanel Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    DockPanel.Dock="Bottom"
-                    Margin="0,6,0,0"
-                    Spacing="6">
-            <Button Content="{DynamicResource String.Ok}"
-                    Command="{Binding OkCommand}"
-                    Width="70"
-                    IsDefault="True"/>
-            <Button Content="{DynamicResource String.Cancel}"
-                    Command="{Binding CancelCommand}"
-                    Width="70"
-                    IsCancel="True"/>
-            <Button Content="{DynamicResource String.Apply}"
-                    Command="{Binding ApplyCommand}"
-                    Width="70"/>
-        </StackPanel>
-        <TabControl x:Name="SettingsTabs" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+    <Grid RowDefinitions="*,Auto">
+        <TabControl x:Name="SettingsTabs" Margin="12,12,12,8" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
             <TabItem Header="{DynamicResource String.Settings.General}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="10,12" Spacing="10">
@@ -421,5 +404,20 @@
                 </DockPanel>
             </TabItem>
         </TabControl>
-    </DockPanel>
+        <Border Grid.Row="1" Classes="dialog-footer" Padding="16,12,16,14">
+            <StackPanel Classes="dialog-actions">
+                <Button Content="{DynamicResource String.Ok}"
+                        Command="{Binding OkCommand}"
+                        Classes="dialog-action"
+                        IsDefault="True"/>
+                <Button Content="{DynamicResource String.Cancel}"
+                        Command="{Binding CancelCommand}"
+                        Classes="dialog-action"
+                        IsCancel="True"/>
+                <Button Content="{DynamicResource String.Apply}"
+                        Command="{Binding ApplyCommand}"
+                        Classes="dialog-action"/>
+            </StackPanel>
+        </Border>
+    </Grid>
 </Window>

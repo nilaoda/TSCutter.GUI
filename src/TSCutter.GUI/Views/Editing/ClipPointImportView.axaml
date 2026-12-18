@@ -61,10 +61,14 @@
             <TextBlock Text="{DynamicResource String.ClipPoints.AppendHint}" Foreground="{DynamicResource AppSecondaryTextBrush}" TextWrapping="Wrap" FontSize="12"/>
             <TextBlock Text="{Binding ConflictText}" Foreground="{DynamicResource AppStatusWarningForegroundBrush}" TextWrapping="Wrap"/>
         </StackPanel>
-        <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock Text="{Binding Summary}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
-            <Button Grid.Column="1" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" MinWidth="80"/>
-            <Button Grid.Column="2" Content="{DynamicResource String.ClipPoints.Apply}" Command="{Binding ConfirmCommand}" IsDefault="True" MinWidth="90"/>
-        </Grid>
+        <Border Grid.Row="5" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{Binding Summary}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True"/>
+                    <Button Classes="dialog-action" Content="{DynamicResource String.ClipPoints.Apply}" Command="{Binding ConfirmCommand}" IsDefault="True"/>
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

@@ -154,22 +154,23 @@
                    Foreground="{DynamicResource AppSecondaryTextBrush}" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
         <!-- 底部：成功时可选择不再显示；操作按钮靠右，关闭为默认按钮。 -->
-        <Border Height="1" Margin="0,10,0,10" Background="{DynamicResource SystemBaseLowColor}" />
-        <Grid ColumnDefinitions="*,Auto">
-            <CheckBox Name="DontShowAgainBox" Content="{DynamicResource String.ExportResult.DontShowAgain}"
-                      IsChecked="{Binding DontShowAgain}" IsVisible="{Binding IsSuccess}" VerticalAlignment="Center" />
-            <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
-                <Button Name="OpenFileButton" Content="{DynamicResource String.ExportResult.OpenFile}" Margin="6,0,0,0"
-                        Command="{Binding OpenFileCommand}" IsVisible="{Binding IsSuccess}" />
-                <Button Name="OpenFolderButton" Content="{DynamicResource String.Export_Records_OpenFolder}" Margin="6,0,0,0"
-                        Command="{Binding OpenFolderCommand}" IsVisible="{Binding HasOutputFile}" />
-                <Button Name="CopySummaryButton" Content="{DynamicResource String.Export_Records_CopySummary}" Margin="6,0,0,0"
-                        Command="{Binding CopySummaryCommand}" IsVisible="{Binding IsSuccess}" />
-                <Button Name="CopyErrorButton" Content="{DynamicResource String.ExportResult.CopyError}" Margin="6,0,0,0"
-                        Command="{Binding CopySummaryCommand}" IsVisible="{Binding IsFailure}" />
-                <Button Name="CloseButton" Content="{DynamicResource String.Window.Close}" Margin="6,0,0,0" MinWidth="80"
-                        Command="{Binding CloseCommand}" IsDefault="True" IsCancel="True" />
-            </WrapPanel>
-        </Grid>
+        <Border Classes="dialog-footer" Margin="0,10,0,0">
+            <StackPanel Spacing="8">
+                <CheckBox Name="DontShowAgainBox" Content="{DynamicResource String.ExportResult.DontShowAgain}"
+                          IsChecked="{Binding DontShowAgain}" IsVisible="{Binding IsSuccess}" HorizontalAlignment="Left" />
+                <WrapPanel Classes="dialog-actions">
+                    <Button Name="OpenFileButton" Content="{DynamicResource String.ExportResult.OpenFile}" Classes="dialog-action"
+                            Command="{Binding OpenFileCommand}" IsVisible="{Binding IsSuccess}" />
+                    <Button Name="OpenFolderButton" Content="{DynamicResource String.Export_Records_OpenFolder}" Classes="dialog-action"
+                            Command="{Binding OpenFolderCommand}" IsVisible="{Binding HasOutputFile}" />
+                    <Button Name="CopySummaryButton" Content="{DynamicResource String.Export_Records_CopySummary}" Classes="dialog-action"
+                            Command="{Binding CopySummaryCommand}" IsVisible="{Binding IsSuccess}" />
+                    <Button Name="CopyErrorButton" Content="{DynamicResource String.ExportResult.CopyError}" Classes="dialog-action"
+                            Command="{Binding CopySummaryCommand}" IsVisible="{Binding IsFailure}" />
+                    <Button Name="CloseButton" Content="{DynamicResource String.Window.Close}" Classes="dialog-action"
+                            Command="{Binding CloseCommand}" IsDefault="True" IsCancel="True" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
     </StackPanel>
 </Window>

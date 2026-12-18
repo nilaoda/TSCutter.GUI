@@ -140,19 +140,21 @@
                        VerticalAlignment="Top" />
 
             <!-- 底部按钮 -->
-            <Grid Grid.Row="8" ColumnDefinitions="Auto,*">
-                <!-- 计算结果提示 -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource String.RawCutter.RangeBytes}" Classes="Label" />
-                    <TextBlock Text="{Binding RangeInfoStr}" FontWeight="Bold" />
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                    <Button Content="{DynamicResource String.RawCutter.Output}" MinWidth="100"
-                            Command="{Binding OutputClickCommand}" />
-                    <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
-                            Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
-                </StackPanel>
-            </Grid>
+            <Border Grid.Row="8" Classes="dialog-footer">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <!-- 计算结果提示 -->
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource String.RawCutter.RangeBytes}" Classes="Label" />
+                        <TextBlock Grid.Column="1" Text="{Binding RangeInfoStr}" FontWeight="Bold" TextWrapping="Wrap" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Classes="dialog-actions">
+                        <Button Classes="dialog-action" Content="{DynamicResource String.RawCutter.Output}"
+                                Command="{Binding OutputClickCommand}" />
+                        <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                                Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
         </Grid>
     </Border>
 </Window>

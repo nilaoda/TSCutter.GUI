@@ -9,6 +9,7 @@
         xmlns:controls="clr-namespace:TSCutter.GUI.Controls"
         mc:Ignorable="d"
         Height="180" Width="420"
+        MinWidth="360" MinHeight="180"
         x:Class="TSCutter.GUI.Views.Editing.OutputWindow"
         d:DataContext="{x:Static local:App.OutputDialog}"
         CanMaximize="False"
@@ -102,22 +103,13 @@
             </StackPanel>
 
             <!-- 底部分隔线 + 按钮区 -->
-            <StackPanel Grid.Row="2" Orientation="Vertical">
-                <Border Height="1" Margin="0,8,0,8" Background="{DynamicResource SystemBaseLowColor}" />
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                        <Button Width="120"
-                                HorizontalAlignment="Right"
-                                Command="{Binding CancelOutputCommand}"
-                                Content="{Binding CancelButtonText}" IsCancel="True" />
-                    </StackPanel>
-                </Grid>
-            </StackPanel>
+            <Border Grid.Row="2" Classes="dialog-footer" Margin="0,8,0,0">
+                <StackPanel Classes="dialog-actions">
+                    <Button Classes="dialog-action" MinWidth="120"
+                            Command="{Binding CancelOutputCommand}"
+                            Content="{Binding CancelButtonText}" IsCancel="True" />
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>
