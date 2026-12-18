@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.Web;
@@ -10,8 +11,8 @@ namespace TSCutter.GUI.Web;
 // 命令行账号修改和工作区偏好保存都先读取最新配置，再只更新各自负责的字段。
 internal sealed class WebUiAccountStore(string path)
 {
-    internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TSCutter.GUI", "remote-editing.json");
+    internal static string DefaultPath =>
+        AppDataPaths.GetPath(Environment.SpecialFolder.ApplicationData, "remote-editing.json");
     internal string PathName { get; } = Path.GetFullPath(path);
 
     internal RemoteEditingConfig Read()
