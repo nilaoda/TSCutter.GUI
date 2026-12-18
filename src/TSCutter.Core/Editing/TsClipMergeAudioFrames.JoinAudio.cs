@@ -21,7 +21,7 @@ public sealed partial class TsClipMergeAudioFrames
         token.ThrowIfCancellationRequested();
         var probe = new JoinAudioProbe(path, pid, format, startPts90k, endPts90k);
         if (!source.CanRead || !source.CanSeek || !layout.IsSupported || startPts90k >= endPts90k ||
-            !layout.IsAligned(videoStartPosition) || !layout.IsAligned(videoEndPosition) ||
+            videoStartPosition < layout.PacketOffset ||
             videoStartPosition >= videoEndPosition || videoEndPosition > source.Length)
             throw probe.Error("Invalid source or video window for the audio probe.");
 
@@ -59,8 +59,11 @@ public sealed partial class TsClipMergeAudioFrames
             source.Position = savedPosition;
         }
 
-        long ScanStart(long position) => layout.AlignPosition(Math.Max(layout.PacketOffset, position - JoinAudioProbeBytes));
-        long ScanEnd(long position) => layout.AlignPosition(position + Math.Min(sourceLength - position, JoinAudioProbeBytes));
+        // 首尾可能属于不同的同步区间，各自从已确认的视频切点按整包向两侧扩展。
+        long ScanStart(long position) => Math.Max(layout.PacketOffset,
+            position - JoinAudioProbeBytes / layout.PacketSize * layout.PacketSize);
+        long ScanEnd(long position) => position +
+            Math.Min(sourceLength - position, JoinAudioProbeBytes) / layout.PacketSize * layout.PacketSize;
     }
 
     private static bool IsPrimaryDolbyFrame(TsJoinAudioFrame frame) =>
@@ -106,18 +109,28 @@ public sealed partial class TsClipMergeAudioFrames
             try
             {
                 source.Position = start;
-                for (var position = start; position < end;)
+                while (source.Position <= end - stride)
                 {
                     token.ThrowIfCancellationRequested();
+                    var position = source.Position;
                     var count = (int)Math.Min(stride * 512, end - position);
+                    count -= count % stride;
                     await source.ReadExactlyAsync(packets.AsMemory(0, count), token).ConfigureAwait(false);
                     for (var offset = 0; offset < count; offset += stride)
-                        scanner.Observe(layout.GetPacketBody(packets.AsSpan(), offset), position + offset);
-                    position += count;
+                    {
+                        var packet = layout.GetPacketBody(packets.AsSpan(), offset);
+                        if (packet[0] != TsPacket.SyncByte)
+                        {
+                            scanner.LostSync();
+                            await TsPacketRecovery.ResumeAsync(source, position + offset, end, token).ConfigureAwait(false);
+                            break;
+                        }
+                        scanner.Observe(packet, position + offset);
+                    }
                 }
                 // 达到扫描上限并不意味着 PES 结束。文件末尾若有不足一包的数据，只有确定它不属于本轨时才按文件结束处理。
-                var atEof = end == sourceLength;
-                var tailLength = sourceLength - end;
+                var atEof = source.Position == sourceLength;
+                var tailLength = sourceLength - source.Position;
                 var prefixSize = layout.PrefixSize;
                 if (tailLength > prefixSize && tailLength < stride)
                 {
@@ -456,14 +469,14 @@ public sealed partial class TsClipMergeAudioFrames
         private bool startsAtFileStart = atSourceStart;
         public List<JoinAudioTransportRun> Runs { get; } = [];
 
+        public void LostSync()
+        {
+            BreakRun();
+            lastCounter = -1;
+        }
+
         public void Observe(ReadOnlySpan<byte> packet, long position)
         {
-            if (packet[0] != TsPacket.SyncByte)
-            {
-                BreakRun();
-                lastCounter = -1;
-                return;
-            }
             if (((packet[1] & 0x1f) << 8 | packet[2]) != pid)
                 return;
             var info = TsPacketParser.Parse(packet);

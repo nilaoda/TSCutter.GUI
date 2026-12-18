@@ -13,7 +13,7 @@ using TSCutter.Core.TransportStream.Processing;
 
 namespace TSCutter.Core.Editing;
 
-/// <summary>规范化后的合并区间：按起点排序，重叠或相接的区间已合并，字节长度为整包。</summary>
+/// <summary>规范化后的合并区间：按起点排序，重叠或相接的区间已合并，位置为源文件字节偏移。</summary>
 public readonly record struct TsClipMergeSegment(
     long StartPosition,
     long EndPosition,
@@ -146,9 +146,31 @@ public sealed class TsClipMerger
         IReadOnlyList<TsClipMergeRange> ranges, TsClipMergeOptions options, CancellationToken cancellationToken = default)
     {
         layout.EnsureSupported();
-        var segments = NormalizeRanges(ranges, source.Length, layout);
+        var length = source.Length;
+        var segments = NormalizeRanges(ranges, length, layout);
+        if (!layout.IsM2ts && segments.Count > 0 && segments[^1].EndPosition == length)
+        {
+            var end = TsPacketRecovery.CompleteEnd(source, layout, length);
+            if (end <= segments[^1].StartPosition)
+                segments.RemoveAt(segments.Count - 1);
+            else
+                segments[^1] = segments[^1] with { EndPosition = end };
+        }
         if (segments.Count == 0)
             throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
+
+        // 片段长度不是整包时，在创建输出前核对实际出点，避免把标在包内的出点当作中途失步。
+        foreach (var segment in segments)
+        {
+            if ((segment.EndPosition - segment.StartPosition) % layout.PacketSize == 0)
+                continue;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (segment.EndPosition - segment.StartPosition < layout.PacketSize)
+                throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
+            source.Position = segment.EndPosition - layout.PacketSize;
+            if (source.ReadByte() != TsPacket.SyncByte)
+                throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
+        }
 
         // 私有音频（如 DRA）未必被解复用器识别成音轨；无音轨清单时从切点附近的 PMT 补齐。
         var audioPids = segments.Count > 1 && options.AudioPids.Count == 0
@@ -200,14 +222,13 @@ public sealed class TsClipMerger
     }
 
     /// <summary>
-    /// 按起点排序并合并重叠或相接的区间。起点 0 表示首包，终点不大于 0 表示文件末尾（截去不完整尾包）；
-    /// M2TS 起点须对齐包边界，区间长度须为整包，时间不递增的区间被忽略。
+    /// 按起点排序并合并重叠或相接的区间。起点 0 表示首包，终点不大于 0 表示文件末尾；
+    /// M2TS 两端须对齐包边界；普通 TS 可能在中途失步，按实际包头读取。时间不递增的区间被忽略。
     /// </summary>
     public static List<TsClipMergeSegment> NormalizeRanges(IReadOnlyList<TsClipMergeRange> source,
         long fileLength, TsPacketLayout layout)
     {
         var fileStart = layout.PacketOffset;
-        var stride = layout.PacketSize;
         var ranges = new List<TsClipMergeSegment>(source.Count);
         foreach (var item in source)
         {
@@ -215,13 +236,11 @@ public sealed class TsClipMerger
             if (start < 0 || start > fileLength || layout.IsM2ts && !layout.IsAligned(start))
                 throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
             var end = item.EndPosition > 0 ? Math.Min(item.EndPosition, fileLength) : fileLength;
-            // EOF 可能带有不完整尾包，仅这种终点按当前片段起点截去尾部。
-            // 已标记的起止位置保持原值，不能按文件头的包相位重新取整。
-            if (end == fileLength)
-                end -= (end - start) % stride;
+            if (layout.IsM2ts && end == fileLength)
+                end = layout.AlignPosition(fileLength);
             if (end <= start || item.EndTimeSeconds <= item.StartTimeSeconds)
                 continue;
-            if ((end - start) % stride != 0)
+            if (layout.IsM2ts && !layout.IsAligned(end))
                 throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
             ranges.Add(new TsClipMergeSegment(start, end, item.StartTimeSeconds, item.EndTimeSeconds));
         }
@@ -249,7 +268,7 @@ public sealed class TsClipMerger
 
     /// <summary>
     /// 依次写出各区间。<paramref name="programTables"/> 非空时先补写这些节目表 section，其 CC 与原表包衔接。
-    /// 源文件长度在合并期间改变、或区间内失去同步时抛出 <see cref="TsClipMergeErrorCode.SourceChanged"/>。
+    /// 源文件变短或区间内无法恢复同步时抛出 <see cref="TsClipMergeErrorCode.SourceChanged"/>。
     /// </summary>
     public async Task<TsClipMergeStatistics> WriteAsync(ITsClipMergeOutput output,
         IReadOnlyList<(int Pid, byte[] Data)>? programTables = null,
@@ -368,20 +387,25 @@ public sealed class TsClipMerger
                 while (position < range.EndPosition || audioBoundary.HasPending && position < scanEnd)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var requested = (int)Math.Min(position < range.EndPosition ? buffer.Length : stride * 512,
-                        (position < range.EndPosition ? range.EndPosition : scanEnd) - position);
+                    var inRange = position < range.EndPosition;
+                    var requested = (int)Math.Min(inRange ? buffer.Length : stride * 512,
+                        (inRange ? range.EndPosition : scanEnd) - position);
                     requested -= requested % stride;
-                    if (requested <= 0)
+                    if (requested == 0)
                         throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
-
-                    await source.ReadExactlyAsync(buffer.AsMemory(0, requested), cancellationToken)
-                        .ConfigureAwait(false);
+                    await source.ReadExactlyAsync(buffer.AsMemory(0, requested), cancellationToken).ConfigureAwait(false);
                     var chunkStart = position;
+                    var gapStart = -1L;
                     var outputCount = 0;
                     for (var offset = 0; offset < requested; offset += stride)
                     {
-                        if (layout.GetPacketBody(buffer.AsSpan(), offset)[0] != 0x47)
-                            throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged, chunkStart + offset);
+                        if (layout.GetPacketBody(buffer.AsSpan(), offset)[0] != TsPacket.SyncByte)
+                        {
+                            gapStart = chunkStart + offset;
+                            if (layout.IsM2ts || gapStart == range.StartPosition || !inRange)
+                                throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged, gapStart);
+                            break;
+                        }
                         if (chunkStart + offset >= range.EndPosition && !audioBoundary.HasPending)
                             break;
                         audioFrames.RewriteHead(layout.GetPacketBody(buffer.AsSpan(), offset), chunkStart + offset);
@@ -463,7 +487,15 @@ public sealed class TsClipMerger
                     }
                     position += requested;
                     writtenBytes += outputCount;
-                    processedBytes += Math.Max(0, Math.Min(requested, range.EndPosition - chunkStart));
+                    if (gapStart >= 0)
+                    {
+                        var copy = output as TsClipMergeStreamOutput;
+                        position = await TsPacketRecovery.ResumeAsync(source, gapStart, range.EndPosition,
+                            cancellationToken, copy).ConfigureAwait(false);
+                        if (copy is not null)
+                            writtenBytes += position - gapStart;
+                    }
+                    processedBytes += Math.Max(0, Math.Min(position, range.EndPosition) - chunkStart);
                     progress?.Report(new TsClipMergeProgress(
                         processedBytes,
                         totalBytes,
@@ -615,25 +647,29 @@ public sealed class TsClipMerger
             audioHeads[index].Reset(previousAudio[index].Pid);
         source.Position = range.StartPosition;
         // 只读起点及其前导帧，复用复制缓冲；异常素材最多额外读取 64 MiB。
-        var remaining = Math.Min(range.EndPosition - range.StartPosition, MaximumScanBytes);
-        while (remaining >= stride)
+        var end = range.StartPosition + Math.Min(range.EndPosition - range.StartPosition, MaximumScanBytes);
+        while (source.Position <= end - stride)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var requested = (int)Math.Min(buffer.Length, remaining);
+            var chunkStart = source.Position;
+            var requested = (int)Math.Min(buffer.Length, end - chunkStart);
             requested -= requested % stride;
-            await source.ReadExactlyAsync(buffer.AsMemory(0, requested), cancellationToken)
-                .ConfigureAwait(false);
+            await source.ReadExactlyAsync(buffer.AsMemory(0, requested), cancellationToken).ConfigureAwait(false);
             for (var offset = 0; offset < requested; offset += stride)
             {
+                if (layout.GetPacketBody(buffer.AsSpan(), offset)[0] != TsPacket.SyncByte)
+                {
+                    var lost = chunkStart + offset;
+                    if (layout.IsM2ts || lost == range.StartPosition)
+                        throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged, lost);
+                    await TsPacketRecovery.ResumeAsync(source, lost, end, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
                 TsSplitPesHeader splitHeader = default;
-                var chunkStart = source.Position - requested;
                 if (TsSplitPesHeaderReader.NeedsRead(layout.GetPacketBody(buffer.AsSpan(), offset)))
                     splitHeader = await splitHeaderReader.ReadAsync(source, buffer, chunkStart,
                         requested, offset, headerScanEnd, cancellationToken, layout).ConfigureAwait(false);
                 var packet = layout.GetPacketBody(buffer.AsSpan(), offset);
-                if (packet[0] != 0x47)
-                    throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged,
-                        source.Position - requested + offset);
                 pcrTimeline.ObserveHead(packet);
                 if (splitHeader.IsValid)
                     ObserveSplitHeader(splitHeader, ref timeline, audioHeads);
@@ -646,7 +682,6 @@ public sealed class TsClipMerger
                     pcrTimeline.HasAllHeads)
                     return timeline;
             }
-            remaining -= requested;
         }
         if (requireVideoClock && !timeline.HasSuccessor &&
             range.EndPosition - range.StartPosition > MaximumScanBytes)
