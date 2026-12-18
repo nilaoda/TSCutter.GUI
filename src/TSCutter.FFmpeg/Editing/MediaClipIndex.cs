@@ -280,7 +280,7 @@ public sealed class MediaClipIndex : IDisposable
         using var source = TsJoinService.OpenSource(MediaFileAccessHost.Current, SourcePath);
         var layout = TsPacketLayout.Detect(source, token);
         layout.EnsureSupported(standardOnly: true);
-        if (frame.Position <= layout.PacketOffset || !layout.IsAligned(frame.Position) ||
+        if (frame.Position <= layout.PacketOffset ||
             frame.Position > source.Length - TsPacket.Size)
             return false;
         Span<byte> packet = stackalloc byte[TsPacket.Size];

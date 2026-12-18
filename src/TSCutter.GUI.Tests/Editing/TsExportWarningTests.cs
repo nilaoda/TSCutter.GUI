@@ -24,6 +24,30 @@ namespace TSCutter.GUI.Tests.Editing;
 [Collection("Avalonia UI")]
 public sealed class TsExportWarningTests
 {
+    [Fact]
+    public async Task SingleCopyKeepsExactCutPointsAcrossPacketSyncLoss()
+    {
+        // 两个切点都在同步字节上，中间有一个残缺的包，终点相对起点偏移 107 字节。
+        byte[] packets = [.. Enumerable.Range(0, 8).SelectMany(_ => TableProbeData.Padding())];
+        byte[] clip = [.. TableProbeData.Section(0, TableProbeData.Pat()),
+            .. TableProbeData.Section(0x1000, TableProbeData.Pmt()), .. packets, .. packets[..107], .. packets];
+        using var files = new TableProbeData.Files([.. packets, .. clip, .. packets]);
+        var range = new TsClipMergeRange(packets.Length, packets.Length + clip.Length, 0, 1);
+        Assert.Equal(range, Assert.Single(ClipCutPlanning.FinalTsRanges(files.Source, [range])));
+
+        await RunAsync(async () =>
+        {
+            var output = new OutputWindowViewModel
+            {
+                SourceFilePath = files.Source, OutputPath = files.Output,
+                StartPosition = range.StartPosition, EndPosition = range.EndPosition
+            };
+            await output.OutputCommand.ExecuteAsync(null);
+            Assert.Null(output.Exception);
+            Assert.Equal(clip, File.ReadAllBytes(files.Output));
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

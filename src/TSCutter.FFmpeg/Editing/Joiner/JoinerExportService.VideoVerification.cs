@@ -254,7 +254,7 @@ internal static partial class JoinerExportService
         using var source = TsJoinService.OpenSource(MediaFileAccessHost.Current, index.SourcePath);
         var layout = TsPacketLayout.Detect(source, token);
         layout.EnsureSupported(standardOnly: true);
-        return new(part, last.Pts + duration, layout.AlignPosition(source.Length));
+        return new(part, last.Pts + duration, TsPacketRecovery.CompleteEnd(source, layout, source.Length));
     }
 
     private static ProbePoint Point(int part, ClipFrame frame) => new(part, frame.Pts, frame.Position);

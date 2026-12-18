@@ -243,7 +243,8 @@ internal sealed class TsJoinAudioPlan(TsJoinAudioPlan.Carrier[] carriers,
         var span = carrier.Span;
         await using var source = OpenSource(access, span.Range.SourcePath);
         span.CheckSource(source);
-        var end = Math.Min(span.Layout.AlignPosition(source.Length), carrier.End + TailClockSearchBytes);
+        var end = Math.Min(source.Length, carrier.End + TailClockSearchBytes);
+        end -= (end - carrier.End) % TsPacket.Size;
         source.Position = carrier.End;
         var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
         try

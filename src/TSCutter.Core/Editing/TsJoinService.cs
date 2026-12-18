@@ -160,11 +160,9 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
         layout.EnsureSupported(standardOnly: true);
         var start = span.StartPosition == 0 ? layout.PacketOffset : span.StartPosition;
         var end = span.EndPosition <= 0 ? length : Math.Min(span.EndPosition, length);
-        if (start < layout.PacketOffset || start >= end || !layout.IsAligned(start))
-            throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
         if (end == length)
-            end = layout.AlignPosition(end);
-        if (start >= end || !layout.IsAligned(end))
+            end = TsPacketRecovery.CompleteEnd(source, layout, length);
+        if (start < layout.PacketOffset || start >= end)
             throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
 
         var range = span with { SourcePath = path, StartPosition = start, EndPosition = end, TrackPids = orderedPids };
@@ -178,10 +176,18 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
         {
             token.ThrowIfCancellationRequested();
             var count = (int)Math.Min(BufferSize, end - position);
+            count -= count % TsPacket.Size;
+            if (count == 0)
+                throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
             await source.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
             for (var offset = 0; offset < count; offset += TsPacket.Size)
             {
                 var packet = buffer.AsSpan(offset, TsPacket.Size);
+                if (packet[0] != TsPacket.SyncByte && position + offset != start)
+                {
+                    await TsPacketRecovery.ResumeAsync(source, position + offset, end, token).ConfigureAwait(false);
+                    break;
+                }
                 var pid = ReadPid(packet, position + offset);
                 if (tables.IsTablePid(pid))
                 {
@@ -237,7 +243,7 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
                         track.ObserveHeader(pes, hasDts);
                 }
             }
-            position += count;
+            position = source.Position;
         }
 
         if (prepared is null || !prepared.Tracks[span.VideoPid].Timeline.HasPts)

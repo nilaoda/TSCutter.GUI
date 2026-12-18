@@ -12,6 +12,45 @@ public sealed class TsClipMergeSplitPesTests
     private const long Wrap = 1L << 33;
 
     [Theory]
+    [InlineData(349)]
+    [InlineData(4200)]
+    public async Task MergePreservesInternalGapAndContinuesRewritingAfterIt(int length)
+    {
+        using var files = new SampleFiles();
+        var packets = Enumerable.Range(0, 10).Select(i => Packet(i, 900_000 + i * 9_000)).ToList();
+        var gap = new byte[length];
+        gap.AsSpan().Fill(0x3C);
+        // 嵌入等距的伪同步字节，保留的适配字段控制值 0 表明它们不是有效包头。
+        for (var offset = 1; offset + 3 < gap.Length; offset += PacketSize)
+        {
+            gap[offset] = 0x47;
+            gap[offset + 3] = 0;
+        }
+        packets.Insert(5, gap);
+        await MergeAsync(files, packets);
+        var output = await File.ReadAllBytesAsync(files.Output);
+        Assert.Equal(15 * PacketSize + gap.Length, output.Length);
+        Assert.Equal(gap, output.AsSpan(10 * PacketSize, gap.Length).ToArray());
+        Assert.Equal(126_000, TsTimestampFieldCodec.ReadPesTimestamp(output.AsSpan(output.Length - PacketSize + 13, 5)));
+    }
+
+    [Fact]
+    public async Task MergeRejectsAnEndInsideAPacketBeforeWriting()
+    {
+        using var files = new SampleFiles();
+        var data = Enumerable.Range(0, 10).SelectMany(i => Packet(i, i * 9_000)).ToArray();
+        await File.WriteAllBytesAsync(files.Source, data);
+        var error = await Assert.ThrowsAsync<TsClipMergeException>(() => new TsClipMergeService().MergeAsync(
+            new TsClipMergeRequest
+            {
+                SourcePath = files.Source, OutputPath = files.Output,
+                Ranges = [new(0, 5 * PacketSize + 1, 0, 1)]
+            }));
+        Assert.Equal(TsClipMergeErrorCode.InvalidRange, error.Code);
+        Assert.False(File.Exists(files.Output));
+    }
+
+    [Theory]
     [InlineData(3, false, 0, false)]
     [InlineData(10, false, 0, true)]
     [InlineData(13, false, Wrap - 27_000, false)]

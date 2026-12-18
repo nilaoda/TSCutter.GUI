@@ -165,12 +165,21 @@ internal sealed class TsPreparedJoin(IMediaFileAccess mediaFileAccess, IReadOnly
                 {
                     token.ThrowIfCancellationRequested();
                     var count = (int)Math.Min(BufferSize, readEnd - position);
+                    count -= count % TsPacket.Size;
+                    if (count == 0)
+                        throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
                     await source.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                     var keptBytes = 0;
                     for (var offset = 0; offset < count; offset += TsPacket.Size)
                     {
                         var packet = buffer.AsSpan(offset, TsPacket.Size);
                         var sourcePosition = position + offset;
+                        if (packet[0] != TsPacket.SyncByte && sourcePosition != readStart)
+                        {
+                            await TsPacketRecovery.ResumeAsync(source, sourcePosition, readEnd, token).ConfigureAwait(false);
+                            mux?.MarkSyncLoss();
+                            break;
+                        }
                         var pid = ReadPid(packet, sourcePosition);
                         var paced = incoming is not null && sourcePosition < incoming.HeadPacedEnd ||
                             outgoing is not null && sourcePosition >= outgoing.TailPacedStart;
@@ -358,8 +367,8 @@ internal sealed class TsPreparedJoin(IMediaFileAccess mediaFileAccess, IReadOnly
                     }
                     if (keptBytes != 0)
                         await output.WriteAsync(buffer.AsMemory(0, keptBytes), token).ConfigureAwait(false);
-                    position += count;
-                    processedBytes += count;
+                    processedBytes += source.Position - position;
+                    position = source.Position;
                     if (processedBytes < totalBytes)
                         progress?.Report(processedBytes * 100.0 / totalBytes);
                 }

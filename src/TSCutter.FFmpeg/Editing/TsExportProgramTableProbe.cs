@@ -73,7 +73,8 @@ internal static class TsExportProgramTableProbe
             using var input = MediaFileUtil.OpenRead(path);
             var layout = TsPacketLayout.Detect(input, token, Math.Max(0, start));
             layout.RequireSupported();
-            if (layout.IsM2ts && start == 0) start = layout.PacketOffset;
+            (start, end) = TsClipRange.Resolve(layout, input.Length, start, end)
+                ?? throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
             end = end < 0 ? input.Length : end;
             if (start < 0 || end <= start || end > input.Length)
                 throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);

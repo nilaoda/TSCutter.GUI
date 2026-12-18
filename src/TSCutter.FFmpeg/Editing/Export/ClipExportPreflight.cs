@@ -88,6 +88,15 @@ internal sealed class ClipExportPreflight
         }
 
         var request = plan.Transport!;
+        if (plan.Route == ClipExportRoute.Copy)
+        {
+            // 单片段按原字节复制。录制中途丢字节后，两个有效切点之间可能相差非整包。
+            var range = request.Ranges[0];
+            if (await TsExportProgramTableProbe.HasTablesAsync(request.SourcePath, range.StartPosition,
+                    range.EndPosition, token).ConfigureAwait(false))
+                return null;
+            return (range.StartPosition, request.AudioDelayProgramId ?? job.CurrentProgramId);
+        }
         if (await TsExportProgramTableProbe.HasTablesAsync(request, token).ConfigureAwait(false))
             return null;
         // 与写出时相同的排序、合并与包对齐规则确定第一个片段的起点。

@@ -294,10 +294,10 @@ internal sealed class JoinerVideoVerification
                 throw new EndOfStreamException();
             var layout = TsPacketLayout.Detect(source, token);
             layout.EnsureSupported(standardOnly: true);
-            var sourceEnd = layout.AlignPosition(source.Length);
-            if (!layout.IsAligned(slice.ReferenceStartPosition) || !layout.IsAligned(slice.ReferenceEndPosition))
+            if (slice.ReferenceStartPosition < layout.PacketOffset)
                 throw Mismatch(path, "The reference window does not match the source packet layout.");
-            if (capture.Index < capture.Group.Slices.Count - 1 && span.EndPosition <= 0 && slice.EndPosition != sourceEnd)
+            if (capture.Index < capture.Group.Slices.Count - 1 && span.EndPosition <= 0 &&
+                slice.EndPosition != TsPacketRecovery.CompleteEnd(source, layout, source.Length))
                 throw Mismatch(path, "A comparison slice does not reach its open-ended span's last packet.");
 
             TsProgramTableTracker? expectedTables = null;
@@ -345,7 +345,7 @@ internal sealed class JoinerVideoVerification
                 position += count;
             }
             token.ThrowIfCancellationRequested();
-            if (slice.ReferenceEndPosition < sourceEnd)
+            if (slice.ReferenceEndPosition <= source.Length - layout.PacketSize)
             {
                 var packet = block.AsSpan(0, layout.PacketSize);
                 source.ReadExactly(packet);
