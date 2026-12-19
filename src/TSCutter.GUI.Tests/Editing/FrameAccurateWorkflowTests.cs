@@ -119,6 +119,54 @@ public sealed class FrameAccurateWorkflowTests
     }
 
     /// <summary>
+    /// 打开工程只临时采用工程保存的剪辑模式；关闭视频后回到用户保存的模式偏好，
+    /// 界面开关也随之更新。
+    /// </summary>
+    [Fact]
+    public async Task ClosingVideoRestoresTheSavedCutModePreference()
+    {
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var localization = new LocalizationService();
+            localization.SwitchLanguage("zh-CN");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+            const BindingFlags privateMembers = BindingFlags.Instance | BindingFlags.NonPublic;
+            var closeVideo = typeof(MainWindowViewModel).GetMethod("CloseVideoClickAsync", privateMembers)!;
+            foreach (var (preference, projectMode) in new[]
+                     {
+                         (ClipCutMode.KeyFrame, ClipCutMode.FrameAccurate),
+                         (ClipCutMode.FrameAccurate, ClipCutMode.KeyFrame)
+                     })
+            {
+                var configuration = new MemoryConfiguration();
+                configuration.CurrentConfig.ClipCutMode = preference;
+                var vm = new MainWindowViewModel(new HanumanInstitute.MvvmDialogs.Avalonia.DialogService(
+                    System.Reflection.DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), configuration);
+                try
+                {
+                    vm.VideoPath = "current.ts";
+                    typeof(MainWindowViewModel).GetMethod("ApplyCutMode", privateMembers)!.Invoke(vm, [projectMode]);
+                    Assert.Equal(projectMode == ClipCutMode.FrameAccurate, vm.IsFrameAccurateMode);
+                    var changes = new List<string>();
+                    vm.PropertyChanged += (_, args) => changes.Add(args.PropertyName ?? "");
+                    await (Task)closeVideo.Invoke(vm, null)!;
+                    Assert.Equal(preference == ClipCutMode.FrameAccurate, vm.IsFrameAccurateMode);
+                    Assert.Equal(preference, configuration.CurrentConfig.ClipCutMode);
+                    Assert.Contains(nameof(MainWindowViewModel.IsFrameAccurateMode), changes);
+                }
+                finally
+                {
+                    vm.Close();
+                }
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    /// <summary>
     /// 在导航条上滚动滚轮（真实窗口事件）：两种剪辑模式均按关键帧移动，向下滚前进、向上滚后退；
     /// 普通鼠标每格使用整数增量，精细滚动的手势合并由专项测试覆盖；
     /// 定位期间继续滚动的格数累计后一次移动。
