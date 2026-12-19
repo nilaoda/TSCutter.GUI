@@ -178,6 +178,9 @@ public partial class MainWindowViewModel
         NotifyCutModeChanged();
     }
 
+    /// <summary>关闭视频或打开其他视频时，恢复用户保存的剪辑模式偏好；工程中的模式只在工程打开期间生效。</summary>
+    private void ResetCutModePreference() => _cutMode = _configService.CurrentConfig.ClipCutMode;
+
     private bool? stripEveryFrame;
 
     private void NotifyCutModeChanged()

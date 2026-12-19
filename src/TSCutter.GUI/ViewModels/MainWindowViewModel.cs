@@ -2956,6 +2956,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         var uninstalled = prepared;
         var replacingSource = false;
         _isLoadingVideo = true;
+        ResetCutModePreference();
         // 换源从等待预览任务时就禁用标记，避免用旧画面的位置扫描新路径。
         DecodingOpCount++;
         try
@@ -3233,6 +3234,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     public void Close()
     {
+        ResetCutModePreference();
         CancelJoinerDraft();
         clipPointCancellation?.Cancel();
         timestampCheckCancellation?.Cancel();
