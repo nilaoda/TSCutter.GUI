@@ -795,6 +795,13 @@ internal sealed class FrameAccurateTsOutput : IDisposable
                     body[6..(4 + stuffing)].Fill(0xFF);
                 }
             }
+            else if (adaptation == 1)
+            {
+                // 原适配字段只有长度字节（长度 0）：扩展后先补标志字节 0，再填充其余字节。
+                body[5] = 0;
+                body[6..(5 + stuffing)].Fill(0xFF);
+                body[4] = (byte)(body[4] + stuffing);
+            }
             else
             {
                 body[(4 + adaptation)..(4 + adaptation + stuffing)].Fill(0xFF);
