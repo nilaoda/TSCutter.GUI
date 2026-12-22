@@ -27,8 +27,8 @@ The switch state is remembered and saved with projects, and queued exports keep 
 | H.264 | Baseline, Main and High (8-bit) and High 4:2:2 (8/10-bit), including interlaced |
 | HEVC | Main, Main 10 and 4:2:2 |
 | MPEG-2 | Main, Simple and 4:2:2, including open GOP and interlaced |
-| AV1 | Main (MP4/MKV only) |
-| VP9 | Profile 0/2 (MP4/MKV only) |
+| AV1 | Main (not in TS/M2TS) |
+| VP9 | Profile 0/2 (not in TS/M2TS) |
 
 Re-encoded pictures keep HDR10, HLG and single-layer Dolby Vision Profile 5/8.1/8.4.
 
@@ -36,7 +36,7 @@ Supported HEVC sources also retain HDR10+ and HDR Vivid dynamic metadata for eac
 
 ## Output formats
 
-- TS/M2TS sources export to the same format; MP4, MKV and other remuxable sources export to MP4 or MKV.
+- The output keeps the source format by default and can be changed to MP4 or MKV in Export settings; see [Output format](./editing#output-format).
 - **TS checks**: Directly copied parts of TS/M2TS output retain source transport packets, so continuity counter gaps, TEI, PCR/PTS jumps and similar source problems may still appear in the output. Use [TS Quick Check](./ts-tools) to inspect them. Multi-program TS outputs only the program being previewed.
 - **DVD and Blu-ray titles**: Output uses the container chosen in the export options (DVD: VOB, MKV or MP4; Blu-ray: M2TS, MKV or MP4) and is written by the muxer. See [DVD and Blu-ray](./discs#smart-cut).
 

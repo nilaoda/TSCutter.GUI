@@ -27,8 +27,8 @@
 | H.264 | Baseline、Main、High（8 位）與 High 4:2:2（8／10 位），含交錯式 |
 | HEVC | Main、Main 10、4:2:2 |
 | MPEG-2 | Main、Simple、4:2:2，含開放 GOP 與交錯式 |
-| AV1 | Main（僅 MP4／MKV） |
-| VP9 | Profile 0／2（僅 MP4／MKV） |
+| AV1 | Main（不支援 TS／M2TS） |
+| VP9 | Profile 0／2（不支援 TS／M2TS） |
 
 重新編碼的畫面保留 HDR10、HLG 及單層杜比視界 Profile 5／8.1／8.4。
 
@@ -36,7 +36,7 @@
 
 ## 輸出格式
 
-- TS／M2TS 來源輸出同一格式；MP4、MKV 等可重封裝的來源輸出 MP4 或 MKV。
+- 預設與來源格式相同，也可以在匯出設定中換成 MP4 或 MKV，詳見[輸出格式](./editing#輸出格式)。
 - **TS 檢測**：TS／M2TS 直接複製部分保留源傳輸包，原片已有的連續計數器跳號、TEI、PCR／PTS 跳變等問題仍可能出現在匯出檔案中，可用 [TS 快速檢查](./ts-tools)檢視。多節目 TS 只輸出預覽所在的節目。
 - **DVD 與藍游標題**：輸出匯出選項中選擇的格式（DVD：VOB、MKV 或 MP4；藍光：M2TS、MKV 或 MP4），由複用器寫出。詳見 [DVD 與藍光](./discs#智慧剪輯)。
 

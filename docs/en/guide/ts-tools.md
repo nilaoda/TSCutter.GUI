@@ -34,7 +34,7 @@ Sources must share verifiable identical media content. Ambiguous joins, incomple
 
 ## TS checks during export
 
-TS/M2TS exports are checked as the output is written, without a second scan; results appear in the export result window and in Export records.
+TS/M2TS exports are checked as the output is written, without a second scan; results appear in the export result window and in Export records. When a TS source is [changed to MP4 or MKV](./editing#output-format), the cut TS data is checked in the same way and the error counts are kept; positions do not match the output file, so per-item details are not available.
 
 ## Packet sizes
 

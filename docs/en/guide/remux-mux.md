@@ -4,16 +4,17 @@
 
 The following describes keyframe-mode exports. Smart cut re-encodes video near cut points; see [Smart cut](./smart-cut).
 
-- Choose the output container and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source.
+- Choose the [output container](./editing#output-format) and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source.
 - Export individual clips or batches, or merge selected ranges from one source. Overlapping selected clips are combined once.
 - Video cuts use keyframes and include the marked end frame; audio cuts use compressed packet boundaries. Compatible text subtitles, including MP4 mov_text and MKV ASS, and chapters are trimmed and retimed. MKV also supports PGS bitmap subtitles, restoring the picture active at each cut and clearing it at the end. MKV attachments and MP4 cover art can be retained.
 - Open-GOP sources: leading pictures after the end keyframe that display before it are kept with the end. Leading pictures after the start keyframe lack their references and are dropped. A cut can start at such a keyframe only when no later picture references those leading pictures (MPEG-2, HEVC RASL/RADL, non-reference H.264 B-frames). Otherwise the export is rejected and lists usable start keyframes within 20 seconds before and after, if any; smart cut is another option.
 - Copy compressed audio/video and codec configuration, preserving container-supported color, HDR static data, and Dolby Vision configuration. Dynamic metadata in the bitstream travels with the packets.
 - HEVC in MP4 normally uses `hvc1`, or `dvh1` for Dolby Vision with no compatible base layer (such as Profile 5). If the source carries its parameter sets only in the bitstream, the export tries to rebuild the configuration record from each segment’s starting keyframe. If the required sets are missing or conflicting, the output keeps `hev1` or `dvhe`.
+- MOV keeps the original tags of video such as ProRes and DNxHD, and PCM audio. When the source video has a start timecode, the output timecode starts from the frame at the cut.
 - Check codec and track compatibility, with clear errors when content cannot be safely cut or merged.
 
 ::: info Not re-encoded, but not byte-for-byte lossless
-Keyframe-mode MP4/MKV export does not re-encode audio/video, but container structures, timestamps, and metadata are rewritten, so file hashes and sizes change. Metadata fields depend on the output container. MP4 exports retaining cover art use standard metadata fields; other MP4 exports can write custom metadata.
+Keyframe-mode remux export (MP4, MOV, MKV and so on) does not re-encode audio/video, but container structures, timestamps, and metadata are rewritten, so file hashes and sizes change. Metadata fields depend on the output container. MP4 exports retaining cover art use standard metadata fields; other MP4 exports can write custom metadata.
 :::
 
 Fast MKV text subtitle seeking is enabled by default and reads from about 30 seconds before each cut. Earlier text subtitles spanning the cut may be omitted; disable this option in export settings to retain them. PGS subtitles separately restore their required display state.

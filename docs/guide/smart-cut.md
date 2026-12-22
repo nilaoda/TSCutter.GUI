@@ -27,8 +27,8 @@
 | H.264 | Baseline、Main、High（8 位）与 High 4:2:2（8／10 位），含隔行 |
 | HEVC | Main、Main 10、4:2:2 |
 | MPEG-2 | Main、Simple、4:2:2，含开放 GOP 与隔行 |
-| AV1 | Main（仅 MP4／MKV） |
-| VP9 | Profile 0／2（仅 MP4／MKV） |
+| AV1 | Main（不支持 TS／M2TS） |
+| VP9 | Profile 0／2（不支持 TS／M2TS） |
 
 重新编码的画面保留 HDR10、HLG 及单层杜比视界 Profile 5／8.1／8.4。
 
@@ -36,7 +36,7 @@
 
 ## 输出格式
 
-- TS／M2TS 来源输出同一格式；MP4、MKV 等可重封装的来源输出 MP4 或 MKV。
+- 默认与来源格式相同，也可以在导出设置中换成 MP4 或 MKV，详见[输出格式](./editing#输出格式)。
 - **TS 检测**：TS／M2TS 直接复制部分保留源传输包，原片已有的连续计数器跳号、TEI、PCR／PTS 跳变等问题仍可能出现在导出文件中，可用 [TS 快速检查](./ts-tools)查看。多节目 TS 只输出预览所在的节目。
 - **DVD 与蓝光标题**：输出导出选项中选择的格式（DVD：VOB、MKV 或 MP4；蓝光：M2TS、MKV 或 MP4），由复用器写出。详见 [DVD 与蓝光](./discs#智能剪辑)。
 

@@ -2,7 +2,7 @@
 
 ## Main editor
 
-1. Open a TS, M2TS, MP4 or MKV file, or drag it into the main window.
+1. Open a TS, M2TS, MP4, MOV, MKV or WebM file, or drag it into the main window.
 2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the selected clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips.
 3. Save the current clip, add it to the export queue, or select multiple clips and merge them.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
@@ -17,6 +17,30 @@ For multi-program TS, “Export current program only” keeps all tracks in the 
 An ordinary single-clip TS/M2TS export copies the original bytes when all programs and tracks are retained, program tables are not patched, no audio delay is applied and the [extra processing](#start-at-time-zero-and-remove-null-packets) is off. Merged and remuxed exports adjust some structures or timestamps and are not byte-for-byte copies.
 :::
 
+## Output format
+
+Choose the **Output container** in **Export settings** below the clip list. It is the same as the source by default and can be changed to MP4 or MKV without re-encoding video or audio, except near smart cut points:
+
+| Source | Default output | Can be changed to |
+| --- | --- | --- |
+| TS, M2TS | Same as source, with the same packet size | MP4, MKV |
+| MP4 | MP4 | MKV |
+| MKV | MKV | MP4 |
+| MOV, M4V, WebM | Same as source | MP4, MKV |
+| DVD | VOB | MP4, MKV |
+| Blu-ray | M2TS | MP4, MKV |
+
+- Formats that cannot hold the current video are not listed; a ProRes MOV, for example, does not offer MP4.
+- Tracks the chosen format cannot hold are marked with the reason and left out, such as DVB subtitles in MP4. Changing back restores your earlier choice.
+- When MOV or WebM cannot hold every track of the source but MP4 or MKV can, the latter is the default; a MOV with cover art, for example, defaults to MP4.
+- Saving a clip, Export Separately, Export by Name, merging, remove mode and the export queue all use the chosen format. It applies to the current file only and is saved with the project and the export queue; older versions cannot open a project that contains it.
+
+::: warning Changing TS to MP4 or MKV
+The output no longer carries TS error marks such as TEI and continuity counters. Damaged data is not repaired, and [TS Quick Check](./ts-tools) can no longer find it. Export TS to keep the original state.
+:::
+
+When the container of a TS source changes, the clip is written straight into the new file with no intermediate file. If the clip starts without program tables, tables found near the cut are used automatically to identify the tracks. [Start at time zero and remove null packets](#start-at-time-zero-and-remove-null-packets) applies to TS output only.
+
 ## TS export settings
 
 With a TS/M2TS file open, the area below the clip list shows how many tracks will be exported. Click **Export settings** to adjust the options below. They are saved with the project and the export queue, and apply to both keyframe cuts and smart cuts.
@@ -27,7 +51,7 @@ Untick tracks you don't need (the current video track can't be removed). Removed
 
 ### Detect silent tracks
 
-**Detect silent tracks** finds audio tracks without sound, such as empty placeholder language tracks. It decodes 12 evenly spaced 1.5-second samples across the file and unticks tracks whose peak stays below −60 dBFS; you can tick them again if needed. Dolby E tracks are checked per program group and unticked only when every group is silent. Detection runs only when you click it, so it adds no overhead otherwise. A track that has sound in only one part of the file may be misjudged. The same option is available in the MP4/MKV export settings.
+**Detect silent tracks** finds audio tracks without sound, such as empty placeholder language tracks. It decodes 12 evenly spaced 1.5-second samples across the file and unticks tracks whose peak stays below −60 dBFS; you can tick them again if needed. Dolby E tracks are checked per program group and unticked only when every group is silent. Detection runs only when you click it, so it adds no overhead otherwise. A track that has sound in only one part of the file may be misjudged. The same option is available in the export settings of other sources.
 
 ### Dolby E transcoding
 
@@ -117,4 +141,4 @@ In **Tools → Settings → Export**, set the filename template used by single-c
 | `{index}` | Current position in the clip list, padded to 3 digits |
 | `{start}`, `{end}` | Start/end time, such as `00.00.10.000`; an unset end uses the video duration |
 
-For example, `{source}_{index}_{name}` produces `Recording_001_Opening.ts`. The selected TS/M2TS/MP4/MKV extension is added automatically. Unsafe filename characters are replaced; batch exports append `_2`, `_3`, etc. to avoid duplicate names and existing files. The template applies to future exports; queued output paths stay as chosen.
+For example, `{source}_{index}_{name}` produces `Recording_001_Opening.ts`. The extension of the selected format is added automatically. Unsafe filename characters are replaced; batch exports append `_2`, `_3`, etc. to avoid duplicate names and existing files. The template applies to future exports; queued output paths stay as chosen.
