@@ -19,18 +19,18 @@ An ordinary single-clip TS/M2TS export copies the original bytes when all progra
 
 ## Output format
 
-Choose the **Output container** in **Export settings** below the clip list. It is the same as the source by default and can be changed to MP4 or MKV without re-encoding video or audio, except near smart cut points:
+Choose the **Output container** in **Export settings** below the clip list. It is the same as the source by default and can be changed to MP4, MKV or TS without re-encoding video or audio, except near smart cut points:
 
 | Source | Default output | Can be changed to |
 | --- | --- | --- |
 | TS, M2TS | Same as source, with the same packet size | MP4, MKV |
-| MP4 | MP4 | MKV |
-| MKV | MKV | MP4 |
-| MOV, M4V, WebM | Same as source | MP4, MKV |
+| MP4 | MP4 | MKV, TS |
+| MKV | MKV | MP4, TS |
+| MOV, M4V, WebM | Same as source | MP4, MKV, TS |
 | DVD | VOB | MP4, MKV |
 | Blu-ray | M2TS | MP4, MKV |
 
-- Formats that cannot hold the current video are not listed; a ProRes MOV, for example, does not offer MP4.
+- Formats that cannot hold the current video are not listed; a ProRes MOV, for example, does not offer MP4 or TS.
 - Tracks the chosen format cannot hold are marked with the reason and left out, such as DVB subtitles in MP4. Changing back restores your earlier choice.
 - When MOV or WebM cannot hold every track of the source but MP4 or MKV can, the latter is the default; a MOV with cover art, for example, defaults to MP4.
 - Saving a clip, Export Separately, Export by Name, merging, remove mode and the export queue all use the chosen format. It applies to the current file only and is saved with the project and the export queue; older versions cannot open a project that contains it.
@@ -40,6 +40,17 @@ The output no longer carries TS error marks such as TEI and continuity counters.
 :::
 
 When the container of a TS source changes, the clip is written straight into the new file with no intermediate file. If the clip starts without program tables, tables found near the cut are used automatically to identify the tracks. [Start at time zero and remove null packets](#start-at-time-zero-and-remove-null-packets) applies to TS output only.
+
+### Changing MP4, MKV and similar sources to TS
+
+The output is TS with 188-byte packets, from keyframe cuts and smart cuts alike, with no intermediate file:
+
+- **Kept**: Dolby Vision, HDR Vivid and other HDR information, DVB subtitles and teletext. The file title becomes the program name.
+- **Tracks left out**: text and PGS subtitles, cover art, attachments, and audio such as FLAC and PCM. Export settings mark them.
+- **Information not kept**: chapters, track names and default/forced flags.
+- **Video for which TS is not offered**: AV1, VP9, VC-1, ProRes, and Dolby Vision with its enhancement layer in a separate track.
+
+These sources cannot be exported as M2TS, and disc titles cannot be exported as plain TS.
 
 ## TS export settings
 

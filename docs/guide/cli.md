@@ -96,7 +96,7 @@ tscutter export editing.tscut --queue --output-dir exports
 
 `cut --points` 使用剪辑点文件，`export -o` 合并导出工程中选中的片段，`export --by-name` 把全部片段中同名的合并为一个以名称命名的文件，适合按集导出，`export --queue` 按顺序运行已保存的导出队列。剪辑点和工程直接采用文件保存的剪辑模式，队列中每项使用各自保存的模式。`--frame-accurate` 只用于手动指定的 `cut --range`，不能用于 `export`，也不能与 `--points` 同用。导出不会修改工程或剪辑点文件。
 
-`cut` 和 `export -o` 的输出格式由扩展名决定：TS 来源可以写成原来的 TS／M2TS，或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等来源可以写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所选格式须能放下来源的轨道。`export --by-name` 使用工程中保存的输出格式；没有保存时与来源格式相同，例如 MOV 来源写成 `.mov`，只有 MP4 或 MKV 放得下全部轨道时改用它们。
+`cut` 和 `export -o` 的输出格式由扩展名决定：TS 来源可以写成原来的 TS／M2TS，或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等来源可以写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所选格式须能放下来源的轨道；也可以写成 `.ts`，TS 放不下的轨道不输出，并在标准错误中列出，详见[输出格式](./editing#mp4、mkv-等换成-ts)。`export --by-name` 使用工程中保存的输出格式；没有保存时与来源格式相同，例如 MOV 来源写成 `.mov`，只有 MP4 或 MKV 放得下全部轨道时改用它们。
 
 ### 片段开头缺少节目表
 

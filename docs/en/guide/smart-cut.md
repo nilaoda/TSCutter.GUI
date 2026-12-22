@@ -36,7 +36,7 @@ Supported HEVC sources also retain HDR10+ and HDR Vivid dynamic metadata for eac
 
 ## Output formats
 
-- The output keeps the source format by default and can be changed to MP4 or MKV in Export settings; see [Output format](./editing#output-format).
+- The output keeps the source format by default and can be changed to MP4 or MKV in Export settings, and MP4, MKV and similar sources also to TS; see [Output format](./editing#output-format).
 - **TS checks**: Directly copied parts of TS/M2TS output retain source transport packets, so continuity counter gaps, TEI, PCR/PTS jumps and similar source problems may still appear in the output. Use [TS Quick Check](./ts-tools) to inspect them. Multi-program TS outputs only the program being previewed.
 - **DVD and Blu-ray titles**: Output uses the container chosen in the export options (DVD: VOB, MKV or MP4; Blu-ray: M2TS, MKV or MP4) and is written by the muxer. See [DVD and Blu-ray](./discs#smart-cut).
 

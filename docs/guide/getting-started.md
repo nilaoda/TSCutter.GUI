@@ -50,7 +50,7 @@ xattr -dr com.apple.quarantine TSCutter.GUI.app
 
 ## 支持的格式
 
-- 剪辑 TS/M2TS，重封装导出 MP4/MOV 和 MKV/WebM。
+- 剪辑 TS/M2TS，重封装导出 MP4/MOV 和 MKV/WebM，也可以将它们导出为 TS。
 - 预览 FFmpeg 支持的通用视频格式。
 - 打开 DVD-Video 与未加密蓝光的 ISO 镜像或光盘文件夹。
 

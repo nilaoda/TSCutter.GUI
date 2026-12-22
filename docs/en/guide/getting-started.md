@@ -50,7 +50,7 @@ Turn on **Remove** to mark sections to discard, such as commercials or opening c
 
 ## Supported formats
 
-- Cut TS/M2TS, and remux MP4/MOV and MKV/WebM.
+- Cut TS/M2TS, and remux MP4/MOV and MKV/WebM, or export them as TS.
 - Preview other video formats supported by FFmpeg.
 - Open DVD-Video and unencrypted Blu-ray ISO images or disc folders.
 

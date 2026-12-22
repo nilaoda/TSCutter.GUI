@@ -30,6 +30,8 @@ Open **Tools → Merge and Mux → Media Muxer** to combine tracks from video, a
 - Positive offsets delay a track; negative offsets advance it, like FFmpeg `-itsoffset`. The output container handles timestamps before zero: MP4 uses an edit list to skip leading content, while MKV and TS/M2TS may shift the timeline.
 - **Stop at the shortest track** is off by default; enable it to stop at the earliest audio/video end after offsets, and optionally include subtitles. Cover art and attachments are ignored. Cuts follow compressed packet boundaries; subtitle display durations are clipped to the end. Tracks without duration information require an initial packet read to determine their end.
 - Compatible subtitle tracks are copied. Other text subtitles are automatically converted to mov_text for MP4 or SRT for MKV, with the conversion and possible style loss shown before starting. Bitmap subtitles are not converted to text; unsupported tracks must be deselected or use another container. The official runtime includes the required subtitle encoders.
+- TS output keeps Dolby Vision, HDR Vivid and other HDR information as well as DVB subtitles. Plain TS cannot hold PGS subtitles or Blu-ray PCM audio; use M2TS instead, or MKV for PGS.
+- A recording cut in the middle can also be muxed to TS: incomplete data at the start that cannot be decoded is skipped, and damaged data after that is kept as it is.
 - TS/M2TS does not preserve track names or default/forced flags.
 
 Failed or cancelled operations retain an existing destination and remove the temporary output. Errors include the muxing stage and expandable FFmpeg diagnostics.
