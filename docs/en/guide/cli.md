@@ -90,10 +90,11 @@ Use the program number reported by `probe --programs`. A positive audio delay pl
 ```sh
 tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
 tscutter export editing.tscut -o clips.ts
+tscutter export night.tscut --by-name --output-dir episodes
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`cut --points` uses a clip point file, `export -o` joins the selected clips in a project, and `export --queue` runs its saved export queue in order. Clip points and projects use the cut mode saved in the file; each queue item uses its own saved mode. `--frame-accurate` applies only to manual `cut --range` input, is not an export option, and cannot be combined with `--points`. Export leaves the project and clip point files unchanged.
+`cut --points` uses a clip point file, `export -o` joins the selected clips in a project, `export --by-name` merges clips that share a name into one file named after them (one file per episode, for example), and `export --queue` runs its saved export queue in order. Clip points and projects use the cut mode saved in the file; each queue item uses its own saved mode. `--frame-accurate` applies only to manual `cut --range` input, is not an export option, and cannot be combined with `--points`. Export leaves the project and clip point files unchanged.
 
 ### Clips without program tables at the start
 

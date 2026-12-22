@@ -90,10 +90,11 @@ tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 
 ```sh
 tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
 tscutter export editing.tscut -o clips.ts
+tscutter export night.tscut --by-name --output-dir episodes
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`cut --points` 使用剪輯點檔案，`export -o` 合併匯出專案中選取的片段，`export --queue` 依序執行已儲存的匯出佇列。剪輯點和專案直接採用檔案儲存的剪輯模式，佇列中每項使用各自儲存的模式。`--frame-accurate` 只用於手動指定的 `cut --range`，不能用於 `export`，也不能與 `--points` 同用。匯出不會修改專案或剪輯點檔案。
+`cut --points` 使用剪輯點檔案，`export -o` 合併匯出專案中選取的片段，`export --by-name` 把全部片段中同名的合併為一個以名稱命名的檔案，適合按集匯出，`export --queue` 依序執行已儲存的匯出佇列。剪輯點和專案直接採用檔案儲存的剪輯模式，佇列中每項使用各自儲存的模式。`--frame-accurate` 只用於手動指定的 `cut --range`，不能用於 `export`，也不能與 `--points` 同用。匯出不會修改專案或剪輯點檔案。
 
 ### 片段開頭缺少節目表
 

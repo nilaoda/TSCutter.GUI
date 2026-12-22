@@ -90,10 +90,11 @@ tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 
 ```sh
 tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
 tscutter export editing.tscut -o clips.ts
+tscutter export night.tscut --by-name --output-dir episodes
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`cut --points` 使用剪辑点文件，`export -o` 合并导出工程中选中的片段，`export --queue` 按顺序运行已保存的导出队列。剪辑点和工程直接采用文件保存的剪辑模式，队列中每项使用各自保存的模式。`--frame-accurate` 只用于手动指定的 `cut --range`，不能用于 `export`，也不能与 `--points` 同用。导出不会修改工程或剪辑点文件。
+`cut --points` 使用剪辑点文件，`export -o` 合并导出工程中选中的片段，`export --by-name` 把全部片段中同名的合并为一个以名称命名的文件，适合按集导出，`export --queue` 按顺序运行已保存的导出队列。剪辑点和工程直接采用文件保存的剪辑模式，队列中每项使用各自保存的模式。`--frame-accurate` 只用于手动指定的 `cut --range`，不能用于 `export`，也不能与 `--points` 同用。导出不会修改工程或剪辑点文件。
 
 ### 片段开头缺少节目表
 

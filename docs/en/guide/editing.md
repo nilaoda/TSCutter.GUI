@@ -62,6 +62,21 @@ With either option on, the output is no longer byte-identical to the source, the
 
 Export records and the result window label each export by what was actually done: output that is only copied is a "TS byte copy", and a single-clip export with any change is a "TS packet export", with tags listing changes such as current program only, patched program tables, selected tracks, audio delay, Dolby E transcoding, merged 5.1, start time zeroed and null packets removed.
 
+## Export Separately and Export by Name
+
+There are two ways to export every clip in the list at once:
+
+- **Export Separately** writes each clip to its own file, named with the template under [Output filenames](#output-filenames). Use the button below the clip list or **Export → Export Separately…**.
+- **Export by Name** merges clips that share a name into one file named after them. Clips without a name are still written to one file each.
+
+Export by Name can turn a full evening's recording into one file per episode in a single run:
+
+1. Mark each part of an episode you want to keep as a clip, leaving out the ads.
+2. Click the **pencil icon** on the clip cards and give all clips of one episode the same name, such as “Episode 3”. Names must match exactly, including upper and lower case.
+3. Choose **Export → Export by Name…**, check the number of files and the output folder in the confirmation, and start the export.
+
+Clips with the same name are joined in source order, whatever their order in the list. Files are written to the source file's folder, or to the account's output folder in remote editing. If a file with the same name exists, `_2`, `_3` and so on is added instead of overwriting it. Both commands export every clip, selected or not, and are unavailable in remove mode.
+
 ## Disk space check
 
 Before an export starts, the size of each output is estimated and compared with the free space on the destination disk. This covers saving a clip, Export Separately, merging, remove-mode export and the export queue. Keyframe cuts are measured exactly from the source byte range; smart cuts, remuxes and disc titles are estimated with a margin; Dolby E transcoding and merged 5.1 add the size of the new audio tracks. Queue items writing to the same disk are added up.
@@ -93,7 +108,7 @@ Clear **Replace the current clips** to append to the list. When the cut mode or 
 
 ## Output filenames
 
-In **Tools → Settings → Export**, set the filename template used by single-clip saves, individual batch exports, and newly queued clips. The default is `{source}_({start}-{end})`; merged outputs are named separately.
+In **Tools → Settings → Export**, set the filename template used by single-clip saves, individual batch exports, and newly queued clips. The default is `{source}_({start}-{end})`; merged outputs are named separately, and Export by Name names each merged file after its clips.
 
 | Placeholder | Value |
 | --- | --- |
