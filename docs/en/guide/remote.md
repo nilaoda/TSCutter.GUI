@@ -19,6 +19,7 @@ Under **User accounts**, clear **Use global default** for **Default open folder*
 - Open, save and folder dialogs switch between the media and output folders; when both are the same, only **Workspace folder** is shown. Repaired or exported files can be reopened to continue editing, and projects in either folder save updates directly.
 - Manual saves ask before replacing an existing file. Media exports delete the old file after validation and before writing, so a failed export cannot restore it; projects, cut points, reports and images are written to a temporary file first. Automatically generated outputs choose another name or report a conflict instead of silently overwriting.
 - Select an existing file in the save dialog to reuse and edit its name; **New folder** creates a subfolder in the current location.
+- The file dialogs list file names, sizes and modified dates. Select a column header to sort by it and select it again to reverse the order; folders stay first, and numbers in names sort by value (2 before 10). The order is kept while the workspace runs. Drag a header edge to resize a column. Narrow screens show only the date, with the full time in a tooltip.
 - Remote workspaces support media files and projects; open disc sources in the desktop app.
 
 Changing a running workspace's folders requires confirmation and discards its unsaved edits. Only that account's workspace is stopped, and its browser can reconnect with the same login. Finish exports or media loading and close workspace dialogs before applying a folder change.
