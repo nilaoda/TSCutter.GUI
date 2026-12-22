@@ -64,7 +64,7 @@ Export records and the result window label each export by what was actually done
 
 ## Disk space check
 
-Before an export starts, the size of each output is estimated and compared with the free space on the destination disk. This covers saving a clip, export all, merging, remove-mode export and the export queue. Keyframe cuts are measured exactly from the source byte range; smart cuts, remuxes and disc titles are estimated with a margin; Dolby E transcoding and merged 5.1 add the size of the new audio tracks. Queue items writing to the same disk are added up.
+Before an export starts, the size of each output is estimated and compared with the free space on the destination disk. This covers saving a clip, Export Separately, merging, remove-mode export and the export queue. Keyframe cuts are measured exactly from the source byte range; smart cuts, remuxes and disc titles are estimated with a margin; Dolby E transcoding and merged 5.1 add the size of the new audio tracks. Queue items writing to the same disk are added up.
 
 A dialog appears only when space is clearly short. It lists each disk's required and available space, defaults to cancelling, and offers **Export Anyway**. When space is enough, or cannot be read (for example a network drive that does not answer), the export starts right away. If the disk still fills up during an export, a clear "destination disk is full" message is shown and the half-written file is removed; in the queue, the remaining items for that disk are marked as failed and items on other disks continue.
 
@@ -74,7 +74,7 @@ After saving a clip, merging clips or exporting in remove mode, a result window 
 
 - Failed exports show the error in the same window; cancelled exports show nothing and remove the unfinished file.
 - After choosing “Don't show again” or turning the option off in Settings, successful exports no longer open the window, while failures still do.
-- The export queue and other batch exports do not use this window; see Export records for their results.
+- After the export queue, Export Separately or Export by Name, a summary window instead shows how many files succeeded, failed or were not run, the total size and time, and each file's size, time, export type and TS check result, or the reason it failed. Failures and files with TS check problems are listed first; select one and choose **View Record**, or double-click it, to open its export record. The same setting applies: a batch where everything succeeded no longer opens the summary, while a batch with failures still does.
 
 ## Clip labels
 

@@ -47,7 +47,7 @@ features:
     linkText: 重封裝與混流
   - icon: 🔍
     title: TS 檢查與修復
-    details: 快速檢查、包檢視器、流過濾與編輯、時間軸修復、多源修復與二進位制合併。
+    details: 快速檢查、封包檢視器、依 PID 或服務過濾、串流編輯、時間軸修復、多來源修復與二進位合併。
     link: /zh-tw/guide/ts-tools
     linkText: TS 工具
   - icon: 🌐

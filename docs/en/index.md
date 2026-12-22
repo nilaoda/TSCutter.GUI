@@ -47,7 +47,7 @@ features:
     linkText: Remuxing and muxing
   - icon: 🔍
     title: TS inspection and repair
-    details: Quick Check, Packet Viewer, Stream Filter and Editor, Timeline Repair, Multi-source Repair and Binary Merge.
+    details: Quick Check, Packet Viewer, Filter by PID or Service, Stream Editor, Timeline Repair, Multi-source Repair and Binary Merge.
     link: /en/guide/ts-tools
     linkText: TS tools
   - icon: 🌐
