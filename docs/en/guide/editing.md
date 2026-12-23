@@ -3,8 +3,8 @@
 ## Main editor
 
 1. Open a TS, M2TS, MP4, MOV, MKV or WebM file, or drag it into the main window.
-2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the selected clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips.
-3. Save the current clip, add it to the export queue, or select multiple clips and merge them.
+2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the current clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips.
+3. Check the clips to export and click the export button at the bottom right; see [Choosing clips to export](#choosing-clips-to-export). You can also add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
 <Screenshot name="editor" alt="Main editor" />
@@ -33,7 +33,7 @@ Choose the **Output container** in **Export settings** below the clip list. It i
 - Formats that cannot hold the current video are not listed; a ProRes MOV, for example, does not offer MP4 or TS.
 - Tracks the chosen format cannot hold are marked with the reason and left out, such as DVB subtitles in MP4. Changing back restores your earlier choice.
 - When MOV or WebM cannot hold every track of the source but MP4 or MKV can, the latter is the default; a MOV with cover art, for example, defaults to MP4.
-- Saving a clip, Export Separately, Export by Name, merging, remove mode and the export queue all use the chosen format. It applies to the current file only and is saved with the project and the export queue; older versions cannot open a project that contains it.
+- Every export uses the chosen format: single clips, merged, separate and by-name exports, remove mode and the export queue. It applies to the current file only and is saved with the project and the export queue; older versions cannot open a project that contains it.
 
 ::: warning Changing TS to MP4 or MKV
 The output no longer carries TS error marks such as TEI and continuity counters. Damaged data is not repaired, and [TS Quick Check](./ts-tools) can no longer find it. Export TS to keep the original state.
@@ -97,24 +97,44 @@ With either option on, the output is no longer byte-identical to the source, the
 
 Export records and the result window label each export by what was actually done: output that is only copied is a "TS byte copy", and a single-clip export with any change is a "TS packet export", with tags listing changes such as current program only, patched program tables, selected tracks, audio delay, Dolby E transcoding, merged 5.1, start time zeroed and null packets removed.
 
-## Export Separately and Export by Name
+## Choosing clips to export
 
-There are two ways to export every clip in the list at once:
+The check box on each clip card decides whether the clip is exported; new clips are checked. Clicking a card only switches the clip you are editing and does not change the check boxes. Unchecked clips are dimmed in the list and drawn as a thin line on the timeline.
 
-- **Export Separately** writes each clip to its own file, named with the template under [Output filenames](#output-filenames). Use the button below the clip list or **Export → Export Separately…**.
-- **Export by Name** merges clips that share a name into one file named after them. Clips without a name are still written to one file each.
+- **Select All** and **Select None** below the list check or uncheck every clip.
+- Hold <kbd>Ctrl</kbd> (<kbd>⌘</kbd> on macOS) and click a card to toggle its check box. Hold <kbd>Shift</kbd> and click to give every clip from the last clicked card to this one the same state.
 
-Export by Name can turn a full evening's recording into one file per episode in a single run:
+The export button at the bottom right exports every checked clip and says what it will do, such as “Merge 4 clips”. When only one of several clips is checked it shows the number, such as “Save Clip #2”. <kbd>Ctrl</kbd>+<kbd>S</kbd> (<kbd>⌘S</kbd> on macOS) and the first item of the Export menu do the same as this button.
+
+To export a single clip without changing the check boxes, use any of these:
+
+- Click the **save icon** at the bottom right of its card.
+- Right-click the card and choose **Export Only This Clip…**.
+- Click the card and press <kbd>Ctrl</kbd>+<kbd>E</kbd> (<kbd>⌘E</kbd> on macOS).
+
+Projects saved by an older version with no more than one clip selected open with every clip checked; projects with several selected clips keep their selection.
+
+## Exporting several clips
+
+When several clips are checked, click the arrow beside the export button to choose how they are written. The choice is remembered across launches:
+
+- **Merge into one file** joins the clips in source order.
+- **One file per clip** writes each clip to its own file, named with the template under [Output filenames](#output-filenames).
+- **By name** merges clips that share a name into one file named after them. Clips without a name are still written to one file each.
+
+The Export menu has all three as well.
+
+Exporting by name can turn a full evening's recording into one file per episode in a single run:
 
 1. Mark each part of an episode you want to keep as a clip, leaving out the ads.
 2. Click the **pencil icon** on the clip cards and give all clips of one episode the same name, such as “Episode 3”. Names must match exactly, including upper and lower case.
-3. Choose **Export → Export by Name…**, check the number of files and the output folder in the confirmation, and start the export.
+3. Make sure the clips to export are checked, choose **By name** and click the export button. Check the number of files and the output folder in the confirmation, then start the export.
 
-Clips with the same name are joined in source order, whatever their order in the list. Files are written to the source file's folder, or to the account's output folder in remote editing. If a file with the same name exists, `_2`, `_3` and so on is added instead of overwriting it. Both commands export every clip, selected or not, and are unavailable in remove mode.
+Clips with the same name are joined in source order, whatever their order in the list. Files exported separately or by name are written to the source file's folder, or to the account's output folder in remote editing. If a file with the same name exists, `_2`, `_3` and so on is added instead of overwriting it. Remove mode always writes one file, so this choice is not available there.
 
 ## Disk space check
 
-Before an export starts, the size of each output is estimated and compared with the free space on the destination disk. This covers saving a clip, Export Separately, merging, remove-mode export and the export queue. Keyframe cuts are measured exactly from the source byte range; smart cuts, remuxes and disc titles are estimated with a margin; Dolby E transcoding and merged 5.1 add the size of the new audio tracks. Queue items writing to the same disk are added up.
+Before an export starts, the size of each output is estimated and compared with the free space on the destination disk. This covers saving a clip, exporting clips separately, merging, remove-mode export and the export queue. Keyframe cuts are measured exactly from the source byte range; smart cuts, remuxes and disc titles are estimated with a margin; Dolby E transcoding and merged 5.1 add the size of the new audio tracks. Queue items writing to the same disk are added up.
 
 A dialog appears only when space is clearly short. It lists each disk's required and available space, defaults to cancelling, and offers **Export Anyway**. When space is enough, or cannot be read (for example a network drive that does not answer), the export starts right away. If the disk still fills up during an export, a clear "destination disk is full" message is shown and the half-written file is removed; in the queue, the remaining items for that disk are marked as failed and items on other disks continue.
 
@@ -124,7 +144,7 @@ After saving a clip, merging clips or exporting in remove mode, a result window 
 
 - Failed exports show the error in the same window; cancelled exports show nothing and remove the unfinished file.
 - After choosing “Don't show again” or turning the option off in Settings, successful exports no longer open the window, while failures still do.
-- After the export queue, Export Separately or Export by Name, a summary window instead shows how many files succeeded, failed or were not run, the total size and time, and each file's size, time, export type and TS check result, or the reason it failed. Failures and files with TS check problems are listed first; select one and choose **View Record**, or double-click it, to open its export record. The same setting applies: a batch where everything succeeded no longer opens the summary, while a batch with failures still does.
+- After the export queue or an export written separately or by name, a summary window instead shows how many files succeeded, failed or were not run, the total size and time, and each file's size, time, export type and TS check result, or the reason it failed. Failures and files with TS check problems are listed first; select one and choose **View Record**, or double-click it, to open its export record. The same setting applies: a batch where everything succeeded no longer opens the summary, while a batch with failures still does.
 
 ## Clip labels
 
@@ -143,7 +163,7 @@ Clear **Replace the current clips** to append to the list. When the cut mode or 
 
 ## Output filenames
 
-In **Tools → Settings → Export**, set the filename template used by single-clip saves, individual batch exports, and newly queued clips. The default is `{source}_({start}-{end})`; merged outputs are named separately, and Export by Name names each merged file after its clips.
+In **Tools → Settings → Export**, set the filename template used by single-clip saves, individual batch exports, and newly queued clips. The default is `{source}_({start}-{end})`; merged outputs are named separately, and exporting by name names each merged file after its clips.
 
 | Placeholder | Value |
 | --- | --- |

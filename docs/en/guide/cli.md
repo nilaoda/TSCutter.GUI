@@ -91,10 +91,13 @@ Use the program number reported by `probe --programs`. A positive audio delay pl
 tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
 tscutter export editing.tscut -o clips.ts
 tscutter export night.tscut --by-name --output-dir episodes
+tscutter export night.tscut --by-name --clip all --output-dir episodes
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`cut --points` uses a clip point file, `export -o` joins the selected clips in a project, `export --by-name` merges clips that share a name into one file named after them (one file per episode, for example), and `export --queue` runs its saved export queue in order. Clip points and projects use the cut mode saved in the file; each queue item uses its own saved mode. `--frame-accurate` applies only to manual `cut --range` input, is not an export option, and cannot be combined with `--points`. Export leaves the project and clip point files unchanged.
+`cut --points` uses a clip point file, `export -o` joins the clips checked for export in a project, `export --separate` writes each of them to its own file, `export --by-name` merges those that share a name into one file named after them (one file per episode, for example), and `export --queue` runs its saved export queue in order. Clip points and projects use the cut mode saved in the file; each queue item uses its own saved mode. `--frame-accurate` applies only to manual `cut --range` input, is not an export option, and cannot be combined with `--points`. Export leaves the project and clip point files unchanged.
+
+By default only the clips checked in the project are exported, as in the desktop app. To choose others, pass `--clip` with the numbers `tscutter project` lists (`3`, `1,3` or `2-5`), `--clip all` for every clip, or `--name` to choose by name; unchecked clips can be exported this way too.
 
 For `cut` and `export -o`, the filename extension sets the output format. A TS source can be written as TS/M2TS like the source, or as `.mp4` or `.mkv`. MP4, MOV, MKV, WebM and similar sources can be written as `.mp4`, `.mov`, `.m4v`, `.mkv` or `.webm`, provided the format can hold their tracks. They can also be written as `.ts`; tracks TS cannot hold are left out and listed on standard error, see [Output format](./editing#changing-mp4-mkv-and-similar-sources-to-ts). `export --by-name` uses the output format saved in the project. If none is saved, it keeps the source format, such as `.mov` for a MOV source, or uses MP4 or MKV when only those can hold every track.
 
@@ -180,9 +183,9 @@ In other clients, set the command to `tscutter` (or its full path) and the argum
 | `frames_around` | Consecutive frames or keyframes around a moment, for choosing cut points |
 | `black_frames` | Black frames in a time span, decoded frame by frame, as candidate boundaries |
 | `audio_waveform` | A level waveform of one audio track, with quiet passages |
-| `write_clip_points`, `write_project` | Write the clips to keep as a clip point file or project, with check images of the frames on both sides of each boundary |
+| `write_clip_points`, `write_project` | Write the clips to keep as a clip point file or project, with check images of the frames on both sides of each boundary; uncertain clips can stay in a project unchecked |
 | `read_project` | A project's source, mode and clips, like `project` |
-| `export` | Export a video from a clip point file or project, like `cut --points` and `export`; a project can also be exported as one file per clip or per name |
+| `export` | Export a video from a clip point file or project, like `cut --points` and `export`; a project exports its checked clips by default, or the clips you choose or all of them, and can be written as one file per clip or per name |
 | `list_files` | The subfolders and files of a folder, so the assistant can find recordings |
 
 Boundaries from an AI are suggestions, and every clip it writes is marked as not yet checked. Open the project in the desktop app, or import the clip points with **File → Import cut points…**, check each clip, then export. Files that cannot use Smart cut are cut only at keyframes. The tools do not overwrite existing files unless the call asks to, and cancelling an export deletes the partial file.

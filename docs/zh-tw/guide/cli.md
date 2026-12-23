@@ -91,10 +91,13 @@ tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 
 tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
 tscutter export editing.tscut -o clips.ts
 tscutter export night.tscut --by-name --output-dir episodes
+tscutter export night.tscut --by-name --clip all --output-dir episodes
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`cut --points` 使用剪輯點檔案，`export -o` 合併匯出專案中選取的片段，`export --by-name` 把全部片段中同名的合併為一個以名稱命名的檔案，適合按集匯出，`export --queue` 依序執行已儲存的匯出佇列。剪輯點和專案直接採用檔案儲存的剪輯模式，佇列中每項使用各自儲存的模式。`--frame-accurate` 只用於手動指定的 `cut --range`，不能用於 `export`，也不能與 `--points` 同用。匯出不會修改專案或剪輯點檔案。
+`cut --points` 使用剪輯點檔案，`export -o` 合併匯出專案中勾選的片段，`export --separate` 把它們各寫成一個檔案，`export --by-name` 把其中同名的合併為一個以名稱命名的檔案，適合按集匯出，`export --queue` 依序執行已儲存的匯出佇列。剪輯點和專案直接採用檔案儲存的剪輯模式，佇列中每項使用各自儲存的模式。`--frame-accurate` 只用於手動指定的 `cut --range`，不能用於 `export`，也不能與 `--points` 同用。匯出不會修改專案或剪輯點檔案。
+
+預設只匯出專案中勾選的片段，與桌面端相同。要另行選擇時，用 `--clip` 指定 `tscutter project` 列出的序號（`3`、`1,3` 或 `2-5`），用 `--clip all` 選擇全部片段，或用 `--name` 按名稱選擇；沒有勾選的片段也可以這樣匯出。
 
 `cut` 和 `export -o` 的輸出格式由副檔名決定：TS 來源可以寫成原來的 TS／M2TS，或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等來源可以寫成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所選格式須能放下來源的軌道；也可以寫成 `.ts`，TS 放不下的軌道不輸出，並在標準錯誤中列出，詳見[輸出格式](./editing#mp4、mkv-等換成-ts)。`export --by-name` 使用專案中儲存的輸出格式；沒有儲存時與來源格式相同，例如 MOV 來源寫成 `.mov`，只有 MP4 或 MKV 放得下全部軌道時改用它們。
 
@@ -180,9 +183,9 @@ claude mcp add tscutter -- tscutter mcp
 | `frames_around` | 某一時刻前後的連續畫面或關鍵影格，用於確定切點 |
 | `black_frames` | 逐格列出一段時間內的黑畫面，作為候選邊界 |
 | `audio_waveform` | 一條音軌的電平波形圖和安靜片段 |
-| `write_clip_points`、`write_project` | 把要保留的片段寫成剪輯點檔案或專案，並附上每個邊界前後畫面的核對圖 |
+| `write_clip_points`、`write_project` | 把要保留的片段寫成剪輯點檔案或專案，並附上每個邊界前後畫面的核對圖；沒有把握的片段可以留在專案中而不勾選 |
 | `read_project` | 列出專案的來源、模式和片段，與 `project` 相同 |
-| `export` | 依剪輯點檔案或專案匯出影片，與 `cut --points`、`export` 相同；專案也可以每個片段或每個名稱各匯出一個檔案 |
+| `export` | 依剪輯點檔案或專案匯出影片，與 `cut --points`、`export` 相同；專案預設匯出勾選的片段，也可以指定片段或選擇全部，每個片段或每個名稱各匯出一個檔案 |
 | `list_files` | 列出一個資料夾中的子資料夾和檔案，協助助理找到錄影 |
 
 AI 給出的邊界只是建議，寫出的片段都標為「起訖尚未核對」。在桌面端開啟專案，或用 **檔案 → 匯入剪輯點…** 匯入剪輯點，逐段核對後再匯出。不能智慧剪輯的檔案只在關鍵影格處剪。工具不覆寫已有檔案，除非呼叫時要求覆寫；取消匯出會刪除寫了一半的檔案。

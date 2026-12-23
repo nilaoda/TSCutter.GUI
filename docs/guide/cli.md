@@ -91,10 +91,13 @@ tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 
 tscutter cut recording.ts -o clips.ts --points recording.tscutpoints
 tscutter export editing.tscut -o clips.ts
 tscutter export night.tscut --by-name --output-dir episodes
+tscutter export night.tscut --by-name --clip all --output-dir episodes
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`cut --points` 使用剪辑点文件，`export -o` 合并导出工程中选中的片段，`export --by-name` 把全部片段中同名的合并为一个以名称命名的文件，适合按集导出，`export --queue` 按顺序运行已保存的导出队列。剪辑点和工程直接采用文件保存的剪辑模式，队列中每项使用各自保存的模式。`--frame-accurate` 只用于手动指定的 `cut --range`，不能用于 `export`，也不能与 `--points` 同用。导出不会修改工程或剪辑点文件。
+`cut --points` 使用剪辑点文件，`export -o` 合并导出工程中勾选的片段，`export --separate` 把它们各写成一个文件，`export --by-name` 把其中同名的合并为一个以名称命名的文件，适合按集导出，`export --queue` 按顺序运行已保存的导出队列。剪辑点和工程直接采用文件保存的剪辑模式，队列中每项使用各自保存的模式。`--frame-accurate` 只用于手动指定的 `cut --range`，不能用于 `export`，也不能与 `--points` 同用。导出不会修改工程或剪辑点文件。
+
+默认只导出工程中勾选的片段，与桌面端相同。要另行选择时，用 `--clip` 指定 `tscutter project` 列出的序号（`3`、`1,3` 或 `2-5`），用 `--clip all` 选择全部片段，或用 `--name` 按名称选择；没有勾选的片段也可以这样导出。
 
 `cut` 和 `export -o` 的输出格式由扩展名决定：TS 来源可以写成原来的 TS／M2TS，或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等来源可以写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所选格式须能放下来源的轨道；也可以写成 `.ts`，TS 放不下的轨道不输出，并在标准错误中列出，详见[输出格式](./editing#mp4、mkv-等换成-ts)。`export --by-name` 使用工程中保存的输出格式；没有保存时与来源格式相同，例如 MOV 来源写成 `.mov`，只有 MP4 或 MKV 放得下全部轨道时改用它们。
 
@@ -180,9 +183,9 @@ claude mcp add tscutter -- tscutter mcp
 | `frames_around` | 某一时刻前后的连续画面或关键帧，用于确定切点 |
 | `black_frames` | 逐帧列出一段时间内的黑场，作为候选边界 |
 | `audio_waveform` | 一条音轨的电平波形图和安静片段 |
-| `write_clip_points`、`write_project` | 把要保留的片段写成剪辑点文件或工程，并附上每个边界前后画面的核对图 |
+| `write_clip_points`、`write_project` | 把要保留的片段写成剪辑点文件或工程，并附上每个边界前后画面的核对图；没有把握的片段可以留在工程中而不勾选 |
 | `read_project` | 列出工程的来源、模式和片段，与 `project` 相同 |
-| `export` | 按剪辑点文件或工程导出视频，与 `cut --points`、`export` 相同；工程也可以每个片段或每个名称各导出一个文件 |
+| `export` | 按剪辑点文件或工程导出视频，与 `cut --points`、`export` 相同；工程默认导出勾选的片段，也可以指定片段或选择全部，每个片段或每个名称各导出一个文件 |
 | `list_files` | 列出一个文件夹中的子文件夹和文件，帮助助手找到录像 |
 
 AI 给出的边界只是建议，写出的片段都标为“起止尚未核对”。在桌面端打开工程，或用 **文件 → 导入剪辑点…** 导入剪辑点，逐段核对后再导出。不能智能剪辑的文件只在关键帧处剪。工具不覆盖已有文件，除非调用时要求覆盖；取消导出会删除写了一半的文件。

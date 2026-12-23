@@ -6,7 +6,7 @@ Remove mode marks sections to discard, such as commercials or opening credits, a
 
 1. Turn on **Remove** in the toolbar, to the left of **Smart cut**. The setting is remembered across launches.
 2. Mark ranges to remove as you would mark clips: the start is the first removed frame and the end is the frame where playback resumes, which is kept. A range without an end is removed up to the end of the file.
-3. Select the ranges to remove and click **Export without ranges**; the rest is joined into one file.
+3. Marked ranges are checked by default; uncheck any you want to keep for now. Click the export button at the bottom right (such as “Remove 3 and export”) to remove the checked ranges and join the rest into one file.
 
 <Screenshot name="remove" alt="Remove mode with two marked ranges to discard" />
 
@@ -17,5 +17,5 @@ Ranges to remove are shown in red on the timeline, the frame strip and the clip 
 ## Notes
 
 - In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start; smart cut mode removes exact frames.
-- Clips cannot be saved, queued or exported separately in remove mode.
+- Clips cannot be saved, queued, or exported separately or by name in remove mode.
 - The mode is saved with projects (project version 6, which older versions cannot open).

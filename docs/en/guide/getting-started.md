@@ -30,7 +30,7 @@ Use the standalone `tscutter` tool to inspect, capture frames from, cut, mux or 
 
 1. Open a video or drag it into the window.
 2. Navigate to the desired frames and mark a clip's start and end. Enable **Smart cut** for frame-level boundaries, or **Remove** to mark unwanted ranges.
-3. Save a clip, merge selected clips, or export the video without the selected ranges.
+3. Click the export button at the bottom right to export the checked clips, merged or as separate files, or the video without the marked ranges.
 4. Save a `.tscut` project to continue later.
 
 Recently opened videos, discs and projects can be reopened from **File → Open Recent**, which keeps up to 10 items; press a number key to pick one of the first nine. Reopening a disc preselects the title chosen last time. Files that can't be found are marked, and opening one asks whether to remove it. You can turn recording off or clear the list on the General page of **Tools → Settings**.
