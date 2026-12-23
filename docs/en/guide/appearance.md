@@ -2,7 +2,7 @@
 
 ## Themes
 
-Choose from six Windows theme families — Classic, XP, 7, 8, 10 and 11 — with separate light and dark palettes; macOS also offers a macOS appearance with the native title bar. Switch families quickly with **View → Theme**, or choose the light and dark palettes separately in **Tools → Settings**; **Auto detect** follows the system appearance.
+Choose from six Windows theme families — Classic, XP, 7, 8, 10 and 11 — with separate light and dark palettes; macOS also offers a macOS appearance with the native title bar. Switch families quickly with **View → Theme**, or open the Appearance page of **Tools → Settings** to pick a **Theme preset** with matching light and dark themes, or combine a light and a dark theme yourself; **Auto detect** follows the system appearance.
 
 Aero and Windows 11 screenshots show the solid fallback; the actual blur or Mica material depends on platform support. Window corners depend on the host system: Aero and Windows 11 themes keep rounded corners on Windows 11 (Build 22000 or later) and use square corners on older Windows.
 
