@@ -2,7 +2,7 @@
 
 ## Playback
 
-Click the play button or press <kbd>Space</kbd> to play from the displayed frame; press again to pause. Right-click the play button and choose **Play Current Clip** to play just the clip you are editing and pause at its end. Seeking through the timeline or thumbnails resumes playback if it was running, and stays paused otherwise. DVD and Blu-ray titles can also be played.
+Click the play button or press <kbd>Space</kbd> to play from the displayed frame; press again to pause. Right-click the play button and choose **Play Current Clip** to play just the clip you are editing and pause at its end. Seeking through the timeline or thumbnails resumes playback if it was running, and stays paused otherwise. DVD and Blu-ray titles can also be played. To watch what will be exported without a break, see [Previewing the result](./editing#previewing-the-result).
 
 Choose an audio track above the preview. The first decodable track is selected by default. Unsupported tracks, such as AV3A, remain visible but disabled; video plays silently if no track can be decoded. Dolby E tracks are listed per program group and can be played directly. The volume button and slider affect preview audio only, not exports.
 

@@ -6,7 +6,7 @@ Remove mode marks sections to discard, such as commercials or opening credits, a
 
 1. Turn on **Remove** in the toolbar, to the left of **Smart cut**. The setting is remembered across launches.
 2. Mark ranges to remove as you would mark clips: the start is the first removed frame and the end is the frame where playback resumes, which is kept. A range without an end is removed up to the end of the file.
-3. Marked ranges are checked by default; uncheck any you want to keep for now. Click the export button at the bottom right (such as “Remove 3 and export”) to remove the checked ranges and join the rest into one file.
+3. Marked ranges are checked by default; uncheck any you want to keep for now. Click the export button at the bottom right (such as “Remove 3 and export”) to remove the checked ranges and join the rest into one file. Before exporting, click **Preview** next to it to watch the result with the ranges removed; see [Previewing the result](./editing#previewing-the-result).
 
 <Screenshot name="remove" alt="Remove mode with two marked ranges to discard" />
 

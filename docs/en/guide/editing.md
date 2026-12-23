@@ -4,7 +4,7 @@
 
 1. Open a TS, M2TS, MP4, MOV, MKV or WebM file, or drag it into the main window.
 2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the current clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips.
-3. Check the clips to export and click the export button at the bottom right; see [Choosing clips to export](#choosing-clips-to-export). You can also add the current clip to the export queue.
+3. Check the clips to export and click the export button at the bottom right; see [Choosing clips to export](#choosing-clips-to-export). You can [preview the result](#previewing-the-result) first, or add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
 <Screenshot name="editor" alt="Main editor" />
@@ -131,6 +131,25 @@ Exporting by name can turn a full evening's recording into one file per episode 
 3. Make sure the clips to export are checked, choose **By name** and click the export button. Check the number of files and the output folder in the confirmation, then start the export.
 
 Clips with the same name are joined in source order, whatever their order in the list. Files exported separately or by name are written to the source file's folder, or to the account's output folder in remote editing. If a file with the same name exists, `_2`, `_3` and so on is added instead of overwriting it. Remove mode always writes one file, so this choice is not available there.
+
+## Previewing the result
+
+Before exporting, you can watch exactly what will be exported from start to finish, to check the cut points and how the parts connect, without writing a file.
+
+Click **Preview** next to the export button. The picture stops at the first exported frame; click play or press <kbd>Space</kbd> to watch it through, with everything else skipped. The content matches the export button: the checked clips in time order when merging, one file after another when exporting separately or by name, and what is left after the cuts in remove mode. In narrow windows the button is an icon next to the mark buttons.
+
+<Screenshot name="result-preview" alt="Previewing the result: parts that are not exported are greyed out on the timeline and joints are numbered" />
+
+The timeline greys out the parts that are not exported and numbers each joint, the place where two parts meet. The large time is the position in the result; the matching source time is shown on the right.
+
+- Click a joint's number, or use **Prev Joint** and **Next Joint** (<kbd>←</kbd> and <kbd>→</kbd>), to go to 3 seconds before it.
+- Turn on **Joints Only** to play just the 3 seconds before and after each joint, for example to check that ads were removed cleanly.
+- Pause near a joint and click **Adjust Cut** to leave the preview and return to that cut: the end of the previous part when paused before the joint, the start of the next part when paused after it.
+- Click **Exit Preview** or press <kbd>Esc</kbd> to return. Clips cannot be marked or changed during the preview, and it ends by itself when the content to export changes.
+
+::: tip The preview plays the source picture
+It shows where the cuts are, but not the quality of frames re-encoded by smart cut. Joins across files in Video Joiner cannot be previewed yet.
+:::
 
 ## Disk space check
 

@@ -64,6 +64,6 @@ features:
 
 <div class="home-showcase">
 
-<Screenshot name="editor" alt="Smart cut editor with frame thumbnails, audio waveform, chapter band and several clips" />
+<Screenshot name="editor" alt="Main editor with keyframe thumbnails, audio waveform, chapter band and several clips" />
 
 </div>

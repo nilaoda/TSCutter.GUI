@@ -64,6 +64,6 @@ features:
 
 <div class="home-showcase">
 
-<Screenshot name="editor" alt="智慧剪輯主介面：逐影格縮圖、音訊波形、節目帶與多個片段" />
+<Screenshot name="editor" alt="主剪輯介面：關鍵影格縮圖、音訊波形、章節帶與多個片段" />
 
 </div>
