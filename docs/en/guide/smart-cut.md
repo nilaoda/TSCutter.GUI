@@ -17,6 +17,7 @@ The switch state is remembered and saved with projects, and queued exports keep 
 - **Frame-by-frame navigation**: The navigation strip shows every frame, and <kbd>,</kbd> / <kbd>.</kbd> step one frame backward or forward. Marking after pausing playback no longer snaps to a keyframe.
 - **Broadcast recordings**: Some H.264 and HEVC open-GOP recordings without IDR frames are supported. The app checks whether video can be copied at the join and re-encodes leading pictures where needed. If a safe join is not possible, the export stops with an explanation.
 - **Gradual refresh recordings**: H.264 and MPEG-2 with no complete keyframes, where the picture is rebuilt only by a rolling intra refresh (common in satellite contribution feeds, such as feeds carrying Dolby E), can also be smart cut. The copied part starts at a refresh entry point; the first few seconds differ slightly from the source and match it exactly after one refresh cycle, usually under 5 seconds.
+- **Soft pulldown**: MPEG-2 that stores 24 pictures per second and relies on repeat marks to play at 29.97 fps (common on NTSC film DVDs) can also be smart cut. Re-encoded pictures keep the source's repeat marks and display times, so the cadence stays the same around the cut points. Film mixed with interlaced video works too.
 - **Export progress**: The export window shows a plan bar with re-encoded (orange) and copied (green) parts, the current phase, and the share that needs no re-encoding.
 - **Saving and merging**: Save single clips, use the batch export queue, or merge several clips from one file.
 
@@ -26,7 +27,7 @@ The switch state is remembered and saved with projects, and queued exports keep 
 | --- | --- |
 | H.264 | Baseline, Main and High (8-bit) and High 4:2:2 (8/10-bit), including interlaced |
 | HEVC | Main, Main 10 and 4:2:2 |
-| MPEG-2 | Main, Simple and 4:2:2, including open GOP and interlaced |
+| MPEG-2 | Main, Simple and 4:2:2, including open GOP, interlaced and soft pulldown |
 | AV1 | Main (not in TS/M2TS) |
 | VP9 | Profile 0/2 (not in TS/M2TS) |
 
@@ -42,4 +43,4 @@ Supported HEVC sources also retain HDR10+ and HDR Vivid dynamic metadata for eac
 
 ## Limitations
 
-The switch is disabled for unsupported sources, and hovering over it explains why (for example 4:4:4 or soft pulldown). Each re-encoded part is limited to 60 seconds; if no joinable keyframe can be found, the export stops with a clear error before writing. Re-encoded pictures differ slightly from the original. The runtime bundled with official releases includes the required encoders.
+The switch is disabled for unsupported sources, and hovering over it explains why (for example 4:4:4). Soft pulldown in other codecs such as H.264 is not supported; the export stops with an explanation. Each re-encoded part is limited to 60 seconds; if no joinable keyframe can be found, the export stops with a clear error before writing. Re-encoded pictures differ slightly from the original. The runtime bundled with official releases includes the required encoders.
