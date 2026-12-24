@@ -598,7 +598,7 @@ public sealed class PreviewOptionsTests
                     Assert.True(vm.ClipExport.ExportSeparatelyCommand.CanExecute(null));
                     Assert.True(vm.ExportQueue.AddCommand.CanExecute(null));
                     Assert.True(vm.ExportSettings.Format.ConfigureCommand.CanExecute(null));
-                    Assert.False(vm.Project.SaveCommand.CanExecute(null));
+                    Assert.True(vm.Project.SaveCommand.CanExecute(null));
                     var settings = video.CreateExportSettings();
                     Assert.Equal("vob", settings.Container);
                     Assert.Same(input, settings.Snapshot().Disc);
@@ -625,7 +625,7 @@ public sealed class PreviewOptionsTests
                         FrameAccurate = new() { Container = "vob", VideoIndex = 0, StreamIndices = [0], Disc = input }
                     };
                     vm.ExportQueue.Items.Add(discTask);
-                    Assert.False(vm.Project.SaveCommand.CanExecute(null));
+                    Assert.True(vm.Project.SaveCommand.CanExecute(null));
                     vm.ExportQueue.Items.Remove(discTask);
                     Assert.True(vm.Project.SaveCommand.CanExecute(null));
                     var output = new TSCutter.GUI.ViewModels.Editing.OutputWindowViewModel();

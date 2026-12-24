@@ -14,7 +14,8 @@ namespace TSCutter.CLI.Tests;
 [Collection(nameof(ConsoleCollection))]
 public sealed class McpScopeTests : IDisposable
 {
-    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"tscutter-mcp-scope-{Guid.NewGuid():N}");
+    private readonly string _directory = Path.Combine(
+        MediaFileUtil.CanonicalDirectory(Path.GetTempPath()), $"tscutter-mcp-scope-{Guid.NewGuid():N}");
     private readonly string _input;
     private readonly string _output;
     private readonly string _outside;

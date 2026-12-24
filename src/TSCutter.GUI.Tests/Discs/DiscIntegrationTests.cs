@@ -218,6 +218,16 @@ public sealed class DiscIntegrationTests
     }
 
     [DiscMediaFact]
+    public async Task BlurayFolderAndImageRecommendTheSameMainTitle()
+    {
+        var image = await DiscScanService.ScanAsync(BlurayIso(), CancellationToken.None);
+        var folder = await DiscScanService.ScanAsync(
+            Path.Combine(NativeTestEnvironment.FixtureDirectory("iso"), "bluray"), CancellationToken.None);
+        Assert.Equal(2, image.Titles[image.RecommendedIndex].Number);
+        Assert.Equal(2, folder.Titles[folder.RecommendedIndex].Number);
+    }
+
+    [DiscMediaFact]
     public async Task BlurayTitleOpensWithEditingAndUnifiedTimeline()
     {
         var scan = await DiscScanService.ScanAsync(BlurayIso(), CancellationToken.None);
