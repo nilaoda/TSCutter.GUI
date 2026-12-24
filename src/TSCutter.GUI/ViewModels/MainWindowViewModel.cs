@@ -1321,20 +1321,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     }
 
     [RelayCommand]
-    private void ZoomIn() => ZoomFactor = Math.Min(MaxZoomFactor, ZoomFactor + 0.1);
-    
-    [RelayCommand]
-    private void ZoomOut() => ZoomFactor = Math.Max(MinZoomFactor, ZoomFactor - 0.1);
-
-    [RelayCommand]
-    private void ZoomNone()
-    {
-        ZoomFactor = 1.0;
-        OffsetX = 0;
-        OffsetY = 0;
-    }
-
-    [RelayCommand]
     private async Task SettingsClickAsync() => await ShowSettingsAsync(0);
 
     private async Task ShowSettingsAsync(int tabIndex)
