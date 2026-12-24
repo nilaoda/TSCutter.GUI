@@ -90,8 +90,14 @@ public sealed class TsContainerExportTests
                     outcomes.AddRange(output.Outcomes);
                 }
                 await ExportAsync(plain);
+                // macOS 的目录监视可能在开始后补送之前已存在文件的创建事件，只记录监视开始后新出现的路径。
+                var existingBeforeWatcher = Directory.EnumerateFileSystemEntries(directory).ToHashSet(StringComparer.Ordinal);
                 using var watcher = new FileSystemWatcher(directory) { IncludeSubdirectories = true };
-                watcher.Created += (_, args) => created.Add(args.FullPath);
+                watcher.Created += (_, args) =>
+                {
+                    if (!existingBeforeWatcher.Contains(args.FullPath))
+                        created.Add(args.FullPath);
+                };
                 watcher.EnableRaisingEvents = true;
                 await ExportAsync(remuxed);
                 // 目录变化异步通知：放一个标记文件，收到它时之前的通知都已送达。

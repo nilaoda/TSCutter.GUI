@@ -387,7 +387,8 @@ public sealed class ClipPointTransferTests
 
     private sealed class Files : IDisposable
     {
-        internal DirectoryInfo Root { get; } = Directory.CreateTempSubdirectory("tscutter-points-");
+        internal DirectoryInfo Root { get; } = new(MediaFileUtil.CanonicalDirectory(
+            Directory.CreateTempSubdirectory("tscutter-points-").FullName));
         internal string Source => System.IO.Path.Combine(Root.FullName, "source.ts");
         internal string Output => System.IO.Path.Combine(Root.FullName, "cuts.tscutpoints");
         internal Files() => File.WriteAllBytes(Source, Enumerable.Range(0, 2048).Select(index => (byte)index).ToArray());
