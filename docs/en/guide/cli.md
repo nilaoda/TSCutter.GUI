@@ -195,12 +195,14 @@ In other clients, set the command to `tscutter` (or its full path) and the argum
 | `frames_around` | Consecutive frames or keyframes around a moment, for choosing cut points |
 | `black_frames` | Black frames in a time span, decoded frame by frame, as candidate boundaries |
 | `audio_waveform` | A level waveform of one audio track, with quiet passages |
-| `write_clip_points`, `write_project` | Write the clips to keep as a clip point file or project, with check images of the frames on both sides of each boundary; uncertain clips can stay in a project unchecked |
-| `read_project` | A project's source, mode and clips, like `project` |
-| `export` | Export a video from a clip point file or project, like `cut --points` and `export`; a project exports its checked clips by default, or the clips you choose or all of them, and can be written as one file per clip or per name |
+| `write_clip_points`, `write_project` | Write the clips to keep as a clip point file or project, with check images of the frames on both sides of each boundary; uncertain clips can stay in a project unchecked, and a project can also save an audio delay |
+| `read_project` | A project's source, mode, audio delay and clips, like `project` |
+| `export` | Export a video from a clip point file or project, like `cut --points` and `export`; a project exports its checked clips by default, or the clips you choose or all of them, and can be written as one file per clip or per name; an audio delay can be set |
 | `list_files` | The subfolders and files of a folder, so the assistant can find recordings |
 
 Boundaries from an AI are suggestions, and every clip it writes is marked as not yet checked. Open the project in the desktop app, or import the clip points with **File → Import cut points…**, check each clip, then export. Files that cannot use Smart cut are cut only at keyframes. The tools do not overwrite existing files unless the call asks to, and cancelling an export deletes the partial file.
+
+If the sound is out of sync, tell the assistant how many milliseconds later or earlier it should play. It can adjust the [audio delay](./playback#audio-delay) when exporting, or save the delay in the project so that the desktop app previews with it. The assistant cannot judge sync itself; if you are not sure of the value, have it export a short clip first and listen to it.
 
 ### MCP service in the desktop app
 
