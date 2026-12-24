@@ -77,13 +77,14 @@ tscutter cut recording.ts -o clip.mkv --range 10.5:20.5 --frame-accurate
 
 默认按关键帧对齐切点，不重新编码音视频，因此实际范围可能超出填写的时间。加 `--frame-accurate` 后按显示时间精确选择画面，只重新编码切口附近的视频。两种方式分别对应桌面端的 [关键帧剪辑](./editing) 和 [智能剪辑](./smart-cut)。
 
-各种来源都可以用 `--audio-language 轨道=代码` 设置[音轨语言](./editing#音轨语言)，多条音轨就重复给出：
+各种来源都可以设置[轨道语言](./editing#轨道语言)：音轨用 `--audio-language 轨道=代码`，字幕轨用 `--subtitle-language 轨道=代码`，多条轨道就重复给出：
 
 ```sh
 tscutter cut recording.ts -o clip.ts --range 10:20 --audio-language 0x0101=yue --audio-language 0x0102=cmn
+tscutter cut recording.ts -o clip.ts --range 10:20 --subtitle-language 0x0104=chi
 ```
 
-TS、M2TS 来源的轨道写 PID，MP4、MKV 等来源写流序号，`tscutter probe` 都会列出。没有给出的音轨保持原来的语言。
+TS、M2TS 来源的轨道写 PID，MP4、MKV 等来源写流序号，`tscutter probe` 都会列出。没有给出的轨道保持原来的语言。
 
 TS 来源还可按节目筛选、排除音轨或调整音频延迟，例如：
 

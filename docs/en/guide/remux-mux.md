@@ -4,7 +4,7 @@
 
 The following describes keyframe-mode exports. Smart cut re-encodes video near cut points; see [Smart cut](./smart-cut).
 
-- Choose the [output container](./editing#output-format) and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source; you can also [choose another language](./editing#audio-track-language) for each audio track.
+- Choose the [output container](./editing#output-format) and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source; you can also [choose another language](./editing#track-language) for each audio or subtitle track.
 - Export individual clips or batches, or merge clips from one source. Overlapping parts of the checked clips are written once.
 - Video cuts use keyframes and include the marked end frame; audio cuts use compressed packet boundaries. Compatible text subtitles, including MP4 mov_text and MKV ASS, and chapters are trimmed and retimed. MKV also supports PGS bitmap subtitles, restoring the picture active at each cut and clearing it at the end. MKV attachments and MP4 cover art can be retained.
 - Open-GOP sources: leading pictures after the end keyframe that display before it are kept with the end. Leading pictures after the start keyframe lack their references and are dropped. A cut can start at such a keyframe only when no later picture references those leading pictures (MPEG-2, HEVC RASL/RADL, non-reference H.264 B-frames). Otherwise the export is rejected and lists usable start keyframes within 20 seconds before and after, if any; smart cut is another option.
