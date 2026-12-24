@@ -119,11 +119,11 @@ public sealed class FrameAccurateWorkflowTests
     }
 
     /// <summary>
-    /// 打开工程只临时采用工程保存的剪辑模式；关闭视频后回到用户保存的模式偏好，
+    /// 打开工程只临时采用工程保存的剪辑模式、删除模式和“仅导出当前节目”；关闭视频后回到用户保存的偏好，
     /// 界面开关也随之更新。
     /// </summary>
     [Fact]
-    public async Task ClosingVideoRestoresTheSavedCutModePreference()
+    public async Task ClosingVideoRestoresTheSavedPreferences()
     {
         using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await headless.Dispatch<bool>(async () =>
@@ -135,6 +135,7 @@ public sealed class FrameAccurateWorkflowTests
             Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
             const BindingFlags privateMembers = BindingFlags.Instance | BindingFlags.NonPublic;
             var closeVideo = typeof(MainWindowViewModel).GetMethod("CloseVideoClickAsync", privateMembers)!;
+            var restoreProject = typeof(MainWindowViewModel).GetMethod("RestoreProjectAsync", privateMembers)!;
             foreach (var (preference, projectMode) in new[]
                      {
                          (ClipCutMode.KeyFrame, ClipCutMode.FrameAccurate),
@@ -142,28 +143,167 @@ public sealed class FrameAccurateWorkflowTests
                      })
             {
                 var configuration = new MemoryConfiguration();
+                var removePreference = preference == ClipCutMode.KeyFrame;
+                var programPreference = preference == ClipCutMode.KeyFrame;
                 configuration.CurrentConfig.ClipCutMode = preference;
+                configuration.CurrentConfig.ClipListMode = removePreference ? ClipListMode.Remove : ClipListMode.Keep;
+                configuration.CurrentConfig.ExportCurrentProgramOnly = programPreference;
                 var vm = new MainWindowViewModel(new HanumanInstitute.MvvmDialogs.Avalonia.DialogService(
                     System.Reflection.DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), configuration);
                 try
                 {
                     vm.VideoPath = "current.ts";
-                    typeof(MainWindowViewModel).GetMethod("ApplyCutMode", privateMembers)!.Invoke(vm, [projectMode]);
+                    await (Task)restoreProject.Invoke(vm, [new CutterProject
+                    {
+                        CutMode = projectMode, ClipMode = removePreference ? ClipListMode.Keep : ClipListMode.Remove,
+                        ExportCurrentProgramOnly = !programPreference
+                    }])!;
                     Assert.Equal(projectMode == ClipCutMode.FrameAccurate, vm.IsFrameAccurateMode);
+                    Assert.Equal(!removePreference, vm.IsRemoveMode);
+                    Assert.Equal(!programPreference, vm.ExportCurrentProgramOnly);
+                    AssertPreferencesKept();
                     var changes = new List<string>();
                     vm.PropertyChanged += (_, args) => changes.Add(args.PropertyName ?? "");
                     await (Task)closeVideo.Invoke(vm, null)!;
                     Assert.Equal(preference == ClipCutMode.FrameAccurate, vm.IsFrameAccurateMode);
-                    Assert.Equal(preference, configuration.CurrentConfig.ClipCutMode);
+                    Assert.Equal(removePreference, vm.IsRemoveMode);
+                    Assert.Equal(programPreference, vm.ExportCurrentProgramOnly);
+                    AssertPreferencesKept();
                     Assert.Contains(nameof(MainWindowViewModel.IsFrameAccurateMode), changes);
+                    Assert.Contains(nameof(MainWindowViewModel.IsRemoveMode), changes);
+                    Assert.Contains(nameof(MainWindowViewModel.ExportCurrentProgramOnly), changes);
+                    // 用户自己切换时仍记住选择。
+                    vm.ExportCurrentProgramOnly = !programPreference;
+                    Assert.Equal(!programPreference, configuration.CurrentConfig.ExportCurrentProgramOnly);
                 }
                 finally
                 {
                     vm.Close();
                 }
+
+                void AssertPreferencesKept()
+                {
+                    Assert.Equal(preference, configuration.CurrentConfig.ClipCutMode);
+                    Assert.Equal(removePreference ? ClipListMode.Remove : ClipListMode.Keep, configuration.CurrentConfig.ClipListMode);
+                    Assert.Equal(programPreference, configuration.CurrentConfig.ExportCurrentProgramOnly);
+                }
             }
             return true;
         }, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// 打开工程后直接打开其他视频或关闭主窗口：剪辑模式、删除模式和“仅导出当前节目”恢复为配置文件中保存的偏好，
+    /// 重新启动后也一致；工程的选项不写入配置文件。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(ClipCutMode.KeyFrame, ClipCutMode.FrameAccurate)]
+    [InlineData(ClipCutMode.FrameAccurate, ClipCutMode.KeyFrame)]
+    public async Task LeavingAProjectRestoresTheSavedPreferences(ClipCutMode preference, ClipCutMode projectMode)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        var directory = Directory.CreateTempSubdirectory("tscutter-cut-mode-");
+        var configPath = Path.Combine(directory.FullName, "config.json");
+        var projectPath = Path.Combine(directory.FullName, "project.tscut");
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        try
+        {
+            await headless.Dispatch<bool>(async () =>
+            {
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                var localization = new LocalizationService();
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+
+                var enabled = preference == ClipCutMode.FrameAccurate;
+                var author = CreateViewModel(new MemoryConfiguration
+                {
+                    CurrentConfig =
+                    {
+                        ClipCutMode = projectMode, ClipListMode = enabled ? ClipListMode.Keep : ClipListMode.Remove,
+                        ExportCurrentProgramOnly = !enabled
+                    }
+                });
+                author.VideoPath = source;
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
+                    .Invoke(author, [null])!);
+                await author.AddClipCommand.ExecuteAsync(null);
+                await Settle();
+                var project = (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!
+                    .Invoke(author, [false])!;
+                Assert.Equal(projectMode, project.CutMode);
+                CutterProjectService.PopulateSources(project);
+                await CutterProjectService.SaveAsync(projectPath, project);
+                author.Close();
+
+                var saved = new ConfigurationService(localization, configPath);
+                saved.CurrentConfig.PreferHardwareDecoding = false;
+                saved.CurrentConfig.ClipCutMode = preference;
+                saved.CurrentConfig.ClipListMode = enabled ? ClipListMode.Remove : ClipListMode.Keep;
+                saved.CurrentConfig.ExportCurrentProgramOnly = enabled;
+                saved.Save();
+
+                var first = Start();
+                AssertOptions(first, enabled);
+                await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", Private)!
+                    .Invoke(first.ViewModel, [projectPath])!;
+                await Settle();
+                AssertOptions(first, !enabled);
+
+                // 换成其他视频后工程不再打开，恢复偏好，开关在新视频加载完成前就已更新；再次打开工程后直接关闭主窗口。
+                bool? toggleWhileLoading = null;
+                first.ViewModel.PropertyChanged += (_, args) =>
+                {
+                    if (args.PropertyName == nameof(MainWindowViewModel.IsRemoveMode))
+                        toggleWhileLoading ??= FrameAccurateToggle(first.Window).IsChecked;
+                };
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
+                    .Invoke(first.ViewModel, [null])!);
+                Assert.Equal(enabled, toggleWhileLoading);
+                await Settle();
+                AssertOptions(first, enabled);
+                await (Task)typeof(MainWindowViewModel).GetMethod("RestoreProjectAsync", Private)!
+                    .Invoke(first.ViewModel, [await CutterProjectService.LoadAsync(projectPath)])!;
+                await Settle();
+                AssertOptions(first, !enabled);
+                first.Window.Close();
+                await Settle();
+                Assert.False(first.Window.IsVisible);
+
+                var second = Start();
+                await Settle();
+                AssertOptions(second, enabled);
+                second.Window.Close();
+                return true;
+
+                void AssertOptions((MainWindowViewModel ViewModel, MainWindow Window) editor, bool expected)
+                {
+                    Assert.Equal(expected, FrameAccurateToggle(editor.Window).IsChecked);
+                    Assert.Equal(expected, editor.ViewModel.IsRemoveMode);
+                    Assert.Equal(expected, editor.ViewModel.ExportCurrentProgramOnly);
+                }
+
+                (MainWindowViewModel ViewModel, MainWindow Window) Start()
+                {
+                    var configuration = new ConfigurationService(localization, configPath);
+                    configuration.Load();
+                    var vm = CreateViewModel(configuration);
+                    vm.RecoveryStore = new ProjectRecoveryStore(Path.Combine(directory.FullName, "Recovery"),
+                        new AppInstanceIdentity(5100, 638_100_000_000_000_000), _ => false);
+                    var window = new MainWindow { DataContext = vm, Width = 1280, Height = 800 };
+                    window.Show();
+                    return (vm, window);
+                }
+            }, CancellationToken.None);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+
+        static MainWindowViewModel CreateViewModel(IConfigurationService configuration) =>
+            new(new HanumanInstitute.MvvmDialogs.Avalonia.DialogService(
+                DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), configuration);
     }
 
     /// <summary>

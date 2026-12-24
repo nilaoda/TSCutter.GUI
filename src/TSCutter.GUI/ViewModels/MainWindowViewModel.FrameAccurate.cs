@@ -178,8 +178,20 @@ public partial class MainWindowViewModel
         NotifyCutModeChanged();
     }
 
-    /// <summary>关闭视频或打开其他视频时，恢复用户保存的剪辑模式偏好；工程中的模式只在工程打开期间生效。</summary>
-    private void ResetCutModePreference() => _cutMode = _configService.CurrentConfig.ClipCutMode;
+    /// <summary>
+    /// 关闭视频或打开其他视频时，恢复用户保存的剪辑模式、删除模式和“仅导出当前节目”；
+    /// 工程中的这些选项只在工程打开期间生效。切换预览轨道仍属于同一工程，不恢复。
+    /// </summary>
+    private void ResetProjectPreferences()
+    {
+        var config = _configService.CurrentConfig;
+        _cutMode = config.ClipCutMode;
+        // 旧视频即将释放，只更新开关，不经 NotifyCutModeChanged 为它重建导航条；其余状态随加载或关闭完成后的通知更新。
+        OnPropertyChanged(nameof(IsFrameAccurateMode));
+        OnPropertyChanged(nameof(IsKeyFrameMode));
+        ClipMode = config.ClipListMode;
+        ApplyExportCurrentProgramOnly(config.ExportCurrentProgramOnly);
+    }
 
     private bool? stripEveryFrame;
 

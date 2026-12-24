@@ -58,9 +58,28 @@ public partial class MainWindowViewModel
     partial void OnExportCurrentProgramOnlyChanged(bool value)
     {
         InvalidateClipExports();
-        _configService.CurrentConfig.ExportCurrentProgramOnly = value;
-        _configService.Save();
+        // 用户切换时记住选择；按工程恢复或关闭视频后还原时不改动这一偏好。
+        if (!_applyingProgramExport)
+        {
+            _configService.CurrentConfig.ExportCurrentProgramOnly = value;
+            _configService.Save();
+        }
         NotifyPreviewTrackChoicesChanged();
+    }
+
+    private bool _applyingProgramExport;
+
+    private void ApplyExportCurrentProgramOnly(bool value)
+    {
+        _applyingProgramExport = true;
+        try
+        {
+            ExportCurrentProgramOnly = value;
+        }
+        finally
+        {
+            _applyingProgramExport = false;
+        }
     }
 
     partial void OnSelectedPreviewProgramChanged(PreviewProgramOption? value)
