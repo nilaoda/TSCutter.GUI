@@ -45,7 +45,8 @@ internal static class ClipExportExecutor
         {
             var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
                 (stream, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip),
-                ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check, token).ConfigureAwait(false);
+                ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check,
+                plan.AudioRebuild is { HasWork: true }, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (sideFiles is null)
                 side.Publish(token);
