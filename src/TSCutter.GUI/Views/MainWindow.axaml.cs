@@ -66,9 +66,9 @@ public partial class MainWindow : ClassicWindow
         AddClipShortcutCommand = YieldToTextEntry(vm => vm.AddClipCommand);
         MarkStartShortcutCommand = YieldToTextEntry(vm => vm.MarkClipStartShortcutCommand);
         MarkEndShortcutCommand = YieldToTextEntry(vm => vm.MarkClipEndShortcutCommand);
-        PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.PrevGopClickCommand);
+        PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.IsPreviewingResult ? vm.PreviousJointCommand : vm.PrevGopClickCommand);
         Back10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Prev10GopClickCommand);
-        NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.NextGopClickCommand);
+        NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.IsPreviewingResult ? vm.NextJointCommand : vm.NextGopClickCommand);
         Forward10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Next10GopClickCommand);
         PreviousFrameShortcutCommand = YieldToTextEntry(vm => vm.PreviousFrameCommand);
         NextFrameShortcutCommand = YieldToTextEntry(vm => vm.NextFrameCommand);
@@ -124,7 +124,9 @@ public partial class MainWindow : ClassicWindow
         Closed += (_, _) => BindViewModel(null);
         ImageViewer.SizeChanged += (_, _) => (DataContext as MainWindowViewModel)?.UpdatePlaybackPresentationSize();
         // 窗口变窄时先隐藏缩放比例文字，让工具栏右侧的剪辑方式按钮成对留在工具栏上，不被收进溢出菜单。
-        SizeChanged += (_, e) => ZoomFactorText.IsVisible = e.NewSize.Width >= CompactToolbarWidth;
+        // “预览”按钮同时改为标记按钮旁的图标，为静音按钮和导出按钮让出位置。
+        SizeChanged += (_, e) =>
+            ZoomFactorText.IsVisible = ResultPreviewSlot.IsVisible = e.NewSize.Width >= CompactToolbarWidth;
         ScalingChanged += (_, _) => (DataContext as MainWindowViewModel)?.UpdatePlaybackPresentationSize();
         Activated += MainWindow_OnActivated;
         Deactivated += (_, _) =>
@@ -324,6 +326,17 @@ public partial class MainWindow : ClassicWindow
             return;
         e.Handled = true;
         TogglePlaybackFromSpace();
+    }
+
+    // 弹出的菜单和下拉框先用 Esc 关闭自己，没有控件处理时才退出成片预览。
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None ||
+            DataContext is not MainWindowViewModel { IsPreviewingResult: true } vm)
+            return;
+        vm.ExitResultPreviewCommand.Execute(null);
+        e.Handled = true;
     }
 
     private void TogglePlaybackFromSpace()
@@ -541,7 +554,9 @@ public partial class MainWindow : ClassicWindow
     }
 
     private async void Timeline_OnSeekRequested(object? sender, double time) =>
-        await SeekPreviewAsync(time, () => ViewModel.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(time)));
+        await SeekPreviewAsync(time, () => ViewModel.SeekSourceTimeAsync(time));
+
+    private async void Timeline_OnJointRequested(object? sender, int joint) => await ViewModel.GoToJointAsync(joint);
 
     private async Task SeekPreviewAsync(double time, Func<Task> seek)
     {
@@ -605,7 +620,8 @@ public partial class MainWindow : ClassicWindow
     private async void KeyFrameStrip_OnSeekRequested(object? sender, KeyFrameStripItem frame)
     {
         if (MainTimeline.IsEffectivelyEnabled && !ViewModel.IsDecoding && ViewModel.CanTogglePreviewOptions)
-            await SeekPreviewAsync(frame.Timestamp.TotalSeconds, () => ViewModel.SeekToKeyFrameAndDrawFrameAsync(frame.Pts));
+            await SeekPreviewAsync(frame.Timestamp.TotalSeconds, () => ViewModel.IsPreviewingResult
+                ? ViewModel.SeekSourceTimeAsync(frame.Timestamp.TotalSeconds) : ViewModel.SeekToKeyFrameAndDrawFrameAsync(frame.Pts));
     }
 
     // 单击节目带上的一段：与点击时间轴相同地跳到它的开始。
@@ -614,7 +630,7 @@ public partial class MainWindow : ClassicWindow
         if (!MainTimeline.IsEffectivelyEnabled || ViewModel.IsDecoding || !ViewModel.CanTogglePreviewOptions)
             return;
         var time = item.JumpStartSeconds;
-        await SeekPreviewAsync(time, () => ViewModel.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(time)));
+        await SeekPreviewAsync(time, () => ViewModel.SeekSourceTimeAsync(time));
     }
 
     // 解码期间的透明遮罩拦截全部输入；滚轮落在导航条上，或落在设为滚轮定位的预览画面、时间轴上时，

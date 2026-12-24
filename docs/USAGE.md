@@ -201,6 +201,20 @@ In keyframe mode, marking a boundary while paused snaps to a compatible keyframe
 
 Playback uses the GPU for color conversion, scaling and HDR mapping when supported, with a CPU fallback. The status bar shows presentation FPS: green means decoding and display keep up without dropping frames, yellow indicates reduced smoothness, and red means the frame rate is below 70% of the source rate. Playback may skip frames to keep up when performance is insufficient.
 
+### Previewing the Result
+
+Click **Preview** next to the export button to go to the first picture that will be exported. Press Play or **Space** to watch it from start to finish, skipping everything else: the checked clips in time order when merging, one file after another when exporting separately or by name, and what is left after the cuts in remove mode. In narrow windows the button is an icon next to the mark buttons.
+
+During the preview the timeline greys out the parts that are not exported and numbers each joint, the place where two parts meet. Click a number to go to 3 seconds before that joint; click a grey part to show the next exported content after it. The large time is the position in the result; the matching source time is shown on the right.
+
+- **Prev Joint** / **Next Joint**: go to 3 seconds before the neighbouring joint, also with **←** / **→**.
+- **Joints Only**: play only the 3 seconds before and after each joint, for example to check that ads were removed cleanly.
+- **Adjust Cut**: available when paused near a joint. Leaves the preview and returns to that cut: the end of the previous part when paused before the joint, the start of the next part when paused after it.
+
+Clips cannot be marked or changed during the preview. Click **Exit Preview** or press **Esc** to return. Changing what is exported, or going to a frame that is not exported from another window such as image search, also ends the preview.
+
+The preview plays the source picture. It shows where the cuts are and how the parts connect, but not the quality of the frames re-encoded by smart cut. Joins across files in **Video Joiner** cannot be previewed yet.
+
 ### Playback performance test
 
 Use **Playback performance test…** in the toolbar's Tools dropdown to test the current file, track, position and preview settings. **Tools → Analyze and Inspect → Playback performance test…** in the menu bar asks for another file.

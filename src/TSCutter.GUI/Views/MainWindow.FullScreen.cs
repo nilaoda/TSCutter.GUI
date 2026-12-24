@@ -340,7 +340,7 @@ public partial class MainWindow
             return;
         fullScreenSeeking = false;
         var time = FullScreenSeekSlider.Value;
-        await SeekPreviewAsync(time, () => ViewModel.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(time)));
+        await SeekPreviewAsync(ViewModel.ToSourceTime(time), () => ViewModel.SeekDisplayedTimeAsync(time));
         ShowFullScreenControls();
     }
 }

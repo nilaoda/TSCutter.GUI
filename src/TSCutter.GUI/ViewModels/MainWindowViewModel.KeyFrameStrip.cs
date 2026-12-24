@@ -154,7 +154,7 @@ public partial class MainWindowViewModel
     private async Task ScrollKeyFrameStripAsync(int steps, bool byStripItems)
     {
         // 自己的滚轮定位进行中时累计格数；其他解码、加载进行中时忽略。
-        if (!wheelNavigationRunning && !CanTogglePreviewOptions)
+        if (!wheelNavigationRunning && !CanTogglePreviewOptions || IsPreviewingResult)
             return;
         pendingWheelSteps += steps;
         if (wheelNavigationRunning)

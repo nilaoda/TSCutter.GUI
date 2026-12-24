@@ -646,165 +646,179 @@
                             <!-- 图片预览区域 -->
                             <ClassicBorderDecorator Grid.Column="0" Classes="app-preview-frame" BorderStyle="Etched">
                                 <Grid x:Name="PreviewImageHost" RowDefinitions="Auto,*">
-                                    <Grid Grid.Row="0" Margin="6,4" IsVisible="{Binding ShowPreviewTrackSelector}">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="{Binding ShowPreviewProgramSelector, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="220" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.OptionalWideTrackColumnWidthConverter}}" />
-                                            <ColumnDefinition Width="{Binding HasPreviewSubtitles, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="300" />
-                                            <ColumnDefinition Width="*" MinWidth="360" MaxWidth="420" />
-                                            <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.TrackSpacerColumnWidthConverter}}" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
-                                              IsVisible="{Binding ShowPreviewProgramSelector}">
-                                            <TextBlock Grid.Column="0" VerticalAlignment="Center"
-                                                       Text="{DynamicResource String.PreviewTrack.Program}" />
-                                            <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
-                                                      IsEnabled="{Binding CanSelectPreviewProgram}"
-                                                      ItemsSource="{Binding PreviewPrograms}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewProgram.DisplayText}"
-                                                      SelectedItem="{Binding SelectedPreviewProgram, Mode=TwoWay}">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="modelsPreview:PreviewProgramOption">
-                                                        <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding DisplayText}" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
+                                    <DockPanel Grid.Row="0">
+                                        <!-- 预览成片时的横条，与编辑合并条目的横条样式一致。 -->
+                                        <Grid DockPanel.Dock="Top" Name="ResultPreviewBar" IsVisible="{Binding IsPreviewingResult}">
+                                            <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
+                                            <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,4">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                    <TextBlock Text="{Binding ResultPreviewText}" FontWeight="SemiBold" FontFeatures="tnum"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <Button Grid.Column="1" Name="ExitResultPreviewButton" Padding="6,3" VerticalAlignment="Center"
+                                                            Content="{DynamicResource String.ResultPreview.Exit}" Command="{Binding ExitResultPreviewCommand}" />
+                                                </Grid>
+                                            </Border>
                                         </Grid>
-                                        <CheckBox Grid.Column="1" Margin="0,0,12,0" IsVisible="{Binding ShowProgramExportChoice}"
-                                                  IsEnabled="{Binding CanChooseProgramExport}"
-                                                  IsChecked="{Binding ExportCurrentProgramOnly, Mode=TwoWay}"
-                                                  Content="{DynamicResource String.PreviewTrack.ExportCurrentProgramOnly}"
-                                                  ToolTip.Tip="{DynamicResource String.PreviewTrack.ExportTip}" />
-                                        <Grid Grid.Column="2" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
-                                              IsVisible="{Binding ShowPreviewVideoSelector}">
-                                            <TextBlock VerticalAlignment="Center"
-                                                       Text="{DynamicResource String.PreviewTrack.Video}" />
-                                            <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
-                                                      IsEnabled="{Binding CanSelectPreviewVideo}"
-                                                      ItemsSource="{Binding PreviewVideoTracks}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewVideoTrack.DisplayText}"
-                                                      SelectedItem="{Binding SelectedPreviewVideoTrack, Mode=TwoWay}">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="modelsPreview:PreviewVideoTrackOption">
-                                                        <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding DisplayText}" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
-                                        </Grid>
-                                        <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
-                                              IsVisible="{Binding HasPreviewSubtitles}">
-                                            <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.SubtitlePreview.Label}"
-                                                       ToolTip.Tip="{DynamicResource String.SubtitlePreview.Tip}" />
-                                            <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
-                                                      IsEnabled="{Binding CanSelectPreviewSubtitle}"
-                                                      ItemsSource="{Binding PreviewSubtitleTracks}"
-                                                      SelectedItem="{Binding SelectedPreviewSubtitleTrack, Mode=TwoWay}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewSubtitleTrack.DisplayText}">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="modelsPreview:PreviewSubtitleTrackOption">
-                                                        <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding DisplayText}" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
-                                            <ProgressBar Grid.Column="1" Height="2" MinHeight="0" VerticalAlignment="Bottom"
-                                                         BorderThickness="0" Padding="0" ClipToBounds="True"
-                                                         IsIndeterminate="True" IsVisible="{Binding IsSubtitleLoading}"
-                                                         ToolTip.Tip="{DynamicResource String.SubtitlePreview.Loading}" />
-                                        </Grid>
-                                        <Grid Grid.Column="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                                            <TextBlock VerticalAlignment="Center" IsVisible="{Binding HasPreviewAudioTracks}"
-                                                       Text="{DynamicResource String.PreviewTrack.AudioLabel}" />
-                                            <TextBlock Grid.ColumnSpan="2" VerticalAlignment="Center" IsVisible="{Binding !HasPreviewAudioTracks}"
-                                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedPreviewProgram.AudioDescription}">
-                                                <Run Text="{DynamicResource String.PreviewTrack.Audio}" />
-                                                <Run Text="{Binding SelectedPreviewProgram.AudioDescription}" />
-                                            </TextBlock>
-                                            <ComboBox Grid.Column="1" Name="PreviewAudioPicker" IsVisible="{Binding HasPreviewAudioTracks}"
-                                                      MinHeight="28" ItemsSource="{Binding PreviewAudioTracks, Converter={x:Static views:MainWindow.AudioTrackItemsConverter}}"
-                                                      IsEnabled="{Binding CanSelectPreviewAudio}"
-                                                      SelectedValue="{Binding SelectedPreviewAudioTrack, Mode=TwoWay}"
-                                                      SelectedValueBinding="{CompiledBinding Tag, DataType={x:Type ComboBoxItem}}"
-                                                      PlaceholderText="{DynamicResource String.Playback.AudioTrackUnsupported}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewAudioTrack.DisplayText}">
-                                            </ComboBox>
-                                            <!-- 杜比 E：只在文件含杜比 E 轨时显示，设置导出时的转码；设置后带一个圆点。 -->
-                                            <Button Grid.Column="2" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
-                                                    IsVisible="{Binding HasDolbyETracks}"
-                                                    IsEnabled="{Binding !IsEditingJoinerEntry}"
-                                                    Command="{Binding ConfigureDolbyECommand}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.DolbyE.Button}" />
-                                                    <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                             IsVisible="{Binding IsDolbyEConfigured}"
-                                                             Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                </StackPanel>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding DolbyEButtonTip}" />
-                                                </ToolTip.Tip>
-                                            </Button>
-                                            <!-- 多轨合并：当前节目有三条以上同采样率的立体声音轨时显示，设置导出时合并为 5.1；设置后带一个圆点。 -->
-                                            <Button Grid.Column="3" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
-                                                    IsVisible="{Binding HasChannelMergeCandidates}"
-                                                    IsEnabled="{Binding !IsEditingJoinerEntry}"
-                                                    Command="{Binding ConfigureChannelMergeCommand}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.ChannelMerge.Button}" />
-                                                    <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                             IsVisible="{Binding IsChannelMergeConfigured}"
-                                                             Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                </StackPanel>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding ChannelMergeButtonTip}" />
-                                                </ToolTip.Tip>
-                                            </Button>
-                                            <!-- 音频延迟：勾选后生效，正数让声音推后；导出时只改写音轨时间戳。 -->
-                                            <CheckBox Grid.Column="4" VerticalAlignment="Center" MinWidth="0"
-                                                      IsVisible="{Binding HasPreviewAudioTracks}"
-                                                      IsChecked="{Binding AudioDelayEnabled, Mode=TwoWay}"
-                                                      Content="{DynamicResource String.AudioDelay.Label}">
-                                                <CheckBox.IsEnabled>
-                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                        <Binding Path="IsVideoInitialized" />
-                                                        <Binding Path="!IsEditingJoinerEntry" />
-                                                    </MultiBinding>
-                                                </CheckBox.IsEnabled>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap"
-                                                               Text="{DynamicResource String.AudioDelay.Tip}" />
-                                                </ToolTip.Tip>
-                                            </CheckBox>
-                                            <NumericUpDown Grid.Column="5" Width="80" MinHeight="28" VerticalAlignment="Center"
+                                        <Grid Margin="6,4" IsVisible="{Binding ShowPreviewTrackSelector}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="{Binding ShowPreviewProgramSelector, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="220" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.OptionalWideTrackColumnWidthConverter}}" />
+                                                <ColumnDefinition Width="{Binding HasPreviewSubtitles, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="300" />
+                                                <ColumnDefinition Width="*" MinWidth="360" MaxWidth="420" />
+                                                <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.TrackSpacerColumnWidthConverter}}" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
+                                                  IsVisible="{Binding ShowPreviewProgramSelector}">
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                                                           Text="{DynamicResource String.PreviewTrack.Program}" />
+                                                <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
+                                                          IsEnabled="{Binding CanSelectPreviewProgram}"
+                                                          ItemsSource="{Binding PreviewPrograms}"
+                                                          ToolTip.Tip="{Binding SelectedPreviewProgram.DisplayText}"
+                                                          SelectedItem="{Binding SelectedPreviewProgram, Mode=TwoWay}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="modelsPreview:PreviewProgramOption">
+                                                            <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip.Tip="{Binding DisplayText}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </Grid>
+                                            <CheckBox Grid.Column="1" Margin="0,0,12,0" IsVisible="{Binding ShowProgramExportChoice}"
+                                                      IsEnabled="{Binding CanChooseProgramExport}"
+                                                      IsChecked="{Binding ExportCurrentProgramOnly, Mode=TwoWay}"
+                                                      Content="{DynamicResource String.PreviewTrack.ExportCurrentProgramOnly}"
+                                                      ToolTip.Tip="{DynamicResource String.PreviewTrack.ExportTip}" />
+                                            <Grid Grid.Column="2" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
+                                                  IsVisible="{Binding ShowPreviewVideoSelector}">
+                                                <TextBlock VerticalAlignment="Center"
+                                                           Text="{DynamicResource String.PreviewTrack.Video}" />
+                                                <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
+                                                          IsEnabled="{Binding CanSelectPreviewVideo}"
+                                                          ItemsSource="{Binding PreviewVideoTracks}"
+                                                          ToolTip.Tip="{Binding SelectedPreviewVideoTrack.DisplayText}"
+                                                          SelectedItem="{Binding SelectedPreviewVideoTrack, Mode=TwoWay}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="modelsPreview:PreviewVideoTrackOption">
+                                                            <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip.Tip="{Binding DisplayText}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </Grid>
+                                            <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
+                                                  IsVisible="{Binding HasPreviewSubtitles}">
+                                                <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.SubtitlePreview.Label}"
+                                                           ToolTip.Tip="{DynamicResource String.SubtitlePreview.Tip}" />
+                                                <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
+                                                          IsEnabled="{Binding CanSelectPreviewSubtitle}"
+                                                          ItemsSource="{Binding PreviewSubtitleTracks}"
+                                                          SelectedItem="{Binding SelectedPreviewSubtitleTrack, Mode=TwoWay}"
+                                                          ToolTip.Tip="{Binding SelectedPreviewSubtitleTrack.DisplayText}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="modelsPreview:PreviewSubtitleTrackOption">
+                                                            <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip.Tip="{Binding DisplayText}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                                <ProgressBar Grid.Column="1" Height="2" MinHeight="0" VerticalAlignment="Bottom"
+                                                             BorderThickness="0" Padding="0" ClipToBounds="True"
+                                                             IsIndeterminate="True" IsVisible="{Binding IsSubtitleLoading}"
+                                                             ToolTip.Tip="{DynamicResource String.SubtitlePreview.Loading}" />
+                                            </Grid>
+                                            <Grid Grid.Column="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                                                <TextBlock VerticalAlignment="Center" IsVisible="{Binding HasPreviewAudioTracks}"
+                                                           Text="{DynamicResource String.PreviewTrack.AudioLabel}" />
+                                                <TextBlock Grid.ColumnSpan="2" VerticalAlignment="Center" IsVisible="{Binding !HasPreviewAudioTracks}"
+                                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedPreviewProgram.AudioDescription}">
+                                                    <Run Text="{DynamicResource String.PreviewTrack.Audio}" />
+                                                    <Run Text="{Binding SelectedPreviewProgram.AudioDescription}" />
+                                                </TextBlock>
+                                                <ComboBox Grid.Column="1" Name="PreviewAudioPicker" IsVisible="{Binding HasPreviewAudioTracks}"
+                                                          MinHeight="28" ItemsSource="{Binding PreviewAudioTracks, Converter={x:Static views:MainWindow.AudioTrackItemsConverter}}"
+                                                          IsEnabled="{Binding CanSelectPreviewAudio}"
+                                                          SelectedValue="{Binding SelectedPreviewAudioTrack, Mode=TwoWay}"
+                                                          SelectedValueBinding="{CompiledBinding Tag, DataType={x:Type ComboBoxItem}}"
+                                                          PlaceholderText="{DynamicResource String.Playback.AudioTrackUnsupported}"
+                                                          ToolTip.Tip="{Binding SelectedPreviewAudioTrack.DisplayText}">
+                                                </ComboBox>
+                                                <!-- 杜比 E：只在文件含杜比 E 轨时显示，设置导出时的转码；设置后带一个圆点。 -->
+                                                <Button Grid.Column="2" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
+                                                        IsVisible="{Binding HasDolbyETracks}"
+                                                        IsEnabled="{Binding !IsEditingJoinerEntry}"
+                                                        Command="{Binding ConfigureDolbyECommand}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.DolbyE.Button}" />
+                                                        <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                                                 IsVisible="{Binding IsDolbyEConfigured}"
+                                                                 Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                    </StackPanel>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding DolbyEButtonTip}" />
+                                                    </ToolTip.Tip>
+                                                </Button>
+                                                <!-- 多轨合并：当前节目有三条以上同采样率的立体声音轨时显示，设置导出时合并为 5.1；设置后带一个圆点。 -->
+                                                <Button Grid.Column="3" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
+                                                        IsVisible="{Binding HasChannelMergeCandidates}"
+                                                        IsEnabled="{Binding !IsEditingJoinerEntry}"
+                                                        Command="{Binding ConfigureChannelMergeCommand}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.ChannelMerge.Button}" />
+                                                        <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                                                 IsVisible="{Binding IsChannelMergeConfigured}"
+                                                                 Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                    </StackPanel>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding ChannelMergeButtonTip}" />
+                                                    </ToolTip.Tip>
+                                                </Button>
+                                                <!-- 音频延迟：勾选后生效，正数让声音推后；导出时只改写音轨时间戳。 -->
+                                                <CheckBox Grid.Column="4" VerticalAlignment="Center" MinWidth="0"
+                                                          IsVisible="{Binding HasPreviewAudioTracks}"
+                                                          IsChecked="{Binding AudioDelayEnabled, Mode=TwoWay}"
+                                                          Content="{DynamicResource String.AudioDelay.Label}">
+                                                    <CheckBox.IsEnabled>
+                                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                            <Binding Path="IsVideoInitialized" />
+                                                            <Binding Path="!IsEditingJoinerEntry" />
+                                                        </MultiBinding>
+                                                    </CheckBox.IsEnabled>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                                                                   Text="{DynamicResource String.AudioDelay.Tip}" />
+                                                    </ToolTip.Tip>
+                                                </CheckBox>
+                                                <NumericUpDown Grid.Column="5" Width="80" MinHeight="28" VerticalAlignment="Center"
+                                                               IsVisible="{Binding HasPreviewAudioTracks}"
+                                                               Value="{Binding AudioDelayMs, Mode=TwoWay}"
+                                                               Minimum="{Binding AudioDelayMinimum}" Maximum="{Binding AudioDelayMaximum}"
+                                                               Increment="10" FormatString="+0;-0;0"
+                                                               ParsingNumberStyle="Integer">
+                                                    <NumericUpDown.IsEnabled>
+                                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                            <Binding Path="AudioDelayEnabled" />
+                                                            <Binding Path="!IsEditingJoinerEntry" />
+                                                        </MultiBinding>
+                                                    </NumericUpDown.IsEnabled>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                                                                   Text="{DynamicResource String.AudioDelay.Tip}" />
+                                                    </ToolTip.Tip>
+                                                    <NumericUpDown.ContextMenu>
+                                                        <ContextMenu>
+                                                            <MenuItem Header="{DynamicResource String.AudioDelay.Reset}"
+                                                                      Command="{Binding ResetAudioDelayCommand}" />
+                                                        </ContextMenu>
+                                                    </NumericUpDown.ContextMenu>
+                                                </NumericUpDown>
+                                                <TextBlock Grid.Column="6" VerticalAlignment="Center"
                                                            IsVisible="{Binding HasPreviewAudioTracks}"
-                                                           Value="{Binding AudioDelayMs, Mode=TwoWay}"
-                                                           Minimum="{Binding AudioDelayMinimum}" Maximum="{Binding AudioDelayMaximum}"
-                                                           Increment="10" FormatString="+0;-0;0"
-                                                           ParsingNumberStyle="Integer">
-                                                <NumericUpDown.IsEnabled>
-                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                        <Binding Path="AudioDelayEnabled" />
-                                                        <Binding Path="!IsEditingJoinerEntry" />
-                                                    </MultiBinding>
-                                                </NumericUpDown.IsEnabled>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap"
-                                                               Text="{DynamicResource String.AudioDelay.Tip}" />
-                                                </ToolTip.Tip>
-                                                <NumericUpDown.ContextMenu>
-                                                    <ContextMenu>
-                                                        <MenuItem Header="{DynamicResource String.AudioDelay.Reset}"
-                                                                  Command="{Binding ResetAudioDelayCommand}" />
-                                                    </ContextMenu>
-                                                </NumericUpDown.ContextMenu>
-                                            </NumericUpDown>
-                                            <TextBlock Grid.Column="6" VerticalAlignment="Center"
-                                                       IsVisible="{Binding HasPreviewAudioTracks}"
-                                                       Text="{DynamicResource String.AudioDelay.Unit}" />
+                                                           Text="{DynamicResource String.AudioDelay.Unit}" />
+                                            </Grid>
                                         </Grid>
-                                    </Grid>
+                                    </DockPanel>
                                     <controls:ImageViewer Grid.Row="1" Name="ImageViewer"
                                                           IsEnabled="{Binding IsVideoInitialized}"
                                                           MaxZoomFactor="{Binding MaxZoomFactor}"
@@ -875,7 +889,7 @@
                                                     <Run Text="{DynamicResource String.Clips}" />
                                                 </TextBlock>
                                             </TabItem.Header>
-                                            <DockPanel>
+                                            <DockPanel IsEnabled="{Binding !IsPreviewingResult}">
                                                 <Grid DockPanel.Dock="Top" IsVisible="{Binding IsEditingJoinerEntry}" Margin="0,0,0,5">
                                                     <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
                                                     <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,6">
@@ -1346,6 +1360,10 @@
                                                       ViewportEnd="{Binding TimelineViewport.ViewEnd}"
                                                       ZoomLevel="{Binding TimelineViewport.ZoomLevel}"
                                                       Ranges="{Binding ClipRanges}"
+                                                      ResultRanges="{Binding ResultRanges}"
+                                                      ActiveJoint="{Binding ActiveResultJoint}"
+                                                      JointTip="{DynamicResource String.ResultPreview.JointTip}"
+                                                      JointRequested="Timeline_OnJointRequested"
                                                       RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
                                                       ScrubStarted="Timeline_OnScrubStarted"
                                                       ScrubPositionChanged="Timeline_OnScrubPositionChanged"
@@ -1397,7 +1415,8 @@
                                     <Setter Property="MinHeight" Value="0" />
                                 </Style>
                             </Grid.Styles>
-                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="0" VerticalAlignment="Center">
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="0" VerticalAlignment="Center"
+                                        IsVisible="{Binding !IsPreviewingResult}">
                                 <Button Command="{Binding MarkClipStartCommand}"
                                         Classes="LeftBtn"
                                         ToolTip.Tip="{DynamicResource String.Navigate.MarkStart}">
@@ -1418,7 +1437,40 @@
                                         ToolTip.Tip="{DynamicResource String.Navigate.RemoveClip}">
                                     -
                                 </Button>
+                                <!-- 窄窗口右侧放不下“预览”按钮，只在这里留图标，避免压住静音按钮。 -->
+                                <Button Name="CompactResultPreviewButton" Command="{Binding StartResultPreviewCommand}" Classes="LeftBtn"
+                                        IsVisible="{Binding !#ResultPreviewSlot.IsVisible}" Padding="0" HorizontalContentAlignment="Center"
+                                        AutomationProperties.Name="{DynamicResource String.ResultPreview.Start}">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.StartTip}" />
+                                    </ToolTip.Tip>
+                                    <Image Classes="theme-icon" Height="16" Source="{DynamicResource Icon.preview}" />
+                                </Button>
                             </StackPanel>
+                            <!-- 预览成片时标记按钮的位置换成预览选项，避免误改片段。 -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                                        IsVisible="{Binding IsPreviewingResult}">
+                                <ToggleButton Name="JointsOnlyButton"
+                                              IsEnabled="{Binding HasResultJoints}" IsChecked="{Binding PreviewJointsOnly, Mode=TwoWay}"
+                                              Content="{DynamicResource String.ResultPreview.JointsOnly}" Height="32" MinHeight="0" Padding="8,0"
+                                              VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                              ToolTip.Placement="Top" ToolTip.VerticalOffset="-6">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.JointsOnlyTip}" />
+                                    </ToolTip.Tip>
+                                </ToggleButton>
+                                <Button Name="AdjustJointButton" Command="{Binding AdjustJointCommand}" Height="32" MinHeight="0"
+                                        Padding="8,0"
+                                        ToolTip.ShowOnDisabled="True" VerticalAlignment="Center" VerticalContentAlignment="Center">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.AdjustJointTip}" />
+                                    </ToolTip.Tip>
+                                    <TextBlock Text="{DynamicResource String.ResultPreview.AdjustJoint}" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock Grid.Row="0" Grid.Column="0" IsVisible="{Binding IsPreviewingResult}" Text="{Binding ResultDurationText}"
+                                       ToolTip.Tip="{Binding ResultDurationText}" FontSize="11" Margin="34,0,0,0" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
                             <Button Grid.Row="0" Grid.Column="0" Name="VideoFullScreenButton"
                                     Command="{Binding #CutterMainWindow.ToggleVideoFullScreenCommand}"
                                     ToolTip.Tip="{DynamicResource String.Playback.FullScreen}" Width="28" Height="26"
@@ -1427,20 +1479,33 @@
                                       Data="M 5,0 H 0 V 5 M 9,0 H 14 V 5 M 0,9 V 14 H 5 M 9,14 H 14 V 9" />
                             </Button>
                             <Button Grid.Row="0" Grid.Column="1" Name="PlaybackTimeButton" Width="150" Height="26"
-                                    Content="{Binding CurrentTime, Converter={StaticResource SecondsConverter}}"
+                                    Content="{Binding DisplayedTime, Converter={StaticResource SecondsConverter}}"
                                     Command="{Binding JumpToClickCommand}" Classes="hyperlink"
                                     ToolTip.Tip="{DynamicResource String.Navigate.JumpTo}"
                                     FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <StackPanel Grid.Row="1" Grid.Column="1" Name="PlaybackNavigationControls" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Button Command="{Binding Prev20GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Previous20}" Content="&lt;&lt;&lt;" />
-                                <Button Command="{Binding Prev10GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Previous10}" Content="&lt;&lt;" />
-                                <Button Command="{Binding PrevGopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Previous}" Content="&lt;" />
-                                <Button Command="{Binding PreviousFrameCommand}" Classes="CenterBtn"
-                                        IsVisible="{Binding UsesFrameAccurateCut}"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.PreviousFrame}" Content="|&lt;" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !IsPreviewingResult}">
+                                    <!-- 智能剪辑多两个逐帧按钮，窄窗口放不下时先收起跨度最大的一对。 -->
+                                    <Button Command="{Binding Prev20GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Previous20}" Content="&lt;&lt;&lt;">
+                                        <Button.IsVisible>
+                                            <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                <Binding Path="#ResultPreviewSlot.IsVisible" />
+                                                <Binding Path="!UsesFrameAccurateCut" />
+                                            </MultiBinding>
+                                        </Button.IsVisible>
+                                    </Button>
+                                    <Button Command="{Binding Prev10GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Previous10}" Content="&lt;&lt;" />
+                                    <Button Command="{Binding PrevGopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Previous}" Content="&lt;" />
+                                    <Button Command="{Binding PreviousFrameCommand}" Classes="CenterBtn"
+                                            IsVisible="{Binding UsesFrameAccurateCut}"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.PreviousFrame}" Content="|&lt;" />
+                                </StackPanel>
+                                <Button Command="{Binding PreviousJointCommand}" Classes="CenterBtn" IsVisible="{Binding IsPreviewingResult}"
+                                        ToolTip.Tip="{DynamicResource String.ResultPreview.PreviousJointTip}"
+                                        Content="{DynamicResource String.ResultPreview.PreviousJoint}" Padding="8,6" />
                                 <Button Name="PlayPauseButton" Command="{Binding TogglePlaybackCommand}"
                                         Classes="CenterBtn" Width="38" Margin="4,0"
                                         ToolTip.Tip="{Binding PlaybackButtonToolTip}">
@@ -1462,22 +1527,35 @@
                                         </ContextMenu>
                                     </Button.ContextMenu>
                                 </Button>
-                                <Button Command="{Binding NextFrameCommand}" Classes="CenterBtn"
-                                        IsVisible="{Binding UsesFrameAccurateCut}"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.NextFrame}" Content="&gt;|" />
-                                <Button Command="{Binding NextGopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Next}" Content="&gt;" />
-                                <Button Command="{Binding Next10GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Next10}" Content="&gt;&gt;" />
-                                <Button Command="{Binding Next20GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Next20}" Content="&gt;&gt;&gt;" />
+                                <Button Command="{Binding NextJointCommand}" Classes="CenterBtn" IsVisible="{Binding IsPreviewingResult}"
+                                        ToolTip.Tip="{DynamicResource String.ResultPreview.NextJointTip}"
+                                        Content="{DynamicResource String.ResultPreview.NextJoint}" Padding="8,6" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !IsPreviewingResult}">
+                                    <Button Command="{Binding NextFrameCommand}" Classes="CenterBtn"
+                                            IsVisible="{Binding UsesFrameAccurateCut}"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.NextFrame}" Content="&gt;|" />
+                                    <Button Command="{Binding NextGopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Next}" Content="&gt;" />
+                                    <Button Command="{Binding Next10GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Next10}" Content="&gt;&gt;" />
+                                    <Button Command="{Binding Next20GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Next20}" Content="&gt;&gt;&gt;">
+                                        <Button.IsVisible>
+                                            <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                <Binding Path="#ResultPreviewSlot.IsVisible" />
+                                                <Binding Path="!UsesFrameAccurateCut" />
+                                            </MultiBinding>
+                                        </Button.IsVisible>
+                                    </Button>
+                                </StackPanel>
                             </StackPanel>
                             <TextBlock Grid.Row="0" Grid.Column="2" HorizontalAlignment="Left" Text="!" Width="28" TextAlignment="Center" VerticalAlignment="Center"
                                        IsVisible="{Binding HasPlaybackAudioProblem}"
                                        ToolTip.Tip="{Binding PlaybackAudioStatusText}" />
                             <!-- 摘要放在保存按钮上方；窄窗口截断文字，不挤占播放操作。 -->
                             <Grid Grid.Row="0" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="6"
-                                  MaxWidth="240" Margin="34,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                  MaxWidth="240" Margin="34,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  IsVisible="{Binding !IsPreviewingResult}">
                                 <TextBlock Text="{Binding SelectedClipsSummaryStr}" FontSize="11"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            ToolTip.Tip="{Binding SelectedClipsSummaryStr}"
@@ -1485,6 +1563,9 @@
                                 <TextBlock Grid.Column="1" Text="{Binding SelectedClipEstimatedSizeStr, Mode=OneWay}"
                                            FontSize="11" VerticalAlignment="Center" />
                             </Grid>
+                            <TextBlock Grid.Row="0" Grid.Column="2" IsVisible="{Binding IsPreviewingResult}" Text="{Binding ResultSourceTimeText}"
+                                       FontSize="11" FontFeatures="tnum" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
                             <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="10"
                                   VerticalAlignment="Center">
                                 <Grid Name="PlaybackAudioControls" ColumnDefinitions="28,*"
@@ -1507,9 +1588,23 @@
                                                 ToolTip.Tip="{DynamicResource String.Playback.Volume}" />
                                     </Grid>
                                 </Grid>
-                                <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto" ColumnSpacing="2"
+                                <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="2"
                                       HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button Command="{Binding ClipOutputCommand}"
+                                    <Panel Name="ResultPreviewSlot">
+                                        <Button Name="ResultPreviewButton" Command="{Binding StartResultPreviewCommand}" Height="32" MinHeight="0" MinWidth="0"
+                                                AutomationProperties.Name="{DynamicResource String.ResultPreview.Start}"
+                                                IsVisible="{Binding !IsPreviewingResult}" Padding="8,0" Margin="0,0,4,0"
+                                                VerticalAlignment="Center" VerticalContentAlignment="Center">
+                                            <ToolTip.Tip>
+                                                <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.StartTip}" />
+                                            </ToolTip.Tip>
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Image Classes="theme-icon" Height="16" VerticalAlignment="Center" Source="{DynamicResource Icon.preview}" />
+                                                <TextBlock Text="{DynamicResource String.ResultPreview.Start}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Panel>
+                                    <Button Grid.Column="1" Command="{Binding ClipOutputCommand}"
                                             Classes="accent" Classes.apply-joiner="{Binding IsEditingJoinerEntry}" Height="32" MinHeight="0"
                                             HorizontalAlignment="Right" VerticalAlignment="Center"
                                             VerticalContentAlignment="Center"
@@ -1537,7 +1632,7 @@
                                         </StackPanel>
                                     </Button>
                                     <!-- 勾选多个片段时选择导出方式；只切换方式，不立即导出。 -->
-                                    <Button Grid.Column="1" Name="OutputModeButton" IsVisible="{Binding CanChooseOutputMode}"
+                                    <Button Grid.Column="2" Name="OutputModeButton" IsVisible="{Binding CanChooseOutputMode}"
                                             Classes="accent" Width="22" Height="32" MinWidth="0" MinHeight="0" Padding="0"
                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                             AutomationProperties.Name="{DynamicResource String.ClipOutput.ModeTip}"
@@ -1604,8 +1699,8 @@
                     <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.15" /></Transitions>
                 </Border.Transitions>
                 <Grid RowDefinitions="Auto,Auto" RowSpacing="8" MaxWidth="1200">
-                    <Slider Name="FullScreenSeekSlider" Focusable="True" Minimum="0" Maximum="{Binding DurationMax}"
-                            Value="{Binding CurrentTime, Mode=OneWay}" SmallChange="5" LargeChange="30"
+                    <Slider Name="FullScreenSeekSlider" Focusable="True" Minimum="0" Maximum="{Binding DisplayedDuration}"
+                            Value="{Binding DisplayedTime, Mode=OneWay}" SmallChange="5" LargeChange="30"
                             HorizontalAlignment="Stretch" Foreground="White" />
                     <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="16">
                         <Button Name="FullScreenPlayPauseButton" Classes="fullscreen-action"
@@ -1621,10 +1716,10 @@
                         </Button>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock Foreground="White" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                                       FontFeatures="tnum" Text="{Binding CurrentTime, Converter={StaticResource SecondsConverter}}" />
+                                       FontFeatures="tnum" Text="{Binding DisplayedTime, Converter={StaticResource SecondsConverter}}" />
                             <TextBlock Foreground="#BFC3CA" Text="/" />
                             <TextBlock Foreground="#BFC3CA" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                                       FontFeatures="tnum" Text="{Binding DurationMax, Converter={StaticResource SecondsConverter}}" />
+                                       FontFeatures="tnum" Text="{Binding DisplayedDuration, Converter={StaticResource SecondsConverter}}" />
                             <TextBlock Foreground="#FFD287" Text="!" IsVisible="{Binding HasPlaybackAudioProblem}"
                                        ToolTip.Tip="{Binding PlaybackAudioStatusText}" />
                         </StackPanel>

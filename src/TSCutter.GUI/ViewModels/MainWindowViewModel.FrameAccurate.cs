@@ -223,7 +223,7 @@ public partial class MainWindowViewModel
         MergeSelectedClipsCommand.NotifyCanExecuteChanged();
     }
 
-    private bool CanStepFrame => UsesFrameAccurateCut && CanEditVideo;
+    private bool CanStepFrame => UsesFrameAccurateCut && CanEditVideo && !IsPreviewingResult;
 
     [RelayCommand(CanExecute = nameof(CanStepFrame))]
     private Task PreviousFrameAsync() => StepFrameAsync(-1);

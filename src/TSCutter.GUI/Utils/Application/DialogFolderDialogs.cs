@@ -21,7 +21,7 @@ internal static class DialogFolderDialogs
         this IDialogService dialogs, INotifyPropertyChanged owner, OpenFileDialogSettings settings)
     {
         settings.SuggestedStartLocation = await DialogFolderMemory.Shared.ImportStartAsync();
-        var files = await ShowAsync(() => dialogs.ShowOpenFilesDialogAsync(owner, settings), []);
+        var files = await ShowAsync(owner, () => dialogs.ShowOpenFilesDialogAsync(owner, settings), []);
         // 多选时文件都在同一目录，取第一个即可。
         DialogFolderMemory.Shared.RememberImport(files.FirstOrDefault()?.LocalPath);
         return files;
@@ -31,7 +31,7 @@ internal static class DialogFolderDialogs
         this IDialogService dialogs, INotifyPropertyChanged owner, OpenFolderDialogSettings settings)
     {
         settings.SuggestedStartLocation = await DialogFolderMemory.Shared.ImportStartAsync();
-        var folder = await ShowAsync(() => dialogs.ShowOpenFolderDialogAsync(owner, settings), null);
+        var folder = await ShowAsync(owner, () => dialogs.ShowOpenFolderDialogAsync(owner, settings), null);
         DialogFolderMemory.Shared.RememberImport(folder?.LocalPath);
         return folder;
     }
@@ -42,7 +42,14 @@ internal static class DialogFolderDialogs
     {
         settings.SuggestedStartLocation = await DialogFolderMemory.Shared.ExportStartAsync(
             MediaFileAccess.Current.DefaultOutputDirectory ?? defaultFolder);
-        var file = await ShowAsync(() => dialogs.ShowSaveFileDialogAsync(owner, settings), null);
+        return await ShowSaveFileInFolderAsync(dialogs, owner, settings);
+    }
+
+    /// <summary>从 <paramref name="settings"/> 中已指定的目录开始，确认后同样记住所选目录。</summary>
+    public static async Task<IDialogStorageFile?> ShowSaveFileInFolderAsync(
+        this IDialogService dialogs, INotifyPropertyChanged owner, SaveFileDialogSettings settings)
+    {
+        var file = await ShowAsync(owner, () => dialogs.ShowSaveFileDialogAsync(owner, settings), null);
         DialogFolderMemory.Shared.RememberExport(file?.LocalPath);
         return file;
     }
@@ -53,14 +60,16 @@ internal static class DialogFolderDialogs
     {
         settings.SuggestedStartLocation = await DialogFolderMemory.Shared.ExportStartAsync(
             MediaFileAccess.Current.DefaultOutputDirectory ?? defaultFolder);
-        var folder = await ShowAsync(() => dialogs.ShowOpenFolderDialogAsync(owner, settings), null);
+        var folder = await ShowAsync(owner, () => dialogs.ShowOpenFolderDialogAsync(owner, settings), null);
         DialogFolderMemory.Shared.RememberExportFolder(folder?.LocalPath);
         return folder;
     }
 
     // 所属窗口已关闭时对话框服务找不到它，会抛出 ViewNotRegisteredException。
-    private static async Task<T> ShowAsync<T>(Func<Task<T>> show, T cancelled)
+    private static async Task<T> ShowAsync<T>(INotifyPropertyChanged owner, Func<Task<T>> show, T cancelled)
     {
+        if (owner is IPickerOwner pickerOwner)
+            await pickerOwner.PrepareForPickerAsync();
         try
         {
             return await show();

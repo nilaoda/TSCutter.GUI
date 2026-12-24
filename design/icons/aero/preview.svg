@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<defs>
+  <linearGradient id="glass" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#7E97A6"/><stop offset="100%" stop-color="#16232C"/></linearGradient>
+  <linearGradient id="gloss" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#9FB9C7"/></linearGradient>
+  <linearGradient id="blue" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#C0F2FF"/><stop offset="100%" stop-color="#138BD0"/></linearGradient>
+  <linearGradient id="metal" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#8DABBB"/></linearGradient>
+</defs>
+<path d="M5 4.5h22a2.5 2.5 0 0 1 2.5 2.5v18a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 25V7A2.5 2.5 0 0 1 5 4.5Z" fill="url(#metal)" stroke="#2C414E" stroke-linejoin="round"/>
+<path d="M5.5 7h21v18h-21Z" fill="url(#glass)" stroke="#2C414E" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M6 7.5h20v6Q16 17 6 13.5Z" fill="url(#gloss)" opacity="0.45"/>
+<circle cx="16" cy="16" r="9.5" fill="url(#blue)" stroke="#FFFFFF" stroke-width="1"/>
+<path d="M8.4 13.8a7.9 7.9 0 0 1 15.2 0Q16 16.6 8.4 13.8Z" fill="#FFFFFF" opacity="0.35"/>
+<path d="M12 10v12l10-6Z" fill="#FFFFFF" stroke="#0B5C8E" stroke-width="0.6" stroke-linejoin="round"/>
+</svg>

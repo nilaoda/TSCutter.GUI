@@ -61,10 +61,10 @@ public partial class MainWindowViewModel
         RequestStripWaveform();
         // 播放会话按启动时的延迟输出声音：正在播放时按新延迟重新开始，暂停保留的会话也不再沿用。
         var resume = IsPlaybackActive;
-        var end = playbackSession?.EndSeconds;
+        var range = playbackSession?.Range ?? default;
         StopPlaybackSession();
         if (resume)
-            _ = StartPlaybackWithOptions(CurrentTime, end);
+            _ = RestartPlaybackAsync(range);
     }
 
     [RelayCommand]

@@ -7,3 +7,6 @@ namespace TSCutter.GUI.Models.Editing;
 /// <param name="IsIncluded">是否参与导出；不参与的片段画成细线。</param>
 public readonly record struct ClipTimelineRange(double Start, double End, bool IsActive,
     string Name = "", string Notes = "", string Color = "", bool Removed = false, bool IsIncluded = true);
+
+/// <summary>预览成片时原片时间轴上会输出的一段，按输出顺序排列；相邻两段之间是一个接缝。</summary>
+public readonly record struct TimelineKeptRange(double Start, double End);

@@ -260,6 +260,34 @@
             </DrawingGroup>
         </DrawingImage.Drawing>
     </DrawingImage>
+    <DrawingImage x:Key="Icon.preview">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0 H32 V32 H0 Z" />
+                <GeometryDrawing Geometry="F1 M9 5h14M7 10h18a2.75 2.75 0 0 1 2.75 2.75v12A2.75 2.75 0 0 1 25 27.5H7a2.75 2.75 0 0 1-2.75-2.75v-12A2.75 2.75 0 0 1 7 10Z">
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="1.8" LineCap="Round" LineJoin="Round">
+                            <Pen.Brush>
+                                <SolidColorBrush Color="#ECECEF" Opacity="1" />
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M13 14.5v8.5l7.5-4.25Z">
+                    <GeometryDrawing.Brush>
+                        <SolidColorBrush Color="#ECECEF" Opacity="1" />
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="1.2" LineCap="Flat" LineJoin="Round">
+                            <Pen.Brush>
+                                <SolidColorBrush Color="#ECECEF" Opacity="1" />
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
     <DrawingImage x:Key="Icon.cut-frame">
         <DrawingImage.Drawing>
             <DrawingGroup>

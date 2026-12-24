@@ -99,6 +99,8 @@ public static class ShortcutCatalog
             new(text.String_Shortcuts_Group_Playback,
             [
                 new(text.String_Shortcuts_TogglePlayback, space, space),
+                new(text.String_Shortcuts_ResultJoints, "←" + Pair + "→", "←" + Pair + "→"),
+                new(text.String_Shortcuts_ExitResultPreview, "Esc", "Esc"),
                 new(text.String_Shortcuts_ToggleFullScreen, "F11", "⌃⌘F"),
                 new(text.String_Shortcuts_ExitFullScreen, "Esc", "Esc")
             ]),

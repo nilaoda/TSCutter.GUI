@@ -141,6 +141,10 @@ public partial class VideoInstance
         }
     }
 
+    /// <summary>按平均帧率计算的一帧时长；帧率未知时按 25 帧。</summary>
+    internal double FrameSeconds => Inited && inVideoStream.AvgFrameRate is { num: > 0, den: > 0 } rate
+        ? rate.den / (double)rate.num : 1.0 / 25;
+
     private FrameWindow DecodeFrameWindow(long targetPts, int before, int after, int maxWidth, int maxHeight,
         CancellationToken token)
     {
