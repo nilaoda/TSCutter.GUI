@@ -23,7 +23,7 @@
             <Setter Property="Margin" Value="0" />
         </Style>
         <!-- 共用模板保留行为，普通控件去除圆角和内高光。 -->
-        <Style Selector="^ Button /template/ Border#DesktopButtonBorder, ^ Button /template/ Border#DesktopButtonHighlight, ^ TabItem /template/ Border#DesktopTabBorder, ^ TabItem /template/ Border#DesktopTabHighlight, ^ Slider /template/ primitives|Track primitives|Thumb /template/ Border#DesktopSliderThumb">
+        <Style Selector="^ Button /template/ Border#DesktopButtonBorder, ^ Button /template/ Border#DesktopButtonHighlight, ^ ToggleButton /template/ Border#DesktopButtonBorder, ^ ToggleButton /template/ Border#DesktopButtonHighlight, ^ TabItem /template/ Border#DesktopTabBorder, ^ TabItem /template/ Border#DesktopTabHighlight, ^ Slider /template/ primitives|Track primitives|Thumb /template/ Border#DesktopSliderThumb">
             <Setter Property="CornerRadius" Value="0" />
         </Style>
         <Style Selector="^ Button:not(.hyperlink):not(.desktop-template-button):focus /template/ Border#DesktopButtonHighlight, ^ Button[IsDefault=True]:not(.desktop-template-button) /template/ Border#DesktopButtonHighlight">
