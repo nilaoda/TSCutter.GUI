@@ -32,7 +32,7 @@ public sealed class RemuxExportSettings
     };
 
     [JsonIgnore]
-    public bool IsValid => (RemuxContainers.IsValid(Container) ||
+    public bool IsValid => (RemuxContainers.IsValid(Container) || Disc is null && Container == "ts" ||
         Disc is { Kind: DiscKind.Dvd } && Container == "vob" ||
         Disc is { Kind: DiscKind.BluRay } && Container == "m2ts") && ReferenceVideoIndex >= 0 &&
         double.IsFinite(TimelineOriginSeconds) && StreamIndices is { Count: > 0 and <= 256 } &&

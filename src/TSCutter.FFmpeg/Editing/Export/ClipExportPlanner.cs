@@ -77,11 +77,15 @@ internal static class ClipExportPlanner
     public static ClipExportPlan Plan(RemuxExportRequest request, ClipExportOptions options)
     {
         var first = request.Segments[0];
-        var m2ts = first.Settings.Container == "m2ts";
-        return new(ClipExportRoute.Remux, first.SourcePath, request.OutputPath, m2ts)
+        var container = first.Settings.Container;
+        var ts = RemuxContainers.IsTransportStream(container);
+        var processing = ts ? options.OutputProcessing : TsOutputProcessing.None;
+        if (container == "m2ts")
+            processing &= ~TsOutputProcessing.RemoveStuffingPackets;
+        return new(ClipExportRoute.Remux, first.SourcePath, request.OutputPath, ts)
         {
             Remux = request,
-            OutputProcessing = m2ts ? options.OutputProcessing & ~TsOutputProcessing.RemoveStuffingPackets : TsOutputProcessing.None
+            OutputProcessing = processing
         };
     }
 

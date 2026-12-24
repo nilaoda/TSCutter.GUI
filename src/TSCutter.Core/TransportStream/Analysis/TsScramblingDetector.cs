@@ -55,10 +55,7 @@ public static class TsScramblingDetector
         var savedPosition = input.Position;
         try
         {
-            input.Position = 0;
-            Span<byte> header = stackalloc byte[16];
-            var read = input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
-            if (HasContainerHeader(header[..read], input.Length))
+            if (HasContainerHeader(input))
                 return new(default, false, [], [], knownContainer: true);
             input.Position = 0;
             return Scan(input, mode, cancellationToken);
@@ -67,6 +64,15 @@ public static class TsScramblingDetector
         {
             input.Position = savedPosition;
         }
+    }
+
+    /// <summary>流的开头是 MP4、MKV 等容器的文件头。不恢复流位置。</summary>
+    internal static bool HasContainerHeader(Stream input)
+    {
+        input.Position = 0;
+        Span<byte> header = stackalloc byte[16];
+        var read = input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false);
+        return HasContainerHeader(header[..read], input.Length);
     }
 
     // 正向容器头优先于其载荷里的 TS 同步序列；这里只确认有界头部，不解析媒体内容。

@@ -153,7 +153,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         if (task.FrameAccurate is { } frameAccurate)
             return (ExportKind.FrameAccurate, frameAccurate.Container is "ts" or "m2ts");
         if (task.RemuxSettings is { } settings)
-            return (ContainerKind(settings.Container), settings.Container == "m2ts");
+            return (ContainerKind(settings.Container), RemuxContainers.IsTransportStream(settings.Container));
         // 换封装时检测的是封装前的 TS 数据。
         if (task.RemuxContainer is { } container)
             return (ContainerKind(container), true);
@@ -485,6 +485,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
 
     private static ExportKind ContainerKind(string container) => container switch
     {
+        "ts" => ExportKind.TsRemux,
         "m2ts" => ExportKind.M2tsRemux,
         "mkv" => ExportKind.MkvRemux,
         "webm" => ExportKind.WebmRemux,

@@ -46,7 +46,8 @@ public partial class MainWindowViewModel
         var video = _videoInstance;
         var settings = CurrentRemuxSettings!.Snapshot();
         var dialog = _dialogService.CreateViewModel<RemuxExportOptionsViewModel>();
-        var processing = GetTsOutputProcessingNames(standardTs: false);
+        // 光盘只写 M2TS，文件只写普通 TS。
+        var processing = GetTsOutputProcessingNames(standardTs: settings.Disc is null);
         dialog.Initialize(settings, video!.ExportTracks.Where(track => !track.IsVideoTimecode).Select(track => new RemuxExportTrackChoice
         {
             Index = track.Index, Description = track.Description,

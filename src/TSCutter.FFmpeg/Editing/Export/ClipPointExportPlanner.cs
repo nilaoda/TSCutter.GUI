@@ -45,7 +45,8 @@ internal static class ClipPointExportPlanner
     }
 
     /// <summary>
-    /// 剪辑输出的格式：TS、M2TS、MKV、MP4，以及只用于非 TS 来源的 MOV、M4V、WebM；TS 输出须与 TS 来源的包长一致。
+    /// 剪辑输出的格式：TS、M2TS、MKV、MP4，以及只用于非 TS 来源的 MOV、M4V、WebM。TS 来源输出 TS 时包长须与来源一致，
+    /// 其他来源可以输出 TS，不能输出 M2TS。
     /// <paramref name="sourceTs"/> 是来源的 TS 格式，不是 TS 时为 null。
     /// </summary>
     public static void CheckContainer(string outputPath, string? sourceTs)
@@ -54,7 +55,7 @@ internal static class ClipPointExportPlanner
         if (container is not ("ts" or "m2ts") && !RemuxContainers.IsValid(container) ||
             sourceTs is not null && RemuxContainers.NeedsMatchingSource(container))
             throw new ClipExportPlanException(ClipExportPlanError.UnsupportedContainer, Path.GetExtension(outputPath));
-        if (container is "ts" or "m2ts" && container != sourceTs)
+        if (container is "ts" or "m2ts" && container != (sourceTs ?? "ts"))
             throw new ClipExportPlanException(ClipExportPlanError.TsOutputNeedsTsSource, sourceTs ?? "");
     }
 
@@ -98,7 +99,7 @@ internal static class ClipPointExportPlanner
             var settings = ClipOutputSettings.None with { Processing = options.Processing };
             var plan = await PlanAsync(Path.GetFileName(outputPath), inputPath, cutOutput, cutContainer, sourceTs, points, index,
                 null, null, settings, null, options.TimestampsNormalized is { } normalized ? () => normalized(outputPath) : null,
-                token).ConfigureAwait(false);
+                token, options.UnsupportedTracksExcluded).ConfigureAwait(false);
             if (remuxAfter)
                 return plan with { Task = plan.Task.ThenRemux(outputPath, container) };
             if (options.Prepare is { } prepare)
@@ -122,7 +123,8 @@ internal static class ClipPointExportPlanner
     /// </summary>
     public static async Task<CutPlan> PlanAsync(string label, string inputPath, string outputPath, string container,
         string? sourceTs, ClipPointFile points, MediaClipIndex? index, int? programId, int? videoPid, ClipOutputSettings options,
-        TsCheckResult? catalog, Action? timestampsNormalized, CancellationToken token)
+        TsCheckResult? catalog, Action? timestampsNormalized, CancellationToken token,
+        Action<string, IReadOnlyList<string>>? tracksExcluded = null)
     {
         var remove = points.ClipMode == ClipListMode.Remove;
         var frameAccurate = points.CutMode == ClipCutMode.FrameAccurate;
@@ -140,7 +142,7 @@ internal static class ClipPointExportPlanner
         if (frameAccurate)
         {
             var settings = ClipCutPlanning.FrameAccurateSettings(inputPath, index!, container, sourceTs, programId,
-                options.ExcludedPids, options.AudioDelayMs);
+                options.ExcludedPids, options.AudioDelayMs, tracksExcluded);
             var segments = keptRanges is not null
                 ? keptRanges.Select(range => ClipExportSegments.FrameAccurate(inputPath,
                     ClipCutPlanning.AlignFieldBoundaries(range, index!), settings, endExclusive: true)).ToList()
@@ -156,11 +158,11 @@ internal static class ClipPointExportPlanner
         {
             if (sourceTs is not null)
                 throw new ClipExportPlanException(ClipExportPlanError.PointsTimeBased);
-            var settings = ClipCutPlanning.RemuxSettings(inputPath, index!, container, programId, options.AudioDelayMs);
+            var settings = ClipCutPlanning.RemuxSettings(inputPath, index!, container, programId, options.AudioDelayMs, tracksExcluded);
             IReadOnlyList<RemuxExportSegment> segments = keptRanges is not null
                 ? keptRanges.Select(range => ClipExportSegments.Remux(inputPath, range, settings, endExclusive: true)).ToArray()
                 : ClipCutPlanning.MergedRemuxSegments(inputPath, clips, settings);
-            return new CutPlan(ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, segments)), remove, false, requested,
+            return new CutPlan(ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, segments), options.Processing), remove, false, requested,
                 ClipCutPlanning.RemuxSpans(segments), removedApplied);
         }
 

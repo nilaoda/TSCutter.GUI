@@ -40,7 +40,9 @@ public static class ClipExportSettings
         {
             AVMediaType.AVMEDIA_TYPE_VIDEO => stream.Index == videoIndex ||
                 stream.IsAttachedPicture && RemuxContainers.HoldsCover(container),
-            AVMediaType.AVMEDIA_TYPE_AUDIO => true,
+            AVMediaType.AVMEDIA_TYPE_AUDIO => remux is null || container != "ts" || RemuxExportService.CanCopyTrack(container, stream),
+            // MP4、MKV 等来源的字幕写入 TS 后无法识别，不输出。
+            AVMediaType.AVMEDIA_TYPE_SUBTITLE when remux is not null && disc is null && ts => false,
             AVMediaType.AVMEDIA_TYPE_SUBTITLE => FrameAccurateExportService.IsTextSubtitle(stream.Codecpar.CodecId) && !ts ||
                 ts && stream.Codecpar.CodecId is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
                 FrameAccurateExportService.IsDiscSubtitle(disc, container, stream.Codecpar.CodecId),

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Muxing;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Editing;
@@ -62,7 +63,8 @@ internal sealed unsafe class RemuxExportService
 
     internal static string FormatName(string container) => container switch
     {
-        "mp4" or "m4v" => "mp4", "mov" => "mov", "mkv" => "matroska", "webm" => "webm", "vob" => "vob", "m2ts" => "mpegts",
+        "mp4" or "m4v" => "mp4", "mov" => "mov", "mkv" => "matroska", "webm" => "webm", "vob" => "vob",
+        "ts" or "m2ts" => "mpegts",
         _ => throw new RemuxExportException(RemuxExportError.UnsupportedContainer)
     };
 
@@ -72,7 +74,7 @@ internal sealed unsafe class RemuxExportService
     private static bool HasTimecode(MediaStream stream) =>
         stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && stream.Metadata.TryGetValue("timecode", out _);
 
-    private static readonly string[] ContainerFormats = ["mp4", "mov", "m4v", "mkv", "webm", "m2ts", "vob"];
+    private static readonly string[] ContainerFormats = ["mp4", "mov", "m4v", "mkv", "webm", "ts", "m2ts", "vob"];
 
     /// <summary>
     /// 普通文件默认输出的容器：MP4、MKV 及同类文件保持扩展名表示的格式。MOV、M4V、WebM 放不下要输出的轨道，
@@ -99,9 +101,13 @@ internal sealed unsafe class RemuxExportService
         return SourceContainer(input, path);
     }
 
+    internal static bool CanCopyTrack(string container, MediaStream stream) => CanCopyTrack(container, (AVStream*)stream);
+
     /// <summary>该容器能否不转码保留轨道。</summary>
-    private static bool CanCopyTrack(string container, AVStream* stream)
+    internal static bool CanCopyTrack(string container, AVStream* stream)
     {
+        if (container == "ts")
+            return SupportsTsTrack(stream);
         var type = stream->codecpar->codec_type;
         var codec = stream->codecpar->codec_id;
         if (type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT)
@@ -114,12 +120,21 @@ internal sealed unsafe class RemuxExportService
         return format != null && FF.avformat_query_codec(format, codec, 0) > 0 || SupportsNativeDiscTrack(container, codec);
     }
 
+    /// <summary>
+    /// MP4、MKV 等来源的轨道能否写入 TS。文字字幕、封面与附件没有对应的 TS 流类型，PGS 与蓝光 PCM 的流类型只用于 M2TS；
+    /// VC-1 在 MKV 中可能省略帧起始码；AAC 的 LD、ELD 与 USAC 等档次不能用 ADTS 表示。
+    /// </summary>
+    private static bool SupportsTsTrack(AVStream* stream)
+    {
+        return (stream->disposition & 1024) == 0 && TransportStreamMuxer.Supports(stream->codecpar);
+    }
+
     // MKV 的 PGS 会补齐起点显示状态；其他位图格式仍需独立处理其显示集合。
-    private static bool SupportsSubtitle(string container, AVCodecID codec) =>
-        codec is AVCodecID.AV_CODEC_ID_MOV_TEXT or AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA or
+    private static bool SupportsSubtitle(string container, AVCodecID codec) => container != "ts" &&
+        (codec is AVCodecID.AV_CODEC_ID_MOV_TEXT or AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA or
             AVCodecID.AV_CODEC_ID_SUBRIP or AVCodecID.AV_CODEC_ID_TEXT or AVCodecID.AV_CODEC_ID_WEBVTT ||
         container is "mkv" or "vob" or "m2ts" &&
-        codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE;
+        codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
 
     private static ExportModifiers Export(RemuxExportRequest request, IProgress<RemuxExportProgress>? progress,
         CancellationToken token, ExportTsCheckSession? checkSession = null, JoinerTranscodeService? normalizer = null)
@@ -129,16 +144,18 @@ internal sealed unsafe class RemuxExportService
         var prepared = new List<PreparedSegment>();
         AVFormatContext* output = null;
         M2tsAvioWriteContext? avioWriter = null;
-        HevcMp4PacketConverter?[] hevc = [];
+        IVideoPacketConverter?[] converters = [];
+        TransportStreamMuxer? muxer = null;
         AVIOInterruptCB_callback interrupt = _ => token.IsCancellationRequested ? 1 : 0;
         var access = MediaFileAccessHost.Current;
         access.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!,
             $".tscutter-{Guid.NewGuid():N}.tmp");
-        // M2TS 输出按顺序写出，可通过自定义 AVIO 写回调把封装器生成的最终字节交给检测会话；
+        // TS 与 M2TS 输出按顺序写出，可通过自定义 AVIO 写回调把封装器生成的最终字节交给检测会话；
         // MP4/MKV/VOB 的输出管线需要回写，不接入 TS 检测。
         var temporaryOwned = false;
-        var useCustomAvio = checkSession is not null && request.Segments[0].Settings.Container == "m2ts";
+        var transportStream = RemuxContainers.IsTransportStream(request.Segments[0].Settings.Container);
+        var useCustomAvio = checkSession is not null && transportStream;
         try
         {
             foreach (var segment in request.Segments)
@@ -157,14 +174,14 @@ internal sealed unsafe class RemuxExportService
                 throw new OutOfMemoryException();
             output->interrupt_callback = new AVIOInterruptCB { callback = interrupt };
             // 将显示时间起点设为零并保留 B 帧的解码预滚；MP4 通过编辑列表处理。
-            output->avoid_negative_ts = first.Segment.Settings.Container is "vob" or "m2ts" ? 1 : 0;
+            output->avoid_negative_ts = transportStream || first.Segment.Settings.Container == "vob" ? 1 : 0;
             // MOV 仅在 FF_COMPLIANCE_UNOFFICIAL 模式下写入 dvcC/dvvC。
             // 否则虽然会保留 RPU 数据，却会丢失杜比视界配置。
             output->strict_std_compliance = -1;
             CreateStreams(output, first, normalizer);
             foreach (var item in prepared.Skip(1))
                 CheckCompatibility(first, item, !request.UseFirstTrackMetadata, normalizer);
-            hevc = new HevcMp4PacketConverter?[output->nb_streams];
+            converters = new IVideoPacketConverter?[output->nb_streams];
             if (RemuxContainers.IsMp4Family(first.Segment.Settings.Container))
             {
                 for (var index = 0; index < output->nb_streams; index++)
@@ -172,19 +189,25 @@ internal sealed unsafe class RemuxExportService
                     var stream = output->streams[index];
                     if (stream->codecpar->codec_id != AVCodecID.AV_CODEC_ID_HEVC || (stream->disposition & 1024) != 0)
                         continue;
-                    hevc[index] = HevcMp4PacketConverter.Create(stream->codecpar);
+                    converters[index] = HevcMp4PacketConverter.Create(stream->codecpar);
                     // 参数集只在码流中：按各片段起点关键帧中的参数集补全配置记录，改标 hvc1／dvh1。
                     var outputIndex = index;
-                    if (hevc[index] is null && prepared.All(item => item.Segment.Settings.Disc is null) &&
+                    if (converters[index] is null && prepared.All(item => item.Segment.Settings.Disc is null) &&
                         HevcInBandConfiguration.TryFill(stream->codecpar,
                             prepared.Select(item => (item.Segment.SourcePath, item.Streams[outputIndex], (double?)item.Start)), token))
                         stream->codecpar->codec_tag = RemuxCodecTag.Select("mp4", stream->codecpar);
                 }
             }
+            else if (first.Segment.Settings.Container == "ts")
+            {
+                for (var index = 0; index < output->nb_streams; index++)
+                    if (output->streams[index]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
+                        converters[index] = TsVideoPacketConverter.Create(output->streams[index]->codecpar);
+            }
             token.ThrowIfCancellationRequested();
             access.BeginMediaOutput(request.OutputPath, request.Segments.Select(segment => segment.SourcePath));
-            if (first.Segment.Settings.Container == "m2ts" && AudioRebuild.TsOutputFile.CreateProcessedOnly(temporary,
-                    TsPacketLayout.M2tsPacketSize) is { } processed)
+            if (transportStream && AudioRebuild.TsOutputFile.CreateProcessedOnly(temporary,
+                    first.Segment.Settings.Container == "m2ts" ? TsPacketLayout.M2tsPacketSize : TsUtil.TsPacketSize) is { } processed)
             {
                 // 输出处理（起始时间归零、去除空包）：封装器的输出经处理后再写入文件，检测由处理后的输出流接收。
                 useCustomAvio = true;
@@ -208,7 +231,9 @@ internal sealed unsafe class RemuxExportService
                 FFmpegException.Check(FF.avio_open2(&output->pb, temporary, 2, &output->interrupt_callback, null));
             }
             AVDictionary* options = null;
-            try
+            if (first.Segment.Settings.Container == "ts")
+                muxer = CreateMuxer(output);
+            else try
             {
                 if (RemuxContainers.IsMp4Family(first.Segment.Settings.Container))
                 {
@@ -248,7 +273,7 @@ internal sealed unsafe class RemuxExportService
                 token.ThrowIfCancellationRequested();
                 EnsureUnchanged(item);
                 normalizer?.BeginSegment(item.Segment, item.Input, item.Start, item.End, offset);
-                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, hevc, token, (time, size) =>
+                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, muxer, token, (time, size) =>
                 {
                     bytes += size;
                     if (timer.Elapsed - lastReport < TimeSpan.FromMilliseconds(100))
@@ -273,7 +298,10 @@ internal sealed unsafe class RemuxExportService
             if (RemuxContainers.IsValid(first.Segment.Settings.Container))
                 CopyChapters(output, prepared);
             normalizer?.Finish(output);
-            FFmpegException.Check(FF.av_write_trailer(output));
+            if (muxer is not null)
+                muxer.Complete();
+            else
+                FFmpegException.Check(FF.av_write_trailer(output));
             if (useCustomAvio)
             {
                 // 自定义 AVIO 不能走 avio_closep 的 URL 关闭逻辑：先冲出封装器缓冲
@@ -315,7 +343,7 @@ internal sealed unsafe class RemuxExportService
                 }
                 FF.avformat_free_context(output);
             }
-            foreach (var converter in hevc)
+            foreach (var converter in converters)
                 converter?.Dispose();
             foreach (var item in prepared) item.Input.Dispose();
             if (temporaryOwned)
@@ -811,7 +839,7 @@ internal sealed unsafe class RemuxExportService
             var attachment = source->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT;
             var transcode = normalizer?.Transcodes(slot) == true;
             var cover = (source->disposition & 1024) != 0;
-            if (!transcode && (attachment ? first.Segment.Settings.Container != "mkv" :
+            if (!transcode && (first.Segment.Settings.Container == "ts" ? !SupportsTsTrack(source) : attachment ? first.Segment.Settings.Container != "mkv" :
                 cover && !RemuxContainers.HoldsCover(first.Segment.Settings.Container) ||
                 FF.avformat_query_codec(output->oformat, source->codecpar->codec_id, 0) <= 0 &&
                 !SupportsNativeDiscTrack(first.Segment.Settings.Container, source->codecpar->codec_id)))
@@ -842,6 +870,8 @@ internal sealed unsafe class RemuxExportService
                 FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
         }
         RemoveDurationTags(&output->metadata);
+        if (RemuxContainers.IsTransportStream(first.Segment.Settings.Container))
+            LimitServiceName(&output->metadata);
         // 源 MP4/MOV 的文件类型由复用器按输出格式重新写入，不作为元数据保留。
         foreach (var key in new[] { "major_brand", "minor_version", "compatible_brands" })
             FFmpegException.Check(FF.av_dict_set(&output->metadata, key, null!, 0));
@@ -1049,7 +1079,7 @@ internal sealed unsafe class RemuxExportService
     }
 
     private static double CopyPackets(AVFormatContext* output, PreparedSegment item, double offset, long[] lastDts,
-        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, HevcMp4PacketConverter?[] hevc,
+        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, IVideoPacketConverter?[] converters, TransportStreamMuxer? muxer,
         CancellationToken token, Action<double, int> report, JoinerTranscodeService? normalizer)
     {
         var pgs = ReadPgsPreroll(item, token);
@@ -1402,7 +1432,11 @@ internal sealed unsafe class RemuxExportService
             raw->stream_index = index;
             raw->pos = -1;
             var size = raw->size;
-            FFmpegException.Check(FF.av_interleaved_write_frame(output, hevc[index] is { } converter ? converter.Convert(raw) : raw));
+            var converted = converters[index] is { } converter ? Convert(converter, raw) : raw;
+            if (muxer is not null)
+                Mux(muxer, converted);
+            else
+                FFmpegException.Check(FF.av_interleaved_write_frame(output, converted));
             packetsWritten[index]++;
             needsTimestampBoundaryCheck[index] = false;
             // DVD 的短 GOP 可能在下一关键包之后才输出前导画面，始终读到显示时间更晚的画面为止。
@@ -1567,6 +1601,66 @@ internal sealed unsafe class RemuxExportService
             throw new RemuxExportException(RemuxExportError.NonMonotonicTimestamp, $"#{index}");
         lastDts[index] = raw->dts;
         FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+    }
+
+    /// <summary>
+    /// TS 中标题写为节目名称，长度用一个字节表示。超过时截短，不切开字符。
+    /// </summary>
+    internal static void LimitServiceName(AVDictionary** metadata)
+    {
+        foreach (var key in new[] { "title", "service_name" })
+        {
+            if (!new NativeMetadata(*metadata).TryGetValue(key, out var name) || Encoding.UTF8.GetByteCount(name) <= MaxServiceNameBytes)
+                continue;
+            var length = 0;
+            var bytes = 0;
+            foreach (var rune in name.EnumerateRunes())
+            {
+                if (bytes + rune.Utf8SequenceLength > MaxServiceNameBytes)
+                    break;
+                bytes += rune.Utf8SequenceLength;
+                length += rune.Utf16SequenceLength;
+            }
+            FFmpegException.Check(FF.av_dict_set(metadata, key, name[..length], 0));
+        }
+    }
+
+    private const int MaxServiceNameBytes = 250;
+
+    private static TransportStreamMuxer CreateMuxer(AVFormatContext* output)
+    {
+        try
+        {
+            return new TransportStreamMuxer(output);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new RemuxExportException(RemuxExportError.UnsupportedTrack, exception.Message);
+        }
+    }
+
+    private static void Mux(TransportStreamMuxer muxer, AVPacket* packet)
+    {
+        try
+        {
+            muxer.Write(packet);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new RemuxExportException(RemuxExportError.UnsupportedTrack, exception.Message);
+        }
+    }
+
+    private static AVPacket* Convert(IVideoPacketConverter converter, AVPacket* packet)
+    {
+        try
+        {
+            return converter.Convert(packet);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new RemuxExportException(RemuxExportError.UnsupportedTrack, $"#{packet->stream_index}: {exception.Message}");
+        }
     }
 
     internal static bool HasTimedAssEffects(AVPacket* packet)

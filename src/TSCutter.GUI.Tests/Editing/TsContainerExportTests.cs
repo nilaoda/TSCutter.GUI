@@ -340,15 +340,15 @@ public sealed class TsContainerExportTests
         return Task.CompletedTask;
     });
 
-    /// <summary>格式列表：来源默认的格式在前，其余先 MP4 后 MKV；只有所选格式就是源文件格式时才标为与源文件相同。</summary>
+    /// <summary>格式列表：来源默认的格式在前，其余依次为 MP4、MKV、TS，光盘标题没有 TS；只有所选格式就是源文件格式时才标为与源文件相同。</summary>
     [Theory]
-    [InlineData("mp4", true, null, "mp4,mkv")]
-    [InlineData("mkv", true, null, "mkv,mp4")]
-    [InlineData("mp4", false, null, "mp4,mkv")]
-    [InlineData("mkv", false, null, "mkv,mp4")]
-    [InlineData("mov", true, null, "mov,mp4,mkv")]
-    [InlineData("m4v", true, null, "m4v,mp4,mkv")]
-    [InlineData("webm", true, null, "webm,mp4,mkv")]
+    [InlineData("mp4", true, null, "mp4,mkv,ts")]
+    [InlineData("mkv", true, null, "mkv,mp4,ts")]
+    [InlineData("mp4", false, null, "mp4,mkv,ts")]
+    [InlineData("mkv", false, null, "mkv,mp4,ts")]
+    [InlineData("mov", true, null, "mov,mp4,mkv,ts")]
+    [InlineData("m4v", true, null, "m4v,mp4,mkv,ts")]
+    [InlineData("webm", true, null, "webm,mp4,mkv,ts")]
     [InlineData("vob", true, DiscKind.Dvd, "vob,mp4,mkv")]
     [InlineData("m2ts", true, DiscKind.BluRay, "m2ts,mp4,mkv")]
     public void TheSourceFormatComesFirst(string source, bool matchesFile, DiscKind? disc, string expected)

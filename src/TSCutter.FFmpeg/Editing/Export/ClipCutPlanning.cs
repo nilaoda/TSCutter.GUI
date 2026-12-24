@@ -36,26 +36,53 @@ internal static class ClipCutPlanning
         }
     }
 
+    /// <summary>
+    /// MP4、MKV 等来源的导出设置，输出全部轨道，或 <paramref name="streamIndices"/> 中的轨道。
+    /// 输出为 TS 时排除 TS 无法保留的轨道（文字字幕、封面等），经 <paramref name="tracksExcluded"/> 报告容器与轨道；
+    /// 其他容器放不下的轨道在写出前报错。所剪的视频始终保留。
+    /// </summary>
     public static RemuxExportSettings RemuxSettings(string inputPath, MediaClipIndex index, string container, int? programId,
-        int audioDelayMs)
+        int audioDelayMs, Action<string, IReadOnlyList<string>>? tracksExcluded = null, IReadOnlyCollection<int>? streamIndices = null)
     {
         using var input = MediaInputFile.Open(inputPath, () => false);
         input.LoadStreamInfo();
         var settings = ClipExportSettings.CreateRemux(input, index.VideoIndex, index.OriginPts, index.TimeBase, container);
         if (programId is { } id && input.Programs.FirstOrDefault(program => program.Id == id) is { } selected)
             settings.StreamIndices = settings.StreamIndices.Where(selected.ContainsStream).ToList();
+        if (streamIndices is not null)
+            settings.StreamIndices = settings.StreamIndices.Where(streamIndices.Contains).ToList();
+        if (container == "ts")
+        {
+            var kept = settings.StreamIndices.Where(stream => stream == index.VideoIndex ||
+                RemuxExportService.CanCopyTrack(container, input.Streams[stream])).ToList();
+            var excluded = DescribeTracks(input, settings.StreamIndices.Except(kept));
+            settings.StreamIndices = kept;
+            if (excluded.Length > 0)
+                tracksExcluded?.Invoke(container, excluded);
+        }
         settings.AudioDelayMs = audioDelayMs;
         return settings;
     }
 
+    private static string[] DescribeTracks(FormatContext input, IEnumerable<int> tracks) =>
+        tracks.Select(index => $"#{index} {input.Streams[index].Codecpar?.CodecName}".TrimEnd()).ToArray();
+
     public static FrameAccurateExportSettings FrameAccurateSettings(string inputPath, MediaClipIndex index, string container,
-        string? sourceTs, int? programId, IReadOnlyCollection<int>? excludedPids = null, int audioDelayMs = 0)
+        string? sourceTs, int? programId, IReadOnlyCollection<int>? excludedPids = null, int audioDelayMs = 0,
+        Action<string, IReadOnlyList<string>>? tracksExcluded = null, IReadOnlyCollection<int>? streamIndices = null)
     {
         using var input = MediaInputFile.Open(inputPath, () => false);
         input.LoadStreamInfo();
         // MP4/MKV 来源沿用封装导出的轨道；TS 来源取视频所属节目的轨道，输出容器由目标扩展名决定。
-        var remux = sourceTs is null ? RemuxSettings(inputPath, index, container, programId, 0) : null;
+        var excluded = new List<string>();
+        var remux = sourceTs is null
+            ? RemuxSettings(inputPath, index, container, programId, 0, (_, tracks) => excluded.AddRange(tracks),
+                streamIndices) : null;
         var settings = ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, remux, container, null, excludedPids);
+        if (remux is not null && container == "ts")
+            excluded.AddRange(DescribeTracks(input, remux.StreamIndices.Except(settings.StreamIndices)));
+        if (excluded.Count > 0)
+            tracksExcluded?.Invoke(container, excluded);
         settings.Container = container;
         settings.AudioDelayMs = audioDelayMs;
         return settings;

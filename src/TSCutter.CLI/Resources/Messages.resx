@@ -264,7 +264,7 @@ Examples:
   <data name="String.Repair.InvalidData" xml:space="preserve"><value>The repair data is invalid. Run the repair again.</value></data>
   <data name="String.Repair.SourceChanged" xml:space="preserve"><value>A donor changed after it was analyzed.</value></data>
   <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>The reference changed or no longer matches the analysis.</value></data>
-  <data name="String.Cut.Description" xml:space="preserve"><value>Keep or remove ranges of a video and write them to a new file (.ts or .m2ts for a TS source, .mkv or .mp4, or .mov, .m4v or .webm for other sources).
+  <data name="String.Cut.Description" xml:space="preserve"><value>Keep or remove ranges of a video and write them to a new file (.mkv or .mp4; a TS source also as .ts or .m2ts with its own packet size; other sources also as .ts, .mov, .m4v or .webm).
 Each --range is start:end in seconds from the start of the selected video and keeps the frame shown at end, like the out mark in the desktop app; with --remove it removes [start, end) and the frame at end is kept; start: (for example 35:) runs to the end. Ranges are kept and joined in source order; --remove removes them and keeps the rest; --points uses a clip point file saved by the desktop app instead.
 Cuts snap to keyframes by default, as in the desktop app, and nothing is re-encoded; --frame-accurate cuts at the exact display times and re-encodes only the frames near the cuts.
 Without -o, shows the material: the programs of a TS source, or the tracks of other sources. To export a saved desktop project (.tscut), use tscutter export.
@@ -287,7 +287,7 @@ Examples:
   <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets only applies to 188-byte TS output, not M2TS.</value></data>
   <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>The clip point file is not a valid TSCutter clip point file.</value></data>
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>Keyframe cuts keep the source format: write .{0}. Use --frame-accurate for .mkv or .mp4, or remux the result with tscutter remux.</value></data>
-  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>This source cannot be cut to TS. Use .mp4, .mov, .m4v, .mkv or .webm.</value></data>
+  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>This source cannot be cut to M2TS. Use .ts, .mp4, .mov, .m4v, .mkv or .webm.</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>The video track cannot be used: {0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>The range starting at {0} begins after the end of the video ({1}).</value></data>

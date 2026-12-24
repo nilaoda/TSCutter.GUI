@@ -101,16 +101,18 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
     public string TsTracksTip => HasTsProcessingNotice
         ? LocalizationManager.Instance.String_TsTracks_NoticeProcessedTip
         : LocalizationManager.Instance.String_TsTracks_NoticeTip;
-    /// <summary>蓝光光盘导出为 M2TS 时同样经过设置中启用的 TS 输出处理。</summary>
+    /// <summary>MP4、MKV 等来源输出 TS：TS 没有章节与轨道名称。</summary>
+    public bool ShowsTsOutputHint => IsRemuxOutput && Container == "ts";
+    /// <summary>MP4、MKV 等来源导出为 TS、蓝光光盘导出为 M2TS 时同样经过设置中启用的 TS 输出处理。</summary>
     public string RemuxProcessingNotice { get; private set; } = "";
-    public bool ShowsRemuxProcessingNotice => IsRemuxOutput && Container == "m2ts" && RemuxProcessingNotice.Length > 0;
+    public bool ShowsRemuxProcessingNotice => IsRemuxOutput && RemuxContainers.IsTransportStream(Container) &&
+                                              RemuxProcessingNotice.Length > 0;
     /// <summary>所选格式会经过的 TS 输出处理。</summary>
     public string ProcessingNotice => IsTsSource ? TsProcessingNotice : RemuxProcessingNotice;
     public bool ShowsProcessingNotice => IsTsOutput ? HasTsProcessingNotice : ShowsRemuxProcessingNotice;
-    /// <summary>都没有开启时提示可在设置中开启：TS 原包导出始终提示，光盘导出只在选择 M2TS 时提示。</summary>
+    /// <summary>都没有开启时提示可在设置中开启：TS 原包导出始终提示，其他来源只在选择 TS 或 M2TS 时提示。</summary>
     public bool ShowsProcessingAvailableHint => IsTsOutput ? !HasTsProcessingNotice
-        : _canProcessM2ts && Container == "m2ts" && RemuxProcessingNotice.Length == 0;
-    private bool _canProcessM2ts;
+        : IsRemuxOutput && RemuxContainers.IsTransportStream(Container) && RemuxProcessingNotice.Length == 0;
     partial void OnContainerChanged(string value)
     {
         UpdateTrackSupport();
@@ -118,6 +120,7 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
         OnPropertyChanged(nameof(IsTsOutput));
         OnPropertyChanged(nameof(IsTsRemux));
         OnPropertyChanged(nameof(IsVobOutput));
+        OnPropertyChanged(nameof(ShowsTsOutputHint));
         OnPropertyChanged(nameof(ShowsRemuxProcessingNotice));
         OnPropertyChanged(nameof(ShowsProcessingNotice));
         OnPropertyChanged(nameof(ShowsProcessingAvailableHint));
@@ -233,10 +236,10 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
         bool matchesFile, string processingNotice = "")
     {
         RemuxProcessingNotice = processingNotice;
-        _canProcessM2ts = settings.Disc?.Kind == DiscKind.BluRay;
         var choices = tracks.ToList();
-        // 当前视频必须输出，放不下它的格式不列出；已保存的格式仍列出，便于看到原来的选择。
-        SetContainers(sourceContainer, matchesFile, new[] { "mp4", "mkv" }.Where(container => container == settings.Container ||
+        // 光盘标题不写普通 TS。当前视频必须输出，放不下它的格式不列出；已保存的格式仍列出，便于看到原来的选择。
+        string[] others = settings.Disc is null ? ["mp4", "mkv", "ts"] : ["mp4", "mkv"];
+        SetContainers(sourceContainer, matchesFile, others.Where(container => container == settings.Container ||
             choices.All(choice => choice.CanChange || choice.CopyContainers?.Contains(container) != false)));
         Container = settings.Container;
         FastSubtitleSeek = settings.FastSubtitleSeek;
