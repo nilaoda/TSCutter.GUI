@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Media;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
@@ -33,19 +34,20 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     /// 把顺序写出的剪辑 TS 封装为 <paramref name="container"/>。<paramref name="excludedPids"/> 是不输出的源 TS PID：
     /// 剪辑写出器保留源 PID，这些轨道不参与参数探测、配置恢复与容器检查，输出与先删去它们再封装相同。
     /// <paramref name="replacedPids"/> 是被重建的音轨取代的源 PID，内容与源文件不同，不从源文件补全参数。
+    /// <paramref name="subtitles"/> 补写各片段起点正在显示的 PGS 字幕，不需要时为 null。
     /// </summary>
     internal Task<MediaMuxResult> ExportTransportAsync(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null,
         Func<Stream>? reopenClip = null, IReadOnlyList<int>? replacedPids = null,
-        IReadOnlyDictionary<int, string>? audioLanguages = null) =>
+        IReadOnlyDictionary<int, string>? audioLanguages = null, PgsClipSubtitles? subtitles = null) =>
         Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids, reopenClip,
-                replacedPids, audioLanguages),
+                replacedPids, audioLanguages, subtitles),
             token);
 
     private MediaMuxResult ExportTransport(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids,
         Func<Stream>? reopenClip, IReadOnlyList<int>? replacedPids,
-        IReadOnlyDictionary<int, string>? audioLanguages)
+        IReadOnlyDictionary<int, string>? audioLanguages, PgsClipSubtitles? subtitles)
     {
         excludedPids ??= [];
         var stamp = new FileInfo(sourcePath);
@@ -89,7 +91,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             tracks = tracks.Select(track => track.Stream.Pid is { } pid && audioLanguages.TryGetValue(pid, out var language)
                 ? track with { Language = language } : track).ToArray();
         var request = new MediaMuxRequest(outputPath, container, tracks, CopyOnly: true);
-        var result = Export(request, progress, fileAccess ?? MediaFileAccessHost.Current, token, input, reopenClip, excludedPids);
+        var result = Export(request, progress, fileAccess ?? MediaFileAccessHost.Current, token, input, reopenClip, excludedPids,
+            subtitles);
         return result with
         {
             TracksExcluded = result.TracksExcluded ||
@@ -294,7 +297,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
 
     private static MediaMuxResult Export(MediaMuxRequest request, IProgress<MediaMuxProgress>? progress,
         IMediaFileAccess fileAccess, CancellationToken token, TransportStreamInput? transport = null, Func<Stream>? reopenClip = null,
-        IReadOnlyCollection<int>? excludedPids = null)
+        IReadOnlyCollection<int>? excludedPids = null, PgsClipSubtitles? subtitles = null)
     {
         Validate(request);
         token.ThrowIfCancellationRequested();
@@ -501,6 +504,10 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             var duration = cursors.Values.SelectMany(cursor => cursor.Tracks.Values.Where(state => state.Track.Stream.IsTimed).Select(state =>
                 cursor.Source.Duration + state.Shift + cursor.Origin)).DefaultIfEmpty(0).Max();
             duration = Math.Min(duration, shortestEnd);
+            var lastVideoPts = 0L;
+            // 字幕随画面的进度写入；作为依据的视频不在输出中时照常复制字幕。
+            if (subtitles is not null && !cursors.Values.Any(item => item.Tracks.Values.Any(track => track.Track.Stream.Pid == subtitles.VideoPid)))
+                subtitles = null;
             while (true)
             {
                 token.ThrowIfCancellationRequested();
@@ -515,6 +522,23 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 AVPacket* packet = cursor.Packet;
                 var state = cursor.Tracks[packet->stream_index];
                 var stream = output->streams[state.OutputIndex];
+                if (subtitles is not null)
+                {
+                    logs.Clear();
+                    operation = MediaMuxOperation.WritePackets;
+                    if (state.Track.Stream.Pid == subtitles.VideoPid)
+                    {
+                        lastVideoPts = packet->pts;
+                        context = state.Label;
+                        packets += WriteSubtitles(output, cursor, subtitles.Advance(packet->pts, packet->dts), lastVideoPts);
+                    }
+                    else if (state.Track.Stream.Pid is { } pid &&
+                             subtitles.Read(pid, new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts))
+                    {
+                        cursor.Advance();
+                        continue;
+                    }
+                }
                 // 按 DTS 截止，保留截止点前 B 帧所需的前向参考包，不按重排后的 PTS 丢参考帧。
                 if (state.EndTicks != long.MaxValue &&
                     checked(Rescale(packet->dts, cursor.TimeBase, stream->time_base) + state.DeltaTicks) >= state.EndTicks)
@@ -573,6 +597,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 context = cursor.Source.Name;
                 cursor.Advance();
             }
+            if (subtitles is not null)
+                packets += WriteSubtitles(output, cursors.Values.Single(), subtitles.Complete(lastVideoPts), lastVideoPts);
             if (packets == 0)
                 throw new MediaMuxException(MediaMuxError.NoPackets);
             token.ThrowIfCancellationRequested();
@@ -619,6 +645,32 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 fileAccess.DiscardOutput(temporary);
             GC.KeepAlive(interrupt);
         }
+    }
+
+    /// <summary>写入补写或暂存的 PGS 显示集合，其时间相对 <paramref name="videoPts"/> 给出（剪出的 TS 的时间基为 90 kHz）。</summary>
+    private static int WriteSubtitles(AVFormatContext* output, InputCursor cursor, IReadOnlyList<PgsClipSubtitles.Output> sets,
+        long videoPts)
+    {
+        var written = 0;
+        foreach (var set in sets)
+        {
+            if (cursor.Tracks.Values.FirstOrDefault(item => item.Track.Stream.Pid == set.Pid) is not { } track)
+                continue;
+            using var packet = new Packet();
+            AVPacket* raw = packet;
+            FFmpegException.Check(FF.av_new_packet(raw, set.Data.Length));
+            set.Data.CopyTo(new Span<byte>(raw->data, set.Data.Length));
+            raw->pts = raw->dts = checked(track.DeltaTicks + Rescale(videoPts + set.Offset, cursor.TimeBase,
+                output->streams[track.OutputIndex]->time_base));
+            if (track.LastDts != FF.AV_NOPTS_VALUE && raw->dts < track.LastDts)
+                throw new MediaMuxException(MediaMuxError.NonMonotonicTimestamp, track.Label);
+            track.LastDts = raw->dts;
+            raw->stream_index = track.OutputIndex;
+            raw->flags |= ffmpeg.AV_PKT_FLAG_KEY;
+            FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+            written++;
+        }
+        return written;
     }
 
     /// <summary>来源容器把参数集、序列头存放在包之外，写入 TS 时须补进码流。TS 等来源的包中已有随内容变化的参数，不能再加开头的那一份。</summary>

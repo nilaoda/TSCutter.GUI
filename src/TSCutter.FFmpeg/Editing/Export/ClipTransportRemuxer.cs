@@ -16,7 +16,7 @@ namespace TSCutter.FFmpeg.Editing.Export;
 /// </summary>
 internal static class ClipTransportRemuxer
 {
-    /// <param name="write">把剪辑 TS 顺序写入给定流，返回导出标记。</param>
+    /// <param name="write">把剪辑 TS 顺序写入给定流，返回导出标记；给出 <see cref="PgsClipSubtitles"/> 时在写出每个片段之前登记。</param>
     /// <param name="writeConfiguration">
     /// 重新写出同一剪辑，只用于查找出现得较晚的音轨参数与 AV3A 配置，找到后即取消；为 null 时只在已缓存的开头寻找。
     /// </param>
@@ -24,29 +24,31 @@ internal static class ClipTransportRemuxer
     /// <param name="audioLanguages">指定了语言的来源音轨（PID），见 <see cref="AudioTrackLanguages"/>。</param>
     /// <returns>封装结果与写出方报告的导出标记。</returns>
     public static async Task<(MediaMuxResult Mux, ExportModifiers Written)> RunAsync(string sourcePath, string outputPath,
-        string container, Func<Stream, CancellationToken, Task<ExportModifiers>> write,
+        string container, Func<Stream, PgsClipSubtitles?, CancellationToken, Task<ExportModifiers>> write,
         Func<Stream, CancellationToken, Task>? writeConfiguration, IReadOnlyList<int>? excludedPids,
         ExportTsCheckSession? check, IReadOnlyList<int>? replacedPids,
         IReadOnlyDictionary<int, string>? audioLanguages, CancellationToken token)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // 只有 MKV 能保存 PGS 字幕。
+        using var subtitles = container == "mkv" ? PgsClipSubtitles.Open(sourcePath, excludedPids ?? [], stop.Token) : null;
         var written = ExportModifiers.None;
         MediaMuxResult result;
         var feed = new Feed(async (stream, writeToken) =>
         {
             if (check is null)
             {
-                written = await write(stream, writeToken).ConfigureAwait(false);
+                written = await write(stream, subtitles, writeToken).ConfigureAwait(false);
                 return;
             }
             await using var checking = new TsDetectingWriteStream(stream, check);
-            written = await write(checking, writeToken).ConfigureAwait(false);
+            written = await write(checking, subtitles, writeToken).ConfigureAwait(false);
         }, stop.Token);
         try
         {
             result = await new MediaMuxService().ExportTransportAsync(sourcePath, outputPath, container, feed.Reader, null,
                 stop.Token, excludedPids, writeConfiguration is null ? null : () => new Feed(writeConfiguration, stop.Token).Reader,
-                replacedPids, audioLanguages)
+                replacedPids, audioLanguages, subtitles)
                 .ConfigureAwait(false);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)

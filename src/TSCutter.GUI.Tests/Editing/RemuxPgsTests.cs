@@ -2,6 +2,8 @@ using Avalonia;
 using Avalonia.Headless;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Editing;
@@ -123,6 +125,86 @@ public sealed class RemuxPgsTests
                 Assert.False(File.Exists(mp4));
             }
             finally { File.Delete(output); File.Delete(mp4); }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// M2TS 来源剪辑后封装为 MKV：每段起点显示当时的字幕，接缝处不延续上一段的字幕，
+    /// 起点之前的显示集合不写入。素材每 2 秒一个关键帧。
+    /// </summary>
+    [RemuxExportFact]
+    public async Task TransportStreamClipsStartWithTheActivePicture()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            var directory = Directory.CreateTempSubdirectory("tscutter-pgs-clips-").FullName;
+            try
+            {
+                var source = Path.Combine(directory, "source.m2ts");
+                var muxer = new MediaMuxService();
+                var media = await muxer.ProbeAsync(Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "bitmap.mkv"));
+                await muxer.ExportAsync(new(source, "m2ts", media.Streams
+                    .Where(stream => stream.Type is AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+                    .Select(stream => new MediaMuxTrack(media, stream, "", "", 0, false, false)).ToArray()));
+                using var originalVideo = OpenVideo(source);
+                using var original = Load(source, originalVideo);
+                using var index = MediaClipIndex.Open(source);
+
+                foreach (var ranges in new (double Start, double End)[][]
+                         {
+                             [(2, 4)], [(4, 6)], [(2, 4), (6, 8)], [(0, 2), (4, 6)], [(0, 4), (6, 8)]
+                         })
+                {
+                    var keyFrames = Path.Combine(directory, "keyframes.mkv");
+                    // 从头保留时从文件开头开始，第一个包不是画面。
+                    long Position(double seconds) => seconds <= 0 ? 0 :
+                        seconds >= 8 ? new FileInfo(source).Length : index.KeyFrameAtOrBefore(index.ToPts(seconds + 0.01)).Position;
+                    var merge = new TsClipMergeRequest
+                    {
+                        SourcePath = source, OutputPath = ClipExportTask.TemporaryCutPath(keyFrames, "m2ts"),
+                        Ranges = ranges.Select(range => new TsClipMergeRange(Position(range.Start), Position(range.End),
+                            range.Start, range.End)).ToArray()
+                    };
+                    await ExportAsync(ClipExportTask.TsMerge("cut", merge, null, null), keyFrames, ranges);
+                }
+                foreach (var ranges in new (double Start, double End)[][]
+                         {
+                             [(2.2, 2.8)], [(3.52, 4.6)], [(0, 2.88), (3.52, 5.6)], [(0, 4), (6, 7.6)], [(2.2, 2.8), (6.2, 7.4), (3.2, 3.8)]
+                         })
+                {
+                    var smart = Path.Combine(directory, "smart.mkv");
+                    var settings = new FrameAccurateExportSettings
+                    {
+                        Container = "m2ts", VideoIndex = index.VideoIndex, StreamIndices = [index.VideoIndex]
+                    };
+                    var request = new FrameAccurateExportRequest(ClipExportTask.TemporaryCutPath(smart, "m2ts"),
+                        ranges.Select(range => new FrameAccurateExportSegment(source, index.ToPts(range.Start),
+                            index.ToPts(range.End), settings, EndExclusive: true)).ToArray());
+                    await ExportAsync(ClipExportTask.FrameAccurate("smart", request, null, null), smart, ranges);
+                }
+
+                async Task ExportAsync(ClipExportTask task, string output, (double Start, double End)[] ranges)
+                {
+                    await task.ThenRemux(output, "mkv").Run(new AudioRebuildSideFiles(output), null, CancellationToken.None);
+                    using var video = OpenVideo(output);
+                    using var subtitles = Load(output, video);
+                    var position = 0d;
+                    foreach (var (start, end) in ranges)
+                    {
+                        for (var time = 0.02; time < end - start; time += 0.2)
+                        {
+                            using var expected = original.Render(start + time, new PixelSize(320, 180));
+                            using var actual = subtitles.Render(position + time, new PixelSize(320, 180));
+                            Assert.True(Signature(expected) == Signature(actual),
+                                $"{Path.GetFileName(output)} {string.Join(" ", ranges)}: {start + time:F2}");
+                        }
+                        position += end - start;
+                    }
+                }
+            }
+            finally { Directory.Delete(directory, recursive: true); }
             return true;
         }, CancellationToken.None);
     }

@@ -21,7 +21,8 @@ internal sealed class TsClipMergeService
         TsClipMergeRequest request,
         IProgress<TsClipMergeProgress>? progress = null,
         CancellationToken cancellationToken = default, bool addProgramTables = false,
-        ExportTsCheckSession? checkSession = null, TsProgramTableRecovery? preparedTables = null, Stream? transport = null)
+        ExportTsCheckSession? checkSession = null, TsProgramTableRecovery? preparedTables = null, Stream? transport = null,
+        Action<long, long>? segmentStarting = null)
     {
         var sourcePath = Path.GetFullPath(request.SourcePath);
         var outputPath = Path.GetFullPath(request.OutputPath);
@@ -52,7 +53,8 @@ internal sealed class TsClipMergeService
                 AudioPids = request.AudioPids,
                 ProgramId = request.ProgramId,
                 AudioOffset90k = request.AudioOffset90k,
-                AudioDelayProgramId = request.AudioDelayProgramId
+                AudioDelayProgramId = request.AudioDelayProgramId,
+                SegmentStarting = segmentStarting
             }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (TsPacketLayoutErrors.TryGet(exception, out var error))

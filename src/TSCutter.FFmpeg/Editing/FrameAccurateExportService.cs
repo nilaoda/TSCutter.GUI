@@ -51,10 +51,15 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// 只用于 TS/M2TS 输出：顺序写入这个流（例如直接送往封装器），不创建也不发布 <see cref="FrameAccurateExportRequest.OutputPath"/>；
     /// 流由调用方关闭。为 null 时写出到输出文件。
     /// </param>
+    /// <param name="segmentStarting">
+    /// 在写入每个片段之前调用，参数为片段首个画面在源文件中的 PTS 与时间戳的校正量（90 kHz）；只用于 TS 来源。
+    /// </param>
     public Task<ExportModifiers> ExportAsync(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress = null,
         CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null,
-        TsProgramTableRecovery? preparedTables = null, bool currentProgramOnly = false, Stream? transport = null) =>
-        Task.Run(() => Export(request, progress, cancellationToken, checkSession, preparedTables, currentProgramOnly, transport),
+        TsProgramTableRecovery? preparedTables = null, bool currentProgramOnly = false, Stream? transport = null,
+        Action<long, long>? segmentStarting = null) =>
+        Task.Run(() => Export(request, progress, cancellationToken, checkSession, preparedTables, currentProgramOnly, transport,
+                segmentStarting),
             cancellationToken);
 
     /// <summary>只读取切点窗口的视频包时间戳，不验证衔接点、不创建编码器或输出文件。</summary>
@@ -252,7 +257,7 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     private ExportModifiers Export(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress,
         CancellationToken token, ExportTsCheckSession? checkSession, TsProgramTableRecovery? preparedTables,
-        bool currentProgramOnly, Stream? transport)
+        bool currentProgramOnly, Stream? transport, Action<long, long>? segmentStarting = null)
     {
         var joined = ValidateRequest(request, streaming: transport is not null);
         token.ThrowIfCancellationRequested();
@@ -531,7 +536,8 @@ internal sealed unsafe partial class FrameAccurateExportService
             {
                 Ts = tsOutput,
                 Muxer = muxer,
-                KeepNativeAudio = request.KeepNativeAudio
+                KeepNativeAudio = request.KeepNativeAudio,
+                SegmentStarting = segmentStarting
             };
             spliceWriter = writer;
             var total = prepared.Sum(item => item.Plan.DurationSeconds(item.Context.Video->time_base, item.StreamEnd));
@@ -2370,6 +2376,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         /// <summary>其他来源写成 TS 时的封装器；为 null 时使用 ffmpeg 复用器。</summary>
         public TransportStreamMuxer? Muxer { get; init; }
         public Func<int, long, long, bool>? KeepNativeAudio { get; init; }
+        public Action<long, long>? SegmentStarting { get; init; }
         public AVFormatContext* Output => output;
         public StreamMap Map { get; private set; } = initialMap;
         public bool InBandParameterSets => annexBParameterSets;
@@ -2906,6 +2913,12 @@ internal sealed unsafe partial class FrameAccurateExportService
         var pgsSetKept = new HashSet<int>();
         foreach (var (index, start) in pgs)
             WritePgs(index, start.Start, plan.StartPts);
+        if (writer.SegmentStarting is { } starting)
+        {
+            var clock = new AVRational { num = 1, den = 90_000 };
+            starting(Rescale(plan.StartPts, videoTimeBase, clock),
+                Rescale(writer.Offset - plan.StartPts, videoTimeBase, clock));
+        }
         writer.Ts?.BeginSegment(plan.StartPts, plan.EndPts,
             Rescale(writer.Offset - plan.StartPts, videoTimeBase, new AVRational { num = 1, den = 90000 }));
         // 解析器把同一 PES 中的后续访问单元（场编码的第二场、多帧音频 PES）标为无位置，沿用该 PES 的位置。
