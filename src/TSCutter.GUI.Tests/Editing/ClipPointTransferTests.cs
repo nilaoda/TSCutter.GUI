@@ -9,8 +9,6 @@ using HanumanInstitute.MvvmDialogs.Avalonia;
 using HanumanInstitute.MvvmDialogs.FileSystem;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
 using Splat;
-using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
@@ -323,22 +321,22 @@ public sealed class ClipPointTransferTests
             {
                 vm.VideoPath = source;
                 Assert.True(await LoadVideo(vm));
-                vm.IsFrameAccurateMode = true;
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = true;
                 vm.IsRemoveMode = true;
-                await vm.SeekToKeyFrameAndDrawFrameAsync(frames[47]);
+                await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[47]);
                 await vm.MarkClipStartShortcutCommand.ExecuteAsync(null);
-                await vm.SeekToKeyFrameAndDrawFrameAsync(frames[91]);
+                await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[91]);
                 await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
                 var original = Assert.Single(vm.Clips);
                 var expected = (original.StartPts, original.EndPts, original.StartPosition, original.EndPosition, original.EndFramePosition);
                 await vm.ExportClipPointsCommand.ExecuteAsync(null);
                 Assert.True(File.Exists(files.Output));
                 Assert.True(await LoadVideo(vm));
-                vm.IsFrameAccurateMode = false;
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = false;
                 vm.IsRemoveMode = false;
                 // 两个片段，只有后加的被选中：替换导入后撤销，未选中的片段也要带着缩略图恢复。
                 await vm.AddClipCommand.ExecuteAsync(null);
-                await vm.SeekToKeyFrameAndDrawFrameAsync(frames[47]);
+                await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[47]);
                 await vm.AddClipCommand.ExecuteAsync(null);
                 var before = vm.Clips.Select(clip => clip.ClipID).ToArray();
                 Assert.Equal(2, before.Length);
@@ -346,14 +344,14 @@ public sealed class ClipPointTransferTests
                 await vm.ImportClipPointsCommand.ExecuteAsync(null);
                 var imported = Assert.Single(vm.Clips);
                 Assert.Equal(expected, (imported.StartPts, imported.EndPts, imported.StartPosition, imported.EndPosition, imported.EndFramePosition));
-                Assert.Equal(ClipCutMode.FrameAccurate, vm.CutMode);
+                Assert.Equal(ClipCutMode.FrameAccurate, vm.ExportSettings.CutMode.Mode);
                 Assert.True(vm.IsRemoveMode);
                 Assert.False(imported.NeedsBoundaryReview);
                 Assert.NotNull(imported.StartThumbnail);
                 vm.UndoCommand.Execute(null);
                 Assert.Equal(before, vm.Clips.Select(clip => clip.ClipID));
                 Assert.All(vm.Clips, clip => Assert.NotNull(clip.StartThumbnail));
-                Assert.Equal(ClipCutMode.KeyFrame, vm.CutMode);
+                Assert.Equal(ClipCutMode.KeyFrame, vm.ExportSettings.CutMode.Mode);
                 Assert.False(vm.IsRemoveMode);
                 vm.RedoCommand.Execute(null);
                 Assert.Equal(expected.StartPts, Assert.Single(vm.Clips).StartPts);
@@ -368,14 +366,14 @@ public sealed class ClipPointTransferTests
                 await vm.AddClipCommand.ExecuteAsync(null);
                 vm.UndoCommand.Execute(null);
                 Assert.False(vm.IsRemoveMode);
-                Assert.Equal(ClipCutMode.FrameAccurate, vm.CutMode);
+                Assert.Equal(ClipCutMode.FrameAccurate, vm.ExportSettings.CutMode.Mode);
                 Assert.Single(vm.Clips);
             }
             finally
             {
                 vm.Close();
-                await vm.KeyFrameStrip.IdleTask;
-                await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                await vm.Strip.KeyFrames.IdleTask;
+                await vm.Preview.DisposalTask;
             }
             return true;
         }, CancellationToken.None);

@@ -24,7 +24,6 @@ using Microsoft.Extensions.Logging;
 using SkiaSharp;
 using TSCutter.GUI.Player.Audio;
 using TSCutter.GUI.Services.FrameSearch;
-using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Web;
 
@@ -331,7 +330,7 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                     await Dispatcher.UIThread.InvokeAsync(() =>
                     {
                         desktop.ResetInput();
-                        App.MainWindow.PauseWebUiPreview();
+                        App.MainWindow.Playback.Pause(navigation: false);
                     }, DispatcherPriority.Input, stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

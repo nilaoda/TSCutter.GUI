@@ -2,14 +2,11 @@ using System.Reflection;
 using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
-using TSCutter.Core.Media;
 using TSCutter.FFmpeg.Editing.Export;
-using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
-using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Editing;
 using Xunit;
@@ -234,27 +231,27 @@ public sealed class OriginalContainerExportTests : IDisposable
             var configuration = new RemoveModeWorkflowTests.MemoryConfiguration();
             Locator.CurrentMutable.RegisterConstant<IConfigurationService>(configuration);
             var main = new MainWindowViewModel(null!, configuration) { VideoPath = source };
-            T Get<T>(string name) => (T)typeof(MainWindowViewModel).GetProperty(name, Private)!.GetValue(main)!;
-            CutterProject Capture() => (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!.Invoke(main, [false])!;
+            var format = main.ExportSettings.Format;
+            CutterProject Capture() => main.Project.Capture(includeNavigation: false);
             try
             {
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
-                Assert.Equal("mov", Get<string>("ClipExtension"));
-                Assert.Equal("MOV 文件", Get<string>("ExportFileFilterName"));
+                Assert.Equal("mov", format.Extension);
+                Assert.Equal("MOV 文件", format.FileFilterName);
                 var project = Capture();
                 Assert.Equal((8, "mov"), (project.Version, project.RemuxSettings!.Container));
-                Get<RemuxExportSettings>("CurrentRemuxSettings").Container = "mp4";
+                format.Remux!.Container = "mp4";
                 Assert.True(Capture().Version < 8);
-                Assert.Equal("MP4 文件", Get<string>("ExportFileFilterName"));
-                Get<RemuxExportSettings>("CurrentRemuxSettings").Container = "ts";
+                Assert.Equal("MP4 文件", format.FileFilterName);
+                format.Remux!.Container = "ts";
                 Assert.Equal((8, "ts"), (Capture().Version, Capture().RemuxSettings!.Container));
-                Assert.Equal(("ts", "TS 文件"), (Get<string>("ClipExtension"), Get<string>("ExportFileFilterName")));
+                Assert.Equal(("ts", "TS 文件"), (format.Extension, format.FileFilterName));
             }
             finally
             {
                 main.Close();
-                await main.KeyFrameStrip.IdleTask;
-                await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", Private)!.GetValue(main)!;
+                await main.Strip.KeyFrames.IdleTask;
+                await main.Preview.DisposalTask;
             }
             return true;
         }, CancellationToken.None);

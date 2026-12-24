@@ -25,7 +25,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
     private const int MaximumCacheEntries = 96;
     private const int MaximumQueuedRequests = 64;
     private readonly KeyFrameOverviewService service = new();
-    private readonly object queueSync = new();
+    private readonly Lock queueSync = new();
     private readonly Queue<int> queue = new();
     private readonly HashSet<int> queued = [];
     private readonly LinkedList<int> cacheOrder = [];

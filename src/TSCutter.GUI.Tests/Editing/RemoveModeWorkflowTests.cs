@@ -8,10 +8,7 @@ using Avalonia.Threading;
 using HanumanInstitute.MvvmDialogs;
 using Splat;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.Application;
-using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.Player;
 using TSCutter.GUI.Tests.UI;
@@ -60,21 +57,21 @@ public sealed class RemoveModeWorkflowTests
             var output = Path.Combine(Path.GetTempPath(), $"tscutter-remove-ui-{Guid.NewGuid():N}{Path.GetExtension(name)}");
             try
             {
-                vm.IsFrameAccurateMode = smartCut;
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = smartCut;
                 vm.VideoPath = source;
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
                     .Invoke(vm, [null])!);
                 // 按画面标记每个删除范围：先新建片段并定位到起点，再定位到终点（-1 表示不标记终点，删除到文件结尾）。
                 for (var i = 0; i < marks.Length; i += 2)
                 {
-                    await vm.SeekToKeyFrameAndDrawFrameAsync(frames[marks[i]]);
+                    await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[marks[i]]);
                     await Settle();
                     await vm.AddClipCommand.ExecuteAsync(null);
                     await vm.MarkClipStartShortcutCommand.ExecuteAsync(null);
                     await Settle();
                     if (marks[i + 1] >= 0)
                     {
-                        await vm.SeekToKeyFrameAndDrawFrameAsync(frames[marks[i + 1]]);
+                        await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[marks[i + 1]]);
                         await Settle();
                         await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
                         await Settle();
@@ -86,12 +83,12 @@ public sealed class RemoveModeWorkflowTests
 
                 vm.IsRemoveMode = true;
                 await Settle();
-                Assert.Same(vm.ExportRemovingSelectedRangesCommand, vm.ClipOutputCommand);
-                Assert.True(vm.ExportRemovingSelectedRangesCommand.CanExecute(null));
-                Assert.False(vm.CanExportOnlyClip);
-                Assert.False(vm.AddToQueueCommand.CanExecute(null));
-                Assert.False(vm.ExportAllCommand.CanExecute(null));
-                Assert.False(vm.MergeSelectedClipsCommand.CanExecute(null));
+                Assert.Same(vm.ClipExport.RemoveRangesCommand, vm.ClipExport.Command);
+                Assert.True(vm.ClipExport.RemoveRangesCommand.CanExecute(null));
+                Assert.False(vm.ClipExport.CanExportOnly);
+                Assert.False(vm.ExportQueue.AddCommand.CanExecute(null));
+                Assert.False(vm.ClipExport.ExportSeparatelyCommand.CanExecute(null));
+                Assert.False(vm.ClipExport.MergeCommand.CanExecute(null));
                 Assert.All(vm.ClipRanges, range => Assert.True(range.Removed));
                 Assert.All(vm.KeyFrameStripRanges, range => Assert.True(range.Removed));
                 Assert.All(vm.Clips, clip => Assert.True(clip.IsRemoval));
@@ -99,25 +96,22 @@ public sealed class RemoveModeWorkflowTests
                 Assert.Equal(ClipListMode.Remove, configuration.CurrentConfig.ClipListMode);
 
                 // 工程：删除模式使用版本 6，并保存终点画面的位置。
-                var project = (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!
-                    .Invoke(vm, [false])!;
+                var project = vm.Project.Capture(includeNavigation: false);
                 Assert.Equal(6, project.Version);
                 Assert.Equal(ClipListMode.Remove, project.ClipMode);
                 Assert.All(project.Clips.Where(clip => clip.EndPosition >= 0), clip => Assert.True(clip.EndFramePosition >= 0));
 
                 // 按界面导出时的同一份快照输出（保存对话框之外的步骤相同）。
                 var removed = vm.Clips.Where(clip => clip.IsSelected).OrderBy(clip => clip.StartTime).ToArray();
-                var kept = typeof(MainWindowViewModel).GetMethod("CreateKeptRanges", Private)!.Invoke(vm, [removed])!;
-                var snapshot = typeof(MainWindowViewModel).GetMethod("CaptureRemoveExportSnapshot", Private)!
-                    .Invoke(vm, [removed, kept, smartCut])!;
-                var type = snapshot.GetType();
-                if (type.GetProperty("FrameAccurateSegments")!.GetValue(snapshot) is IReadOnlyList<FrameAccurateExportSegment> segments)
+                var kept = vm.ClipTasks.CreateKeptRanges(removed);
+                var snapshot = vm.ClipTasks.CreateRemoveSnapshot(removed, kept, smartCut);
+                if (snapshot.FrameAccurateSegments is { } segments)
                     await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output, segments));
-                else if (type.GetProperty("RemuxSegments")!.GetValue(snapshot) is IReadOnlyList<RemuxExportSegment> remux)
+                else if (snapshot.RemuxSegments is { } remux)
                     await new RemuxExportService().ExportAsync(new RemuxExportRequest(output, remux));
                 else
                 {
-                    var request = (TsClipMergeRequest)type.GetProperty("TsRequest")!.GetValue(snapshot)!;
+                    var request = snapshot.TsRequest;
                     await new TsClipMergeService().MergeAsync(new TsClipMergeRequest
                     {
                         SourcePath = request.SourcePath, OutputPath = output, ProgramId = request.ProgramId,
@@ -175,14 +169,14 @@ public sealed class RemoveModeWorkflowTests
                             .Invoke(vm, [null])!);
                         for (var i = 0; i < marks.Length; i += 2)
                         {
-                            await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(marks[i] + 0.01));
+                            await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(marks[i] + 0.01));
                             await Settle();
                             await vm.AddClipCommand.ExecuteAsync(null);
                             await vm.MarkClipStartShortcutCommand.ExecuteAsync(null);
                             await Settle();
                             if (marks[i + 1] >= 0)
                             {
-                                await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(marks[i + 1] + 0.01));
+                                await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(marks[i + 1] + 0.01));
                                 await Settle();
                                 await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
                                 await Settle();
@@ -193,7 +187,7 @@ public sealed class RemoveModeWorkflowTests
                             clip.IsSelected = true;
                         vm.IsRemoveMode = true;
                         await Settle();
-                        Assert.True(vm.ExportRemovingSelectedRangesCommand.CanExecute(null));
+                        Assert.True(vm.ClipExport.RemoveRangesCommand.CanExecute(null));
 
                         var removed = vm.Clips.OrderBy(clip => clip.StartTime).ToArray();
                         // 标记落在所选时刻的关键帧上（标题时间轴与整秒有几毫秒的固定偏移，按半帧比较）。
@@ -203,11 +197,9 @@ public sealed class RemoveModeWorkflowTests
                             if (marks[i * 2 + 1] >= 0)
                                 Assert.InRange(removed[i].EndTime - marks[i * 2 + 1], -1 / 48.0, 1 / 48.0);
                         }
-                        var kept = typeof(MainWindowViewModel).GetMethod("CreateKeptRanges", Private)!.Invoke(vm, [removed])!;
-                        var snapshot = typeof(MainWindowViewModel).GetMethod("CaptureRemoveExportSnapshot", Private)!
-                            .Invoke(vm, [removed, kept, false])!;
-                        var segments = (IReadOnlyList<RemuxExportSegment>)snapshot.GetType().GetProperty("RemuxSegments")!
-                            .GetValue(snapshot)!;
+                        var kept = vm.ClipTasks.CreateKeptRanges(removed);
+                        var snapshot = vm.ClipTasks.CreateRemoveSnapshot(removed, kept, false);
+                        var segments = snapshot.RemuxSegments!;
                         var service = new RemuxExportService();
                         var parts = new List<DiscMedia>();
                         for (var i = 0; i < segments.Count; i++)

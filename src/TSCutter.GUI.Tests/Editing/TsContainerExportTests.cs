@@ -13,7 +13,6 @@ using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.Views.Editing;
@@ -210,39 +209,39 @@ public sealed class TsContainerExportTests
         await RunAsync(new RemoveModeWorkflowTests.MemoryConfiguration(), async configuration =>
         {
             var main = new MainWindowViewModel(null!, configuration) { VideoPath = source };
-            T Get<T>(string name) => (T)typeof(MainWindowViewModel).GetProperty(name, Private)!.GetValue(main)!;
+            var format = main.ExportSettings.Format;
             object? Call(string name, params object?[] arguments) =>
                 typeof(MainWindowViewModel).GetMethod(name, Private)!.Invoke(main, arguments);
             try
             {
                 Assert.True(await (Task<bool>)Call("LoadVideoAsync", [null])!);
-                Assert.True(main.IsTsTrackExport);
+                Assert.True(format.IsTsTrackExport);
                 var clip = new PickedClip
                 {
                     InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = 1880, StartTime = 0, EndTime = 1, IsSelected = true
                 };
                 main.Clips.Add(clip);
-                Assert.Equal("ts", Get<string>("ClipExtension"));
-                Assert.False(main.HasCustomTsExport);
-                Assert.True(((CutterProject)Call("CaptureProject", false)!).Version < 8);
+                Assert.Equal("ts", format.Extension);
+                Assert.False(format.HasCustomTs);
+                Assert.True(main.Project.Capture(includeNavigation: false).Version < 8);
 
-                Call("RestoreTsTrackSelection", null, "mp4");
-                Assert.Equal("mp4", Get<string>("ClipExtension"));
-                Assert.Equal([0x101], Get<IReadOnlyList<int>?>("CurrentExcludedPids"));
-                Assert.Null(Get<IReadOnlyList<int>?>("SelectedExcludedPids"));
-                Assert.True(main.HasCustomTsExport);
+                format.RestoreTracks(null, "mp4");
+                Assert.Equal("mp4", format.Extension);
+                Assert.Equal([0x101], format.ExcludedPids);
+                Assert.Null(format.UncheckedPids);
+                Assert.True(format.HasCustomTs);
                 Assert.True(clip.SizeIsUpperBound);
-                Assert.Equal(string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux, "MP4", 1, 2), main.TsTrackSummary);
-                var task = (BatchTask)Call("CreateSeparateExportTask", clip, "out.mp4")!;
+                Assert.Equal(string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux, "MP4", 1, 2), format.TrackSummary);
+                var task = main.ClipTasks.CreateSeparateTask(clip, "out.mp4");
                 Assert.Equal(("mp4", 0x101), (task.RemuxContainer, Assert.Single(task.ExcludedPids!)));
 
-                main.ExportQueue.Add(new ExportQueueItem
+                main.ExportQueue.Items.Add(new ExportQueueItem
                 {
                     SourceFilePath = source, OutputFilePath = Path.Combine(Path.GetTempPath(), "queued.mkv"), EndPosition = 1880,
                     EndTimeSeconds = 1, TsExportContainer = "mkv"
                 });
-                Assert.True(main.ExportQueue[0].SizeIsUpperBound);
-                var project = (CutterProject)Call("CaptureProject", false)!;
+                Assert.True(main.ExportQueue.Items[0].SizeIsUpperBound);
+                var project = main.Project.Capture(includeNavigation: false);
                 Assert.Equal((8, "mp4", "mkv"), (project.Version, project.TsExportContainer, project.Queue[0].TsExportContainer));
                 Assert.Null(project.ExcludedTsPids);
                 CutterProjectService.PopulateSources(project);
@@ -250,22 +249,22 @@ public sealed class TsContainerExportTests
                 Assert.Equal(("mp4", "mkv"), (restored.TsExportContainer, restored.Queue[0].TsExportContainer));
 
                 // MKV 能保留 DVB 字幕。
-                Call("RestoreTsTrackSelection", null, "mkv");
-                Assert.Null(Get<IReadOnlyList<int>?>("CurrentExcludedPids"));
-                Assert.Equal("mkv", Get<string>("ClipExtension"));
+                format.RestoreTracks(null, "mkv");
+                Assert.Null(format.ExcludedPids);
+                Assert.Equal("mkv", format.Extension);
 
                 // 重新打开同一文件时保留，换成另一个文件时恢复为来源格式。
-                Call("ResetTsTrackSelection");
-                Assert.Equal("mkv", Get<string>("ClipExtension"));
-                typeof(MainWindowViewModel).GetField("_tsTrackSelectionPath", Private)!.SetValue(main, "another.ts");
-                Call("ResetTsTrackSelection");
-                Assert.Equal("ts", Get<string>("ClipExtension"));
+                format.ResetTracks();
+                Assert.Equal("mkv", format.Extension);
+                main.VideoPath = "another.ts";
+                format.ResetTracks();
+                Assert.Equal("ts", format.Extension);
             }
             finally
             {
                 main.Close();
-                await main.KeyFrameStrip.IdleTask;
-                await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", Private)!.GetValue(main)!;
+                await main.Strip.KeyFrames.IdleTask;
+                await main.Preview.DisposalTask;
             }
         });
     }

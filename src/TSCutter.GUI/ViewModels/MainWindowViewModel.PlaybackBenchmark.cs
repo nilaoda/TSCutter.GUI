@@ -25,7 +25,7 @@ public partial class MainWindowViewModel
             var paths = await _dialogService.ShowOpenFilesDialogAsync(this, new OpenFileDialogSettings
             {
                 Title = LocalizationManager.Instance.String_PlaybackBenchmark_Title,
-                Filters = [new(LocalizationManager.Instance.String_VideoFiles, PreviewFileExtensions.Where(ext => ext != "iso").ToArray()),
+                Filters = [new(LocalizationManager.Instance.String_VideoFiles, VideoFileFilters.Extensions.Where(ext => ext != "iso").ToArray()),
                     new(LocalizationManager.Instance.String_AllFiles, "*")]
             });
             filePath = paths.FirstOrDefault()?.LocalPath;
@@ -34,26 +34,24 @@ public partial class MainWindowViewModel
             return;
         var vm = _dialogService.CreateViewModel<PlaybackBenchmarkWindowViewModel>();
         vm.HardwareDecodingDevice = _configService.CurrentConfig.HardwareDecodingDevice;
-        var video = _videoInstance;
+        var video = Preview.Video;
         VideoInstance? suspendedVideo = null;
         vm.BeforeTestAsync = async () =>
         {
-            suspendedVideo = _videoInstance;
-            StopPlaybackSession();
-            BeginKeyFrameStripScrub();
-            await playbackStopTask;
-            await CompleteScrubPreviewAsync();
-            await toneMappingRefreshTask;
-            await (decodeIdleCompletion?.Task ?? Task.CompletedTask);
+            suspendedVideo = Preview.Video;
+            Playback.Stop();
+            Strip.BeginScrub();
+            await Playback.StopTask;
+            await Preview.WaitForIdleAsync();
         };
         vm.AfterTest = () =>
         {
-            if (ReferenceEquals(suspendedVideo, _videoInstance))
-                EndKeyFrameStripScrub(CurrentTime);
+            if (ReferenceEquals(suspendedVideo, Preview.Video))
+                Strip.EndScrub(Preview.CurrentTime);
         };
         _dialogService.Show(null, vm);
-        await vm.InitializeAsync(filePath, current ? _discInput : null, current ? _activePreviewSelection : null,
-            current ? CurrentTime : 0, PlaybackTargetSize, preferHardwareDecodingForPreview, EnableSdrToneMapping,
+        await vm.InitializeAsync(filePath, current ? _discInput : null, current ? Preview.StreamSelection : null,
+            current ? Preview.CurrentTime : 0, Playback.TargetSize, Preview.PreferHardwareDecoding, Preview.EnableSdrToneMapping,
             current ? video?.TimelineOriginSeconds : null);
     }
 }

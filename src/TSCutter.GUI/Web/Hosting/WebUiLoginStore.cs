@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using TSCutter.GUI.Models.Application;
 
 namespace TSCutter.GUI.Web;
@@ -101,7 +102,7 @@ internal sealed record WebUiLogin(string UserId, string UserName, string Session
 
 internal sealed class WebUiLoginStore
 {
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private readonly Dictionary<string, WebUiAccount> accounts = [];
     private readonly Dictionary<string, Session> sessions = [];
     private readonly string dummyHash = WebUiPassword.Hash(Convert.ToHexString(RandomNumberGenerator.GetBytes(16)));

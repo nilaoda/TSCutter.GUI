@@ -43,22 +43,22 @@ public sealed class ProjectRecoveryWorkflowTests
                 var restartedStore = new ProjectRecoveryStore(directory, Restarted, _ => false);
 
                 var first = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
-                first.RecoveryStore = crashedStore;
+                first.Project.Recovery.Store = crashedStore;
                 first.VideoPath = source;
                 Assert.True(await LoadVideoAsync(first));
                 // 刚打开、还没有片段：没有需要恢复的内容。
-                await first.SaveRecoveryAsync();
+                await first.Project.Recovery.SaveAsync();
                 Assert.False(File.Exists(crashedStore.OwnFilePath));
 
                 await first.AddClipCommand.ExecuteAsync(null);
                 await RemoveModeWorkflowTests.Settle();
-                await first.SeekToKeyFrameAndDrawFrameAsync(frames[120]);
+                await first.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[120]);
                 await RemoveModeWorkflowTests.Settle();
                 await first.MarkClipEndShortcutCommand.ExecuteAsync(null);
                 await RemoveModeWorkflowTests.Settle();
                 var marked = Assert.Single(first.Clips);
 
-                await first.SaveRecoveryAsync();
+                await first.Project.Recovery.SaveAsync();
                 var written = ProjectRecoveryStore.Read(crashedStore.OwnFilePath);
                 Assert.Null(written.ProjectPath);
                 Assert.Equal(marked.EndPosition, Assert.Single(written.Project.Clips).EndPosition);
@@ -66,13 +66,13 @@ public sealed class ProjectRecoveryWorkflowTests
                 // 内容没有变化时不重写。
                 var writeTime = File.GetLastWriteTimeUtc(crashedStore.OwnFilePath);
                 await Task.Delay(50);
-                await first.SaveRecoveryAsync();
+                await first.Project.Recovery.SaveAsync();
                 Assert.Equal(writeTime, File.GetLastWriteTimeUtc(crashedStore.OwnFilePath));
 
                 // 第一个实例“崩溃”：恢复文件留在原处，下一个实例启动时认领并恢复。
                 var configuration = new RemoveModeWorkflowTests.MemoryConfiguration();
                 var second = RemoveModeWorkflowTests.CreateViewModel(configuration);
-                second.RecoveryStore = restartedStore;
+                second.Project.Recovery.Store = restartedStore;
                 var entry = Assert.Single(restartedStore.FindOrphans());
                 Assert.True(restartedStore.Claim(entry));
                 Assert.True(await RestoreAsync(second, entry.ProjectPath, restartedStore.OwnFilePath));
@@ -82,18 +82,18 @@ public sealed class ProjectRecoveryWorkflowTests
                 Assert.Equal(marked.StartPosition, recovered.StartPosition);
                 Assert.Equal(marked.EndPosition, recovered.EndPosition);
                 Assert.Equal(marked.StartThumbnail is not null, recovered.StartThumbnail is not null);
-                Assert.True(second.HasUnsavedProjectChanges);
+                Assert.True(second.Project.HasUnsavedChanges);
                 Assert.EndsWith($"({LocalizationManager.Instance.String_Recovery_TitleMarker})", second.WindowTitle);
                 // 恢复后仍是未保存内容，继续写入本实例的恢复文件。
-                await second.SaveRecoveryAsync();
+                await second.Project.Recovery.SaveAsync();
                 Assert.True(File.Exists(restartedStore.OwnFilePath));
 
                 // 关闭自动保存：恢复文件随之删除。
-                typeof(MainWindowViewModel).GetMethod("StartProjectRecovery", Private)!.Invoke(second, null);
+                second.Project.Recovery.Start();
                 configuration.CurrentConfig.AutoSaveRecovery = false;
                 await RecoveryChain(second);
                 Assert.False(File.Exists(restartedStore.OwnFilePath));
-                second.DiscardRecoveryOnExit();
+                second.Project.Recovery.DiscardOnExit();
 
                 // 关闭视频（没有未保存的工程）：恢复文件删除。
                 await first.CloseVideoClickCommand.ExecuteAsync(null);
@@ -137,8 +137,7 @@ public sealed class ProjectRecoveryWorkflowTests
                 Assert.True(await LoadVideoAsync(author));
                 await author.AddClipCommand.ExecuteAsync(null);
                 await RemoveModeWorkflowTests.Settle();
-                var project = (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!
-                    .Invoke(author, [false])!;
+                var project = author.Project.Capture(includeNavigation: false);
                 CutterProjectService.PopulateSources(project);
                 await CutterProjectService.SaveAsync(projectPath, project);
                 var previousId = Assert.Single(author.Clips).ClipID;
@@ -153,40 +152,39 @@ public sealed class ProjectRecoveryWorkflowTests
                 author.Close();
 
                 var editor = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
-                editor.RecoveryStore = crashedStore;
-                await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", Private)!
-                    .Invoke(editor, [projectPath])!;
+                editor.Project.Recovery.Store = crashedStore;
+                await editor.Project.OpenPathAsync(projectPath);
                 await RemoveModeWorkflowTests.Settle();
                 Assert.Equal(1, Assert.Single(editor.Clips).DisplayNumber);
-                Assert.False(editor.HasUnsavedProjectChanges);
+                Assert.False(editor.Project.HasUnsavedChanges);
                 // 工程没有修改：不写恢复文件。
-                await editor.SaveRecoveryAsync();
+                await editor.Project.Recovery.SaveAsync();
                 Assert.False(File.Exists(crashedStore.OwnFilePath));
 
-                await editor.SeekToKeyFrameAndDrawFrameAsync(frames[200]);
+                await editor.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[200]);
                 await RemoveModeWorkflowTests.Settle();
                 await editor.AddClipCommand.ExecuteAsync(null);
                 await RemoveModeWorkflowTests.Settle();
                 Assert.Equal(2, editor.Clips.Count);
-                await editor.SaveRecoveryAsync();
+                await editor.Project.Recovery.SaveAsync();
                 var written = ProjectRecoveryStore.Read(crashedStore.OwnFilePath);
                 Assert.Equal(Path.GetFullPath(projectPath), Path.GetFullPath(written.ProjectPath!));
                 Assert.Equal(2, written.Project.Clips.Count);
 
                 var restarted = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
-                restarted.RecoveryStore = restartedStore;
+                restarted.Project.Recovery.Store = restartedStore;
                 var entry = Assert.Single(restartedStore.FindOrphans());
                 Assert.True(restartedStore.Claim(entry));
                 Assert.True(await RestoreAsync(restarted, entry.ProjectPath, restartedStore.OwnFilePath));
                 await RemoveModeWorkflowTests.Settle();
                 Assert.Equal(new[] { 1, 2 }, restarted.Clips.Select(clip => clip.DisplayNumber));
-                Assert.True(restarted.HasUnsavedProjectChanges);
+                Assert.True(restarted.Project.HasUnsavedChanges);
                 Assert.Contains("[project.tscut] (", restarted.WindowTitle);
                 // 工程文件本身没有被改写。
                 Assert.Single((await CutterProjectService.LoadAsync(projectPath)).Clips);
 
-                restarted.DiscardRecoveryOnExit();
-                editor.DiscardRecoveryOnExit();
+                restarted.Project.Recovery.DiscardOnExit();
+                editor.Project.Recovery.DiscardOnExit();
                 editor.Close();
                 restarted.Close();
                 return true;
@@ -213,13 +211,13 @@ public sealed class ProjectRecoveryWorkflowTests
                 using var scope = resolver.WithResolver();
                 Locator.CurrentMutable.RegisterConstant<ILocalizationService>(new LocalizationService());
                 var first = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
-                first.RecoveryStore = new ProjectRecoveryStore(directory.FullName, Crashed, _ => false);
+                first.Project.Recovery.Store = new ProjectRecoveryStore(directory.FullName, Crashed, _ => false);
                 first.VideoPath = source;
                 Assert.True(await LoadVideoAsync(first));
                 await first.AddClipCommand.ExecuteAsync(null);
                 await RemoveModeWorkflowTests.Settle();
                 await first.AddToJoinerCommand.ExecuteAsync(null);
-                Assert.True(first.HasUnsavedProjectChanges);
+                Assert.True(first.Project.HasUnsavedChanges);
 
                 // 即使删掉草稿中唯一的片段，恢复文件也应保留编辑前的片段和合并队列。
                 var entries = (JoinerQueue)typeof(MainWindowViewModel).GetField("_joinerEntries", Private)!.GetValue(first)!;
@@ -227,8 +225,8 @@ public sealed class ProjectRecoveryWorkflowTests
                 var edit = first.BeginJoinerDraft(Assert.Single(entries));
                 first.RemoveClipCommand.Execute(null);
                 Assert.Empty(first.Clips);
-                await first.SaveRecoveryAsync();
-                var snapshot = ProjectRecoveryStore.Read(first.RecoveryStore.OwnFilePath).Project;
+                await first.Project.Recovery.SaveAsync();
+                var snapshot = ProjectRecoveryStore.Read(first.Project.Recovery.Store.OwnFilePath).Project;
                 Assert.Single(snapshot.Clips);
                 Assert.Single(Assert.Single(snapshot.Joiner!.Entries).Ranges);
                 first.CancelJoinerDraft();
@@ -238,30 +236,30 @@ public sealed class ProjectRecoveryWorkflowTests
                 // 模拟主窗口打开光盘的情况。恢复文件应只保存合并队列，不包含光盘源和主窗口片段。
                 typeof(MainWindowViewModel).GetField("_discInput", Private)!.SetValue(first,
                     new DiscInput(DiscKind.Dvd, "disc", 1, 1, TimeSpan.FromMinutes(1), []));
-                await first.SaveRecoveryAsync();
-                snapshot = ProjectRecoveryStore.Read(first.RecoveryStore.OwnFilePath).Project;
+                await first.Project.Recovery.SaveAsync();
+                snapshot = ProjectRecoveryStore.Read(first.Project.Recovery.Store.OwnFilePath).Project;
                 Assert.Null(snapshot.Source);
                 Assert.Empty(snapshot.Clips);
                 Assert.Single(snapshot.Joiner!.Entries);
 
                 await first.CloseVideoClickCommand.ExecuteAsync(null);
                 Assert.False(first.IsVideoInitialized);
-                Assert.True(first.HasUnsavedProjectChanges);
-                await first.SaveRecoveryAsync();
+                Assert.True(first.Project.HasUnsavedChanges);
+                await first.Project.Recovery.SaveAsync();
                 first.Close();
 
                 var next = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
-                next.RecoveryStore = new ProjectRecoveryStore(directory.FullName, Restarted, _ => false);
-                var orphan = Assert.Single(next.RecoveryStore.FindOrphans());
+                next.Project.Recovery.Store = new ProjectRecoveryStore(directory.FullName, Restarted, _ => false);
+                var orphan = Assert.Single(next.Project.Recovery.Store.FindOrphans());
                 Assert.Equal(source, orphan.SourcePath);
                 Assert.Equal(1, orphan.JoinerCount);
-                Assert.True(next.RecoveryStore.Claim(orphan));
-                Assert.True(await RestoreAsync(next, null, next.RecoveryStore.OwnFilePath));
+                Assert.True(next.Project.Recovery.Store.Claim(orphan));
+                Assert.True(await RestoreAsync(next, null, next.Project.Recovery.Store.OwnFilePath));
                 var queue = (JoinerQueue)typeof(MainWindowViewModel).GetField("_joinerEntries", Private)!.GetValue(next)!;
                 Assert.Equal(source, Assert.Single(queue).SourcePath);
-                Assert.True(next.HasUnsavedProjectChanges);
-                Assert.True(next.SaveProjectCommand.CanExecute(null));
-                next.DiscardRecoveryOnExit();
+                Assert.True(next.Project.HasUnsavedChanges);
+                Assert.True(next.Project.SaveCommand.CanExecute(null));
+                next.Project.Recovery.DiscardOnExit();
                 next.Close();
                 return true;
             }, CancellationToken.None);
@@ -283,7 +281,7 @@ public sealed class ProjectRecoveryWorkflowTests
                 Locator.CurrentMutable.RegisterConstant<ILocalizationService>(new LocalizationService());
                 var store = new ProjectRecoveryStore(directory, Crashed, _ => false);
                 var vm = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
-                vm.RecoveryStore = store;
+                vm.Project.Recovery.Store = store;
                 store.Write(ProjectRecoveryStore.Serialize(new ProjectRecoveryFile { SavedUtc = DateTime.UtcNow }));
                 var window = new MainWindow { DataContext = vm };
                 window.Show();
@@ -308,9 +306,8 @@ public sealed class ProjectRecoveryWorkflowTests
         (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(vm, [null])!;
 
     private static Task<bool> RestoreAsync(MainWindowViewModel vm, string? projectPath, string recoveryPath) =>
-        (Task<bool>)typeof(MainWindowViewModel).GetMethod("OpenProjectCoreAsync", Private)!
-            .Invoke(vm, [projectPath, recoveryPath])!;
+        vm.Project.OpenCoreAsync(projectPath, recoveryPath);
 
     private static Task RecoveryChain(MainWindowViewModel vm) =>
-        (Task)typeof(MainWindowViewModel).GetField("_recoveryChain", Private)!.GetValue(vm)!;
+        vm.Project.Recovery.PendingWork;
 }

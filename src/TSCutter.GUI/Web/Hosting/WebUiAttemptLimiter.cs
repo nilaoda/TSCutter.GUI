@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace TSCutter.GUI.Web;
 
@@ -11,7 +12,7 @@ namespace TSCutter.GUI.Web;
 /// </summary>
 internal sealed class WebUiAttemptLimiter
 {
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private readonly Dictionary<string, (DateTimeOffset Since, int Count)> attempts = [];
 
     /// <summary>该地址的尝试次数已达上限时返回 true，不计入新的尝试。</summary>

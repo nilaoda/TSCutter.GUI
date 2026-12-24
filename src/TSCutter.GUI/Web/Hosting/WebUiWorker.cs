@@ -23,7 +23,7 @@ internal sealed class WebUiWorker : IAsyncDisposable
     internal const string PreferencesMessage = "Web UI preferences: ";
     internal const string ManagedValue = "account";
     private readonly Process process;
-    private readonly object inputGate = new();
+    private readonly Lock inputGate = new();
     private readonly TaskCompletionSource<Uri> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Action changed;
     private readonly Action<string> preferencesChanged;

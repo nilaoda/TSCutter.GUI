@@ -305,35 +305,35 @@ public sealed class SubtitlePreviewTests
             {
                 var load = typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 Assert.True(await (Task<bool>)load.Invoke(vm, [OpenVideo("text.mp4")])!);
-                Assert.True(vm.HasPreviewSubtitles);
-                Assert.True(vm.CanSelectPreviewSubtitle);
-                Assert.Equal(3, vm.PreviewSubtitleTracks.Count);
-                await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(2));
-                vm.SelectedPreviewSubtitleTrack = vm.PreviewSubtitleTracks[1];
-                vm.SelectedPreviewSubtitleTrack = vm.PreviewSubtitleTracks[2];
-                vm.SelectedPreviewSubtitleTrack = vm.PreviewSubtitleTracks[0];
-                Assert.Null(vm.SubtitleOverlay);
-                vm.SelectedPreviewSubtitleTrack = vm.PreviewSubtitleTracks[2];
+                Assert.True(vm.Subtitles.HasTracks);
+                Assert.True(vm.Subtitles.CanSelect);
+                Assert.Equal(3, vm.Subtitles.Tracks.Count);
+                await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(2));
+                vm.Subtitles.SelectedTrack = vm.Subtitles.Tracks[1];
+                vm.Subtitles.SelectedTrack = vm.Subtitles.Tracks[2];
+                vm.Subtitles.SelectedTrack = vm.Subtitles.Tracks[0];
+                Assert.Null(vm.Subtitles.Overlay);
+                vm.Subtitles.SelectedTrack = vm.Subtitles.Tracks[2];
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-                while (vm.IsSubtitleLoading || vm.SubtitleOverlay is null)
+                while (vm.Subtitles.IsLoading || vm.Subtitles.Overlay is null)
                     await Task.Delay(10, timeout.Token);
-                Assert.Same(vm.PreviewSubtitleTracks[2], vm.SelectedPreviewSubtitleTrack);
+                Assert.Same(vm.Subtitles.Tracks[2], vm.Subtitles.SelectedTrack);
                 var viewer = new ImageViewer { DataContext = vm, AutoFit = true };
-                viewer.Bind(ImageViewer.ImageProperty, new Binding(nameof(vm.DecodedBitmap)));
-                viewer.Bind(ImageViewer.SourcePixelSizeProperty, new Binding(nameof(vm.DecodedFrameSourceSize)));
-                viewer.Bind(ImageViewer.SubtitleOverlayProperty, new Binding(nameof(vm.SubtitleOverlay)));
+                viewer.Bind(ImageViewer.ImageProperty, new Binding(nameof(vm.Preview.DecodedBitmap)));
+                viewer.Bind(ImageViewer.SourcePixelSizeProperty, new Binding(nameof(vm.Preview.FrameSourceSize)));
+                viewer.Bind(ImageViewer.SubtitleOverlayProperty, new Binding(nameof(vm.Subtitles.Overlay)));
                 viewer.Measure(new Size(640, 360));
                 viewer.Arrange(new Rect(0, 0, 640, 360));
                 using var rendered = new RenderTargetBitmap(new PixelSize(640, 360));
                 rendered.Render(viewer);
                 if (Environment.GetEnvironmentVariable("TSCUTTER_SUBTITLE_PREVIEW_IMAGE") is { Length: > 0 } image)
                     rendered.Save(image);
-                vm.SelectedPreviewSubtitleTrack = vm.PreviewSubtitleTracks[0];
+                vm.Subtitles.SelectedTrack = vm.Subtitles.Tracks[0];
                 Assert.Null(viewer.SubtitleOverlay);
-                Assert.Null(vm.SubtitleOverlay);
+                Assert.Null(vm.Subtitles.Overlay);
             }
             finally { await vm.CloseVideoClickCommand.ExecuteAsync(null); }
-            Assert.Empty(vm.PreviewSubtitleTracks);
+            Assert.Empty(vm.Subtitles.Tracks);
             return true;
         }, CancellationToken.None);
     }
@@ -355,19 +355,18 @@ public sealed class SubtitlePreviewTests
                 const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
                 var load = typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!;
                 Assert.True(await (Task<bool>)load.Invoke(vm, [OpenVideo("multi-video.mp4")])!);
-                var settingsProperty = typeof(MainWindowViewModel).GetProperty("CurrentRemuxSettings", flags)!;
-                var before = (RemuxExportSettings)settingsProperty.GetValue(vm)!;
+                var before = vm.ExportSettings.Format.Remux!;
                 before.Container = "mkv";
-                vm.ExportQueue.Add(new ExportQueueItem { RemuxSettings = before.Snapshot() });
+                vm.ExportQueue.Items.Add(new ExportQueueItem { RemuxSettings = before.Snapshot() });
                 var choice = vm.PreviewVideoTracks[1];
                 var change = typeof(MainWindowViewModel).GetMethod("SwitchPreviewTrackAsync", flags)!;
                 await (Task)change.Invoke(vm, [choice])!;
-                var after = (RemuxExportSettings)settingsProperty.GetValue(vm)!;
+                var after = vm.ExportSettings.Format.Remux!;
                 Assert.Equal(choice.Selection.StreamIndex, after.ReferenceVideoIndex);
                 Assert.Equal("mp4", after.Container);
                 Assert.NotSame(before, after);
-                Assert.Equal(before.ReferenceVideoIndex, vm.ExportQueue[0].RemuxSettings!.ReferenceVideoIndex);
-                Assert.Equal("mkv", vm.ExportQueue[0].RemuxSettings!.Container);
+                Assert.Equal(before.ReferenceVideoIndex, vm.ExportQueue.Items[0].RemuxSettings!.ReferenceVideoIndex);
+                Assert.Equal("mkv", vm.ExportQueue.Items[0].RemuxSettings!.Container);
             }
             finally { vm.Close(); }
             return true;

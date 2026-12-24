@@ -35,13 +35,13 @@ public sealed class TimelineSegmentTests
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel)
                     .GetMethod("LoadVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, [prepared])!);
                 // 章节 0–3s、3–8s，最后一章到视频结尾。
-                Assert.Equal(["First chapter", "Second chapter"], vm.TimelineSegments.Select(segment => segment.Title));
-                Assert.Equal(3, vm.TimelineSegments[1].StartSeconds);
-                Assert.True(vm.TimelineSegments[1].EndsAtEnd);
-                Assert.Equal("章节：2 个", vm.TimelineSegmentSummaryText);
+                Assert.Equal(["First chapter", "Second chapter"], vm.Segments.Items.Select(segment => segment.Title));
+                Assert.Equal(3, vm.Segments.Items[1].StartSeconds);
+                Assert.True(vm.Segments.Items[1].EndsAtEnd);
+                Assert.Equal("章节：2 个", vm.Segments.SummaryText);
 
                 // 按章节添加片段：以章节名命名，终点按当前剪辑模式落在章节结束处，章节时间精确，不提示核对。
-                await vm.AddClipFromSegmentCommand.ExecuteAsync(vm.TimelineSegments[0]);
+                await vm.AddClipFromSegmentCommand.ExecuteAsync(vm.Segments.Items[0]);
                 var clip = Assert.Single(vm.Clips);
                 Assert.Equal("First chapter", clip.Name);
                 Assert.Equal(0, clip.StartTime);
@@ -77,15 +77,15 @@ public sealed class TimelineSegmentTests
                 prepared.InitVideo();
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel)
                     .GetMethod("LoadVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, [prepared])!);
-                Assert.False(vm.HasTimelineSegments);
+                Assert.False(vm.Segments.HasItems);
 
                 config.CurrentConfig.ShowTimelineSegments = true;
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                Assert.Equal(2, vm.TimelineSegments.Count);
+                Assert.Equal(2, vm.Segments.Items.Count);
 
                 config.CurrentConfig.ShowTimelineSegments = false;
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-                Assert.False(vm.HasTimelineSegments);
+                Assert.False(vm.Segments.HasItems);
             }
             finally
             {

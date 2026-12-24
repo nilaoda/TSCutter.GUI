@@ -24,9 +24,6 @@ using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.ViewModels.Media;
 using TSCutter.GUI.ViewModels.TransportStream.Processing;
 using TSCutter.GUI.ViewModels.TransportStream.Repair;
-using TSCutter.GUI.Services.TransportStream.Analysis;
-using TSCutter.GUI.Services.TransportStream.Processing;
-using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Web;
 using Xunit;
 
@@ -77,7 +74,7 @@ public sealed class RemoteExportWorkflowTests
                 var recovery = new ProjectRecoveryStore(Path.Combine(root.FullName, "recovery"), AppInstanceIdentity.Current, _ => false);
                 var main = new MainWindowViewModel(dialogs, config)
                 {
-                    VideoPath = source, RecoveryStore = recovery
+                    VideoPath = source, Project = { Recovery = { Store = recovery } }
                 };
                 var filter = new TsServiceFilterWindowViewModel(dialogs) { FilePath = source };
                 var extractor = new TsEsExtractorWindowViewModel(dialogs) { FilePath = source };
@@ -90,12 +87,12 @@ public sealed class RemoteExportWorkflowTests
                         main.Clips.Add(new PickedClip
                         {
                             InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = original.Length,
-                            StartTime = 0, EndTime = main.DurationMax
+                            StartTime = 0, EndTime = main.Preview.DurationMax
                         });
-                    var name = ClipOutputNaming.Generate(config.CurrentConfig.ClipOutputTemplate, source, "", 1, 0, main.DurationMax, "ts");
+                    var name = ClipOutputNaming.Generate(config.CurrentConfig.ClipOutputTemplate, source, "", 1, 0, main.Preview.DurationMax, "ts");
                     var existing = Path.Combine(directory, name);
                     File.WriteAllText(existing, "existing");
-                    var exporting = main.ExportAllCommand.ExecuteAsync(null);
+                    var exporting = main.ClipExport.ExportSeparatelyCommand.ExecuteAsync(null);
                     var confirmation = owner.OwnedWindows.Single(window => window.IsVisible);
                     Assert.Contains(directory, string.Join("\n", confirmation.GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text)));
                     confirmation.Close(MessageBoxResult.Yes);
@@ -142,15 +139,15 @@ public sealed class RemoteExportWorkflowTests
                         Assert.Equal("existing", File.ReadAllText(existing));
                         var exported = Assert.IsType<string>(main.Clips[0].OutputFilePathStr);
                         await CloseAsync(main);
-                        main = new MainWindowViewModel(dialogs, config) { RecoveryStore = recovery };
+                        main = new MainWindowViewModel(dialogs, config) { Project = { Recovery = { Store = recovery } } };
                         await (Task)typeof(MainWindowViewModel).GetMethod("OpenVideoPathAsync", Private)!.Invoke(main, [exported])!;
                         Assert.Equal(exported, main.VideoPath);
-                        Assert.True(main.DurationMax > 0);
+                        Assert.True(main.Preview.DurationMax > 0);
                         foreach (var _ in new[] { 1, 2 })
                             main.Clips.Add(new PickedClip
                             {
                                 InFileInfo = new FileInfo(exported), StartPosition = 0, EndPosition = new FileInfo(exported).Length,
-                                StartTime = 0, EndTime = main.DurationMax
+                                StartTime = 0, EndTime = main.Preview.DurationMax
                             });
                         var stub = (BatchDialogs)(object)manager;
                         var queuedPath = Path.Combine(output, "queued.ts");
@@ -158,8 +155,8 @@ public sealed class RemoteExportWorkflowTests
                         stub.SavePath = queuedPath;
                         stub.ConfirmOverwrite = true;
                         main.SelectedClip = main.Clips[0];
-                        await main.AddToQueueCommand.ExecuteAsync(null);
-                        var queued = Assert.Single(main.ExportQueue);
+                        await main.ExportQueue.AddCommand.ExecuteAsync(null);
+                        var queued = Assert.Single(main.ExportQueue.Items);
                         Assert.True(queued.OverwriteApproval!.Allows(queuedPath));
                         Assert.False(MediaFileAccess.Current.CanOverwrite(queuedPath));
                         var view = new ViewWrapper();
@@ -169,39 +166,38 @@ public sealed class RemoteExportWorkflowTests
                         owner.OwnedWindows.Single(window => window.IsVisible).Close();
                         await unusedSave;
                         Assert.True(queued.OverwriteApproval.Allows(queuedPath));
-                        var queueExport = main.BatchExportQueueCommand.ExecuteAsync(null);
+                        var queueExport = main.ExportQueue.ExportCommand.ExecuteAsync(null);
                         owner.OwnedWindows.Single(window => window.IsVisible).Close(MessageBoxResult.Yes);
                         await queueExport.WaitAsync(TimeSpan.FromSeconds(15));
                         Assert.Equal(ClipExportStatus.Done, queued.Status);
                         Assert.True(new FileInfo(queuedPath).Length > "old queue output".Length);
                         Assert.False(queued.OverwriteApproval.Allows(queuedPath));
                         Assert.False(MediaFileAccess.Current.CanOverwrite(queuedPath));
-                        Assert.Empty(main.ExportQueue);
+                        Assert.Empty(main.ExportQueue.Items);
                         var queueDialogCount = stub.SaveDialogCount;
-                        var project = (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!
-                            .Invoke(main, [false])!;
+                        var project = main.Project.Capture(includeNavigation: false);
                         CutterProjectService.PopulateSources(project);
                         var imported = Path.Combine(input, "imported.tscut");
                         var originalProject = CutterProjectService.Serialize(project);
                         File.WriteAllText(imported, originalProject);
                         await CloseAsync(main);
-                        main = new MainWindowViewModel(dialogs, config) { RecoveryStore = recovery };
-                        await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", Private)!.Invoke(main, [imported])!;
+                        main = new MainWindowViewModel(dialogs, config) { Project = { Recovery = { Store = recovery } } };
+                        await main.Project.OpenPathAsync(imported);
                         var saved = Path.Combine(output, "editable.tscut");
                         stub.SavePath = saved;
                         main.UpdateClipDetails(main.Clips[0], "Saved in media folder", "", "");
-                        await main.SaveProjectCommand.ExecuteAsync(null);
+                        await main.Project.SaveCommand.ExecuteAsync(null);
                         Assert.Equal(queueDialogCount, stub.SaveDialogCount);
                         Assert.Equal("Saved in media folder", (await CutterProjectService.LoadAsync(imported)).Clips[0].Name);
                         var updatedProject = File.ReadAllText(imported);
-                        await main.SaveProjectAsCommand.ExecuteAsync(null);
+                        await main.Project.SaveAsCommand.ExecuteAsync(null);
                         Assert.Equal(queueDialogCount + 1, stub.SaveDialogCount);
                         await CloseAsync(main);
-                        main = new MainWindowViewModel(dialogs, config) { RecoveryStore = recovery };
-                        await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", Private)!.Invoke(main, [saved])!;
+                        main = new MainWindowViewModel(dialogs, config) { Project = { Recovery = { Store = recovery } } };
+                        await main.Project.OpenPathAsync(saved);
                         Assert.Equal(2, main.Clips.Count);
                         main.UpdateClipDetails(main.Clips[0], "Edited after reopening", "", "");
-                        await main.SaveProjectCommand.ExecuteAsync(null);
+                        await main.Project.SaveCommand.ExecuteAsync(null);
                         Assert.Equal(queueDialogCount + 1, stub.SaveDialogCount);
                         Assert.Equal("Edited after reopening", (await CutterProjectService.LoadAsync(saved)).Clips[0].Name);
                         Assert.Equal(updatedProject, File.ReadAllText(imported));
@@ -259,26 +255,26 @@ public sealed class RemoteExportWorkflowTests
                 config.CurrentConfig.ClipCutMode = frameAccurate ? ClipCutMode.FrameAccurate : ClipCutMode.KeyFrame;
                 config.CurrentConfig.ShowExportResult = false;
                 var recovery = new ProjectRecoveryStore(Path.Combine(root.FullName, "recovery"), AppInstanceIdentity.Current, _ => false);
-                var main = new MainWindowViewModel(dialogs, config) { VideoPath = source, RecoveryStore = recovery };
+                var main = new MainWindowViewModel(dialogs, config) { VideoPath = source, Project = { Recovery = { Store = recovery } } };
                 try
                 {
                     Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
-                    Assert.Equal(frameAccurate, main.UsesFrameAccurateCut);
-                    typeof(MainWindowViewModel).GetMethod("RestoreTsTrackSelection", Private)!.Invoke(main, [new[] { 0x102 }, null]);
-                    Assert.True(main.HasTsTrackSelection);
+                    Assert.Equal(frameAccurate, main.ExportSettings.CutMode.UsesFrameAccurate);
+                    main.ExportSettings.Format.RestoreTracks([0x102], null);
+                    Assert.True(main.ExportSettings.Format.HasTrackSelection);
                     var clip = new PickedClip
                     {
-                        InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = -1, StartTime = 0, EndTime = main.DurationMax
+                        InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = -1, StartTime = 0, EndTime = main.Preview.DurationMax
                     };
                     main.Clips.Add(clip);
                     main.SelectedClip = clip;
-                    await main.SaveIncludedClipCommand.ExecuteAsync(null);
+                    await main.ClipExport.SaveIncludedCommand.ExecuteAsync(null);
                     Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
                     var expected = await TrackPidsAsync(single);
                     Assert.Contains(0x102, await TrackPidsAsync(source));
                     Assert.DoesNotContain(0x102, expected);
 
-                    var exporting = main.ExportAllCommand.ExecuteAsync(null);
+                    var exporting = main.ClipExport.ExportSeparatelyCommand.ExecuteAsync(null);
                     owner.OwnedWindows.Single(window => window.IsVisible).Close(MessageBoxResult.Yes);
                     await exporting.WaitAsync(TimeSpan.FromSeconds(20));
                     Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
@@ -339,13 +335,13 @@ public sealed class RemoteExportWorkflowTests
                 var config = new RemoveModeWorkflowTests.MemoryConfiguration();
                 config.CurrentConfig.ShowExportResult = false;
                 var recovery = new ProjectRecoveryStore(Path.Combine(root.FullName, "recovery"), AppInstanceIdentity.Current, _ => false);
-                var main = new MainWindowViewModel(dialogs, config) { VideoPath = source, RecoveryStore = recovery };
+                var main = new MainWindowViewModel(dialogs, config) { VideoPath = source, Project = { Recovery = { Store = recovery } } };
                 try
                 {
                     Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
                     var length = new FileInfo(source).Length;
                     var third = length / 3 / 188 * 188;
-                    var duration = main.DurationMax;
+                    var duration = main.Preview.DurationMax;
                     PickedClip Clip(string name, long start, long end, double startTime, double endTime) => new()
                     {
                         InFileInfo = new FileInfo(source), Name = name, StartPosition = start, EndPosition = end,
@@ -360,12 +356,12 @@ public sealed class RemoteExportWorkflowTests
                     main.Clips.Add(closing);
 
                     unnamed.IsSelected = false;
-                    await main.MergeSelectedClipsCommand.ExecuteAsync(null);
+                    await main.ClipExport.MergeCommand.ExecuteAsync(null);
                     Assert.True(File.Exists(reference));
                     unnamed.IsSelected = true;
 
-                    Assert.True(main.ExportByNameCommand.CanExecute(null));
-                    var exporting = main.ExportByNameCommand.ExecuteAsync(null);
+                    Assert.True(main.ClipExport.ExportByNameCommand.CanExecute(null));
+                    var exporting = main.ClipExport.ExportByNameCommand.ExecuteAsync(null);
                     var confirmation = owner.OwnedWindows.Single(window => window.IsVisible);
                     var text = string.Join("\n", confirmation.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text));
                     Assert.Contains("3 checked clips as 2 files", text);
@@ -406,10 +402,10 @@ public sealed class RemoteExportWorkflowTests
 
     private static async Task CloseAsync(MainWindowViewModel main)
     {
-        main.DiscardRecoveryOnExit();
+        main.Project.Recovery.DiscardOnExit();
         main.Close();
-        await main.KeyFrameStrip.IdleTask;
-        await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", Private)!.GetValue(main)!;
+        await main.Strip.KeyFrames.IdleTask;
+        await main.Preview.DisposalTask;
     }
 
     private static IDisposable BindApplication(Avalonia.Application app)

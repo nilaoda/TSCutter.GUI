@@ -23,21 +23,22 @@ public partial class MainWindow
     }
 
     // 导航条隐藏、视频关闭或开始播放时收起；这些属性的通知不一定代表值变化，按当前值判断。
-    private void ExpandedKeyFrameStripViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    private void CollapseKeyFrameStripWhenUnavailable(object? sender, PropertyChangedEventArgs e)
     {
-        if (!IsKeyFrameStripExpanded || sender is not MainWindowViewModel vm)
+        if (!IsKeyFrameStripExpanded || _boundViewModel is not { } vm)
             return;
-        if (e.PropertyName == nameof(MainWindowViewModel.KeyFrameStripThumbnailSize) ||
-            e.PropertyName is nameof(MainWindowViewModel.IsKeyFrameStripVisible) or nameof(MainWindowViewModel.IsVideoInitialized)
-                or nameof(MainWindowViewModel.IsPlaybackActive) &&
-            (!vm.IsKeyFrameStripVisible || !vm.IsVideoInitialized || vm.IsPlaybackActive))
+        // 主窗口、导航条和播放各自通知，属性名没有重复。
+        if (e.PropertyName == nameof(NavigationStripViewModel.ThumbnailSize) ||
+            e.PropertyName is nameof(NavigationStripViewModel.IsVisible) or nameof(MainWindowViewModel.IsVideoInitialized)
+                or nameof(PlaybackViewModel.IsActive) &&
+            (!vm.Strip.IsVisible || !vm.IsVideoInitialized || vm.Playback.IsActive))
             CollapseKeyFrameStrip();
     }
 
     private void KeyFrameStripExpand_OnClick(object? sender, RoutedEventArgs e)
     {
         if (IsKeyFrameStripExpanded || KeyFrameStripView.Parent is not Control row || !KeyFrameStripView.IsEffectivelyVisible ||
-            ViewModel.IsPlaybackActive)
+            ViewModel.Playback.IsActive)
             return;
         var border = KeyFrameStripPopupFrame.BorderThickness;
         // 弹出层比导航条所在的一行多出边框，中间一行与导航条逐像素重合，每行放下的画面数相同。
@@ -71,7 +72,7 @@ public partial class MainWindow
     // 解码进行中时主窗口的遮罩挡住导航条，弹出层不在遮罩下，这时忽略点击，保持展开。
     private void KeyFrameStripExpanded_OnSeekRequested(object? sender, KeyFrameStripItem frame)
     {
-        if (!MainTimeline.IsEffectivelyEnabled || ViewModel.IsDecoding || !ViewModel.CanTogglePreviewOptions)
+        if (!MainTimeline.IsEffectivelyEnabled || ViewModel.Preview.IsDecoding || !ViewModel.Preview.CanToggleOptions)
             return;
         CollapseKeyFrameStrip();
         KeyFrameStrip_OnSeekRequested(sender, frame);
@@ -84,7 +85,7 @@ public partial class MainWindow
             return;
         try
         {
-            await ViewModel.ScrollKeyFrameStripRowsAsync(Math.Sign(steps), KeyFrameStripView.VisibleCapacity);
+            await ViewModel.Strip.ScrollRowsAsync(Math.Sign(steps), KeyFrameStripView.VisibleCapacity);
         }
         catch (Exception exception)
         {

@@ -9,7 +9,6 @@ using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Classic.Avalonia.Theme;
 using Splat;
-using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
@@ -316,8 +315,7 @@ public sealed class TsExportWarningTests
             main.SelectedClip = clip;
             try
             {
-                await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, [clip])!;
+                await main.ClipExport.SaveAsync(clip);
                 string[] expected = mode switch
                 {
                     "cancel" => ["warning"],
@@ -396,10 +394,7 @@ public sealed class TsExportWarningTests
             var output = new OutputWindowViewModel { SourceFilePath = files.Source, OutputPath = files.Output, EndPosition = -1 };
             try
             {
-                var pending = (Task<bool>)typeof(MainWindowViewModel)
-                    .GetMethod("PrepareProgramTableExportAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, [output, new[] { "片段一" }, new Func<bool>(() => false)])!;
-                Assert.False(await pending);
+                Assert.False(await main.ExportPreparation.PrepareProgramTablesAsync(output, () => false, ["片段一"]));
                 Assert.Empty(stub.Events);
             }
             finally { main.Close(); }
@@ -493,7 +488,7 @@ public sealed class TsExportWarningTests
                 try
                 {
                     Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!.Invoke(main, [null])!);
-                    Assert.True(main.UsesFrameAccurateCut);
+                    Assert.True(main.ExportSettings.CutMode.UsesFrameAccurate);
                     var clip = new PickedClip
                     {
                         InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = 188,
@@ -502,7 +497,7 @@ public sealed class TsExportWarningTests
                     };
                     main.Clips.Add(clip);
                     main.SelectedClip = clip;
-                    await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(main, [main.SelectedClip])!;
+                    await main.ClipExport.SaveAsync(main.SelectedClip);
                     Assert.Equal(mode switch
                     {
                         "timestamp-cancel" => new[] { "timestamp" },
@@ -512,7 +507,7 @@ public sealed class TsExportWarningTests
                         _ => new[] { "timestamp", "path", "output" }
                     }, stub.Events);
                     Assert.Equal(mode is "timestamp-normalize" or "normal-save", File.Exists(outputPath));
-                    Assert.False(main.IsCheckingExportTimestamps);
+                    Assert.False(main.ExportPreparation.IsCheckingTimestamps);
                 }
                 finally { await CloseAndReleaseAsync(main); }
             });
@@ -527,9 +522,8 @@ public sealed class TsExportWarningTests
     private static async Task CloseAndReleaseAsync(MainWindowViewModel main)
     {
         main.Close();
-        await main.KeyFrameStrip.IdleTask;
-        await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(main)!;
+        await main.Strip.KeyFrames.IdleTask;
+        await main.Preview.DisposalTask;
     }
 
     private static async Task RunAsync(Func<Task> action)

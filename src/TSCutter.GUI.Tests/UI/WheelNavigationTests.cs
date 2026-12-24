@@ -4,7 +4,6 @@ using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.ViewModels;
@@ -24,14 +23,14 @@ public sealed class WheelNavigationTests
     public Task SecondsMoveToTheExactFrameInSmartCutMode() => WithVideo("fixed.mp4", ClipCutMode.FrameAccurate,
         new InputPreferences { WheelStepUnit = WheelStepUnit.Second }, async vm =>
         {
-            Assert.True(vm.UsesFrameAccurateCut);
-            await vm.ScrollKeyFrameStripAsync(2);
-            Assert.Equal(2.0, vm.CurrentTime, 3);
-            await vm.ScrollKeyFrameStripAsync(-1);
-            Assert.Equal(1.0, vm.CurrentTime, 3);
+            Assert.True(vm.ExportSettings.CutMode.UsesFrameAccurate);
+            await vm.Strip.ScrollAsync(2);
+            Assert.Equal(2.0, vm.Preview.CurrentTime, 3);
+            await vm.Strip.ScrollAsync(-1);
+            Assert.Equal(1.0, vm.Preview.CurrentTime, 3);
             // 片头之前停在首帧。
-            await vm.ScrollKeyFrameStripAsync(-5);
-            Assert.Equal(0.0, vm.CurrentTime, 3);
+            await vm.Strip.ScrollAsync(-5);
+            Assert.Equal(0.0, vm.Preview.CurrentTime, 3);
         });
 
     [NativeMediaFact("keyframes")]
@@ -39,13 +38,13 @@ public sealed class WheelNavigationTests
         new InputPreferences { WheelStepUnit = WheelStepUnit.Second }, async vm =>
         {
             // 关键帧位于 0、1、2、3、8… 秒：从 3 秒按 1 秒前进，附近没有关键帧，仍须移到下一个关键帧。
-            await vm.ScrollKeyFrameStripAsync(3);
-            Assert.Equal(3.0, vm.CurrentTime, 3);
-            await vm.ScrollKeyFrameStripAsync(1);
-            Assert.True(vm.CurrentTime > 3.0, $"stayed at {vm.CurrentTime}");
-            var forward = vm.CurrentTime;
-            await vm.ScrollKeyFrameStripAsync(-1);
-            Assert.True(vm.CurrentTime < forward, $"stayed at {vm.CurrentTime}");
+            await vm.Strip.ScrollAsync(3);
+            Assert.Equal(3.0, vm.Preview.CurrentTime, 3);
+            await vm.Strip.ScrollAsync(1);
+            Assert.True(vm.Preview.CurrentTime > 3.0, $"stayed at {vm.Preview.CurrentTime}");
+            var forward = vm.Preview.CurrentTime;
+            await vm.Strip.ScrollAsync(-1);
+            Assert.True(vm.Preview.CurrentTime < forward, $"stayed at {vm.Preview.CurrentTime}");
         });
 
     private static async Task WithVideo(string name, ClipCutMode mode, InputPreferences input,
@@ -72,10 +71,10 @@ public sealed class WheelNavigationTests
                 var load = typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 Assert.True(await (Task<bool>)load.Invoke(vm, new object?[] { null })!);
                 window.Show();
-                await vm.KeyFrameStrip.IdleTask;
-                Assert.Equal(0.0, vm.CurrentTime, 3);
+                await vm.Strip.KeyFrames.IdleTask;
+                Assert.Equal(0.0, vm.Preview.CurrentTime, 3);
                 await test(vm);
-                await vm.KeyFrameStrip.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
             }
             finally
             {
