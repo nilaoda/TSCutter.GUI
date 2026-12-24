@@ -873,8 +873,9 @@ claude mcp add tscutter -- tscutter mcp
 | `dolby_e_output`, `merge_output` | `obj[]` | 启用的杜比 E 和立体声合并输出配置 |
 | `dolby_e_output[].pid`, `.program` | `int` | 输入 PID、杜比 E 声道组编号 |
 | `dolby_e_output[] / merge_output[].codec`, `.layout`, `.bitrate_kbps`, `.language` | `str`, `str`, `int?`, `str?` | 编码、声道布局、码率（kbps）、语言 |
-| `merge_stereo` | `obj[]?` | 已确定的映射，按前置、中置/低频、环绕排列，含整数 pid 和布尔 swap |
-| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | 映射是否得到确认、各组是否保留原轨 |
+| `merge_output[].program` | `int` | 被合并音轨所在的 TS 节目号 |
+| `merge_stereo` | `obj[]?` | 采用的映射，按前置、中置/低频、环绕排列，含整数 program（TS 节目号）、pid 和布尔 swap；每个合并的节目三项 |
+| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | 映射是否经分析确认（按工程导出时不分析映射，为 null）、各组是否保留原轨 |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | 延迟秒数和应用该延迟的节目号 |
 | `output_processing` | `str[]` | 采用的 TS 输出处理：zero_start_time、remove_null_packets、remove_stuffing_packets |
 | `requested`, `removed`, `kept` | `obj[]` | 请求、删除和保留的区间 |
@@ -929,7 +930,7 @@ claude mcp add tscutter -- tscutter mcp
 
 ### export
 
-用 `-o` 导出单项时，还返回 `cut` 写出摘要的字段。`project` 返回的字段与只给工程的 `export` 相同。
+用 `-o` 导出单项时，还返回 `cut` 写出摘要的字段，列出这次导出从工程中采用的轨道、语言、音轨重建和延迟设置。`project` 返回的字段与只给工程的 `export` 相同。
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |

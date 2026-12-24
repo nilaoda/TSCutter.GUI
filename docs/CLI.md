@@ -864,8 +864,9 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 | `dolby_e_output`, `merge_output` | `obj[]` | Enabled Dolby E and stereo merge output configurations |
 | `dolby_e_output[].pid`, `.program` | `int` | Input PID and Dolby E channel group number |
 | `dolby_e_output[] / merge_output[].codec`, `.layout`, `.bitrate_kbps`, `.language` | `str`, `str`, `int?`, `str?` | Codec, channel layout, kbps, language |
-| `merge_stereo` | `obj[]?` | Resolved mapping in front, center/LFE, surround order, with integer pid and boolean swap |
-| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | Whether the mapping was confirmed and whether original tracks were kept per group |
+| `merge_output[].program` | `int` | TS program whose tracks are merged |
+| `merge_stereo` | `obj[]?` | Mapping used, in front, center/LFE, surround order, with integer program (TS program) and pid and boolean swap; three entries per merged program |
+| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | Whether the mapping was confirmed by analysis, null for a project export because its mapping is not analyzed, and whether original tracks were kept per group |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | Delay in seconds and the program receiving it |
 | `output_processing` | `str[]` | TS output processing applied: zero_start_time, remove_null_packets, remove_stuffing_packets |
 | `requested`, `removed`, `kept` | `obj[]` | Requested, removed and retained ranges |
@@ -920,7 +921,7 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 
 ### export
 
-With `-o`, the report also includes the fields from the `cut` write summary. `project` reports the same fields as `export` with only the project.
+With `-o`, the report also includes the fields from the `cut` write summary, giving the tracks, languages, audio rebuilding and delay the export took from the project. `project` reports the same fields as `export` with only the project.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

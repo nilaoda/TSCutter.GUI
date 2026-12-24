@@ -37,8 +37,8 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     /// <summary>剪出的 TS 不写入文件，直接封装成的容器；为 null 时按 <see cref="Route"/> 写出文件。</summary>
     public string? RemuxContainer { get; init; }
 
-    /// <summary>为音轨指定了语言时的导出标记；重新封装与其他来源的帧精确剪辑在各自的设置中指定。VOB 文件不记录语言。</summary>
-    public ExportModifiers LanguageModifier
+    /// <summary>重新封装与其他来源的帧精确剪辑中，指定了语言且会输出的音轨（流序号）；没有时为 null。VOB 文件不记录语言。</summary>
+    public IReadOnlyDictionary<int, string>? StreamLanguages
     {
         get
         {
@@ -46,11 +46,14 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
                 ? (remux.Container, remux.AudioLanguages, remux.StreamIndices)
                 : FrameAccurate?.Segments[0].Settings is { } smart ? (smart.Container, smart.AudioLanguages, smart.StreamIndices)
                 : ("", null, []);
-            return AudioLanguages is { Count: > 0 } ||
-                   container != "vob" && languages is not null && languages.Keys.Any(streams.Contains)
-                ? ExportModifiers.AudioLanguageSet : ExportModifiers.None;
+            var written = container == "vob" ? null : languages?.Where(entry => streams.Contains(entry.Key)).ToDictionary();
+            return written is { Count: > 0 } ? written : null;
         }
     }
+
+    /// <summary>为音轨指定了语言时的导出标记。</summary>
+    public ExportModifiers LanguageModifier => AudioLanguages is { Count: > 0 } || StreamLanguages is not null
+        ? ExportModifiers.AudioLanguageSet : ExportModifiers.None;
 
     public bool CanWriteTransport => (ProducesTs || RemuxContainer is not null) && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
     public IReadOnlyList<int>? MuxExcludedPids => CanWriteTransport && ExcludedPids.Count > 0 &&

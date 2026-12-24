@@ -92,20 +92,21 @@ internal static partial class Commands
         var protectedPaths = ProjectExportPlanner.ProtectedPaths(projectPath, project);
         if (!batch)
         {
+            var modifiers = ExportModifiers.None;
             IReadOnlyList<string> flacFiles = [];
-            await RunClipTasksAsync(text, tasks, protectedPaths, ffmpegRoot, ffmpeg.Loaded, json, token,
-                (_, published) => flacFiles = published, overwrite);
+            await RunClipTasksAsync(text, tasks, protectedPaths, ffmpegRoot, ffmpeg.Loaded, json, token, (done, published) =>
+            {
+                modifiers = done;
+                flacFiles = published;
+            }, overwrite);
+            var applied = AppliedOptions(project, plans[0].Applied!,
+                options.AppliedAudioDelay(project.AudioDelayMs, project.AudioDelayEnabled));
+            WarnRebuildNotApplied(text, applied, modifiers);
             if (json is not null)
                 json["project"] = projectPath;
             else
                 WriteTextField(text.String_Export_Project, projectPath);
-            // 延迟作用于预览视频所在的节目；MP4、MKV 等来源没有节目。
-            var delayMs = options.AppliedAudioDelay(project.AudioDelayMs, project.AudioDelayEnabled);
-            WriteCutSummary(text, plans[0], outputs[0].Path, json, flacFiles, CutOutputOptions.None with
-            {
-                AudioDelayMs = delayMs,
-                AudioDelayProgramId = project.RemuxSettings is null ? project.PreviewSelection?.ProgramId : null
-            });
+            WriteCutSummary(text, plans[0], outputs[0].Path, json, flacFiles, applied);
             return ExitCodes.Success;
         }
 
@@ -121,6 +122,22 @@ internal static partial class Commands
             for (var index = 0; index < items.Count; index++)
                 items[index]!["clips"] = JsonNumbers(outputs[index].Clips.Select(clip => project.Clips.IndexOf(clip) + 1));
         return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// 工程导出实际采用的轨道与音频设置，供摘要列出。延迟作用于预览视频所在的节目；MP4、MKV 等来源没有节目，音轨语言按流序号列出。
+    /// </summary>
+    private static CutOutputOptions AppliedOptions(CutterProject project, ClipExportPlan plan, int audioDelayMs)
+    {
+        var tracks = plan.AudioRebuild?.Tracks ?? [];
+        return new CutOutputOptions(plan.ExcludedPids.Count > 0 ? plan.ExcludedPids : null, audioDelayMs,
+            project.RemuxSettings is null ? project.PreviewSelection?.ProgramId : null)
+        {
+            Rebuild = plan.AudioRebuild,
+            DolbyEPids = tracks.Count > 0 ? tracks.Select(track => track.Pid).ToArray() : null,
+            AudioLanguages = plan.AudioLanguages ?? plan.StreamLanguages,
+            LanguagesByPid = plan.AudioLanguages is not null
+        };
     }
 
     /// <summary>
