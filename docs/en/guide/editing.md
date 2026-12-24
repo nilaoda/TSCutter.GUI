@@ -52,13 +52,23 @@ The output is TS with 188-byte packets, from keyframe cuts and smart cuts alike,
 
 These sources cannot be exported as M2TS, and disc titles cannot be exported as plain TS.
 
+## Audio track language
+
+In Export settings, the list to the right of each audio track chooses the language written to the output, for example to relabel two tracks both marked Chinese as Mandarin and Cantonese:
+
+- **Keep original** (default) leaves the source language unchanged.
+- **Other languages**: if a language isn't in the list, choose **Custom…**, type its three-letter code (such as `fil`) and press Enter.
+- **No re-encoding**: TS output only has its program tables rewritten, and MP4, MKV and other formats get the track language tag. The audio data is copied as it is.
+
+This applies to keyframe cuts, smart cuts and the export queue. It is saved with the project and the queue, and returns to the default when you open another file. It isn't available for DVD output as VOB, which doesn't store languages. New tracks from [Dolby E transcoding](#dolby-e-transcoding) or [5.1 merging](#merge-three-stereo-tracks-into-5-1) take the language chosen in their own settings.
+
 ## TS export settings
 
 With a TS/M2TS file open, the area below the clip list shows how many tracks will be exported. Click **Export settings** to adjust the options below. They are saved with the project and the export queue, and apply to both keyframe cuts and smart cuts.
 
 ### Choose output tracks
 
-Untick tracks you don't need (the current video track can't be removed). Removed tracks are dropped from the output along with their entries in the program tables; all other packets are copied as they are. A dot on the **Export settings** button shows that tracks were removed.
+Untick tracks you don't need (the current video track can't be removed). Removed tracks are dropped from the output along with their entries in the program tables; all other packets are copied as they are. A dot on the **Export settings** button shows that tracks were removed, the output container was changed or an audio language was set.
 
 ### Detect silent tracks
 
@@ -80,7 +90,7 @@ Some broadcast feeds, such as sports world feeds, carry one discrete 5.1 mix as 
 
 1. Pick a track for each of the three slots, swapping left and right if needed.
 2. The stream doesn't say how the tracks map to channels, so click **Analyze** to sample-decode them. It finds LFE tracks that contain only low frequencies, silent, duplicated or mono tracks, and suggests a mapping or warns that the tracks don't look like a split 5.1.
-3. Choose the codec (AC3, E-AC3, AAC, FLAC or PCM) and whether to replace or keep the original tracks.
+3. Choose the codec (AC3, E-AC3, AAC, FLAC or PCM) and language, and whether to replace or keep the original tracks.
 
 Once set, the audio selector gains a "Merged 5.1 (downmix preview)" entry: playback and the waveform use the merged result downmixed to stereo, so you can listen before exporting. The tracks are aligned by timestamp, and parts that start late or are missing are filled with silence. Newly opened files are not merged by default.
 
@@ -95,7 +105,7 @@ With either option on, the output is no longer byte-identical to the source, the
 
 ### Export types
 
-Export records and the result window label each export by what was actually done: output that is only copied is a "TS byte copy", and a single-clip export with any change is a "TS packet export", with tags listing changes such as current program only, patched program tables, selected tracks, audio delay, Dolby E transcoding, merged 5.1, start time zeroed and null packets removed.
+Export records and the result window label each export by what was actually done: output that is only copied is a "TS byte copy", and a single-clip export with any change is a "TS packet export", with tags listing changes such as current program only, patched program tables, selected tracks, audio language set, audio delay, Dolby E transcoding, merged 5.1, start time zeroed and null packets removed.
 
 ## Choosing clips to export
 

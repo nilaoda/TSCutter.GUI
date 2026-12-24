@@ -77,7 +77,15 @@ tscutter cut recording.ts -o clip.mkv --range 10.5:20.5 --frame-accurate
 
 By default, cuts align to keyframes without re-encoding audio or video, so the actual range can extend beyond the requested times. With `--frame-accurate`, frames are selected precisely by display time and only video near the cuts is re-encoded. These correspond to desktop [keyframe cutting](./editing) and [Smart cut](./smart-cut).
 
-For TS sources, you can select a program, exclude tracks or adjust audio delay:
+For any source, `--audio-language track=code` sets an [audio track language](./editing#audio-track-language). Repeat it for several tracks:
+
+```sh
+tscutter cut recording.ts -o clip.ts --range 10:20 --audio-language 0x0101=yue --audio-language 0x0102=cmn
+```
+
+The track is a PID for TS and M2TS sources and a stream index for others such as MP4 and MKV; `tscutter probe` lists both. Tracks you don't give keep their language.
+
+For TS sources, you can also select a program, exclude tracks or adjust audio delay:
 
 ```sh
 tscutter cut recording.ts -o clip.ts --range 10:20 --program 1 --audio-delay-ms 120

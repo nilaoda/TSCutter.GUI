@@ -4,7 +4,7 @@
 
 The following describes keyframe-mode exports. Smart cut re-encodes video near cut points; see [Smart cut](./smart-cut).
 
-- Choose the [output container](./editing#output-format) and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source.
+- Choose the [output container](./editing#output-format) and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source; you can also [choose another language](./editing#audio-track-language) for each audio track.
 - Export individual clips or batches, or merge clips from one source. Overlapping parts of the checked clips are written once.
 - Video cuts use keyframes and include the marked end frame; audio cuts use compressed packet boundaries. Compatible text subtitles, including MP4 mov_text and MKV ASS, and chapters are trimmed and retimed. MKV also supports PGS bitmap subtitles, restoring the picture active at each cut and clearing it at the end. MKV attachments and MP4 cover art can be retained.
 - Open-GOP sources: leading pictures after the end keyframe that display before it are kept with the end. Leading pictures after the start keyframe lack their references and are dropped. A cut can start at such a keyframe only when no later picture references those leading pictures (MPEG-2, HEVC RASL/RADL, non-reference H.264 B-frames). Otherwise the export is rejected and lists usable start keyframes within 20 seconds before and after, if any; smart cut is another option.
@@ -23,7 +23,7 @@ Failed or cancelled exports preserve existing destinations and remove temporary 
 
 ## Media muxing
 
-Open **Tools → Merge and Mux → Media Muxer** to combine tracks from video, audio and subtitle files. Select tracks, drag them into output order, and edit their names, language codes, default/forced flags and time offsets. Output supports MKV, MP4, TS and M2TS without re-encoding audio or video.
+Open **Tools → Merge and Mux → Media Muxer** to combine tracks from video, audio and subtitle files. Select tracks, drag them into output order, and edit their names, language codes, default/forced flags and time offsets. Pick a language from the list or enter a custom three-letter code. Output supports MKV, MP4, TS and M2TS without re-encoding audio or video.
 
 - Media Muxer uses the same HEVC MP4 tags and preserves in-band parameter sets. If the configuration record needs rebuilding, the muxer reads parameter sets from the first video sample. If the required sets are missing, the output keeps `hev1` or `dvhe`.
 - **Optimize for web playback** is available for MP4 and off by default; it moves the index to the beginning and requires an additional move of data within the output file when finishing.
