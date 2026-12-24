@@ -143,7 +143,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     internal static FrameAccurateSupport CheckSupport(FormatContext input, int videoIndex, IEnumerable<int> streamIndices,
         string container)
     {
-        if (container is not ("ts" or "m2ts" or "mp4" or "mkv" or "vob"))
+        if (container is not ("ts" or "m2ts" or "vob") && !RemuxContainers.IsValid(container))
             return FrameAccurateSupport.Container;
         AVFormatContext* raw = input;
         if (videoIndex < 0 || videoIndex >= raw->nb_streams)
@@ -160,8 +160,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         var vp9 = parameters->codec_id == AVCodecID.AV_CODEC_ID_VP9;
         // HEVC 支持 Main/Main 10 和下述 RExt；H.264 仅 Baseline/Main/High/High 4:2:2（不含 Intra 档次）；MPEG-2 仅 Main/Simple（4:2:0）与 4:2:2 档次。
         // AV1 仅 Main 档次（8/10 位 4:2:0）；VP9 仅 Profile 0（8 位 4:2:0）与 Profile 2（10 位 4:2:0）。
-        // 两者都只在 MP4/MKV 中（每个样本一个画面）。
-        if ((av1 || vp9) && container is not ("mp4" or "mkv"))
+        // 两者都只在 MP4/MKV 及同类容器中（每个样本一个画面）。
+        if ((av1 || vp9) && !RemuxContainers.IsValid(container))
             return FrameAccurateSupport.Container;
         // HEVC 另支持格式范围扩展（RExt，profile 4）中的 4:2:2 8/10 位，像素格式在下面检查。
         if (hevc ? parameters->profile is not (1 or 2 or 4)
@@ -389,15 +389,16 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (nativeOnly)
                 output = FF.avformat_alloc_context();
             else
-                FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, settings.Container switch
-                {
-                    "mp4" => "mp4", "mkv" => "matroska", "vob" => "vob", _ => "mpegts"
-                }, temporary));
+                FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null,
+                    isTsOutput ? "mpegts" : RemuxExportService.FormatName(settings.Container), temporary));
             if (output == null)
                 throw new OutOfMemoryException();
             output->interrupt_callback = new AVIOInterruptCB { callback = interrupt };
             output->avoid_negative_ts = isTsOutput ? 1 : 0;
             var map = CreateStreams(output, input, settings, context, nativeOnly);
+            if (!isTsOutput && video->start_time != FF.AV_NOPTS_VALUE)
+                RemuxExportService.ShiftTimecode(output->streams[map.VideoOutput],
+                    (prepared[0].Plan.StartPts - video->start_time) * video->time_base.num / (double)video->time_base.den);
             var maps = new Dictionary<SpliceContext, StreamMap> { [context] = map };
             if (joined)
             {
@@ -652,7 +653,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         AVDictionary* options = null;
         try
         {
-            if (settings.Container == "mp4")
+            if (RemuxContainers.IsMp4Family(settings.Container))
             {
                 FFmpegException.Check(FF.av_dict_set(&options, "use_editlist", "1", 0));
                 // MOV 仅在 FF_COMPLIANCE_UNOFFICIAL 模式下写入 dvcC/dvvC。
@@ -691,12 +692,13 @@ internal sealed unsafe partial class FrameAccurateExportService
             var result = FF.avformat_write_header(output, &options);
             if (result < 0)
                 throw FFmpegException.FromErrorCode(result, WriteHeaderFailure(logs.Messages));
+            RemuxExportService.DropWrittenCreationTime(output, settings.Container);
         }
         finally { FF.av_dict_free(&options); }
     }
 
     private static bool RecoverAv3a(FormatContext input, FrameAccurateExportSettings settings, CancellationToken token) =>
-        settings.Container == "mp4" && Av3aConfiguration.Recover(input, settings.StreamIndices, token,
+        RemuxContainers.IsMp4Family(settings.Container) && Av3aConfiguration.Recover(input, settings.StreamIndices, token,
             static index => new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, $"#{index}: AV3A"));
 
     private static SpliceContext CreateSpliceContext(FormatContext input, AVStream* video)
@@ -871,7 +873,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             VideoBitstream.ReadPpsIds(context.EncodedParameterSets[1]).PpsId != context.ParameterSetId)
             throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, "pps id");
         // HEVC MP4 把重编码参数集改号后与源参数集放在同一个 hvc1 样本描述中。
-        context.HevcMp4 = hevc && container == "mp4";
+        context.HevcMp4 = hevc && RemuxContainers.IsMp4Family(container);
         if (context.HevcMp4 && hasEncoding)
         {
             try
@@ -2088,7 +2090,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             var cover = (source->disposition & 1024) != 0;
             var supported = type switch
             {
-                AVMediaType.AVMEDIA_TYPE_VIDEO => index == settings.VideoIndex || cover && settings.Container is "mp4" or "mkv",
+                AVMediaType.AVMEDIA_TYPE_VIDEO => index == settings.VideoIndex || cover && RemuxContainers.HoldsCover(settings.Container),
                 AVMediaType.AVMEDIA_TYPE_AUDIO => true,
                 AVMediaType.AVMEDIA_TYPE_SUBTITLE => IsTextSubtitle(source->codecpar->codec_id) ||
                     settings.Container is "ts" or "m2ts" && source->codecpar->codec_id is
@@ -2107,7 +2109,9 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (stream == null)
                 throw new OutOfMemoryException();
             FFmpegException.Check(FF.avcodec_parameters_copy(stream->codecpar, source->codecpar));
-            stream->codecpar->codec_tag = 0;
+            // HEVC 的标记取决于参数集，在下面生成附加数据之后选择。
+            stream->codecpar->codec_tag = source->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC
+                ? 0 : RemuxCodecTag.Select(settings.Container, source->codecpar, output->oformat);
             RemuxCodecTag.FillChannelLayout(stream->codecpar);
             if (settings.Container == "mkv" && context.Joined)
                 RemuxExportService.RemoveCopiedMatroskaAudioPriming(stream->codecpar);
@@ -2148,7 +2152,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 }
                 ReplaceExtradata(stream->codecpar, VideoBitstream.ToAnnexB([], 0, context.Hevc, parameterSets));
                 // 杜比视界为 dvh1（参数集同样只在样本描述中），其余 HEVC 为 hvc1。
-                if (context.Hevc && settings.Container == "mp4")
+                if (context.Hevc && RemuxContainers.IsMp4Family(settings.Container))
                     stream->codecpar->codec_tag = RemuxCodecTag.Select("mp4", stream->codecpar);
             }
         }

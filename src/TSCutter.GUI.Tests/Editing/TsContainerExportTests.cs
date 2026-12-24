@@ -346,6 +346,9 @@ public sealed class TsContainerExportTests
     [InlineData("mkv", true, null, "mkv,mp4")]
     [InlineData("mp4", false, null, "mp4,mkv")]
     [InlineData("mkv", false, null, "mkv,mp4")]
+    [InlineData("mov", true, null, "mov,mp4,mkv")]
+    [InlineData("m4v", true, null, "m4v,mp4,mkv")]
+    [InlineData("webm", true, null, "webm,mp4,mkv")]
     [InlineData("vob", true, DiscKind.Dvd, "vob,mp4,mkv")]
     [InlineData("m2ts", true, DiscKind.BluRay, "m2ts,mp4,mkv")]
     public void TheSourceFormatComesFirst(string source, bool matchesFile, DiscKind? disc, string expected)

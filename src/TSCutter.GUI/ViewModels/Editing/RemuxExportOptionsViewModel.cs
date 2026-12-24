@@ -228,17 +228,20 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
     }
 
     /// <param name="sourceContainer">来源默认输出的格式，排在格式列表最前。</param>
-    /// <param name="matchesFile">默认格式就是源文件的格式；MOV、WebM 等默认换成其他格式的来源为 false。</param>
+    /// <param name="matchesFile">默认格式就是源文件的格式；3GP 等默认换成其他格式的来源为 false。</param>
     internal void Initialize(RemuxExportSettings settings, IEnumerable<RemuxExportTrackChoice> tracks, string sourceContainer,
         bool matchesFile, string processingNotice = "")
     {
         RemuxProcessingNotice = processingNotice;
         _canProcessM2ts = settings.Disc?.Kind == DiscKind.BluRay;
-        SetContainers(sourceContainer, matchesFile, ["mp4", "mkv"]);
+        var choices = tracks.ToList();
+        // 当前视频必须输出，放不下它的格式不列出；已保存的格式仍列出，便于看到原来的选择。
+        SetContainers(sourceContainer, matchesFile, new[] { "mp4", "mkv" }.Where(container => container == settings.Container ||
+            choices.All(choice => choice.CanChange || choice.CopyContainers?.Contains(container) != false)));
         Container = settings.Container;
         FastSubtitleSeek = settings.FastSubtitleSeek;
-        _isMatroskaSource = settings.Disc is null && sourceContainer == "mkv";
-        foreach (var choice in tracks)
+        _isMatroskaSource = settings.Disc is null && RemuxContainers.IsMatroskaFamily(sourceContainer);
+        foreach (var choice in choices)
         {
             choice.PropertyChanged += (_, args) =>
             {

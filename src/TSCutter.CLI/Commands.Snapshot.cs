@@ -160,9 +160,7 @@ internal static partial class Commands
             if (seconds >= index.Duration + ClipRangePlanner.BoundaryTolerance)
                 throw new ClipPlanException(text.String_Snapshot_TimeBeyondEnd(TsTime(seconds), TsTime(index.Duration)),
                     ExitCodes.InvalidInput);
-            var pts = index.ToPts(seconds);
-            frames.Add(request.KeyFrame ? index.KeyFrameAtOrBefore(pts)
-                : index.FrameAtOrAfter(pts) ?? index.FrameAtOrBefore(pts) ?? index.KeyFrameAtOrBefore(pts));
+            frames.Add(FrameAt(index, seconds, request.KeyFrame));
         }
         return frames.DistinctBy(frame => frame.Pts).OrderBy(frame => frame.Pts).ToArray();
     }

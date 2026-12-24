@@ -71,7 +71,25 @@ internal static class ClipCutPlanning
     /// 显示时间截断到毫秒后不晚于 <paramref name="seconds"/> 的最后一个 PTS，用于“不晚于该时刻”的取帧。桌面端和网格图把时间
     /// 截断到毫秒显示，帧的实际时间常比显示的稍晚；照显示的时间给出终点或关键帧时，选中的就是显示该时间的那一帧。
     /// </summary>
-    public static long ShownByPts(MediaClipIndex index, double seconds) => index.ToPts(seconds + 0.001) - 1;
+    public static long ShownByPts(MediaClipIndex index, double seconds) => FirstPtsFrom(index, seconds + 0.001) - 1;
+
+    /// <summary>
+    /// 不早于 <paramref name="seconds"/> 的第一个 PTS，用于“在该时刻或之后”的取帧。MOV、MP4 的时间基可以粗到一个单位就是一帧，
+    /// 四舍五入会取到前一帧，因此向上取整；减去的极小量抵消秒数换算的浮点误差。
+    /// </summary>
+    public static long FirstPtsFrom(MediaClipIndex index, double seconds) => index.OriginPts +
+        (long)Math.Ceiling(seconds * index.TimeBase.den / index.TimeBase.num - 0.001);
+
+    /// <summary>
+    /// 查看 <paramref name="seconds"/> 处画面时取的帧，与剪辑的取帧规则一致：在该时刻或之后显示的第一帧，没有时取最后一帧；
+    /// 只看关键帧时取显示时间不晚于该时刻的关键帧。
+    /// </summary>
+    public static ClipFrame FrameAt(MediaClipIndex index, double seconds, bool keyFrame)
+    {
+        var shown = ShownByPts(index, seconds);
+        return keyFrame ? index.KeyFrameAtOrBefore(shown)
+            : index.FrameAtOrAfter(FirstPtsFrom(index, seconds)) ?? index.FrameAtOrBefore(shown) ?? index.KeyFrameAtOrBefore(shown);
+    }
 
     /// <summary>
     /// 保存的片段（保留模式）按桌面端帧精确合并导出的规则整理：起点早于时间轴原点时按原点处理（此时不再按起点签名定位），

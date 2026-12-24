@@ -15,8 +15,11 @@ internal static partial class Commands
     /// </summary>
     private static async Task<int> ExportTimelineFilesAsync(CLIText text, string projectPath, CutterProject project,
         string outputDirectory, ExportClipSelection selection, TsOutputProcessing processing, string? ffmpegRoot,
-        JsonObject? json, CancellationToken token, bool overwrite, MissingTablesMode missingTables) =>
-        await ExportTimelineAsync(text, projectPath, project,
-            ProjectExportPlanner.TimelineFileOutputs(project, outputDirectory, selection, token), batch: true, processing,
-            ffmpegRoot, json, token, overwrite, missingTables);
+        JsonObject? json, CancellationToken token, bool overwrite, MissingTablesMode missingTables)
+    {
+        var ffmpeg = new FFmpegLoader(text, ffmpegRoot);
+        return await ExportTimelineAsync(text, projectPath, project,
+            ProjectExportPlanner.TimelineFileOutputs(project, outputDirectory, selection, ffmpeg.Ensure, token), batch: true,
+            processing, ffmpegRoot, json, token, overwrite, missingTables, ffmpeg);
+    }
 }

@@ -33,6 +33,8 @@ internal sealed record RemuxExportTrack(int Index, string Codec, AVMediaType Typ
 {
     /// <summary>重新封装导出时能原样保留该轨道的容器。</summary>
     public IReadOnlyList<string> CopyContainers { get; init; } = [];
+    /// <summary>MOV、MP4 的时间码轨道，起始时间码已记入视频轨道，导出时随视频写出，不作为单独的轨道选择。</summary>
+    public bool IsVideoTimecode { get; init; }
 }
 
 /// <summary>

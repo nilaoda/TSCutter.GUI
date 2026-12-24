@@ -441,6 +441,9 @@
     <x:String x:Key="String.Export_Kind_M2tsRemux">M2TS remux</x:String>
     <x:String x:Key="String.Export_Kind_Mp4Remux">MP4 remux</x:String>
     <x:String x:Key="String.Export_Kind_MkvRemux">MKV remux</x:String>
+    <x:String x:Key="String.Export_Kind_MovRemux">MOV remux</x:String>
+    <x:String x:Key="String.Export_Kind_M4vRemux">M4V remux</x:String>
+    <x:String x:Key="String.Export_Kind_WebmRemux">WebM remux</x:String>
     <x:String x:Key="String.Export_Kind_VobRemux">VOB remux</x:String>
     <x:String x:Key="String.Export_Kind_FrameAccurate">Smart cut</x:String>
     <x:String x:Key="String.Settings.TsCheckOnExport">Check TS output during export</x:String>
@@ -1503,7 +1506,7 @@
     <x:String x:Key="String.RemuxExport.Notice">Container data is rewritten; output is not byte-for-byte lossless.</x:String>
     <x:String x:Key="String.RemuxExport.ProcessingNotice">Enabled: {0}. The output is rewritten accordingly.</x:String>
     <x:String x:Key="String.RemuxExport.BoundaryHint">Keyframe cuts are not re-encoded; container data is rewritten.</x:String>
-    <x:String x:Key="String.RemuxExport.Files">MP4 / MKV files</x:String>
+    <x:String x:Key="String.RemuxExport.Files">{0} files</x:String>
     <x:String x:Key="String.RemuxExport.Error.Container">Choose the same output container for all segments and use its matching filename extension.</x:String>
     <x:String x:Key="String.RemuxExport.Error.Track">This track cannot be preserved in the selected container or safely cut. Choose a compatible container or deselect the track.</x:String>
     <x:String x:Key="String.RemuxExport.Error.Compatibility">The selected streams are incompatible for lossless merging. Match their codecs, codec configuration, video/audio parameters, HDR data, track order, language, titles and flags.</x:String>

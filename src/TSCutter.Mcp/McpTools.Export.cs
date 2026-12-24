@@ -185,7 +185,7 @@ internal static partial class McpTools
                 var loaded = LoadProject(file, notes, args.Scope);
                 var selection = new ExportClipSelection(clips, names, mode);
                 var outputs = files
-                    ? ProjectExportPlanner.TimelineFileOutputs(loaded, output, selection, token)
+                    ? ProjectExportPlanner.TimelineFileOutputs(loaded, output, selection, null, token)
                     : [new TimelineOutput(output, ProjectExportPlanner.SelectTimelineClips(loaded, selection))];
                 var review = outputs.Sum(timeline => timeline.Clips.Count(clip => clip.NeedsBoundaryReview));
                 if (review > 0)
@@ -534,9 +534,10 @@ internal static partial class McpTools
             ClipExportPlanError.DuplicateOutput => $"Two files would be written to the same path: {arguments[0]}",
             ClipExportPlanError.TsOutputRequired => "missing_tables other than auto and keep only applies to TS or M2TS output.",
             ClipExportPlanError.UnsupportedContainer =>
-                $"The output extension \"{arguments[0]}\" is not supported. Use .ts, .m2ts, .mkv or .mp4.",
+                $"The output extension \"{arguments[0]}\" is not supported. Use .ts, .m2ts, .mkv or .mp4; " +
+                "sources other than TS can also use .mov, .m4v or .webm.",
             ClipExportPlanError.TsOutputNeedsTsSource => ((string)arguments[0]).Length == 0
-                ? "This source can only be cut to .mkv or .mp4."
+                ? "This source cannot be cut to TS. Use .mp4, .mov, .m4v, .mkv or .webm."
                 : "TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).",
             ClipExportPlanError.PointsOtherSource => "These clip points were exported from a different file (its size or content " +
                                                     "differs). Open this file in the desktop app to relocate them.",

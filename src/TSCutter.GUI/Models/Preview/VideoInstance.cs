@@ -101,9 +101,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     public bool CanClip => CanBinaryClip || CanRemuxClip;
     internal string ClipExtension => Disc is { } disc
         ? disc.Kind == DiscKind.Dvd ? "vob" : "m2ts"
-        : CanRemuxClip ? inFc.InputFormat!.Name.Split(',').Contains("mov") ? "mp4" : "mkv"
-        : PacketLayout.Extension;
-    /// <summary>默认输出格式就是来源的格式；MOV、M4V、WebM 等默认换成 MP4 或 MKV 的来源为 false。</summary>
+        : CanRemuxClip ? _remuxContainer : PacketLayout.Extension;
+    private string _remuxContainer = "mp4";
+    /// <summary>默认输出格式就是来源的格式；3GP 等默认换成 MP4 或 MKV 的来源为 false。</summary>
     internal bool ClipExtensionMatchesSource => !CanRemuxClip || Disc is not null ||
         string.Equals(Path.GetExtension(videoPath), "." + ClipExtension, StringComparison.OrdinalIgnoreCase);
     internal IReadOnlyList<RemuxExportTrack> ExportTracks { get; private set; } = [];
@@ -283,7 +283,12 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             PreviewStreamUtil.DiscardScrambledStreams(inFc, tsEvidence);
         CanBinaryClip = isMpegTs && tsProbe.IsSupportedTransportStream;
         CanRemuxClip = Disc is not null || RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
-        if (CanRemuxClip) ExportTracks = RemuxExportService.DescribeTracks(inFc);
+        if (CanRemuxClip)
+        {
+            ExportTracks = RemuxExportService.DescribeTracks(inFc);
+            if (Disc is null)
+                _remuxContainer = RemuxExportService.SourceContainer(inFc, videoPath);
+        }
         else if (CanBinaryClip) TsExportTracks = DescribeTsTracks();
         ScrambledTracks = TsExportTracks.Where(track => tsEvidence?.ScrambledPids.Contains(track.Pid) == true).ToArray();
         PacketLayout = tsProbe.Layout;

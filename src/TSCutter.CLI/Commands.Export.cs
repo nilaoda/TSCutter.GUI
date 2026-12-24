@@ -79,13 +79,13 @@ internal static partial class Commands
     /// </summary>
     private static async Task<int> ExportTimelineAsync(CLIText text, string projectPath, CutterProject project,
         IReadOnlyList<TimelineOutput> outputs, bool batch, TsOutputProcessing processing, string? ffmpegRoot,
-        JsonObject? json, CancellationToken token, bool overwrite, MissingTablesMode missingTables)
+        JsonObject? json, CancellationToken token, bool overwrite, MissingTablesMode missingTables, FFmpegLoader? ffmpeg = null)
     {
         var review = outputs.Sum(output => output.Clips.Count(clip => clip.NeedsBoundaryReview));
         if (review > 0)
             CLIConsole.Warning(text.String_Export_BoundaryReview(review));
 
-        var ffmpeg = new FFmpegLoader(text, ffmpegRoot);
+        ffmpeg ??= new FFmpegLoader(text, ffmpegRoot);
         var plans = await ProjectExportPlanner.PlanTimelineAsync(project, outputs,
             ExportOptions(text, processing, missingTables, ffmpeg, batch, token), token);
         var tasks = plans.Select(plan => plan.Task).ToArray();
