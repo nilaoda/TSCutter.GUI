@@ -36,14 +36,16 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     /// </summary>
     internal Task<MediaMuxResult> ExportTransportAsync(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null,
-        Func<Stream>? reopenClip = null, IReadOnlyList<int>? replacedPids = null) =>
+        Func<Stream>? reopenClip = null, IReadOnlyList<int>? replacedPids = null,
+        IReadOnlyDictionary<int, string>? audioLanguages = null) =>
         Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids, reopenClip,
-                replacedPids),
+                replacedPids, audioLanguages),
             token);
 
     private MediaMuxResult ExportTransport(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids,
-        Func<Stream>? reopenClip, IReadOnlyList<int>? replacedPids)
+        Func<Stream>? reopenClip, IReadOnlyList<int>? replacedPids,
+        IReadOnlyDictionary<int, string>? audioLanguages)
     {
         excludedPids ??= [];
         var stamp = new FileInfo(sourcePath);
@@ -83,6 +85,9 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         }
         var source = DescribeSource(sourcePath, size, modified, input);
         var tracks = MediaMuxDefaults.WholeFile(source, emptyPids.Count == 0 ? excludedPids : [.. excludedPids, .. emptyPids]);
+        if (audioLanguages is { Count: > 0 })
+            tracks = tracks.Select(track => track.Stream.Pid is { } pid && audioLanguages.TryGetValue(pid, out var language)
+                ? track with { Language = language } : track).ToArray();
         var request = new MediaMuxRequest(outputPath, container, tracks, CopyOnly: true);
         var result = Export(request, progress, fileAccess ?? MediaFileAccessHost.Current, token, input, reopenClip, excludedPids);
         return result with

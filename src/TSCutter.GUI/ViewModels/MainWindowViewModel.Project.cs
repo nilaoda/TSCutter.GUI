@@ -83,6 +83,7 @@ public partial class MainWindowViewModel : IProjectWorkspace
         ChannelMerge = ExportSettings.ChannelMerge.Capture(),
         ExcludedTsPids = Format.CaptureExcludedPids(),
         TsExportContainer = Format.CaptureTsContainer(),
+        TsAudioLanguages = Format.CaptureAudioLanguages(),
         Clips = clips.Select(ProjectClipMapper.ToProject).ToList(),
         Queue = ExportQueue.Capture(),
         SelectedClipIndex = selected is null ? -1 : clips.IndexOf(selected),
@@ -156,7 +157,7 @@ public partial class MainWindowViewModel : IProjectWorkspace
         ExportSettings.AudioDelay.Restore(AudioDelay.Clamp(project.AudioDelayMs), project.AudioDelayEnabled);
         ExportSettings.DolbyE.Restore(project.DolbyE);
         ExportSettings.ChannelMerge.Restore(project.ChannelMerge);
-        Format.RestoreTracks(project.ExcludedTsPids, project.TsExportContainer);
+        Format.RestoreTracks(project.ExcludedTsPids, project.TsExportContainer, project.TsAudioLanguages);
         ExportQueue.Restore(project.Queue);
 
         if (IsVideoInitialized)

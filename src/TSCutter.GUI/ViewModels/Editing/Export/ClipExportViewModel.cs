@@ -250,6 +250,7 @@ public sealed partial class ClipExportViewModel : ObservableObject
         output.AudioDelayProgramId = task.AudioDelayProgramId;
         output.AudioRebuild = task.AudioRebuild;
         output.ExcludedPids = task.ExcludedPids;
+        output.AudioLanguages = task.AudioLanguages;
         output.RemuxContainer = task.RemuxContainer;
         bool ClipUnchanged() => export.Revision == revision && ReferenceEquals(context.Video, video) && context.Clips.Contains(clip) &&
             clip.StartPosition == task.StartPosition && clip.EndPosition == task.EndPosition &&
@@ -344,6 +345,7 @@ public sealed partial class ClipExportViewModel : ObservableObject
         var output = dialogs.CreateViewModel<OutputWindowViewModel>();
         output.AudioRebuild = export.AudioRebuild;
         output.ExcludedPids = export.Format.ExcludedPids;
+        output.AudioLanguages = export.Format.AudioLanguages;
         output.RemuxContainer = export.Format.TsContainer;
         SetMergedTask(output, snapshot, string.Empty);
         if (!await preparation.PrepareAsync(output, isCurrent, snapshot.Clips.Select(ClipTaskBuilder.ClipLabel).ToArray()))

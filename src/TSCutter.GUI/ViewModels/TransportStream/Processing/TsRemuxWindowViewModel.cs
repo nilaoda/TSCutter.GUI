@@ -12,6 +12,7 @@ using TSCutter.Core.TransportStream.Processing;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.FileSystem;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
+using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.Application;
@@ -36,16 +37,10 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
     private bool _isClosing;
     private bool _updatingSelection;
     private int _generation;
-    private static readonly string[] LanguageCodes =
-    [
-        "", "und", "chi", "eng", "jpn", "kor", "fre", "ger", "spa", "ita"
-    ];
-
     public TsRemuxWindowViewModel(IDialogService dialogService)
     {
         _dialogService = dialogService;
         BuildServiceTypeOptions();
-        BuildLanguageOptions();
         BuildTransferOptions();
         BuildCodecOptions();
         StatusText = LocalizationManager.Instance.String_TsRemux_Status_Ready;
@@ -62,7 +57,6 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         : "-";
     public ObservableCollection<TsRemuxServiceItem> Services { get; } = [];
     public ObservableCollection<TsRemuxServiceTypeOption> ServiceTypeOptions { get; } = [];
-    public ObservableCollection<TsRemuxLanguageOption> LanguageOptions { get; } = [];
     public ObservableCollection<TsRemuxTransferOption> TransferOptions { get; } = [];
     public ObservableCollection<TsRemuxCodecOption> CodecOptions { get; } = [];
 
@@ -198,6 +192,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         _updatingSelection = true;
         try
         {
+            var knownLanguages = result.Programs.Values.SelectMany(program => program.StreamDefinitions.Values)
+                .Select(stream => NormalizeLanguage(TsStreamAnalyzer.ReadStreamLanguage(stream))).Distinct().ToArray();
             foreach (var program in result.Programs.Values.OrderBy(item => item.ProgramNumber))
             {
                 result.Services.TryGetValue(program.ProgramNumber, out var service);
@@ -219,14 +215,14 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                             definition.Key == program.PcrPid),
                         BitrateText = CommonUtil.FormatOptionalBitrate(summary?.Bitrate ?? 0),
                         OriginalLanguageCode = language ?? string.Empty,
-                        SelectedLanguage = FindOrAddLanguageOption(language),
+                        Language = NormalizeLanguage(language),
                         SelectedTransferCharacteristic = TransferOptions[0],
                         SelectedOutputCodec = CodecOptions[0],
                         IsPcrSource = definition.Key == program.PcrPid,
                         IsPcrOnly = false,
                         Definition = definition.Value,
                         OriginalOrder = order++,
-                        LanguageOptions = LanguageOptions,
+                        KnownLanguages = knownLanguages,
                         CodecOptions = CodecOptions
                     };
                     track.SelectionChanged += OnSelectionChanged;
@@ -250,8 +246,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                         IsPcrSource = true,
                         IsPcrOnly = true,
                         Definition = null,
-                        OriginalOrder = order,
-                        LanguageOptions = LanguageOptions
+                        OriginalOrder = order
                     };
                     track.SelectionChanged += OnSelectionChanged;
                     tracks.Add(track);
@@ -620,8 +615,8 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                     OutputPid = outputPid,
                     Keep = !track.IsPcrOnly && track.IsSelected,
                     OutputLanguageCode = track.IsPcrOnly ||
-                        string.Equals(track.SelectedLanguage?.Code, track.OriginalLanguageCode, StringComparison.OrdinalIgnoreCase)
-                        ? null : track.SelectedLanguage?.Code,
+                        string.Equals(track.Language, track.OriginalLanguageCode, StringComparison.OrdinalIgnoreCase)
+                        ? null : track.Language,
                     OutputTransferCharacteristic = track.CanEditTransferCharacteristic
                         ? track.SelectedTransferCharacteristic?.Value : null,
                     OutputCodec = track.SelectedOutputCodec?.Value,
@@ -769,23 +764,17 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         var selectedTypes = Services.ToDictionary(item => item.SourceServiceId,
             item => item.SelectedServiceType?.Value);
         // 同一个源 PID 可能被多个节目共享，直接按 PID 建字典会在切换语言时抛出重复键异常。
-        var selectedLanguages = Services.SelectMany(item => item.Tracks)
-            .Select(item => (Track: item, Code: item.SelectedLanguage?.Code))
-            .ToArray();
-        var selectedTransfers = selectedLanguages.Select(item => item.Track)
+        var tracks = Services.SelectMany(item => item.Tracks).ToArray();
+        var selectedTransfers = tracks
             .Where(track => track.SelectedTransferCharacteristic is not null)
             .Select(track => (Track: track, Value: track.SelectedTransferCharacteristic?.Value))
             .ToArray();
-        var selectedCodecs = selectedLanguages.Select(item => item.Track)
+        var selectedCodecs = tracks
             .Where(track => !track.IsPcrOnly)
             .Select(track => (Track: track, Value: track.SelectedOutputCodec?.Value)).ToArray();
         BuildServiceTypeOptions();
-        BuildLanguageOptions();
         BuildTransferOptions();
         BuildCodecOptions();
-        foreach (var code in selectedLanguages.Select(item => item.Code)
-                     .Where(item => !string.IsNullOrWhiteSpace(item)).Distinct())
-            FindOrAddLanguageOption(code);
         foreach (var service in Services)
         {
             var value = selectedTypes.GetValueOrDefault(service.SourceServiceId);
@@ -793,8 +782,6 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                 ? FindServiceTypeOption(type)
                 : null;
         }
-        foreach (var (track, code) in selectedLanguages)
-            track.SelectedLanguage = FindLanguageOption(code) ?? LanguageOptions[0];
         foreach (var (track, value) in selectedTransfers)
             track.SelectedTransferCharacteristic = TransferOptions.First(option => option.Value == value);
         foreach (var (track, value) in selectedCodecs)
@@ -845,7 +832,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
                                   .Select(track => track.SourcePid).Distinct().Count();
         var changedLanguages = selectedServices.SelectMany(item => item.Tracks)
             .Where(track => track.IsSelected && !track.IsPcrOnly)
-            .Count(track => !string.Equals(track.SelectedLanguage?.Code, track.OriginalLanguageCode,
+            .Count(track => !string.Equals(track.Language, track.OriginalLanguageCode,
                 StringComparison.OrdinalIgnoreCase));
         var reordered = selectedServices.Sum(item => item.Tracks.Where(track => !track.IsPcrOnly)
             .Select((track, index) => track.OriginalOrder == index ? 0 : 1).Sum());
@@ -966,48 +953,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         }
     }
 
-    private void BuildLanguageOptions()
-    {
-        LanguageOptions.Clear();
-        foreach (var code in LanguageCodes)
-        {
-            var name = GetLanguageDisplayName(code);
-            LanguageOptions.Add(new TsRemuxLanguageOption(
-                code, code.Length == 0 ? name : $"{name} ({code})"));
-        }
-    }
-
-    private static string GetLanguageDisplayName(string code) => code switch
-    {
-        "" => LocalizationManager.Instance.String_TsRemux_Language_None,
-        "und" => LocalizationManager.Instance.String_TsRemux_Language_Undetermined,
-        "chi" => LocalizationManager.Instance.String_TsRemux_Language_Chinese,
-        "eng" => LocalizationManager.Instance.String_TsRemux_Language_English,
-        "jpn" => LocalizationManager.Instance.String_TsRemux_Language_Japanese,
-        "kor" => LocalizationManager.Instance.String_TsRemux_Language_Korean,
-        "fre" => LocalizationManager.Instance.String_TsRemux_Language_French,
-        "ger" => LocalizationManager.Instance.String_TsRemux_Language_German,
-        "spa" => LocalizationManager.Instance.String_TsRemux_Language_Spanish,
-        "ita" => LocalizationManager.Instance.String_TsRemux_Language_Italian,
-        _ => code
-    };
-
-    private TsRemuxLanguageOption? FindLanguageOption(string? code) =>
-        LanguageOptions.FirstOrDefault(item =>
-            string.Equals(item.Code, code?.Trim() ?? string.Empty, StringComparison.OrdinalIgnoreCase));
-
-    private TsRemuxLanguageOption? FindOrAddLanguageOption(string? code)
-    {
-        if (string.IsNullOrWhiteSpace(code))
-            return LanguageOptions.FirstOrDefault(item => item.Code.Length == 0);
-        var normalized = code.Trim().ToLowerInvariant();
-        var option = FindLanguageOption(normalized);
-        if (option is not null)
-            return option;
-        option = new TsRemuxLanguageOption(normalized, normalized);
-        LanguageOptions.Add(option);
-        return option;
-    }
+    private static string NormalizeLanguage(string? code) => code?.Trim().ToLowerInvariant() ?? string.Empty;
 
     private TsRemuxServiceTypeOption FindServiceTypeOption(byte value)
     {

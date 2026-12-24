@@ -242,6 +242,7 @@ internal static class ProjectExportPlanner
         var delayMs = project.AudioDelayEnabled ? AudioDelay.Clamp(project.AudioDelayMs) : 0;
         var rebuild = AudioRebuildPlan.Create(project.DolbyE ?? [], project.ChannelMerge);
         IReadOnlyList<int>? excluded = project.ExcludedTsPids is { Count: > 0 } pids ? pids : null;
+        var languages = project.TsAudioLanguages;
         var ffmpegLoaded = false;
         MediaClipIndex? clipIndex = null;
         TsCheckResult? tsCatalog = null;
@@ -317,6 +318,8 @@ internal static class ProjectExportPlanner
                         streamIndices: sourceTs is null ? project.RemuxSettings?.StreamIndices : null);
                     unsupportedChecked = true;
                     settings.AudioDelayMs = delayMs;
+                    if (sourceTs is null)
+                        settings.AudioLanguages = AudioTrackLanguages.Snapshot(project.RemuxSettings?.AudioLanguages);
                     var segments = new List<FrameAccurateExportSegment>();
                     if (remove)
                     {
@@ -331,7 +334,7 @@ internal static class ProjectExportPlanner
                     kept = ClipCutPlanning.FrameAccurateSpans(index, segments);
                     var request = await ClipCutPlanning.PrepareFrameAccurateAsync(new FrameAccurateExportRequest(outputPath, segments),
                         options.TimestampsNormalized is { } normalized ? () => normalized(finalOutput) : null, token);
-                    task = ClipExportTask.FrameAccurate(label, request, rebuild, excluded, processing);
+                    task = ClipExportTask.FrameAccurate(label, request, rebuild, excluded, processing, audioLanguages: languages);
                 }
                 else if (project.RemuxSettings is not null || sourceTs is null)
                 {
@@ -385,7 +388,7 @@ internal static class ProjectExportPlanner
                     kept = ClipCutPlanning.TsSpans(ranges);
                     if (!remove && ranges.Count == 1)
                         task = ClipExportTask.TsSingle(label, inputPath, outputPath, ranges[0].StartPosition, ranges[0].EndPosition,
-                            programId, delayMs, project.PreviewSelection?.ProgramId, rebuild, excluded, processing);
+                            programId, delayMs, project.PreviewSelection?.ProgramId, rebuild, excluded, processing, audioLanguages: languages);
                     else
                     {
                         var request = new TsClipMergeRequest
@@ -394,7 +397,7 @@ internal static class ProjectExportPlanner
                             AudioPids = ClipCutPlanning.AudioPids(catalog, programId), Ranges = ranges,
                             AudioOffset90k = AudioDelay.To90k(delayMs), AudioDelayProgramId = project.PreviewSelection?.ProgramId
                         };
-                        task = ClipExportTask.TsMerge(label, request, rebuild, excluded, processing);
+                        task = ClipExportTask.TsMerge(label, request, rebuild, excluded, processing, languages);
                     }
                 }
 
@@ -453,7 +456,7 @@ internal static class ProjectExportPlanner
                         StartSignature: item.StartSignature, EndSignature: item.EndSignature)]),
                     options.TimestampsNormalized is { } normalized ? () => normalized(output) : null, token);
                 tasks.Add(ClipExportTask.FrameAccurate(label, request, item.AudioRebuild, excluded, processing,
-                    item.TsExportContainer));
+                    item.TsExportContainer, item.AudioLanguages));
             }
             else if (item.RemuxSettings is { } remux)
             {
@@ -470,7 +473,8 @@ internal static class ProjectExportPlanner
                                      TsPacketLayout.Detect(source, token).Extension == "m2ts"
                     ? processing & ~TsOutputProcessing.RemoveStuffingPackets : processing;
                 tasks.Add(ClipExportTask.TsSingle(label, source, output, item.StartPosition, item.EndPosition, item.ProgramId,
-                    delayMs, item.AudioDelayProgramId, item.AudioRebuild, excluded, itemProcessing, item.TsExportContainer));
+                    delayMs, item.AudioDelayProgramId, item.AudioRebuild, excluded, itemProcessing, item.TsExportContainer,
+                    item.AudioLanguages));
             }
         }
         foreach (var flag in new[]

@@ -54,7 +54,9 @@ public enum ExportModifiers
     /// <summary>删去了不承载数据或标志的纯填充包。</summary>
     StuffingPacketsRemoved = 512,
     /// <summary>为完成复用器写出，校正了源包中的异常时间戳。</summary>
-    TimestampsCorrected = 1024
+    TimestampsCorrected = 1024,
+    /// <summary>为音轨写入了指定的语言。</summary>
+    AudioLanguageSet = 2048
 }
 
 public enum TsExportCheckState

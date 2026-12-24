@@ -1279,6 +1279,16 @@
     <x:String x:Key="String.TsRemux.Language.German">德语</x:String>
     <x:String x:Key="String.TsRemux.Language.Spanish">西班牙语</x:String>
     <x:String x:Key="String.TsRemux.Language.Italian">意大利语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Mandarin">普通话</x:String>
+    <x:String x:Key="String.TsRemux.Language.Cantonese">粤语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Portuguese">葡萄牙语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Russian">俄语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Arabic">阿拉伯语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Hindi">印地语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Thai">泰语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Vietnamese">越南语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Indonesian">印尼语</x:String>
+    <x:String x:Key="String.TsRemux.Language.Malay">马来语</x:String>
     <x:String x:Key="String.TsRemux.WriteServiceName">写入节目名称</x:String>
     <x:String x:Key="String.TsRemux.WriteProviderName">写入提供商名称</x:String>
     <x:String x:Key="String.TsRemux.KeepEpg">保留所选节目的 EPG</x:String>
@@ -1534,6 +1544,11 @@
     <x:String x:Key="String.RemuxExport.Container">输出封装</x:String>
     <x:String x:Key="String.RemuxExport.Tracks">保留轨道</x:String>
     <x:String x:Key="String.RemuxExport.TrackHint">保持原顺序 · 当前视频必选</x:String>
+    <x:String x:Key="String.RemuxExport.Language">音轨语言</x:String>
+    <x:String x:Key="String.RemuxExport.LanguageKeep">保持原样</x:String>
+    <x:String x:Key="String.RemuxExport.LanguageTip">为这条音轨写入的语言。&#10;默认保持原样，不改动来源中的语言。&#10;需要其他语言时选“自定义…”，填写三字母代码后按回车。</x:String>
+    <x:String x:Key="String.LanguagePicker.Custom">自定义…</x:String>
+    <x:String x:Key="String.LanguagePicker.Watermark">三字母代码</x:String>
     <x:String x:Key="String.RemuxExport.TrackUnsupported">{0} 无法保留此轨道，不会输出</x:String>
     <x:String x:Key="String.RemuxExport.FastSubtitleSeek">快速定位 MKV 文字字幕</x:String>
     <x:String x:Key="String.RemuxExport.FastSubtitleSeekHint">文字字幕从每段起点前约 30 秒开始读取，可能遗漏更早开始且跨越起点的文字字幕。PGS 显示状态会单独恢复。</x:String>
@@ -1775,7 +1790,7 @@
     <x:String x:Key="String.MediaMux.Status">状态</x:String>
     <x:String x:Key="String.MediaMux.Properties">轨道属性</x:String>
     <x:String x:Key="String.MediaMux.TrackName">轨道名称</x:String>
-    <x:String x:Key="String.MediaMux.LanguageHint">ISO 639 代码，如 chi / eng / jpn；留空清除语言标记。</x:String>
+    <x:String x:Key="String.MediaMux.LanguageHint">选“自定义…”可填写其他 ISO 639 三字母代码；选“不指定”清除语言标记。</x:String>
     <x:String x:Key="String.MediaMux.Default">默认轨道</x:String>
     <x:String x:Key="String.MediaMux.Forced">强制字幕</x:String>
     <x:String x:Key="String.MediaMux.FastStart">为网络播放优化</x:String>
@@ -2163,6 +2178,7 @@
     <x:String x:Key="String.Export_Tag_ProgramOnly">仅当前节目</x:String>
     <x:String x:Key="String.Export_Tag_TablesSupplemented">补充节目表</x:String>
     <x:String x:Key="String.Export_Tag_TracksSelected">已选轨道</x:String>
+    <x:String x:Key="String.Export_Tag_AudioLanguageSet">已设音轨语言</x:String>
     <x:String x:Key="String.Export_Tag_AudioDelay">音频延迟 {0} ms</x:String>
     <!-- TS 导出的轨道选择 -->
     <x:String x:Key="String.TsTracks.SameAsSource">与源文件相同</x:String>
@@ -2173,14 +2189,15 @@
     <x:String x:Key="String.TsTracks.PcmContainer">音轨设置输出 PCM，{0} 无法原样保留。请改为 AC-3、AAC 等编码，或在导出设置中保持来源格式。</x:String>
     <x:String x:Key="String.TsTracks.TrackHint">按 PID 排序 · 当前视频必选</x:String>
     <x:String x:Key="String.TsTracks.Notice">全部保留时原样复制；取消的轨道也会从节目表移除。</x:String>
-    <x:String x:Key="String.TsTracks.NoticeTip">全部保留时按原样复制。取消勾选的轨道从输出中删除，节目表中的对应条目一并去掉，其余数据包原样复制。</x:String>
+    <x:String x:Key="String.TsTracks.NoticeTip">全部保留时按原样复制。取消勾选的轨道从输出中删除，节目表中的对应条目一并去掉，其余数据包原样复制。为音轨选择语言时，只改写节目表中的语言。</x:String>
     <x:String x:Key="String.TsTracks.NoticeProcessed">取消的轨道也会从节目表移除。</x:String>
-    <x:String x:Key="String.TsTracks.NoticeProcessedTip">取消勾选的轨道从输出中删除，节目表中的对应条目一并去掉。</x:String>
+    <x:String x:Key="String.TsTracks.NoticeProcessedTip">取消勾选的轨道从输出中删除，节目表中的对应条目一并去掉。为音轨选择语言时，只改写节目表中的语言。</x:String>
     <x:String x:Key="String.TsTracks.ProcessingNotice">已开启：{0}；输出会据此改写。</x:String>
     <x:String x:Key="String.TsTracks.ProcessingAvailable">可在“设置 → 导出”中开启 TS 输出处理。</x:String>
     <x:String x:Key="String.TsTracks.ProcessingTip">起始时间归零会整体平移时间戳，让文件从 0 开始。&#10;去除空包会删去 PID 0x1FFF 的包。&#10;去除纯填充包会删去普通 TS 中整包只有填充字节的包。</x:String>
     <x:String x:Key="String.TsTracks.FrameAccurateHint">智能剪辑只输出预览视频所在节目。</x:String>
     <x:String x:Key="String.TsTracks.SummaryAll">输出全部 {0} 条轨道</x:String>
+    <x:String x:Key="String.TsTracks.SummaryLanguages">{0} 条音轨改了语言</x:String>
     <x:String x:Key="String.TsTracks.Summary">输出 {0}/{1} 条轨道 · 改写节目表</x:String>
     <x:String x:Key="String.SilenceDetect.Button">检测静音轨道</x:String>
     <x:String x:Key="String.SilenceDetect.Tip">在全片均匀抽取 12 段（每段 1.5 秒）解码各音轨，&#10;峰值低于 −60 dBFS 的音轨视为静音并取消勾选，&#10;需要时可以再勾上；&#10;杜比 E 按声道组分别检测，全部静音才取消勾选。&#10;只在片中某一段才有声音的音轨可能被误判。</x:String>

@@ -4,7 +4,7 @@
         xmlns:media="using:TSCutter.GUI.Views.Media"
         x:Class="TSCutter.GUI.Views.Media.DolbyEOutputWindow"
         x:DataType="vm:DolbyEOutputWindowViewModel"
-        Width="740" SizeToContent="Height" CanResize="False"
+        Width="818" SizeToContent="Height" CanResize="False"
         CanMinimize="False" CanMaximize="False" ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner" Title="{DynamicResource String.DolbyE.Title}">
     <StackPanel Margin="16" Spacing="14">

@@ -62,6 +62,8 @@ public sealed class ExportRecordView
             tags.Add(new(strings.String_Export_Tag_TablesSupplemented));
         if (modifiers.HasFlag(ExportModifiers.TracksSelected))
             tags.Add(new(strings.String_Export_Tag_TracksSelected));
+        if (modifiers.HasFlag(ExportModifiers.AudioLanguageSet))
+            tags.Add(new(strings.String_Export_Tag_AudioLanguageSet));
         if (modifiers.HasFlag(ExportModifiers.AudioDelay))
             tags.Add(new(string.Format(strings.String_Export_Tag_AudioDelay, audioDelayMs.ToString("+0;-0;0"))));
         if (modifiers.HasFlag(ExportModifiers.DolbyETranscoded))

@@ -54,7 +54,8 @@ public static class ClipExportSettings
             indices.Insert(0, videoIndex);
         return new FrameAccurateExportSettings
         {
-            Container = container, VideoIndex = videoIndex, StreamIndices = indices, Disc = disc
+            Container = container, VideoIndex = videoIndex, StreamIndices = indices, Disc = disc,
+            AudioLanguages = AudioTrackLanguages.Snapshot(remux?.AudioLanguages)
         };
     }
 }

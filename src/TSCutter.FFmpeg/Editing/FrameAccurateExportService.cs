@@ -401,7 +401,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 throw new OutOfMemoryException();
             output->interrupt_callback = new AVIOInterruptCB { callback = interrupt };
             output->avoid_negative_ts = isTsOutput ? 1 : 0;
-            var map = CreateStreams(output, input, settings, context, nativeOnly);
+            var map = CreateStreams(output, input, settings, request.AudioLanguages, context, nativeOnly);
             if (!isTsOutput && video->start_time != FF.AV_NOPTS_VALUE)
                 RemuxExportService.ShiftTimecode(output->streams[map.VideoOutput],
                     (prepared[0].Plan.StartPts - video->start_time) * video->time_base.num / (double)video->time_base.den);
@@ -598,13 +598,19 @@ internal sealed unsafe partial class FrameAccurateExportService
                     muxer.Complete();
                 else
                     FFmpegException.Check(FF.av_write_trailer(output));
+                var movLanguages = MovAudioLanguages.Collect(output, settings.Container);
                 if (avioWriter is not null)
                 {
                     avioWriter.Complete();
                     output->pb = null;
                 }
                 else
+                {
                     FFmpegException.Check(FF.avio_closep(&output->pb));
+                    if (movLanguages.Count > 0)
+                        using (var written = fileAccess.OpenOutput(temporary, FileMode.Open, FileAccess.ReadWrite))
+                            MovAudioLanguages.Write(written, movLanguages);
+                }
             }
             // TS 源可能仍在录制追加；只要已读取部分仍在，就不视为来源变化。
             source?.Refresh();
@@ -2130,7 +2136,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     private static StreamMap CreateStreams(AVFormatContext* output, FormatContext input, FrameAccurateExportSettings settings,
-        SpliceContext context, bool nativeOnly)
+        IReadOnlyDictionary<int, string>? transportLanguages, SpliceContext context, bool nativeOnly)
     {
         AVFormatContext* raw = input;
         var audioDonors = context.AudioDonors;
@@ -2191,6 +2197,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                 source->id is > 0x0F and < 0x1FFF)
                 stream->id = source->id;
             RemuxExportService.CopyTrackMetadata(stream, raw->streams[index]);
+            RemuxExportService.SetAudioLanguage(stream, settings.AudioLanguages, index);
+            RemuxExportService.SetAudioLanguage(stream, transportLanguages, source->id);
             if (cover)
                 FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
             map[index] = stream->index;

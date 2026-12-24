@@ -3,6 +3,7 @@
         xmlns:vm="using:TSCutter.GUI.ViewModels.Media"
         xmlns:models="clr-namespace:TSCutter.FFmpeg.Muxing;assembly=TSCutter.FFmpeg"
         xmlns:themes="using:TSCutter.GUI.Themes"
+        xmlns:controls="using:TSCutter.GUI.Controls"
         xmlns:common="clr-namespace:Classic.CommonControls;assembly=Classic.CommonControls.Avalonia"
         x:Class="TSCutter.GUI.Views.Media.MediaMuxWindow"
         x:DataType="vm:MediaMuxWindowViewModel"
@@ -116,23 +117,9 @@
                             <TextBlock Text="{DynamicResource String.MediaMux.TrackName}" />
                             <TextBox Text="{Binding SelectedTrack.Title}" MaxLength="256" />
                             <TextBlock Text="{DynamicResource String.MediaMux.Language}" />
-                            <Grid ColumnDefinitions="*,32" ColumnSpacing="4">
-                                <TextBox Text="{Binding SelectedTrack.Language, Mode=TwoWay}" Watermark="und" MaxLength="3" />
-                                <Button x:Name="LanguagePickerButton" Grid.Column="1" Content="▾" MinWidth="0" Padding="4"
-                                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <Button.Flyout>
-                                        <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="language-picker">
-                                            <ListBox Name="LanguageChoices" ItemsSource="{Binding Languages}" SelectionChanged="LanguageChoice_OnChanged" MaxHeight="280" MinWidth="170">
-                                                <ListBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="vm:MediaMuxLanguageChoice">
-                                                        <TextBlock Text="{Binding Label}" />
-                                                    </DataTemplate>
-                                                </ListBox.ItemTemplate>
-                                            </ListBox>
-                                        </Flyout>
-                                    </Button.Flyout>
-                                </Button>
-                            </Grid>
+                            <controls:LanguagePicker Name="TrackLanguage" Language="{Binding SelectedTrack.Language, Mode=TwoWay}"
+                                                     KnownLanguages="{Binding KnownLanguages}"
+                                                     AutomationProperties.Name="{DynamicResource String.MediaMux.Language}" />
                             <TextBlock Text="{DynamicResource String.MediaMux.LanguageHint}" FontSize="11"
                                        TextWrapping="Wrap" Foreground="{DynamicResource AppSecondaryTextBrush}" />
                             <TextBlock Text="{DynamicResource String.MediaMux.OffsetMs}" />

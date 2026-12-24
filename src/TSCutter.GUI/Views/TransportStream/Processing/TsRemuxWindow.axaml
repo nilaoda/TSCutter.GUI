@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:themes="using:TSCutter.GUI.Themes"
+        xmlns:controls="using:TSCutter.GUI.Controls"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:viewModels="clr-namespace:TSCutter.GUI.ViewModels.TransportStream.Processing"
@@ -176,10 +177,10 @@
                             <DataGridTemplateColumn Header="{DynamicResource String.TsRemux.Column.Language}" Width="135">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding LanguageOptions}"
-                                                  SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
-                                                  IsEnabled="{Binding !IsPcrOnly}"
-                                                  DisplayMemberBinding="{Binding DisplayName}" />
+                                        <controls:LanguagePicker Language="{Binding Language, Mode=TwoWay}"
+                                                                 KnownLanguages="{Binding KnownLanguages}"
+                                                                 IsEnabled="{Binding !IsPcrOnly}"
+                                                                 AutomationProperties.Name="{DynamicResource String.TsRemux.Column.Language}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

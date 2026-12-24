@@ -9,7 +9,7 @@ namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 public sealed class AudioRebuildFailedException(Exception inner) : Exception(inner.Message, inner);
 
 /// <summary>
-/// 在导出期间接入写出时的音轨重建（杜比 E 转码、多轨合并）、轨道删除与 TS 输出处理，桌面端与命令行共用。
+/// 在导出期间接入写出时的音轨重建（杜比 E 转码、多轨合并）、轨道删除、音轨语言与 TS 输出处理，桌面端与命令行共用。
 /// 都不需要时直接导出；需要时导出服务经 <see cref="TsOutputFile"/> 打开的 TS 输出改为重组流，
 /// 调用方可接管独立 FLAC 文件的发布与清理，使其与最终输出一并完成。
 /// </summary>
@@ -17,21 +17,24 @@ internal static class AudioRebuildExport
 {
     public static async Task<ExportModifiers> RunAsync(string sourcePath, string outputPath, AudioRebuildPlan? plan,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing, ExportTsCheckSession? session,
-        Func<ExportTsCheckSession?, Task> export, AudioRebuildSideFiles? sideFiles = null)
+        Func<ExportTsCheckSession?, Task> export, AudioRebuildSideFiles? sideFiles = null,
+        IReadOnlyDictionary<int, string>? audioLanguages = null)
     {
         var transcode = plan is { HasWork: true };
-        if (!transcode && excludedPids is not { Count: > 0 } && processing == TsOutputProcessing.None)
+        if (!transcode && excludedPids is not { Count: > 0 } && audioLanguages is not { Count: > 0 } &&
+            processing == TsOutputProcessing.None)
         {
             await export(session).ConfigureAwait(false);
             return ExportModifiers.None;
         }
-        var setup = new AudioRebuildSetup(plan, sourcePath, outputPath, session, excludedPids, processing, sideFiles);
+        var setup = new AudioRebuildSetup(plan, sourcePath, outputPath, session, excludedPids, processing, sideFiles,
+            audioLanguages);
         TsOutputFile.Current = setup;
         try
         {
             await export(null).ConfigureAwait(false);
             // 没有经过重组流的导出路径（例如由封装器写出的输出）不支持转码；
-            // 这类路径（智能剪辑由复用器写出时）已按轨道选择建立输出流，不需要再删去轨道。
+            // 这类路径（智能剪辑由复用器写出时）已按轨道选择与语言建立输出流，不需要再改写节目表。
             var failure = setup.Error ?? (setup.StreamCount == 0 && transcode
                 ? new NotSupportedException("This export path does not support audio rebuilding.")
                 : processing != TsOutputProcessing.None && setup.ProcessedStreamCount == 0

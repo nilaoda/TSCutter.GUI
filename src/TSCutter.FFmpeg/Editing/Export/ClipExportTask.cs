@@ -51,15 +51,17 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
     public string? IntermediateDirectory { get; init; }
 
     public static ClipExportTask TsMerge(string label, TsClipMergeRequest request, AudioRebuildPlan? rebuild,
-        IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None) =>
+        IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None,
+        IReadOnlyDictionary<int, string>? audioLanguages = null) =>
         From(label, ClipExportJob.Create(request, new ClipExportOptions(excludedPids ?? [])
         {
-            CombineSegments = true, AudioRebuild = rebuild, OutputProcessing = processing
+            CombineSegments = true, AudioRebuild = rebuild, OutputProcessing = processing, AudioLanguages = audioLanguages
         }));
 
     public static ClipExportTask TsSingle(string label, string sourcePath, string outputPath, long start, long end,
         int? programId, int audioDelayMs, int? audioDelayProgramId, AudioRebuildPlan? rebuild, IReadOnlyList<int>? excludedPids,
-        TsOutputProcessing processing = TsOutputProcessing.None, string? remuxContainer = null) =>
+        TsOutputProcessing processing = TsOutputProcessing.None, string? remuxContainer = null,
+        IReadOnlyDictionary<int, string>? audioLanguages = null) =>
         From(label, ClipExportJob.Create(new TsClipMergeRequest
         {
             SourcePath = sourcePath, OutputPath = outputPath, Ranges = [new(start, end, 0, 1)],
@@ -67,7 +69,8 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
             AudioDelayProgramId = audioDelayProgramId
         }, new ClipExportOptions(excludedPids ?? [])
         {
-            AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer
+            AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer,
+            AudioLanguages = audioLanguages
         }));
 
     public static ClipExportTask Remux(string label, RemuxExportRequest request,
@@ -76,10 +79,11 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
 
     public static ClipExportTask FrameAccurate(string label, FrameAccurateExportRequest request, AudioRebuildPlan? rebuild,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None,
-        string? remuxContainer = null) =>
+        string? remuxContainer = null, IReadOnlyDictionary<int, string>? audioLanguages = null) =>
         From(label, ClipExportJob.Create(request, new ClipExportOptions(excludedPids ?? [])
         {
-            AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer
+            AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer,
+            AudioLanguages = audioLanguages
         }));
 
     public static ClipExportTask From(string label, ClipExportJob job) =>
@@ -125,9 +129,9 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
             var (result, written) = await ClipTransportRemuxer.RunAsync(inner.SourcePath, outputPath, container,
                 (transport, writeToken) => inner.WriteTransport!(transport, sideFiles, progress, writeToken),
                 inner.Plan is { } plan ? ClipExportExecutor.ConfigurationWriter(plan, inner.Job!.Tables) : null, inner.ExcludedPids, null,
-                inner.Plan?.AudioRebuild?.ReplacedPids, token)
+                inner.Plan?.AudioRebuild?.ReplacedPids, inner.Plan?.AudioLanguages, token)
                 .ConfigureAwait(false);
-            return written | (result.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
+            return written | (inner.Plan?.LanguageModifier ?? ExportModifiers.None) | (result.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
         })
         {
             IntermediateDirectory = Path.GetDirectoryName(OutputPath)!

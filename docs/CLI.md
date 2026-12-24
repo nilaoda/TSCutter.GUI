@@ -346,18 +346,20 @@ With `--frame-accurate` the display time decides instead. Frames shown exactly a
 
 A TS source is written as TS with the same packet size (`.ts` for 188-byte packets, `.m2ts` for 192-byte packets), or as `.mkv` or `.mp4`. Other sources, such as MP4, MOV, MKV and WebM, are written as `.mp4`, `.mov`, `.m4v`, `.mkv` or `.webm`; the container must be able to hold the tracks. They can also be written as `.ts` (188-byte packets): tracks TS cannot hold, such as text and PGS subtitles, cover art, attachments, and FLAC and PCM audio, are left out and listed on standard error, and AV1, VP9, VC-1 and ProRes video is refused. They cannot be written as `.m2ts`. Keyframe and frame-accurate cuts stream the cut TS into MKV or MP4, including joined ranges, ranges left by `--remove`, `--program` and `--exclude-pid`. Excluded tracks are left out by their TS PID when the output tracks are set up, so the result matches cutting to TS first and muxing that file. Audio rebuilding (`--dolby-e`, `--merge-stereo`) is applied to the cut TS on its way to the muxer, with the same tracks, PIDs and FLAC files as when writing TS. For MP4, the muxer recovers missing AV3A configuration of the kept audio tracks from a bounded packet prefix of the selected material and writes those packets in order. If that prefix reaches its packet or byte limit before recovery completes, the command produces the same clip a second time in memory to find the configuration, stops as soon as it is found, and continues muxing the first one. No intermediate TS is written at any point. If a frame-accurate cut needs video DTS correction, it cannot also rebuild audio tracks. The command reports this before writing. The same routing applies to a TS project timeline export. Projects with MP4, MKV and similar sources follow the rules above for those sources, including `.ts`.
 
-To leave out tracks or move the audio, as in the desktop export settings:
+To leave out tracks, set audio languages or move the audio, as in the desktop export settings:
 
 ```
 tscutter probe recording.ts
 tscutter cut recording.ts -o clip.ts --range 10:20 --exclude-pid 0x0102 --exclude-pid 0x0103
+tscutter cut recording.ts -o clip.ts --range 10:20 --audio-language 0x0101=yue
 tscutter cut recording.ts -o clip.mkv --range 10:20 --audio-delay-ms 120
 ```
 
 - `--exclude-pid PID` (TS and M2TS sources only, repeatable, decimal or `0x` hexadecimal) leaves out that track (the default `tscutter probe` lists the TS PID of every track): its packets and its PMT entry are removed, and if it carries the program's PCR, the PCR is kept in packets without payload. The PID must be a track listed in the program tables at the start of the input, and with `--program` a track of that program; the video being cut is always written. A PID given twice, also in decimal and hexadecimal, counts once. For MP4 and MKV sources, choose tracks with `tscutter remux --track`.
+- `--audio-language track=code` (repeatable) writes this three-letter language code for an audio track, such as `0x0101=yue`, like the track language in the desktop export settings. The track is a PID (decimal or `0x` hexadecimal) for TS and M2TS sources and a stream index for others such as MP4 and MKV; `tscutter probe` lists both. Only the language tag changes: the audio is copied as is, and tracks not given keep their language. It must be an audio track of the input and cannot also be given to `--exclude-pid`; new tracks from `--dolby-e` and `--merge-stereo` take their language from their own outputs.
 - `--audio-delay-ms N` (-5000 to 5000, positive plays the sound later) moves the audio timestamps and leaves the video unchanged. For a TS source, the audio of the cut video's program moves (the program given with `--program` if there is one); when a multi-program input does not show which program that is, the command asks for `--program`.
 
-Both work with keyframe and frame-accurate cuts, with `--points`, and with every output format. The summary adds `excluded-pids`, `audio-delay-ms` and, for TS sources, `audio-delay-program`.
+These work with keyframe and frame-accurate cuts, with `--points`, and with every output format. The summary adds `excluded-pids`, `audio-languages`, `audio-delay-ms` and, for TS sources, `audio-delay-program`.
 
 To transcode Dolby E or merge three stereo tracks into 5.1 while cutting, as the desktop export does (TS and M2TS sources only):
 
@@ -442,7 +444,7 @@ Two options write several files into the folder given with `--output-dir`, for p
 - `--separate` writes each clip to its own file, named as when the desktop app exports one file per clip: the source name followed by the clip's start and end.
 - `--by-name` joins the clips with the same name into one file named after them. When the clips of each episode in a recording share a name such as `Episode 3`, this exports one file per episode. Each clip without a name gets its own file, named as with `--separate`. Files are written in the order of each group's first clip in the source.
 
-The format follows the project: for a TS or M2TS source, the format chosen in the desktop export settings, or the same as the source if it was not changed; the saved container of a remux project; any other project keeps the format of its source, such as `.mov` for a MOV source, or uses MP4 or MKV when only those can hold its tracks. Names that collide within one run get `_2`, `_3` and so on. As with `--queue`, every target is checked before anything is written, an existing file needs `--overwrite`, and if one file fails the files already written are kept. The summary lists each file, and the JSON report also gives the clips in it.
+The format follows the project: for a TS or M2TS source, the format chosen in the desktop export settings, or the same as the source if it was not changed; the saved container of a remux project; any other project keeps the format of its source, such as `.mov` for a MOV source, or uses MP4 or MKV when only those can hold its tracks. Audio languages chosen in the desktop export settings are written too, as they are for queued items. Names that collide within one run get `_2`, `_3` and so on. As with `--queue`, every target is checked before anything is written, an existing file needs `--overwrite`, and if one file fails the files already written are kept. The summary lists each file, and the JSON report also gives the clips in it.
 
 `--queue` runs the export queue in its saved order; items are not sorted or merged with each other. A project that contains only a queue is valid. Each item uses its saved snapshot (source, cut points, program, settings and target), so a Remove-mode project's queue is not inverted a second time. By default each item goes to its saved path. `--output-dir` writes every item into that folder, keeping its file name.
 
@@ -850,6 +852,7 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 | `tracks[].default`, `.selectable` | `bool` | Default flag and whether remux can select the track |
 | `mode`, `precision` | `str` | keep or remove, and keyframe or frame-accurate |
 | `excluded_pids`, `dolby_e_pids`, `dolby_e_keep` | `int[]` | Excluded PIDs, transcoded Dolby E PIDs and Dolby E originals kept |
+| `audio_languages[].track`, `.language` | `int`, `str` | Audio tracks given a language: the PID for TS sources or the stream index for others, and the language code |
 | `dolby_e_output`, `merge_output` | `obj[]` | Enabled Dolby E and stereo merge output configurations |
 | `dolby_e_output[].pid`, `.program` | `int` | Input PID and Dolby E channel group number |
 | `dolby_e_output[] / merge_output[].codec`, `.layout`, `.bitrate_kbps`, `.language` | `str`, `str`, `int?`, `str?` | Codec, channel layout, kbps, language |
@@ -872,6 +875,7 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
   "mode": "keep",
   "precision": "keyframe",
   "excluded_pids": [],
+  "audio_languages": [],
   "dolby_e_pids": [],
   "dolby_e_output": [],
   "dolby_e_keep": [],

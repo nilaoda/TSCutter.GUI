@@ -8,7 +8,6 @@ using TSCutter.GUI.Models.TransportStream.Analysis;
 
 namespace TSCutter.GUI.Models.TransportStream.Processing;
 
-public sealed record TsRemuxLanguageOption(string Code, string DisplayName);
 
 public sealed record TsRemuxTransferOption(TsRemuxTransferCharacteristic? Value, string DisplayName);
 
@@ -84,7 +83,8 @@ public sealed partial class TsRemuxTrackItem : ObservableObject
     public required bool IsPcrOnly { get; init; }
     public required TsStreamDefinition? Definition { get; init; }
     public required int OriginalOrder { get; init; }
-    public required IReadOnlyList<TsRemuxLanguageOption> LanguageOptions { get; init; }
+    /// <summary>来源各轨道的语言，便于用于其他轨道。</summary>
+    public IReadOnlyList<string> KnownLanguages { get; init; } = [];
     public IReadOnlyList<TsRemuxCodecOption> CodecOptions { get; init; } = [];
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCodecMismatch))]
@@ -124,7 +124,7 @@ public sealed partial class TsRemuxTrackItem : ObservableObject
     private string _bitrateText = "-";
 
     [ObservableProperty]
-    private TsRemuxLanguageOption? _selectedLanguage;
+    private string _language = string.Empty;
 
     [ObservableProperty]
     private TsRemuxTransferOption? _selectedTransferCharacteristic;
@@ -133,7 +133,7 @@ public sealed partial class TsRemuxTrackItem : ObservableObject
 
     partial void OnIsSelectedChanged(bool value) => SelectionChanged?.Invoke();
     partial void OnOutputPidTextChanged(string value) => SelectionChanged?.Invoke();
-    partial void OnSelectedLanguageChanged(TsRemuxLanguageOption? value) => SelectionChanged?.Invoke();
+    partial void OnLanguageChanged(string value) => SelectionChanged?.Invoke();
 
     partial void OnSelectedOutputCodecChanged(TsRemuxCodecOption? value) => SelectionChanged?.Invoke();
     partial void OnSelectedTransferCharacteristicChanged(TsRemuxTransferOption? value) => SelectionChanged?.Invoke();

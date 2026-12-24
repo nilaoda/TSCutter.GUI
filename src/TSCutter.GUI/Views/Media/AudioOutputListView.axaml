@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TSCutter.GUI.ViewModels.Media"
+             xmlns:controls="using:TSCutter.GUI.Controls"
              x:Class="TSCutter.GUI.Views.Media.AudioOutputListView"
              x:DataType="vm:AudioOutputList">
     <!-- 输出表格：杜比 E 与多轨合并共用。来源列只在杜比 E（按声道组输出）时显示。 -->
@@ -13,7 +14,7 @@
         </Grid>
         <Border BorderThickness="1" BorderBrush="{DynamicResource ThemeBorderMidBrush}">
             <StackPanel>
-                <Grid ColumnDefinitions="30,Auto,92,170,112,64,*" Margin="4,4,4,2">
+                <Grid ColumnDefinitions="30,Auto,92,170,112,142,*" Margin="4,4,4,2">
                     <TextBlock Grid.Column="1" Width="160" Text="{Binding SourceHeader}" Opacity="0.75"
                                IsVisible="{Binding ShowSourceColumn}" />
                     <TextBlock Grid.Column="2" Text="{DynamicResource String.AudioOutput.Column.Codec}" Opacity="0.75" />
@@ -26,7 +27,7 @@
                     <ItemsControl ItemsSource="{Binding Rows}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:AudioOutputRow">
-                                <Grid ColumnDefinitions="30,Auto,92,170,112,64,*" Margin="4,2">
+                                <Grid ColumnDefinitions="30,Auto,92,170,112,142,*" Margin="4,2">
                                     <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" MinWidth="0"
                                               VerticalAlignment="Center" />
                                     <ComboBox Grid.Column="1" Width="154" Margin="0,0,6,0" MinHeight="26"
@@ -48,9 +49,9 @@
                                     <TextBlock Grid.Column="4" VerticalAlignment="Center" Opacity="0.7"
                                                IsVisible="{Binding IsLossless}"
                                                Text="{DynamicResource String.AudioOutput.Lossless}" />
-                                    <TextBox Grid.Column="5" Margin="0,0,6,0" MinHeight="26" MaxLength="3"
-                                             IsEnabled="{Binding Enabled}"
-                                             Text="{Binding Language, Mode=TwoWay}" />
+                                    <controls:LanguagePicker Grid.Column="5" Margin="0,0,6,0" MinHeight="26"
+                                                             IsEnabled="{Binding Enabled}" Language="{Binding Language, Mode=TwoWay}"
+                                                             AutomationProperties.Name="{DynamicResource String.AudioOutput.Column.Language}" />
                                     <Button Grid.Column="6" HorizontalAlignment="Left" MinWidth="0" Padding="8,2"
                                             Content="✕" Command="{Binding RemoveCommand}"
                                             ToolTip.Tip="{DynamicResource String.AudioOutput.RemoveOutput}" />

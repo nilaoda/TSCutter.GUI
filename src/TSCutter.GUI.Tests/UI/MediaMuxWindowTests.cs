@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
+using TSCutter.GUI.Controls;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Application;
@@ -156,6 +157,30 @@ public sealed class MediaMuxWindowTests
                 Assert.Same(handle, pointer!.Captured);
                 window.MouseUp(handlePoint, MouseButton.Left);
                 Assert.Null(pointer.Captured);
+                // 填写自定义语言时改选另一条语言相同的轨道，代码写进原来的轨道。
+                var languagePicker = window.FindControl<LanguagePicker>("TrackLanguage")!;
+                var choices = languagePicker.GetVisualDescendants().OfType<ComboBox>().Single();
+                var row = window.FindControl<DataGrid>("TrackGrid")!.GetVisualDescendants().OfType<DataGridRow>()
+                    .Single(item => ReferenceEquals(item.DataContext, audio[1]));
+                foreach (Control target in new Control[] { handle, row })
+                {
+                    audio[0].Language = audio[1].Language = "jpn";
+                    vm.SelectedTrack = audio[0];
+                    Dispatcher.UIThread.RunJobs();
+                    choices.SelectedIndex = choices.ItemCount - 1;
+                    Dispatcher.UIThread.RunJobs();
+                    var editor = languagePicker.GetVisualDescendants().OfType<TextBox>().Single(box => box.Name == "Editor");
+                    Assert.True(editor.IsVisible);
+                    editor.Text = "fil";
+                    var point = target.TranslatePoint(new Point(target == row ? 200 : target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+                    window.MouseDown(point, MouseButton.Left);
+                    window.MouseUp(point, MouseButton.Left);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Same(audio[1], vm.SelectedTrack);
+                    Assert.False(editor.IsVisible);
+                    Assert.Equal((target.GetType().Name, "fil", "jpn"), (target.GetType().Name, audio[0].Language, audio[1].Language));
+                }
+                audio[0].Language = "eng";
                 foreach (var language in new[] { "en-US", "zh-CN", "zh-TW" })
                 {
                     locale.SwitchLanguage(language);
@@ -202,18 +227,9 @@ public sealed class MediaMuxWindowTests
                                 Assert.Equal(position, start.TranslatePoint(default, window)!.Value);
                             }
                             vm.ProgressText = "";
-                            var languageButton = window.FindControl<Button>("LanguagePickerButton")!;
-                            languageButton.Flyout!.ShowAt(languageButton);
-                            Dispatcher.UIThread.RunJobs();
-                            window.UpdateLayout();
-                            var presenter = window.GetVisualDescendants().OfType<FlyoutPresenter>()
-                                .Single(item => item.Classes.Contains("language-picker"));
-                            var choices = window.FindControl<ListBox>("LanguageChoices")!;
-                            if (CustomTheme.IsDesktopTheme(theme) && !CustomTheme.IsLuna(theme))
-                                Assert.True(choices.BorderThickness == new Thickness(0), $"{theme.Key}: language list border is {choices.BorderThickness}.");
-                            Assert.Equal(CustomTheme.IsDesktopTheme(theme), presenter.Classes.Contains("desktop-theme"));
-                            Assert.Contains(choices.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == vm.Languages[0].Label);
-                            languageButton.Flyout.Hide();
+                            var picker = window.FindControl<LanguagePicker>("TrackLanguage")!;
+                            Assert.Equal("jpn", Assert.IsType<TrackLanguageOption>(
+                                picker.GetVisualDescendants().OfType<ComboBox>().Single().SelectedItem).Code);
                         }
 
                         Assert.Same(audio[1], vm.SelectedTrack);
@@ -225,7 +241,17 @@ public sealed class MediaMuxWindowTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.Same(vm.SelectedTrack, window.FindControl<DataGrid>("TrackGrid")!.SelectedItem);
                 vm.SelectedSource = vm.Sources[0];
+                // 语言列表只列出剩余来源的语言。
+                IReadOnlyList<string>? knownLanguages = null;
+                void TrackKnownLanguages(object? sender, PropertyChangedEventArgs args)
+                {
+                    if (args.PropertyName == nameof(vm.KnownLanguages))
+                        knownLanguages = vm.KnownLanguages;
+                }
+                vm.PropertyChanged += TrackKnownLanguages;
                 vm.RemoveSourceCommand.Execute(null);
+                vm.PropertyChanged -= TrackKnownLanguages;
+                Assert.Equal(vm.Tracks.Select(track => track.SourceLanguage).Distinct(), knownLanguages);
                 Assert.Single(vm.Sources);
                 Assert.Single(vm.Tracks);
                 Assert.False(vm.Tracks[0].IsDefault);
