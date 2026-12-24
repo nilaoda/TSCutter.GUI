@@ -184,16 +184,17 @@
                       ScrollViewer.HorizontalScrollBarVisibility="Visible"
                       ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Severity}" Binding="{Binding Severity}" Width="90" />
-                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.SourceTime}" Binding="{Binding SourceTime}" Width="120" />
-                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.ZeroBasedTime}" Binding="{Binding ZeroBasedTime}" Width="120" />
+                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Severity}" Binding="{Binding Severity}" Width="65" />
+                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.SourceTime}" Binding="{Binding SourceTime}" Width="105" />
+                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.ZeroBasedTime}" Binding="{Binding ZeroBasedTime}" Width="105" />
                     <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Type}" Binding="{Binding Type}" Width="175" />
+                    <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="65" />
+                    <!-- 说明写明跳变时长等具体数值，放在前面，默认窗口宽度下不用横向滚动就能看到。 -->
+                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Description}" Binding="{Binding Message}" Width="420" />
+                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Stream}" Binding="{Binding Stream}" Width="220" />
                     <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Occurrences}"
                                         Binding="{Binding Occurrences, StringFormat={}{0:N0}}" Width="110" />
-                    <DataGridTextColumn Header="PID" Binding="{Binding Pid}" Width="80" />
-                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Stream}" Binding="{Binding Stream}" Width="220" />
                     <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Packet}" Binding="{Binding Packet}" Width="135" />
-                    <DataGridTextColumn Header="{DynamicResource String.TsCheck.Column.Description}" Binding="{Binding Message}" Width="420" />
                 </DataGrid.Columns>
             </DataGrid>
             <ClassicBorderDecorator Grid.Row="1" Margin="0,6,0,0" BorderThickness="1"
