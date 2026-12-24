@@ -24,6 +24,9 @@ public sealed class CutterProject
     public List<ChannelMergeSettings>? ChannelMerge { get; set; }
     /// <summary>TS 导出时不输出的轨道（PID）；全部保留时为 null。</summary>
     public List<int>? ExcludedTsPids { get; set; }
+    /// <summary>TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；按来源格式输出 TS 时为 null。从工程版本 8 开始保存。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TsExportContainer { get; set; }
     public List<ProjectClip> Clips { get; set; } = [];
     public List<ProjectQueueItem> Queue { get; set; } = [];
     /// <summary>独立于批量导出任务的合并队列；从工程版本 7 开始保存。</summary>
@@ -91,6 +94,9 @@ public sealed class ProjectQueueItem
     public AudioRebuildPlan? AudioRebuild { get; set; }
     /// <summary>TS 导出时不输出的轨道（PID）；全部保留时为 null。</summary>
     public List<int>? ExcludedPids { get; set; }
+    /// <summary>TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；输出 TS 时为 null。从工程版本 8 开始保存。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TsExportContainer { get; set; }
     public string OutputFilePath { get; set; } = string.Empty;
     public double StartTime { get; set; }
     public double EndTime { get; set; }
@@ -98,6 +104,15 @@ public sealed class ProjectQueueItem
     public long EndPosition { get; set; }
     public string? StartSignature { get; set; }
     public string? EndSignature { get; set; }
+}
+
+/// <summary>TS 剪辑可以换成的输出容器；剪出的 TS 直接重新封装，不重新编码。</summary>
+public static class TsExportContainers
+{
+    public static IReadOnlyList<string> All { get; } = ["mp4", "mkv"];
+
+    /// <summary>可以换成的容器或 null（按来源格式输出 TS）。</summary>
+    public static bool IsValid(string? container) => container is null or "mp4" or "mkv";
 }
 
 public sealed class ProjectJoiner

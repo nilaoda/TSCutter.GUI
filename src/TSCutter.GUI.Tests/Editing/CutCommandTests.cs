@@ -259,6 +259,48 @@ public sealed class CutCommandTests : IDisposable
         Assert.Equal(1, (await RunAsync(["export", keep, "-o", Out("keep.m2ts")])).ExitCode);
     }
 
+    // 工程中换了封装：写成多个文件与导出队列都按所选容器写出，不留中间文件。
+    [NativeMediaFact("frameaccurate")]
+    public async Task SavedContainersApplyToFilesAndQueues()
+    {
+        var item = await QueueItemAsync(Fixture("h264.ts"), ClipCutMode.FrameAccurate, Out("queued.mkv"));
+        item.TsExportContainer = "mkv";
+        var project = await SaveProjectAsync(Fixture("h264.ts"), ClipCutMode.KeyFrame, ClipListMode.Keep, "container", value =>
+        {
+            value.Version = 8;
+            value.TsExportContainer = "mp4";
+            value.Queue = [item];
+        });
+        var folder = Directory.CreateDirectory(Path.Combine(_directory, "files")).FullName;
+        Assert.Equal(0, (await RunAsync(["export", project, "--separate", "--output-dir", folder])).ExitCode);
+        var files = Directory.GetFiles(folder).Order(StringComparer.Ordinal).ToArray();
+        Assert.All(files, path => Assert.Equal(".mp4", Path.GetExtension(path)));
+        Assert.Equal([Frames((60, 120)), Frames((210, 270))], files.Select(FrameAccurateExportTests.DecodeNumbers));
+        Assert.Equal(0, (await RunAsync(["export", project, "--queue"])).ExitCode);
+        Assert.Equal(Frames((74, 134)), FrameAccurateExportTests.DecodeNumbers(Out("queued.mkv")));
+        AssertNoTemporaryFiles();
+    }
+
+    // 工程选择 MP4 时，放不下的 DVB 字幕自动排除并说明；没有在工程中选择的容器仍要求保留全部轨道。
+    [NativeMediaFact("subtitles")]
+    public async Task TracksTheSavedContainerCannotHoldAreLeftOut()
+    {
+        var subtitles = Path.Combine(NativeTestEnvironment.FixtureDirectory("subtitles"), "bitmap.ts");
+        var bitmap = await SaveProjectAsync(subtitles, ClipCutMode.KeyFrame, ClipListMode.Keep, "bitmap", value =>
+        {
+            value.Version = 8;
+            value.TsExportContainer = "mp4";
+        }, (1, 4), (5, 7));
+        var exported = await RunAsync(["export", bitmap, "-o", Out("bitmap.mp4")]);
+        Assert.Equal(0, exported.ExitCode);
+        Assert.Contains("0x0101 DVB_SUBTITLE", exported.Error);
+        // MKV 能保留这条字幕，不需要说明。
+        Assert.NotEqual(0, (await RunAsync(["cut", subtitles, "-o", Out("strict.mp4"), "--range", "1:4"])).ExitCode);
+        var kept = await RunAsync(["export", bitmap, "-o", Out("bitmap.mkv")]);
+        Assert.Equal(0, kept.ExitCode);
+        Assert.DoesNotContain("DVB_SUBTITLE", kept.Error);
+    }
+
     // 工程时间线中片段的保存顺序为 B、A、A：requested 原样列出 3 段，成品与 kept 只有按位置排列的 A、B 两段。
     [NativeMediaTheory("frameaccurate")]
     [InlineData(ClipCutMode.KeyFrame, "out.ts")]
@@ -533,15 +575,15 @@ public sealed class CutCommandTests : IDisposable
     }
 
     private Task<string> SaveProjectAsync(string source, ClipCutMode mode, ClipListMode clipMode, string name,
-        Action<CutterProject>? configure = null) =>
-        OnUiAsync(() => SaveProjectCoreAsync(source, mode, clipMode, name, configure));
+        Action<CutterProject>? configure = null, params (double Start, double End)[] ranges) =>
+        OnUiAsync(() => SaveProjectCoreAsync(source, mode, clipMode, name, configure, ranges));
 
     private async Task<string> SaveProjectCoreAsync(string source, ClipCutMode mode, ClipListMode clipMode, string name,
-        Action<CutterProject>? configure)
+        Action<CutterProject>? configure, (double Start, double End)[] ranges)
     {
         using var video = new VideoInstance(source, false, null);
         await video.InitVideoAsync();
-        var clips = await LocateClipsAsync(source, mode, (2.5, 4.5), (7.2, 9.3));
+        var clips = await LocateClipsAsync(source, mode, ranges.Length > 0 ? ranges : [(2.5, 4.5), (7.2, 9.3)]);
         foreach (var clip in clips)
             clip.IsSelected = true;
         var project = new CutterProject

@@ -1,0 +1,6 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:common="clr-namespace:Classic.CommonControls;assembly=Classic.CommonControls.Avalonia">
+    <!-- 经典系列共用的应用语义色：取自当前配色的系统颜色。 -->
+    <SolidColorBrush x:Key="AppBorderBrush" Color="{DynamicResource {x:Static common:SystemColors.ControlDarkColorKey}}" />
+</ResourceDictionary>

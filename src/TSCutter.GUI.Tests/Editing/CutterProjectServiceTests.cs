@@ -244,6 +244,35 @@ public sealed class CutterProjectServiceTests
         Assert.Equal(last.Ranges, joiner.Entries[2].Ranges);
     }
 
+    // 旧版程序会忽略换封装设置并按来源格式写出，因此只在版本 8 中有效；取值限于 mp4 与 mkv。
+    [Theory]
+    [InlineData(8, "mp4", true)]
+    [InlineData(8, "mkv", true)]
+    [InlineData(8, null, true)]
+    [InlineData(8, "ts", false)]
+    [InlineData(8, "MP4", false)]
+    [InlineData(7, "mp4", false)]
+    public void TsExportContainersNeedVersionEight(int version, string? container, bool valid)
+    {
+        using var files = new ProjectTestFiles();
+        foreach (var queue in new[] { false, true })
+        {
+            var project = CreateProject(files.CreateSource());
+            project.Version = version;
+            if (queue)
+                project.Queue[0].TsExportContainer = container;
+            else
+                project.TsExportContainer = container;
+            if (!valid)
+            {
+                Assert.Throws<InvalidDataException>(() => CutterProjectService.Validate(project));
+                continue;
+            }
+            var restored = CutterProjectService.Deserialize(CutterProjectService.Serialize(project));
+            Assert.Equal(container, queue ? restored.Queue[0].TsExportContainer : restored.TsExportContainer);
+        }
+    }
+
     [Fact]
     public void OnlyAnExplicitVersionSevenJoinerMayBeEmpty()
     {

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
 using HanumanInstitute.MvvmDialogs;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
@@ -11,11 +12,13 @@ using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels;
 
-// TS 导出的轨道选择：按 PID 记录取消勾选的轨道，默认全部保留（输出与原来相同）。选择随工程、导出任务和合并队列条目保存，
+// TS 导出的封装与轨道选择：默认保持来源格式，也可以换成 MP4 或 MKV；轨道按 PID 记录取消勾选的轨道，默认全部保留（输出与原来相同）。选择随工程、导出任务和合并队列条目保存，
 // 打开另一个文件时恢复为全部保留；修改后把已导出的片段标为待导出。预览视频所在的 PID 始终输出。
 public partial class MainWindowViewModel
 {
     private HashSet<int> _excludedTsPids = [];
+    // 换成的封装（mp4 或 mkv）；保持来源格式时为 null。与轨道选择一样随文件恢复默认。
+    private string? _tsExportContainer;
     // 当前选择所属的文件；切换预览轨道会重新打开同一文件，此时保留选择。
     private string? _tsTrackSelectionPath;
 
@@ -25,7 +28,15 @@ public partial class MainWindowViewModel
     public bool IsTsTrackExport => _videoInstance is { Inited: true, CanRemuxClip: false, CanBinaryClip: true } &&
                                    TsExportTracks.Count > 0;
 
-    /// <summary>“导出设置”入口：重封装选择封装与轨道，TS 原包导出只选择轨道。</summary>
+    /// <summary>预览视频不转码即可换成的封装。</summary>
+    private IReadOnlyList<string> TsRemuxContainers => TsExportTracks
+        .FirstOrDefault(track => track.Pid == _videoInstance!.VideoPid)?.CopyContainers ?? [];
+
+    /// <summary>当前 TS 导出换成的封装；保持来源格式、来源不是 TS 或所选封装放不下预览视频时为 null。</summary>
+    private string? TsExportContainer => IsTsTrackExport && !IsEditingJoinerEntry && _tsExportContainer is { } container &&
+                                         TsRemuxContainers.Contains(container) ? container : null;
+
+    /// <summary>“导出设置”入口：选择封装与轨道。</summary>
     public bool ShowsExportSettings => !IsEditingJoinerEntry && (IsRemuxExport || IsTsTrackExport);
 
     /// <summary>导出范围内的轨道：勾选“仅导出当前节目”时只有该节目的轨道。</summary>
@@ -33,21 +44,29 @@ public partial class MainWindowViewModel
         ? TsExportTracks.Where(track => track.Programs.Contains(program))
         : TsExportTracks;
 
-    /// <summary>导出任务使用的快照：范围内取消勾选的 PID（不含预览视频）；全部保留时为 null。</summary>
-    private IReadOnlyList<int>? CurrentExcludedPids
+    /// <summary>导出任务使用的快照：范围内不输出的 PID（不含预览视频），包括所选封装无法保留的轨道；全部保留时为 null。</summary>
+    private IReadOnlyList<int>? CurrentExcludedPids => ExcludedPidsInScope(TsExportContainer);
+
+    /// <summary>用户取消勾选的 PID，不含因封装无法保留而排除的轨道。</summary>
+    private IReadOnlyList<int>? SelectedExcludedPids => ExcludedPidsInScope(null);
+
+    private IReadOnlyList<int>? ExcludedPidsInScope(string? container)
     {
-        get
-        {
-            if (!IsTsTrackExport)
-                return null;
-            var videoPid = _videoInstance!.VideoPid;
-            var excluded = TsTracksInScope.Select(track => track.Pid)
-                .Where(pid => pid != videoPid && _excludedTsPids.Contains(pid)).ToArray();
-            return excluded.Length > 0 ? excluded : null;
-        }
+        if (!IsTsTrackExport)
+            return null;
+        var videoPid = _videoInstance!.VideoPid;
+        var tracks = TsTracksInScope.Where(track => track.Pid != videoPid).ToArray();
+        IReadOnlyList<int> unsupported = container is null ? []
+            : ClipCutPlanning.UnsupportedPids(tracks.Select(track => (track.Pid, track.CopyContainers.Contains(container))),
+                CurrentAudioRebuildPlan);
+        var excluded = tracks.Select(track => track.Pid)
+            .Where(pid => _excludedTsPids.Contains(pid) || unsupported.Contains(pid)).ToArray();
+        return excluded.Length > 0 ? excluded : null;
     }
 
     public bool HasTsTrackSelection => CurrentExcludedPids is not null;
+    /// <summary>换了封装或排除了轨道，按钮上显示圆点。</summary>
+    public bool HasCustomTsExport => HasTsTrackSelection || TsExportContainer is not null;
 
     private static TsOutputProcessing ConfiguredTsOutputProcessing => OutputWindowViewModel.ResolveOutputProcessing();
 
@@ -75,6 +94,9 @@ public partial class MainWindowViewModel
         {
             var total = TsTracksInScope.Count();
             var excluded = CurrentExcludedPids?.Count ?? 0;
+            if (TsExportContainer is { } container)
+                return string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux, container.ToUpperInvariant(),
+                    total - excluded, total);
             var summary = excluded == 0
                 ? string.Format(LocalizationManager.Instance.String_TsTracks_SummaryAll, total)
                 : string.Format(LocalizationManager.Instance.String_TsTracks_Summary, total - excluded, total);
@@ -86,19 +108,23 @@ public partial class MainWindowViewModel
     private void ResetTsTrackSelection()
     {
         var path = IsTsTrackExport ? VideoPath : null;
-        var cleared = path != _tsTrackSelectionPath && _excludedTsPids.Count > 0;
+        var cleared = path != _tsTrackSelectionPath && (_excludedTsPids.Count > 0 || _tsExportContainer is not null);
         if (path != _tsTrackSelectionPath)
+        {
             _excludedTsPids = [];
+            _tsExportContainer = null;
+        }
         _tsTrackSelectionPath = path;
         // 选择没有变化时不通知工程变更，避免每次刷新预览音轨都重新序列化工程。
         NotifyTsTracksChanged(cleared);
     }
 
     /// <summary>从工程恢复：只恢复当前文件中仍存在的轨道。</summary>
-    private void RestoreTsTrackSelection(IEnumerable<int>? saved)
+    private void RestoreTsTrackSelection(IEnumerable<int>? saved, string? container)
     {
         var pids = TsExportTracks.Select(track => track.Pid).ToHashSet();
         _excludedTsPids = (saved ?? []).Where(pids.Contains).ToHashSet();
+        _tsExportContainer = container;
         _tsTrackSelectionPath = IsTsTrackExport ? VideoPath : null;
         NotifyTsTracksChanged();
     }
@@ -107,8 +133,14 @@ public partial class MainWindowViewModel
         ? _excludedTsPids.Order().ToList()
         : null;
 
-    /// <summary>按字节剪辑且启用删包时，导出前显示大小上限。</summary>
-    private bool RawSizeIsUpperBound => IsTsTrackExport && RemovesTsPackets(ConfiguredTsOutputProcessing, IsStandardTsSource);
+    private string? CaptureTsExportContainer() => IsTsTrackExport ? _tsExportContainer : null;
+
+    /// <summary>按字节剪辑且启用删包或换封装时，导出前显示大小上限（MP4、MKV 的封装开销小于 TS）。</summary>
+    private bool RawSizeIsUpperBound => IsTsTrackExport &&
+        (TsExportContainer is not null || RemovesTsPackets(ConfiguredTsOutputProcessing, IsStandardTsSource));
+
+    private static bool QueueSizeIsUpperBound(ExportQueueItem item, TsOutputProcessing processing) =>
+        item.TsExportContainer is not null || item.IsTsSource && RemovesTsPackets(processing, item.IsStandardTsSource);
 
     private static bool RemovesTsPackets(TsOutputProcessing processing, bool standardTs) =>
         processing.HasFlag(TsOutputProcessing.RemoveNullPackets) ||
@@ -121,7 +153,7 @@ public partial class MainWindowViewModel
             clip.SizeIsUpperBound = upperBound;
         var processing = ConfiguredTsOutputProcessing;
         foreach (var item in ExportQueue)
-            item.SizeIsUpperBound = item.IsTsSource && RemovesTsPackets(processing, item.IsStandardTsSource);
+            item.SizeIsUpperBound = QueueSizeIsUpperBound(item, processing);
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
     }
 
@@ -131,6 +163,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsTsTrackExport));
         OnPropertyChanged(nameof(ShowsExportSettings));
         OnPropertyChanged(nameof(HasTsTrackSelection));
+        OnPropertyChanged(nameof(HasCustomTsExport));
         OnPropertyChanged(nameof(TsTrackSummary));
         OnPropertyChanged(nameof(ShowRawClipSizeEstimate));
         if (selectionChanged)
@@ -155,6 +188,8 @@ public partial class MainWindowViewModel
                     mergedSources.TryAdd(pid, merge);
         }
         var tracks = TsTracksInScope.ToArray();
+        // 重建的音轨由重建设置决定输出编码，不按原编码判断封装能否保留。
+        var rebuilt = dolbyE.Concat(plan?.Merges.SelectMany(merge => merge.SourcePids) ?? []).ToHashSet();
         // 多个节目时按节目分组；同一 PID 只列在它所属的第一个节目下。
         var grouped = tracks.GroupBy(track => track.Programs.Count > 0 ? track.Programs[0] : (int?)null)
             .OrderBy(group => group.Key is null).ThenBy(group => group.Key).ToArray();
@@ -180,6 +215,7 @@ public partial class MainWindowViewModel
                     CanChange = track.Pid != video.VideoPid && !mergedAway,
                     GroupHeader = header,
                     IsSelected = track.Pid == video.VideoPid || mergedAway || !_excludedTsPids.Contains(track.Pid),
+                    CopyContainers = track.Pid == video.VideoPid || rebuilt.Contains(track.Pid) ? null : track.CopyContainers,
                     AudioStreamIndex = track.Track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Track.Index : -1
                 });
                 header = "";
@@ -188,18 +224,21 @@ public partial class MainWindowViewModel
         var dialog = _dialogService.CreateViewModel<RemuxExportOptionsViewModel>();
         var processing = GetTsOutputProcessingNames(IsStandardTsSource);
         dialog.InitializeTs(video.ClipExtension, choices, UsesFrameAccurateCut, processing.Count == 0 ? ""
-            : string.Format(LocalizationManager.Instance.String_TsTracks_ProcessingNotice, string.Join(" · ", processing)));
+            : string.Format(LocalizationManager.Instance.String_TsTracks_ProcessingNotice, string.Join(" · ", processing)),
+            TsRemuxContainers, TsExportContainer);
         dialog.EnableSilenceDetection(AnalyzeAudioTracks(video, VideoPath));
         await _dialogService.ShowDialogAsync(this, dialog);
         if (dialog.DialogResult != true || !ReferenceEquals(video, _videoInstance))
             return;
         var before = CurrentExcludedPids ?? [];
+        var containerBefore = TsExportContainer;
+        _tsExportContainer = dialog.TsExportContainer;
         // 范围之外（其他节目）的选择保持不变。
         var scope = tracks.Select(track => track.Pid).ToHashSet();
         _excludedTsPids.RemoveWhere(scope.Contains);
-        _excludedTsPids.UnionWith(dialog.Tracks.Where(track => !track.IsSelected && !mergedSources.ContainsKey(track.Index))
+        _excludedTsPids.UnionWith(dialog.Tracks.Where(track => !track.IsWanted && !mergedSources.ContainsKey(track.Index))
             .Select(track => track.Index));
-        if (!before.SequenceEqual(CurrentExcludedPids ?? []))
+        if (containerBefore != TsExportContainer || !before.SequenceEqual(CurrentExcludedPids ?? []))
             InvalidateClipExports();
         NotifyTsTracksChanged();
     }

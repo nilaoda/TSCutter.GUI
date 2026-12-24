@@ -185,7 +185,7 @@ Examples:
   <data name="String.Remux.Tracks" xml:space="preserve"><value>Tracks</value></data>
   <data name="String.Remux.Av3aRecovered" xml:space="preserve"><value>AV3A configuration recovered</value></data>
   <data name="String.Remux.UnsupportedContainer" xml:space="preserve"><value>The output extension "{0}" does not select a supported container. Use one of: {1}.</value></data>
-  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>The {0} container cannot hold these tracks without re-encoding: {1}. Choose another container, such as mkv.</value></data>
+  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>The {0} container cannot hold these tracks without re-encoding: {1}. Choose another container or leave these tracks out.</value></data>
   <data name="String.Remux.NoTracks" xml:space="preserve"><value>The input has no video, audio or subtitle tracks to remux.</value></data>
   <data name="String.Remux.InvalidMedia" xml:space="preserve"><value>The input cannot be read as media: {0}</value></data>
   <data name="String.Remux.ProbeTimeout" xml:space="preserve"><value>reading the stream information timed out</value></data>
@@ -307,6 +307,7 @@ Examples:
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>the output container cannot hold these tracks</value></data>
   <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>the video uses gradual refresh without full keyframes</value></data>
   <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>The source timestamps jump. This export requires timestamp normalization.</value></data>
+  <data name="String.Export.UnsupportedTracks" xml:space="preserve"><value>{0} cannot hold these source tracks, so the output leaves them out: {1}</value></data>
   <data name="String.Cut.TablesMissing" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip; the output keeps the source packets unchanged.</value></data>
   <data name="String.Cut.TablesSupplemented" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip; the PAT/PMT found near the cut are added to the start of the output.</value></data>
   <data name="String.Cut.TablesCurrentProgramUsed" xml:space="preserve"><value>{0}: no complete program tables (PAT/PMT) were found near the start of the clip, and complete tables for every program were not found near the cut either; only program {1} is written, with rebuilt tables, and the other programs are dropped.</value></data>

@@ -264,7 +264,7 @@ public sealed class RemoteExportWorkflowTests
                 {
                     Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
                     Assert.Equal(frameAccurate, main.UsesFrameAccurateCut);
-                    typeof(MainWindowViewModel).GetMethod("RestoreTsTrackSelection", Private)!.Invoke(main, [new[] { 0x102 }]);
+                    typeof(MainWindowViewModel).GetMethod("RestoreTsTrackSelection", Private)!.Invoke(main, [new[] { 0x102 }, null]);
                     Assert.True(main.HasTsTrackSelection);
                     var clip = new PickedClip
                     {

@@ -101,7 +101,7 @@ public partial class MainWindowViewModel
         var videoPid = video.CanBinaryClip ? selection?.StreamId ?? video.VideoPid : (int?)null;
         // TS 只记录取消勾选的 PID，不能据此认定用户明确选择了其他视频轨或数据轨。
         var entry = new JoinerEntry(VideoPath, CaptureJoinerRanges(Clips), programId,
-            selection?.StreamIndex, CurrentRemuxSettings?.StreamIndices.ToArray(), CurrentExcludedPids, videoPid);
+            selection?.StreamIndex, CurrentRemuxSettings?.StreamIndices.ToArray(), SelectedExcludedPids, videoPid);
 
         var precision = UsesFrameAccurateCut ? JoinerPrecision.FrameAccurate : JoinerPrecision.KeyFrame;
         if (_joinerWindow?.PendingImports is { IsCompleted: false } imports)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -102,6 +103,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         ? disc.Kind == DiscKind.Dvd ? "vob" : "m2ts"
         : CanRemuxClip ? inFc.InputFormat!.Name.Split(',').Contains("mov") ? "mp4" : "mkv"
         : PacketLayout.Extension;
+    /// <summary>默认输出格式就是来源的格式；MOV、M4V、WebM 等默认换成 MP4 或 MKV 的来源为 false。</summary>
+    internal bool ClipExtensionMatchesSource => !CanRemuxClip || Disc is not null ||
+        string.Equals(Path.GetExtension(videoPath), "." + ClipExtension, StringComparison.OrdinalIgnoreCase);
     internal IReadOnlyList<RemuxExportTrack> ExportTracks { get; private set; } = [];
     /// <summary>可按字节剪辑的 TS 中可选的轨道（按 PID，节目表中列出的基本流）；其他来源为空。</summary>
     internal IReadOnlyList<TsExportTrack> TsExportTracks { get; private set; } = [];
@@ -1630,7 +1634,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var described = RemuxExportService.DescribeTracks(inFc);
         return inFc.Streams
             .Select(stream => new TsExportTrack(stream.Id, described[stream.Index],
-                inFc.Programs.Where(program => program.ContainsStream(stream.Index)).Select(program => program.Id).ToArray()))
+                inFc.Programs.Where(program => program.ContainsStream(stream.Index)).Select(program => program.Id).ToArray(),
+                MediaMuxService.DescribeCopyContainers(stream)))
             .Where(track => track.Pid is > 0 and < 0x1FFF)
             .GroupBy(track => track.Pid).Select(group => group.First())
             .OrderBy(track => track.Pid).ToArray();

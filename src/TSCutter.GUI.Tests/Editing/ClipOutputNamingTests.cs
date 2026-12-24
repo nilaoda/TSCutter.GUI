@@ -18,6 +18,7 @@ public sealed class ClipOutputNamingTests
     [Theory]
     [InlineData("mp4")]
     [InlineData("mkv")]
+    [InlineData("vob")]
     public void RemuxNamesUseTheOutputContainerAndAvoidSourceCollisions(string extension)
     {
         Assert.Equal("source_(00.00.00.000-00.00.02.000)." + extension,

@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Pipelines;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.Core.Editing;
@@ -49,7 +47,7 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
 
     public ClipExportPlan? Plan => Job?.Plan;
 
-    /// <summary>暂存独立 FLAC 或重放所需的工作目录，首次写入时才创建。</summary>
+    /// <summary>暂存独立 FLAC 的工作目录，首次写入时才创建。</summary>
     public string? IntermediateDirectory { get; init; }
 
     public static ClipExportTask TsMerge(string label, TsClipMergeRequest request, AudioRebuildPlan? rebuild,
@@ -61,23 +59,27 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
 
     public static ClipExportTask TsSingle(string label, string sourcePath, string outputPath, long start, long end,
         int? programId, int audioDelayMs, int? audioDelayProgramId, AudioRebuildPlan? rebuild, IReadOnlyList<int>? excludedPids,
-        TsOutputProcessing processing = TsOutputProcessing.None) =>
+        TsOutputProcessing processing = TsOutputProcessing.None, string? remuxContainer = null) =>
         From(label, ClipExportJob.Create(new TsClipMergeRequest
         {
             SourcePath = sourcePath, OutputPath = outputPath, Ranges = [new(start, end, 0, 1)],
             ProgramId = programId, AudioOffset90k = AudioDelay.To90k(audioDelayMs),
             AudioDelayProgramId = audioDelayProgramId
-        }, new ClipExportOptions(excludedPids ?? []) { AudioRebuild = rebuild, OutputProcessing = processing }));
+        }, new ClipExportOptions(excludedPids ?? [])
+        {
+            AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer
+        }));
 
     public static ClipExportTask Remux(string label, RemuxExportRequest request,
         TsOutputProcessing processing = TsOutputProcessing.None) =>
         From(label, ClipExportJob.Create(request, new ClipExportOptions([]) { OutputProcessing = processing }));
 
     public static ClipExportTask FrameAccurate(string label, FrameAccurateExportRequest request, AudioRebuildPlan? rebuild,
-        IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None) =>
+        IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None,
+        string? remuxContainer = null) =>
         From(label, ClipExportJob.Create(request, new ClipExportOptions(excludedPids ?? [])
         {
-            AudioRebuild = rebuild, OutputProcessing = processing
+            AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer
         }));
 
     public static ClipExportTask From(string label, ClipExportJob job) =>
@@ -107,127 +109,33 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
         progress is null ? null : new ImmediateProgress<T>(value => progress.Report(select(value)));
 
     /// <summary>
-    /// 先剪辑为 TS、再封装为 <paramref name="container"/> 写到 <paramref name="outputPath"/>。
-    /// TS 剪辑的字节流可以直接交给封装器，要删去的轨道在建立输出轨道时按源 PID 排除（重建音轨时在重组时删去），
-    /// 结果与先写出 TS 再封装相同。AV3A 配置预读超出流式缓存后改为重放：使用目标旁的独占工作目录，
-    /// 由本任务的 <see cref="Run"/> 写出已删去这些轨道的 TS 后再封装；没有直通写出方式的任务也这样写出。
-    /// 须在 <see cref="ClipExportRunner"/> 中执行，由它管理中间文件。
+    /// 把剪辑 TS 封装为 <paramref name="container"/> 写到 <paramref name="outputPath"/>：剪辑的字节流直接交给封装器，不写中间文件；
+    /// 要删去的轨道在建立输出轨道时按源 PID 排除，重建音轨时在重组时删去。只用于有 <see cref="WriteTransport"/> 的任务。
+    /// 起点附近缺少节目表时先补上（见 <see cref="ClipExportJob.WithTablesForRemuxAsync"/>）。
+    /// 独立 FLAC 文件暂存在本任务 <see cref="OutputPath"/> 所在的工作目录中。
     /// </summary>
     public ClipExportTask ThenRemux(string outputPath, string container)
     {
-        var inner = this;
-        return new ClipExportTask(inner.Label, inner.SourcePath, outputPath, true, async (sideFiles, progress, token) =>
+        if (WriteTransport is null)
+            throw new InvalidOperationException("The cut cannot be written as a transport stream.");
+        return new ClipExportTask(Label, SourcePath, outputPath, true, async (sideFiles, progress, token) =>
         {
-            var replay = false;
-            if (inner.WriteTransport is { } write)
-            {
-                try
-                {
-                    var (direct, written) = await RemuxTransportAsync(inner.SourcePath, outputPath, container,
-                        (transport, writeProgress, writeToken) => write(transport, sideFiles, writeProgress, writeToken),
-                        inner.ExcludedPids, progress, token).ConfigureAwait(false);
-                    return written | (direct.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
-                }
-                catch (Av3aPrefixLimitException)
-                {
-                    token.ThrowIfCancellationRequested();
-                    // 重放会重新生成独立 FLAC 文件，先撤回直通时写到一半的。
-                    sideFiles.Discard();
-                    replay = true;
-                }
-            }
-
-            var access = ExportOutputOwnership.Current!;
-            access.EnsureIntermediateDirectory(Path.GetDirectoryName(inner.OutputPath)!);
-            access.TakeOverCleanup(inner.OutputPath);
-            try
-            {
-                var modifiers = await inner.Run(sideFiles, progress is null ? null
-                    : new ImmediateProgress<double>(percent => progress.Report(percent / 2)), token).ConfigureAwait(false);
-                var service = new MediaMuxService();
-                var remuxProgress = progress is null ? null
-                    : new ImmediateProgress<MediaMuxProgress>(value => progress.Report(50 + value.Percent / 2));
-                if (replay)
-                {
-                    await service.ExportTransportFileAsync(inner.OutputPath, outputPath, container, remuxProgress, token,
-                        inner.ExcludedPids).ConfigureAwait(false);
-                    return modifiers;
-                }
-
-                var source = await service.ProbeAsync(inner.OutputPath, token).ConfigureAwait(false);
-                var tracks = MediaMuxDefaults.WholeFile(source);
-                var unsupported = tracks.Where(track => !track.Stream.CanCopyTo(container))
-                    .Select(track => $"#{track.Stream.Index} {track.Stream.Codec}").ToArray();
-                if (unsupported.Length > 0)
-                    throw new ClipExportPlanException(ClipExportPlanError.UnsupportedTracks, container,
-                        string.Join(", ", unsupported));
-                await service.ExportAsync(new MediaMuxRequest(outputPath, container, tracks, CopyOnly: true),
-                    remuxProgress, token).ConfigureAwait(false);
-                return modifiers;
-            }
-            finally
-            {
-                access.CleanUp(inner.OutputPath);
-            }
+            var job = Job is null ? null : await Job.WithTablesForRemuxAsync(token).ConfigureAwait(false);
+            var inner = job is null || ReferenceEquals(job, Job) ? this : WithJob(job);
+            var (result, written) = await ClipTransportRemuxer.RunAsync(inner.SourcePath, outputPath, container,
+                (transport, writeToken) => inner.WriteTransport!(transport, sideFiles, progress, writeToken),
+                inner.Plan is { } plan ? ClipExportExecutor.ConfigurationWriter(plan, inner.Job!.Tables) : null, inner.ExcludedPids, null, token)
+                .ConfigureAwait(false);
+            return written | (result.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
         })
         {
-            IntermediateDirectory = Path.GetDirectoryName(inner.OutputPath)!
+            IntermediateDirectory = Path.GetDirectoryName(OutputPath)!
         };
     }
 
-    /// <summary>需要可定位的剪辑 TS 时使用目标目录中的临时路径。</summary>
+    /// <summary>剪辑后再封装时剪辑任务的占位路径：不会写出这个文件，所在目录用作独立 FLAC 的工作目录。</summary>
     public static string TemporaryCutPath(string outputPath, string sourceTs) =>
         Path.Combine(Path.GetDirectoryName(outputPath)!, $".tscutter-cut-{Guid.NewGuid():N}", $"clip.{sourceTs}");
-
-    /// <summary>剪辑 TS 经有界管道直接封装；返回封装结果与写出方报告的导出标记。</summary>
-    private static async Task<(MediaMuxResult Mux, ExportModifiers Written)> RemuxTransportAsync(string sourcePath,
-        string outputPath, string container, Func<Stream, IProgress<double>?, CancellationToken, Task<ExportModifiers>> write,
-        IReadOnlyList<int>? excludedPids, IProgress<double>? progress, CancellationToken token)
-    {
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var pipe = new Pipe(new PipeOptions(pauseWriterThreshold: 2 * 1024 * 1024, resumeWriterThreshold: 1024 * 1024,
-            useSynchronizationContext: false));
-        var written = ExportModifiers.None;
-        MediaMuxResult result;
-        var producing = Task.Run(ProduceAsync);
-        try
-        {
-            using var input = pipe.Reader.AsStream(leaveOpen: true);
-            result = await new MediaMuxService().ExportTransportAsync(sourcePath, outputPath, container, input, null, stop.Token,
-                excludedPids).ConfigureAwait(false);
-        }
-        catch (FFmpegException) when (token.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(token);
-        }
-        finally
-        {
-            await stop.CancelAsync().ConfigureAwait(false);
-            await pipe.Reader.CompleteAsync().ConfigureAwait(false);
-            await producing.ConfigureAwait(false);
-        }
-        // 封装读到流结尾时写出方已经结束，标记在此之前已经取得。
-        return (result, written);
-
-        async Task ProduceAsync()
-        {
-            Exception? failure = null;
-            try
-            {
-                using var output = pipe.Writer.AsStream(leaveOpen: true);
-                written = await write(output, progress, stop.Token).ConfigureAwait(false);
-            }
-            catch (Exception error)
-            {
-                failure = error;
-            }
-            finally
-            {
-                // 读取端在 EOF 前收到写入错误；封装提前失败时取消写入，释放反压阻塞。
-                await pipe.Writer.CompleteAsync(failure).ConfigureAwait(false);
-            }
-        }
-    }
 }
 
 /// <summary>在报告线程上直接执行回调，避免进度消息在任务结束后才送出。</summary>

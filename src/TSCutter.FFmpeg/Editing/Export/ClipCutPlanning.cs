@@ -192,6 +192,17 @@ internal static class ClipCutPlanning
     }
 
     /// <summary>
+    /// TS 剪辑换封装时容器无法保留的轨道（PID），导出时自动排除。音轨重建会读取并可能改写的轨道不在其中，
+    /// 重建后仍无法保留时由封装器报错。
+    /// </summary>
+    public static IReadOnlyList<int> UnsupportedPids(IEnumerable<(int Pid, bool CanCopy)> tracks, AudioRebuildPlan? rebuild)
+    {
+        var rebuilt = (rebuild?.Tracks.Select(track => track.Pid) ?? [])
+            .Concat(rebuild?.Merges.SelectMany(merge => merge.SourcePids) ?? []).ToHashSet();
+        return tracks.Where(track => !track.CanCopy && !rebuilt.Contains(track.Pid)).Select(track => track.Pid).Distinct().ToArray();
+    }
+
+    /// <summary>
     /// 帧精确导出前的检查：不受支持的编码或容器在写出前报告；TS 源时间戳需要归一化时按桌面端确认后的方式处理，
     /// 并调用 <paramref name="normalized"/>。
     /// </summary>

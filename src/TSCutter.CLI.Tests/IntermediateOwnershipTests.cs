@@ -4,6 +4,7 @@ using TSCutter.Core.Media;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Psi;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.AudioRebuild;
 using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Media;
 using TSCutter.FFmpeg.Muxing;
@@ -12,9 +13,9 @@ using Xunit;
 namespace TSCutter.CLI.Tests;
 
 /// <summary>
-/// TS 剪辑后再封装为 MKV/MP4 时中间 TS 文件的所有权：用固定的中间路径运行转封装任务，内层由测试按导出服务的两种写法
-/// 写出（直接以新建方式写到中间路径；先写私有临时文件再发布到中间路径），据此制造路径占用、写到一半失败、取消、
-/// 外层探测失败与最终目标被抢先创建。只有本次运行创建或发布的中间文件会被删除，其他程序的同名文件保持原样。
+/// 导出任务独占工作目录中临时文件的所有权，以及剪辑 TS 直接封装为 MKV/MP4 时不写中间文件。工作目录中的文件按导出服务的两种写法
+/// 写出（直接以新建方式写入；先写私有临时文件再发布），据此制造路径占用、写到一半失败、取消与最终目标被抢先创建。
+/// 只有本次运行创建或发布的文件会被删除，其他程序的同名文件保持原样。
 /// 任务运行期间替换进程级的读写规则，因此本组测试不与其他控制台测试并行。
 /// </summary>
 [Collection(nameof(ConsoleCollection))]
@@ -47,7 +48,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
     [InlineData(true)]
     public async Task AnOccupiedIntermediatePathIsLeftUntouched(bool publish)
     {
-        var task = Remuxed(async (_, _) =>
+        var task = InWorkingDirectory(async _ =>
         {
             File.WriteAllText(Intermediate, "theirs");
             await WriteIntermediateAsync(Intermediate, [1, 2, 3], publish);
@@ -116,7 +117,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
     {
         Directory.CreateDirectory(IntermediateDirectory);
         File.WriteAllText(Intermediate, "theirs");
-        var task = Remuxed((_, _) => throw new InvalidOperationException("The file-based cut must not run."));
+        var task = InWorkingDirectory(_ => throw new InvalidOperationException("The file-based cut must not run."));
 
         var conflict = await Assert.ThrowsAsync<MediaOutputConflictException>(() => RunAsync(task, ffmpegLoaded: true));
 
@@ -131,7 +132,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
     public async Task AnIntermediateCreatedBeforeAFailureIsRemoved(bool cancel)
     {
         using var cancellation = new CancellationTokenSource();
-        var task = Remuxed(async (_, token) =>
+        var task = InWorkingDirectory(async token =>
         {
             // 直接写到中间路径，写到一半时出错或被取消；写出方自身不清理。
             await using var stream = TsOutputFiles.Create(Intermediate, FileMode.Create, FileAccess.Write, FileShare.Read, 4096,
@@ -191,7 +192,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var staging = Path.Combine(IntermediateDirectory, "staging.tmp");
         var unrelated = Path.Combine(IntermediateDirectory, "unrelated.txt");
         using var cancellation = new CancellationTokenSource();
-        var task = Remuxed(async (_, token) =>
+        var task = InWorkingDirectory(async token =>
         {
             await WriteIntermediateAsync(Intermediate, [1, 2, 3], publish: true);
             await WriteIntermediateAsync(staging, [7, 8], publish: false);
@@ -210,18 +211,6 @@ public sealed class IntermediateOwnershipTests : IDisposable
         Assert.Equal("keep", File.ReadAllText(unrelated));
         Assert.False(File.Exists(staging));
         AssertOnlyFiles("cut", "moved.ts");
-    }
-
-    [FFmpegMediaFact]
-    public async Task APublishedIntermediateIsRemovedWhenProbingFails()
-    {
-        var task = Remuxed(async (_, _) =>
-        {
-            await WriteIntermediateAsync(Intermediate, new byte[188 * 10], publish: true);
-            return ExportModifiers.None;
-        });
-        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(task));
-        AssertOnlyFiles();
     }
 
     [FFmpegMediaFact]
@@ -341,45 +330,6 @@ public sealed class IntermediateOwnershipTests : IDisposable
         AssertOnlyFiles(MergedFlac.Replace(".mkv", ".mp4"), "out.mp4");
     }
 
-    /// <summary>
-    /// 直通重组时独立 FLAC 文件已经开始写出，随后流式预读超出上限改为重放：先撤回直通时的 FLAC，
-    /// 重放重新生成并发布同名文件，不会因为同名的待发布文件冲突。
-    /// </summary>
-    [ChannelMergeMediaFact]
-    public async Task AReplayedMergeRemuxDiscardsTheStreamedSideFiles()
-    {
-        var copy = ClipExportTask.TsSingle("cut", ChannelMergeMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null,
-            MergePlan(), null);
-        string? streamedFlac = null;
-        var task = (copy with
-        {
-            WriteTransport = async (_, sideFiles, _, token) =>
-            {
-                var flac = Path.Combine(_directory, MergedFlac);
-                streamedFlac = sideFiles.CreateTemporary(flac, ChannelMergeMediaFactAttribute.Sample);
-                Assert.Equal(IntermediateDirectory, Path.GetDirectoryName(streamedFlac));
-                await File.WriteAllTextAsync(streamedFlac, "partial", token);
-                throw new Av3aPrefixLimitException();
-            },
-            Run = (sideFiles, progress, token) =>
-            {
-                Assert.NotNull(streamedFlac);
-                Assert.True(Directory.Exists(IntermediateDirectory));
-                Assert.Empty(Directory.EnumerateFileSystemEntries(IntermediateDirectory));
-                return copy.Run(sideFiles, progress, token);
-            }
-        }).ThenRemux(Final, "mkv");
-
-        var modifiers = await RunCollectingAsync(task);
-
-        Assert.True(modifiers.HasFlag(ExportModifiers.ChannelsMerged));
-        Assert.Equal(["H264", "AC3"], await CodecsAsync(Final));
-        AssertOnlyFiles(MergedFlac, "out.mkv");
-        var flac = await new MediaMuxService().ProbeAsync(Path.Combine(_directory, MergedFlac));
-        Assert.Equal("FLAC", Assert.Single(flac.Streams).Codec);
-        Assert.InRange(flac.Duration, 19, 21);
-    }
-
     /// <summary>合并结果的独立 FLAC 文件名（按最终输出 out.mkv 命名）。</summary>
     private const string MergedFlac = "out.51.flac";
 
@@ -464,49 +414,20 @@ public sealed class IntermediateOwnershipTests : IDisposable
         static int Pid(byte[] data, int offset) => ((data[offset + 1] & 0x1F) << 8) | data[offset + 2];
     }
 
-    /// <summary>
-    /// 流式预读超出上限后改用剪辑文件重放：重放写出的剪辑 TS 与封装都沿用同一组排除的 PID，被排除的轨道不会重新出现。
-    /// </summary>
     [FFmpegMediaFact]
-    public async Task AReplayedKeyframeRemuxKeepsTheExcludedPidsOut()
+    public async Task ATargetCreatedBeforePublishingIsKept()
     {
-        var copy = ClipExportTask.TsSingle("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null,
-            [FFmpegMediaFactAttribute.AudioPid]);
+        var copy = ClipExportTask.TsSingle("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null, null);
         var task = (copy with
         {
-            WriteTransport = (_, _, _, _) => throw new Av3aPrefixLimitException()
+            WriteTransport = async (transport, sideFiles, progress, token) =>
+            {
+                var modifiers = await copy.WriteTransport!(transport, sideFiles, progress, token);
+                // 预检之后、发布之前，其他程序占用了最终目标。
+                await File.WriteAllTextAsync(Final, "theirs", token);
+                return modifiers;
+            }
         }).ThenRemux(Final, "mkv");
-
-        var modifiers = await RunCollectingAsync(task);
-
-        Assert.True(modifiers.HasFlag(ExportModifiers.TracksSelected));
-        Assert.Equal(["H264"], await CodecsAsync(Final));
-        AssertOnlyFiles("out.mkv");
-    }
-
-    [FFmpegMediaFact]
-    public async Task ASuccessfulRemuxLeavesOnlyTheTarget()
-    {
-        var task = Remuxed(async (_, _) =>
-        {
-            await WriteIntermediateAsync(Intermediate, await File.ReadAllBytesAsync(FFmpegMediaFactAttribute.Sample), publish: false);
-            return ExportModifiers.None;
-        });
-        Assert.Equal(1, await RunAsync(task));
-        Assert.True(new FileInfo(Final).Length > 0);
-        AssertOnlyFiles("out.mkv");
-    }
-
-    [FFmpegMediaFact]
-    public async Task ATargetCreatedBeforePublishingIsKeptAndTheIntermediateRemoved()
-    {
-        var task = Remuxed(async (_, _) =>
-        {
-            await WriteIntermediateAsync(Intermediate, await File.ReadAllBytesAsync(FFmpegMediaFactAttribute.Sample), publish: true);
-            // 预检之后、发布之前，其他程序占用了最终目标。
-            await File.WriteAllTextAsync(Final, "theirs");
-            return ExportModifiers.None;
-        });
         await Assert.ThrowsAsync<MediaOutputConflictException>(() => RunAsync(task));
         Assert.Equal("theirs", File.ReadAllText(Final));
         AssertOnlyFiles("out.mkv");
@@ -518,18 +439,19 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var source = FFmpegMediaFactAttribute.Sample;
         var first = Path.Combine(_directory, "out.51.flac");
         var second = Path.Combine(_directory, "out.51-2.flac");
-        var cut = new ClipExportTask("cut", source, Intermediate, false, async (sideFiles, _, token) =>
+        var copy = ClipExportTask.TsSingle("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
+        async Task<ExportModifiers> WriteWithSideFiles(Stream transport, AudioRebuildSideFiles sideFiles,
+            IProgress<double>? progress, CancellationToken token)
         {
             Assert.Equal(Final, sideFiles.OutputPath);
             foreach (var path in new[] { first, second })
                 await File.WriteAllTextAsync(sideFiles.CreateTemporary(path, source), "ours", token);
-            await WriteIntermediateAsync(Intermediate, await File.ReadAllBytesAsync(source, token), publish: true);
             Assert.False(File.Exists(first));
             await using var occupied = new FileStream(second, FileMode.CreateNew);
             await occupied.WriteAsync("theirs"u8.ToArray(), token);
-            return ExportModifiers.None;
-        });
-        var task = cut.ThenRemux(Final, "mkv");
+            return await copy.WriteTransport!(transport, sideFiles, progress, token);
+        }
+        var task = (copy with { WriteTransport = WriteWithSideFiles }).ThenRemux(Final, "mkv");
 
         var conflict = await Assert.ThrowsAsync<MediaOutputConflictException>(() => RunAsync(task));
 
@@ -610,8 +532,13 @@ public sealed class IntermediateOwnershipTests : IDisposable
         };
     }
 
-    private ClipExportTask Remuxed(Func<IProgress<double>?, CancellationToken, Task<ExportModifiers>> run) =>
-        (new ClipExportTask("cut", Source, Intermediate, false, (_, progress, token) => run(progress, token))).ThenRemux(Final, "mkv");
+    /// <summary>使用独占工作目录的任务：先建立工作目录，再运行 <paramref name="run"/>。</summary>
+    private ClipExportTask InWorkingDirectory(Func<CancellationToken, Task<ExportModifiers>> run) =>
+        new("cut", Source, Final, false, (_, _, token) =>
+        {
+            ExportOutputOwnership.Current!.EnsureIntermediateDirectory(IntermediateDirectory);
+            return run(token);
+        }) { IntermediateDirectory = IntermediateDirectory };
 
     private static Task<int> RunAsync(ClipExportTask task, bool ffmpegLoaded = false, CancellationToken token = default) =>
         Commands.RunClipTasksAsync(Text, [task], [], Environment.GetEnvironmentVariable("TSCUTTER_FFMPEG_ROOT"), ffmpegLoaded,

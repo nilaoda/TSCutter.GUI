@@ -29,10 +29,16 @@ internal sealed record RemuxExportRequest(string OutputPath, IReadOnlyList<Remux
     public bool UseFirstTrackMetadata { get; init; }
 }
 internal readonly record struct RemuxExportProgress(double Percent, double BytesPerSecond, double RemainingSeconds);
-internal sealed record RemuxExportTrack(int Index, string Codec, AVMediaType Type, string Language, string Title, int Disposition);
+internal sealed record RemuxExportTrack(int Index, string Codec, AVMediaType Type, string Language, string Title, int Disposition)
+{
+    /// <summary>重新封装导出时能原样保留该轨道的容器。</summary>
+    public IReadOnlyList<string> CopyContainers { get; init; } = [];
+}
 
-/// <summary>TS 源中可选的一条轨道：PMT 中的基本流及其所属节目（节目号）。</summary>
-internal sealed record TsExportTrack(int Pid, RemuxExportTrack Track, IReadOnlyList<int> Programs);
+/// <summary>
+/// TS 源中可选的一条轨道：PMT 中的基本流及其所属节目（节目号）；<paramref name="CopyContainers"/> 是不转码即可保留它的换封装容器。
+/// </summary>
+internal sealed record TsExportTrack(int Pid, RemuxExportTrack Track, IReadOnlyList<int> Programs, IReadOnlyList<string> CopyContainers);
 
 // 保留原参数供诊断和本地化，不把格式化后的文本作为兼容性结果。
 internal abstract record RemuxStreamMismatch

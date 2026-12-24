@@ -15,7 +15,7 @@ internal sealed class OutputRetainedException(string path) : IOException($"The o
 }
 
 /// <summary>
-/// 导出时的读写规则（由 overwrite 决定是否替换已有文件），并为每个任务的输出与中间文件确定唯一的失败清理方。
+/// 导出时的读写规则（由 overwrite 决定是否替换已有文件），并为每个任务的输出与工作目录中的临时文件确定唯一的失败清理方。
 /// 文件新建时记录身份，发布时把身份随文件移到目标路径。回滚只删除路径上仍具有该身份的文件；
 /// 无法删除而留下的文件交给 <paramref name="retained"/> 报告。
 /// </summary>
@@ -113,7 +113,7 @@ internal sealed class ExportOutputOwnership(IMediaFileAccess inner, Action<strin
             CleanUp(fullPath);
     }
 
-    /// <summary>外层将负责该路径的失败清理（任务的输出或转封装前的中间文件）。</summary>
+    /// <summary>外层将负责该路径的失败清理（任务的输出）。</summary>
     public void TakeOverCleanup(string path) => _takenOver.TryAdd(Path.GetFullPath(path), 0);
 
     /// <summary>本次运行是否以 CreateNew 新建或发布了该路径上的文件，且尚未清理或交出。</summary>

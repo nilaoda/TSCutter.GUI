@@ -113,6 +113,7 @@ public partial class MainWindowViewModel
             merge.Ts?.ProgramId, merge.Remux?.Segments[0].Settings, first.StartTime,
             FrameAccurate: merge.FrameAccurate?.Segments[0].Settings,
             AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId,
-            AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids) { Merge = merge };
+            AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids)
+            { Merge = merge, RemuxContainer = TsExportContainer };
     }
 }

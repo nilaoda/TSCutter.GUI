@@ -210,12 +210,13 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     internal static void Validate(FrameAccurateExportRequest request) => ValidateRequest(request);
 
-    private static bool ValidateRequest(FrameAccurateExportRequest request)
+    /// <param name="streaming">写入调用方的流时，输出路径是最终文件，扩展名可以与剪出的 TS 不同。</param>
+    private static bool ValidateRequest(FrameAccurateExportRequest request, bool streaming = false)
     {
         if (request.Segments is not { Count: > 0 and <= 256 } || string.IsNullOrWhiteSpace(request.OutputPath))
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
         var first = request.Segments[0];
-        if (!Path.GetExtension(request.OutputPath).Equals("." + first.Settings.Container, StringComparison.OrdinalIgnoreCase))
+        if (!streaming && !Path.GetExtension(request.OutputPath).Equals("." + first.Settings.Container, StringComparison.OrdinalIgnoreCase))
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest, Path.GetExtension(request.OutputPath));
         var sources = new Dictionary<string, FrameAccurateExportSettings>(StringComparer.Ordinal);
         foreach (var segment in request.Segments)
@@ -248,7 +249,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         CancellationToken token, ExportTsCheckSession? checkSession, TsProgramTableRecovery? preparedTables,
         bool currentProgramOnly, Stream? transport)
     {
-        var joined = ValidateRequest(request);
+        var joined = ValidateRequest(request, streaming: transport is not null);
         token.ThrowIfCancellationRequested();
         var settings = request.Segments[0].Settings;
         var sourcePath = request.Segments[0].SourcePath;

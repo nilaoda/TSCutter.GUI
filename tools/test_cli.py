@@ -1375,14 +1375,14 @@ class CLITests(unittest.TestCase):
     @unittest.skipUnless(AV3A_TS_SAMPLE and FFMPEG_RUNTIME and FRAME_NUMBERED.exists() and
                          shutil.which("ffmpeg") and shutil.which("ffprobe"),
                          "needs TSCUTTER_AV3A_TS_SAMPLE, a compatible FFmpeg runtime, ffmpeg, ffprobe and h264.ts")
-    def test_cut_replays_av3a_when_unrelated_packets_exhaust_the_prefix(self):
+    def test_cut_finds_av3a_configuration_after_unrelated_packets_exhaust_the_prefix(self):
         runtime = ("--ffmpeg-root", FFMPEG_RUNTIME, "--format", "json")
         listing = self.run_cli(0, "remux", "-i", AV3A_TS_SAMPLE, *runtime).stdout
         stream = next((track for track in fields(listing)["sources"][0]["tracks"] if track["codec"] == "AV3A"), None)
         self.assertIsNotNone(stream)
         track = stream["stream_index"]
         self.ffmpeg("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "110", "-c:a", "aac", "lead.m4a")
-        # 末尾另加一条同为 AAC 的音轨，供排除后重放时检查；AV3A 仍是第三条流。
+        # 末尾另加一条同为 AAC 的音轨，供排除后检查；AV3A 仍是第三条流。
         self.ffmpeg("-f", "lavfi", "-i", "sine=f=440:r=48000", "-t", "110", "-c:a", "aac", "extra.m4a")
         self.run_cli(0, "remux", "-i", FRAME_NUMBERED, "-i", "lead.m4a", "-i", AV3A_TS_SAMPLE, "-i", "extra.m4a",
                      "--track", "0:0", "--track", "1:0", "--track", f"2:{track}", "--track", "3:0",
@@ -1428,7 +1428,7 @@ class CLITests(unittest.TestCase):
         baselines = {False: packets("reference-all.mp4"), True: packets("reference.mp4")}
         expected_configuration = configuration("reference.mp4")
         self.assertEqual(expected_configuration, configuration("reference-all.mp4"))
-        # 排除的 AAC 不参与预读，未排除的 AAC 仍先耗尽预算，排除前后都走重放。
+        # 排除的 AAC 不参与预读，未排除的 AAC 仍先耗尽预算，排除前后都要从另一份剪辑流中寻找配置。
         first_av3a = next(index for index, packet in enumerate(baselines[True]) if packet["stream_index"] == 2)
         self.assertGreater(first_av3a, 4096)
         for excluded in (False, True):
