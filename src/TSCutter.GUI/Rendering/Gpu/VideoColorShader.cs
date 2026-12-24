@@ -1,10 +1,11 @@
 // 色彩处理与 CPU 映射器共用查找表；IPT/感知色域处理参考 libplacebo（LGPL-2.1-or-later）。
 using System;
+using System.Runtime.CompilerServices;
 using SkiaSharp;
 
 namespace TSCutter.GUI.Rendering.Gpu;
 
-internal static class VideoColorShader
+internal static unsafe class VideoColorShader
 {
     private static readonly Lazy<SKRuntimeEffect> EffectCache = new(() =>
     {
@@ -12,6 +13,28 @@ internal static class VideoColorShader
         return effect ?? throw new NotSupportedException("Video shader compilation failed: " + errors);
     });
     internal static SKRuntimeEffect Effect => EffectCache.Value;
+
+    /// <summary>
+    /// 按当前参数创建着色器；参数和子着色器的内容在返回时已由着色器持有。
+    /// <para>
+    /// SKRuntimeEffect.ToShader 的公开重载只把参数数据的指针交给原生函数，没有保证数据对象存活到调用结束。
+    /// 垃圾回收恰好发生在这期间时，数据提前释放，着色器持有失效的内存，绘制时会访问冲突而使程序退出。
+    /// 这里自行持有数据，待原生函数返回后再释放。
+    /// </para>
+    /// </summary>
+    internal static SKShader? CreateShader(SKRuntimeEffect effect, SKRuntimeEffectUniforms uniforms, SKRuntimeEffectChildren children)
+    {
+        using var data = uniforms.ToData();
+        var shaders = children.ToArray();
+        var shader = ToShader(effect, true, data, shaders, null);
+        GC.KeepAlive(shaders);
+        GC.KeepAlive(data);
+        return shader;
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ToShader")]
+    private static extern SKShader? ToShader(SKRuntimeEffect effect, bool isOpaque, SKData uniforms, SKShader[] children,
+        SKMatrix* localMatrix);
 
     private const string Source = """
         uniform shader planeY;
