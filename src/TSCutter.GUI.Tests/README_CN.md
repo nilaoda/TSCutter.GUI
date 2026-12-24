@@ -111,6 +111,7 @@ FFmpeg 解码和重采样仍复用上文所述的现有运行库。
 | `TSCUTTER_AV3A_TEST_SAMPLE` | 可选的 Audio Vivid MP4，用于 AV3A 导出检查 |
 | `TSCUTTER_AVS_STARTUP_TEST_SAMPLE` | 可选的 CAVS TS，片头关键帧密集且排空输出的 PTS 有偏差，至少 30 秒并含可解码音频；检查初次缩略图、波形读取及恢复并行扫描 |
 | `TSCUTTER_SUBTITLE_REAL_SAMPLE` | 可选的 MP4，恰有一个字幕轨道且 2.5 秒处有活动字幕 |
+| `TSCUTTER_DISC_PROJECT_SAMPLE` | 可选的真实 DVD 或蓝光 ISO／光盘文件夹；标记片段、保存工程后重新打开，核对桌面端与 CLI 的导出内容与保存前相同，并在不同的帧上用智能剪辑合并两段输出 MKV。`TSCUTTER_DISC_PROJECT_TITLE` 指定标题编号，默认使用推荐标题 |
 | `TSCUTTER_GRADUAL_REFRESH_H264_SAMPLE` | 可选的逐行刷新 H.264 TS 的完整路径（全片没有 IDR 与 I 帧，只有 P 画面上的恢复点），至少 40 秒；在 20–30 秒之间智能剪辑，检查复制区画面接近原片并在 8 秒内与之完全一致 |
 | `TSCUTTER_GRADUAL_REFRESH_MPEG2_SAMPLE` | 可选的逐行刷新 MPEG-2 TS 的完整路径（全片没有 I 帧，只在部分 P 帧前重复序列头），检查同上 |
 | `TSCUTTER_DOLBY_E_SAMPLES` | 可选目录，放每个都含一条杜比 E（SMPTE 302M 承载）轨的 TS，用于识别、按声道组解码、静音检测和 TS 重组检查（重组检查截取每个文件开头 24 MB 并注入传输错误） |

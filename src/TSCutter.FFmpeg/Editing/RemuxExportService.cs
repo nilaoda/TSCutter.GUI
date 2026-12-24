@@ -1506,8 +1506,9 @@ internal sealed unsafe class RemuxExportService
         }
         if (!toEof)
             foreach (var (streamIndex, state) in pgs)
+                // 与下一段的起点用同一算式，避免小数误差使两者在毫秒时间基中取整到不同刻度。
                 WritePgsPacket(output, map[streamIndex], state.State.CreateClear(),
-                    offset + item.End - item.Start, lastDts);
+                    offset + (item.End - item.Start), lastDts);
         return toEof ? actualEnd : item.End;
     }
 
@@ -1629,6 +1630,13 @@ internal sealed unsafe class RemuxExportService
             dts = lastDts;
         return (Math.Max(pts, dts), dts);
     }
+
+    /// <summary>
+    /// 智能剪辑补写的 PGS 集合（片段起点的状态与结尾的清屏）的输出时间戳。前一段的清屏与后一段的起点状态是同一拼接时刻，
+    /// 但按各自片段换算，在 MKV 的毫秒时间基中取整后可能相差一个刻度，此时沿用上一包的 DTS；相差更多仍按时间戳错误处理。
+    /// </summary>
+    internal static long PgsSpliceTime(long time, long lastDts) =>
+        lastDts != FF.AV_NOPTS_VALUE && lastDts - time == 1 ? lastDts : time;
 
     private static void WritePgsPacket(AVFormatContext* output, int index, byte[] bytes, double time, long[] lastDts)
     {
