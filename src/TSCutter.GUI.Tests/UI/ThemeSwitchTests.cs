@@ -1057,6 +1057,40 @@ public sealed class ThemeSwitchTests
         }, CancellationToken.None);
     }
 
+    [Fact]
+    public async Task ToggleButtonsShareTheCornersOfOrdinaryButtonsInEveryTheme()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            var button = new Button { Content = "A" };
+            var toggle = new ToggleButton { Content = "B" };
+            var window = new ClassicWindow { Width = 200, Height = 120, Content = new StackPanel { Children = { button, toggle } } };
+            window.Show();
+            try
+            {
+                foreach (var theme in TSCutter.GUI.Models.Application.ThemeModel.AllThemes
+                             .Concat(TSCutter.GUI.Models.Application.ThemeModel.AllDarkThemes).Select(model => model.Variant))
+                {
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme;
+                    window.RequestedThemeVariant = theme;
+                    foreach (var isChecked in new[] { false, true })
+                    {
+                        toggle.IsChecked = isChecked;
+                        Dispatcher.UIThread.RunJobs();
+                        window.UpdateLayout();
+                        CornerRadius[] Corners(Control control) => control.GetVisualDescendants().OfType<Border>()
+                            .Where(border => border.Name is "DesktopButtonBorder" or "DesktopButtonHighlight")
+                            .Select(border => border.CornerRadius).ToArray();
+                        Assert.Equal(CustomTheme.IsDesktopTheme(theme) ? 2 : 0, Corners(button).Length);
+                        Assert.Equal(Corners(button), Corners(toggle));
+                    }
+                }
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
     public sealed record Option(string Label);
 }
 

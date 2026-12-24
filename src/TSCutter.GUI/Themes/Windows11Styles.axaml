@@ -147,7 +147,7 @@
         <Style Selector="^ Button:not(.hyperlink):not(.desktop-template-button):disabled, ^ RepeatButton:not(.desktop-template-button):disabled, ^ ToggleButton:not(.desktop-template-button):disabled">
             <Setter Property="BorderBrush" Value="{DynamicResource Windows11StrokeBrush}" />
         </Style>
-        <Style Selector="^ Button /template/ Border#DesktopButtonBorder, ^ Button /template/ Border#DesktopButtonHighlight">
+        <Style Selector="^ Button /template/ Border#DesktopButtonBorder, ^ Button /template/ Border#DesktopButtonHighlight, ^ ToggleButton /template/ Border#DesktopButtonBorder, ^ ToggleButton /template/ Border#DesktopButtonHighlight">
             <Setter Property="CornerRadius" Value="4" />
         </Style>
         <Style Selector="^ Button:not(.hyperlink):not(.desktop-template-button):focus-visible /template/ Border#DesktopButtonHighlight">
