@@ -29,7 +29,7 @@ public sealed class WebUiFilePickerTests
     public async Task FileTypesFilterIndependentlyAndKeepFoldersNavigableInEachLanguage()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-file-types-");
+        var root = CreateTemporaryDirectory("tscutter-file-types-");
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -142,7 +142,7 @@ public sealed class WebUiFilePickerTests
     public async Task SaveAndExportFolderPickersCreateFoldersWithinTheOutputWorkspace()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-new-folders-");
+        var root = CreateTemporaryDirectory("tscutter-new-folders-");
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -225,7 +225,7 @@ public sealed class WebUiFilePickerTests
     public async Task SavingUsesListedNamesAndConfirmsOverwrite()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-save-name-");
+        var root = CreateTemporaryDirectory("tscutter-save-name-");
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -362,7 +362,7 @@ public sealed class WebUiFilePickerTests
     public async Task BothLocationsCanBeOpenedAndSavedAndIdenticalLocationsAreMerged(bool sameDirectory)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-picker-locations-");
+        var root = CreateTemporaryDirectory("tscutter-picker-locations-");
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -440,7 +440,7 @@ public sealed class WebUiFilePickerTests
     public async Task ColumnHeadersSortFilesAndKeepFoldersFirst()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-file-columns-");
+        var root = CreateTemporaryDirectory("tscutter-file-columns-");
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -593,7 +593,7 @@ public sealed class WebUiFilePickerTests
     public async Task FileListKeepsTypedNamesColumnWidthsAndClipboard()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-file-list-");
+        var root = CreateTemporaryDirectory("tscutter-file-list-");
         try
         {
             for (var index = 1; index <= 60; index++)
@@ -703,6 +703,9 @@ public sealed class WebUiFilePickerTests
         }
         finally { root.Delete(recursive: true); }
     }
+
+    private static DirectoryInfo CreateTemporaryDirectory(string prefix) =>
+        new(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory(prefix).FullName));
 
     private sealed class Model : ObservableObject
     {
