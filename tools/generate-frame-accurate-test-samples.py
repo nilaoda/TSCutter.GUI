@@ -194,6 +194,13 @@ def main():
     ffmpeg(*inputs(25, 4), *encode("-g", 25), "-c:a", "pcm_s24le", "-ac", 2, root / "pcm-layout.mov")
     without_channel_layout(root / "pcm-layout.mov", root / "pcm-no-layout.mov")
 
+    # 剪辑软件常用的 MOV：ProRes 422 LT（四个字符的标记区分档次）、PCM 音频与丢帧计数的起始时间码。
+    ffmpeg(*inputs("30000/1001", 4), "-c:v", "prores_ks", "-profile:v", "lt", "-c:a", "pcm_s24le",
+           "-timecode", "01:00:58;00", root / "prores-timecode.mov")
+    # 时间基粗到一个单位就是一帧（1/24 秒），并带有创建时间。
+    ffmpeg(*inputs(24, 4), *encode("-g", 12, "-keyint_min", 12, "-sc_threshold", 0, "-bf", 2),
+           "-video_track_timescale", 24, "-metadata", "creation_time=2022-01-30T15:22:30Z", root / "coarse-timebase.mov")
+
     gradual_refresh(ffmpeg, root)
     # 隔行（MBAFF、上场优先）逐行刷新：POC 类型 0、带 pic_struct，CAVLC、不用 8x8 变换，覆盖头段改写的另一组语法。
     gradual_refresh(ffmpeg, root, "gradual-refresh-mbaff", "320x192", ["setfield=tff"],

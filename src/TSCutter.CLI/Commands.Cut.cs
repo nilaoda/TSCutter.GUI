@@ -76,7 +76,7 @@ internal static partial class Commands
         await OpenSource(inputPath).DisposeAsync();
 
         var container = ContainerOf(outputPath);
-        if (container is not ("ts" or "m2ts" or "mkv" or "mp4"))
+        if (container is not ("ts" or "m2ts") && !RemuxContainers.IsValid(container))
         {
             CLIConsole.Error(text.String_Cut_UnsupportedContainer(Path.GetExtension(outputPath)));
             return ExitCodes.InvalidArguments;
@@ -93,6 +93,11 @@ internal static partial class Commands
         }
         var layout = TsPacketLayout.Detect(inputPath, token);
         var sourceTs = layout.GetSupport() == TsPacketLayoutSupport.Supported ? layout.Extension : null;
+        if (sourceTs is not null && RemuxContainers.NeedsMatchingSource(container))
+        {
+            CLIConsole.Error(text.String_Cut_UnsupportedContainer(Path.GetExtension(outputPath)));
+            return ExitCodes.InvalidArguments;
+        }
         // 按 PID 选择轨道只适用于 TS 来源；MP4/MKV 来源的轨道由 remux --track 按流索引选择。
         // 杜比 E 转码与多轨合并在写出 TS 时进行，同样只适用于 TS 来源。
         if ((excludedPids.Count > 0 || rebuildRequested) && sourceTs is null)
@@ -487,7 +492,7 @@ internal static partial class Commands
             foreach (var interval in intervals)
             {
                 var start = interval.Start <= 0 ? index.FrameAtOrAfter(index.OriginPts)
-                    : index.FrameAtOrAfter(index.ToPts(interval.Start));
+                    : index.FrameAtOrAfter(FirstPtsFrom(index, interval.Start));
                 // 片段终点是第一个不输出的画面。保留模式与桌面端的出点相同，终点时刻显示的画面保留，片段止于其后一帧；
                 // 删除模式取反得到的保留段止于删除起点，该画面属于删除范围。
                 ClipFrame? end = null;
@@ -495,7 +500,7 @@ internal static partial class Commands
                 if (interval.End is { } endTime)
                 {
                     if (remove)
-                        end = index.FrameAtOrAfter(index.ToPts(endTime));
+                        end = index.FrameAtOrAfter(FirstPtsFrom(index, endTime));
                     else if (index.FrameAtOrBefore(ShownByPts(index, endTime)) is { } lastKept && start is { } opening && lastKept.Pts >= opening.Pts)
                         end = index.FrameAtOrAfter(lastKept.Pts + 1);
                     else

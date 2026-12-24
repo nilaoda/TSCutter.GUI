@@ -32,7 +32,7 @@ public sealed class RemuxExportSettings
     };
 
     [JsonIgnore]
-    public bool IsValid => (Container is "mp4" or "mkv" ||
+    public bool IsValid => (RemuxContainers.IsValid(Container) ||
         Disc is { Kind: DiscKind.Dvd } && Container == "vob" ||
         Disc is { Kind: DiscKind.BluRay } && Container == "m2ts") && ReferenceVideoIndex >= 0 &&
         double.IsFinite(TimelineOriginSeconds) && StreamIndices is { Count: > 0 and <= 256 } &&
@@ -59,7 +59,7 @@ public sealed class FrameAccurateExportSettings
     };
 
     [JsonIgnore]
-    public bool IsValid => (Container is "ts" or "m2ts" or "mp4" or "mkv" || Disc is { Kind: DiscKind.Dvd } && Container == "vob") &&
+    public bool IsValid => (Container is "ts" or "m2ts" || RemuxContainers.IsValid(Container) || Disc is { Kind: DiscKind.Dvd } && Container == "vob") &&
         VideoIndex >= 0 &&
         StreamIndices is { Count: > 0 and <= 256 } && StreamIndices.Contains(VideoIndex) &&
         StreamIndices.TrueForAll(index => index >= 0) && new HashSet<int>(StreamIndices).Count == StreamIndices.Count;

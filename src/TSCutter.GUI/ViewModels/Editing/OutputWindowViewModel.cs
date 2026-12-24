@@ -487,6 +487,9 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     {
         "m2ts" => ExportKind.M2tsRemux,
         "mkv" => ExportKind.MkvRemux,
+        "webm" => ExportKind.WebmRemux,
+        "mov" => ExportKind.MovRemux,
+        "m4v" => ExportKind.M4vRemux,
         "vob" => ExportKind.VobRemux,
         _ => ExportKind.Mp4Remux
     };

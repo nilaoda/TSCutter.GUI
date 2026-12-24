@@ -63,6 +63,7 @@ public sealed class CutExportCommandTests : IDisposable
         "--zero-start-time", "--remove-null-packets")]
     [InlineData("--remove-stuffing-packets only applies to 188-byte TS output", "cut", "{source}", "-o", "{out}.m2ts",
         "--range", "1:2", "--remove-stuffing-packets")]
+    [InlineData("sources other than TS can also use .mov, .m4v or .webm.", "cut", "{source}", "-o", "{out}.mov", "--range", "1:2")]
     [InlineData("--frame-accurate only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}",
         "--frame-accurate")]
     [InlineData("Unrecognized command or argument: --frame-accurate", "export", "{project}", "-o", "{out}", "--frame-accurate")]

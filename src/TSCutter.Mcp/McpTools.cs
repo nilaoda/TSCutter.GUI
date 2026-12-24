@@ -21,6 +21,7 @@ using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Media;
+using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 
 namespace TSCutter.Mcp;
 
@@ -148,7 +149,7 @@ internal static partial class McpTools
             """
             {"type":"object","properties":{
               "file":{"type":"string","description":"Absolute path of a clip point file (.tscutpoints) or project (.tscut)."},
-              "output":{"type":"string","description":"Absolute path of the video file to write; the extension sets the format: .ts or .m2ts (only the same as a TS or M2TS source), .mkv or .mp4. With mode separate or by_name, the absolute path of an existing folder instead, and the format follows the project."},
+              "output":{"type":"string","description":"Absolute path of the video file to write; the extension sets the format: .ts or .m2ts (only the same as a TS or M2TS source), .mkv or .mp4, and for sources other than TS also .mov, .m4v or .webm. With mode separate or by_name, the absolute path of an existing folder instead, and the format follows the project."},
               "clips":{"type":"string","description":"Project only: clips to export by the numbers read_project lists, e.g. \"3\", \"1,3\" or \"2-5\". Together with names, clips matching either are exported. Default: the selected clips with mode merge, every clip with separate and by_name."},
               "names":{"type":"array","items":{"type":"string"},"description":"Project only: export the clips with these names; a name selects every clip that has it."},
               "mode":{"type":"string","enum":["merge","separate","by_name"],"description":"Project only. merge (default): one file. separate: one file per clip. by_name: one file per clip name, joining the clips with the same name (e.g. the parts of one episode) and named after it; each clip without a name gets its own file. separate and by_name only apply to projects that keep their clips."},
@@ -327,7 +328,7 @@ internal static partial class McpTools
         if (source.TsExtension is not null)
             AddMcpBroadcastInfo(result, path, index, token);
         if (source.Container is null)
-            result["cut_precision_note"] = "This file cannot be cut by TSCutter (only TS, M2TS, MP4 and MKV are supported).";
+            result["cut_precision_note"] = "This file cannot be cut by TSCutter (only TS, M2TS, MP4, MOV, M4V, MKV and WebM are supported).";
         else if (support != FrameAccurateSupport.Supported)
             result["cut_precision_note"] =
                 $"Only keyframe cuts are possible ({SupportText(support)}). " +
@@ -409,12 +410,7 @@ internal static partial class McpTools
         var frames = Enumerable.Range(0, count)
             .Select(i => interval is { } spacing ? start + spacing * i
                 : count == 1 ? start : start + (end - start) * i / (count - 1))
-            .Select(seconds =>
-            {
-                var pts = index.ToPts(seconds);
-                return keyFramesOnly ? index.KeyFrameAtOrBefore(pts)
-                    : index.FrameAtOrAfter(pts) ?? index.FrameAtOrBefore(pts) ?? index.KeyFrameAtOrBefore(pts);
-            })
+            .Select(seconds => FrameAt(index, seconds, keyFramesOnly))
             .DistinctBy(frame => frame.Pts).OrderBy(frame => frame.Pts).ToArray();
         return McpSheet(index, frames, columns, tileWidth, null, token);
     }
@@ -438,8 +434,8 @@ internal static partial class McpTools
         var keyFramesOnly = args.OptionalBoolean("keyframes_only") ??
                             FrameAccurateSupportOf(path, index, ClipSourceOf(path, index, token), token) != FrameAccurateSupport.Supported;
 
-        var pts = givenPts ?? index.ToPts(time);
-        var center = keyFramesOnly ? index.KeyFrameAtOrBefore(pts)
+        var center = givenPts is not { } pts ? FrameAt(index, time, keyFramesOnly)
+            : keyFramesOnly ? index.KeyFrameAtOrBefore(pts)
             : index.FrameAtOrAfter(pts) ?? index.FrameAtOrBefore(pts) ?? index.KeyFrameAtOrBefore(pts);
         var frames = new List<ClipFrame> { center };
         for (var i = 0; i < before; i++)

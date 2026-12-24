@@ -32,6 +32,9 @@ public sealed class RemuxExportServiceTests
     [Theory]
     [InlineData("mp4", true)]
     [InlineData("mkv", true)]
+    [InlineData("mov", true)]
+    [InlineData("m4v", true)]
+    [InlineData("webm", true)]
     [InlineData("ts", false)]
     public void SettingsRejectUnsupportedContainersAndDuplicateTracks(string container, bool expected)
     {

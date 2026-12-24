@@ -264,7 +264,7 @@
   <data name="String.Repair.InvalidData" xml:space="preserve"><value>修复数据无效，请重新运行修复。</value></data>
   <data name="String.Repair.SourceChanged" xml:space="preserve"><value>辅助源在分析后发生了变化。</value></data>
   <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>参考源已变化或与分析结果不再一致。</value></data>
-  <data name="String.Cut.Description" xml:space="preserve"><value>保留或删除视频中的若干区间，写成新文件（TS 来源可写成 .ts 或 .m2ts，也可写成 .mkv 或 .mp4）。
+  <data name="String.Cut.Description" xml:space="preserve"><value>保留或删除视频中的若干区间，写成新文件（TS 来源可写成 .ts 或 .m2ts，也可写成 .mkv 或 .mp4；其他来源还可写成 .mov、.m4v 或 .webm）。
 每个 --range 写成 起点:终点，单位为相对所选视频播放起点的秒数，终点画面保留，与桌面端的出点相同；加 --remove 时删除 [起点, 终点)，终点画面同样保留；起点:（例如 35:）表示到素材结尾。默认保留这些区间并按素材中的位置拼接；加 --remove 时删除这些区间、保留其余内容；--points 改用桌面端保存的剪辑点文件。
 默认按关键帧剪辑，与桌面端相同，不重新编码；--frame-accurate 按显示时间精确剪辑，只重新编码切口附近的画面。
 不给 -o 时显示素材：TS 来源列出节目，其他来源列出轨道。导出桌面端工程（.tscut）请用 tscutter export。
@@ -282,12 +282,12 @@
   <data name="String.Cut.FrameAccurateNeedsRange" xml:space="preserve"><value>--frame-accurate 只用于 --range；--points 使用文件保存的剪辑模式。</value></data>
   <data name="String.Cut.RangeSource" xml:space="preserve"><value>--range 和 --points 必须且只能指定一个。</value></data>
   <data name="String.Cut.RemoveNeedsRange" xml:space="preserve"><value>--remove 只用于 --range；剪辑点文件已记录其中的区间是保留还是删除。</value></data>
-  <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>不支持输出扩展名“{0}”。请使用 .ts、.m2ts、.mkv 或 .mp4。</value></data>
+  <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>不支持输出扩展名“{0}”。请使用 .ts、.m2ts、.mkv 或 .mp4；TS 以外的来源还可以使用 .mov、.m4v 或 .webm。</value></data>
   <data name="String.Cut.OutputProcessingNeedsTs" xml:space="preserve"><value>{0} 只用于 TS 和 M2TS 输出。</value></data>
   <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets 只用于 188 字节包的 TS 输出，不用于 M2TS。</value></data>
   <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>剪辑点文件无效，不是 TSCutter 导出的剪辑点文件。</value></data>
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>关键帧剪辑保持来源格式：请输出 .{0}。需要 .mkv 或 .mp4 时加 --frame-accurate，或对结果使用 tscutter remux。</value></data>
-  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>该来源只能剪辑输出为 .mkv 或 .mp4。</value></data>
+  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>该来源不能剪辑输出为 TS，请使用 .mp4、.mov、.m4v、.mkv 或 .webm。</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>输出 TS 需要包格式相同的 TS 来源（188 字节包输出 .ts，192 字节包输出 .m2ts）。</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>无法使用该视频轨道：{0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起点为 {0} 的区间晚于视频结尾（{1}）。</value></data>

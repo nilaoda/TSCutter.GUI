@@ -29,7 +29,9 @@ public partial class MainWindowViewModel
         ? _remuxExportSettings ??= CreateRemuxExportSettings(_videoInstance!) : null;
     private string ExportFileFilterName => CurrentRemuxSettings?.Container is "vob" or "m2ts"
         ? LocalizationManager.Instance.String_Disc_ExportFiles
-        : IsRemuxExport || TsExportContainer is not null ? LocalizationManager.Instance.String_RemuxExport_Files : LocalizationManager.Instance.String_TsFiles;
+        : (CurrentRemuxSettings?.Container ?? TsExportContainer) is { } container
+            ? string.Format(LocalizationManager.Instance.String_RemuxExport_Files, container.ToUpperInvariant())
+            : LocalizationManager.Instance.String_TsFiles;
     private bool CanConfigureRemuxExport => CanEditVideo && !IsEditingJoinerEntry && (IsRemuxExport || IsTsTrackExport);
 
     [RelayCommand(CanExecute = nameof(CanConfigureRemuxExport))]
@@ -45,7 +47,7 @@ public partial class MainWindowViewModel
         var settings = CurrentRemuxSettings!.Snapshot();
         var dialog = _dialogService.CreateViewModel<RemuxExportOptionsViewModel>();
         var processing = GetTsOutputProcessingNames(standardTs: false);
-        dialog.Initialize(settings, video!.ExportTracks.Select(track => new RemuxExportTrackChoice
+        dialog.Initialize(settings, video!.ExportTracks.Where(track => !track.IsVideoTimecode).Select(track => new RemuxExportTrackChoice
         {
             Index = track.Index, Description = track.Description,
             CanChange = track.Index != settings.ReferenceVideoIndex,

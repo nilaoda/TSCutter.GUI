@@ -83,6 +83,10 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial AVStream* avformat_new_stream(AVFormatContext* context, AVCodec* codec);
 
+    [LibraryImport("tscutter.avformat", EntryPoint = "av_codec_get_id")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial AVCodecID av_codec_get_id(AVCodecTag** tags, uint tag);
+
     [LibraryImport("tscutter.avformat", EntryPoint = "av_guess_format", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial AVOutputFormat* av_guess_format(string shortName, string filename, string mimeType);

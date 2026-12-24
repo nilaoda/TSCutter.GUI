@@ -1706,7 +1706,7 @@ public sealed class FrameAccurateExportTests
             Assert.Equal(2, layout.nb_channels);
         }
         var frames = Decode(source, out _).OrderBy(frame => frame.Pts).ToList();
-        foreach (var container in new[] { "mp4", "mkv" })
+        foreach (var container in new[] { "mp4", "mkv", "mov" })
         {
             var smart = Temporary("out." + container);
             var key = Temporary("out." + container);

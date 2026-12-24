@@ -54,17 +54,50 @@ internal sealed unsafe class RemuxExportService
         return new RemuxExportTrack(stream.Index, stream.Codecpar?.CodecName ?? "", raw->codecpar->codec_type,
             language, title, raw->disposition)
         {
-            CopyContainers = ContainerFormats.Where(container => CanCopyTrack(container, raw)).ToArray()
+            CopyContainers = ContainerFormats.Where(container => CanCopyTrack(container, raw)).ToArray(),
+            IsVideoTimecode = raw->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_DATA &&
+                raw->codecpar->codec_tag == TimecodeTag && input.Streams.Any(HasTimecode)
         };
     }).ToArray();
 
-    private static string FormatName(string container) => container switch
+    internal static string FormatName(string container) => container switch
     {
-        "mp4" => "mp4", "mkv" => "matroska", "vob" => "vob", "m2ts" => "mpegts",
+        "mp4" or "m4v" => "mp4", "mov" => "mov", "mkv" => "matroska", "webm" => "webm", "vob" => "vob", "m2ts" => "mpegts",
         _ => throw new RemuxExportException(RemuxExportError.UnsupportedContainer)
     };
 
-    private static readonly string[] ContainerFormats = ["mp4", "mkv", "m2ts", "vob"];
+    // 小端排列的 "tmcd"。
+    private const uint TimecodeTag = 't' | 'm' << 8 | 'c' << 16 | 'd' << 24;
+
+    private static bool HasTimecode(MediaStream stream) =>
+        stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && stream.Metadata.TryGetValue("timecode", out _);
+
+    private static readonly string[] ContainerFormats = ["mp4", "mov", "m4v", "mkv", "webm", "m2ts", "vob"];
+
+    /// <summary>
+    /// 普通文件默认输出的容器：MP4、MKV 及同类文件保持扩展名表示的格式。MOV、M4V、WebM 放不下要输出的轨道，
+    /// 而同结构的 MP4 或 MKV 可以时，使用后者。
+    /// </summary>
+    internal static string SourceContainer(FormatContext input, string path)
+    {
+        var mp4 = input.InputFormat?.Name.Split(',').Contains("mov") == true;
+        var common = mp4 ? "mp4" : "mkv";
+        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (!RemuxContainers.NeedsMatchingSource(extension) || RemuxContainers.IsMp4Family(extension) != mp4)
+            return common;
+        bool Holds(string container) => input.Streams.All(stream => stream.Codecpar?.CodecType is not
+            (AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or
+             AVMediaType.AVMEDIA_TYPE_SUBTITLE or AVMediaType.AVMEDIA_TYPE_ATTACHMENT) || CanCopyTrack(container, stream));
+        return Holds(extension) || !Holds(common) ? extension : common;
+    }
+
+    /// <summary>打开文件确定默认输出的容器，见 <see cref="SourceContainer(FormatContext, string)"/>。</summary>
+    internal static string SourceContainer(string path, CancellationToken token)
+    {
+        using var input = MediaInputFile.Open(path, () => token.IsCancellationRequested);
+        input.LoadStreamInfo();
+        return SourceContainer(input, path);
+    }
 
     /// <summary>该容器能否不转码保留轨道。</summary>
     private static bool CanCopyTrack(string container, AVStream* stream)
@@ -73,6 +106,8 @@ internal sealed unsafe class RemuxExportService
         var codec = stream->codecpar->codec_id;
         if (type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT)
             return container == "mkv";
+        if ((stream->disposition & 1024) != 0 && !RemuxContainers.HoldsCover(container))
+            return false;
         if (codec == AVCodecID.AV_CODEC_ID_NONE || type == AVMediaType.AVMEDIA_TYPE_SUBTITLE && !SupportsSubtitle(container, codec))
             return false;
         var format = FF.av_guess_format(FormatName(container), null!, null!);
@@ -130,7 +165,7 @@ internal sealed unsafe class RemuxExportService
             foreach (var item in prepared.Skip(1))
                 CheckCompatibility(first, item, !request.UseFirstTrackMetadata, normalizer);
             hevc = new HevcMp4PacketConverter?[output->nb_streams];
-            if (first.Segment.Settings.Container == "mp4")
+            if (RemuxContainers.IsMp4Family(first.Segment.Settings.Container))
             {
                 for (var index = 0; index < output->nb_streams; index++)
                 {
@@ -175,7 +210,7 @@ internal sealed unsafe class RemuxExportService
             AVDictionary* options = null;
             try
             {
-                if (first.Segment.Settings.Container == "mp4")
+                if (RemuxContainers.IsMp4Family(first.Segment.Settings.Container))
                 {
                     // FFmpeg 的 mdta 模式会省略 iTunes covr 封面节点，
                     // 保留封面时使用标准元数据写入方式。
@@ -191,6 +226,7 @@ internal sealed unsafe class RemuxExportService
                     FFmpegException.Check(FF.av_dict_set(&options, "pes_payload_size", "0", 0));
                 }
                 FFmpegException.Check(FF.avformat_write_header(output, &options));
+                DropWrittenCreationTime(output, first.Segment.Settings.Container);
             }
             finally { FF.av_dict_free(&options); }
 
@@ -234,7 +270,7 @@ internal sealed unsafe class RemuxExportService
             // MOV 和 Matroska 支持在写入文件尾时写入章节。
             // 截取到文件末尾时，以保留轨道的实际数据包终点计算偏移，
             // 包括音频和字幕尾部，使章节位置与片段拼接位置一致。
-            if (first.Segment.Settings.Container is "mp4" or "mkv")
+            if (RemuxContainers.IsValid(first.Segment.Settings.Container))
                 CopyChapters(output, prepared);
             normalizer?.Finish(output);
             FFmpegException.Check(FF.av_write_trailer(output));
@@ -391,7 +427,7 @@ internal sealed unsafe class RemuxExportService
                 input = null!;
                 return Prepare(segment, token, 0, transcodeSlots);
             }
-            var configurationRecovered = segment.Settings.Container == "mp4" &&
+            var configurationRecovered = RemuxContainers.IsMp4Family(segment.Settings.Container) &&
                 Av3aConfiguration.Recover(input, indices, token,
                     static index => new RemuxExportException(RemuxExportError.UnsupportedTrack, $"#{index}: AV3A"));
             long? decodeSeekTimestamp = null;
@@ -774,7 +810,9 @@ internal sealed unsafe class RemuxExportService
             var source = input->streams[index];
             var attachment = source->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT;
             var transcode = normalizer?.Transcodes(slot) == true;
+            var cover = (source->disposition & 1024) != 0;
             if (!transcode && (attachment ? first.Segment.Settings.Container != "mkv" :
+                cover && !RemuxContainers.HoldsCover(first.Segment.Settings.Container) ||
                 FF.avformat_query_codec(output->oformat, source->codecpar->codec_id, 0) <= 0 &&
                 !SupportsNativeDiscTrack(first.Segment.Settings.Container, source->codecpar->codec_id)))
                 throw new RemuxExportException(RemuxExportError.UnsupportedTrack,
@@ -791,17 +829,22 @@ internal sealed unsafe class RemuxExportService
             {
                 // 同时复制编解码配置、HDR 静态附加数据、杜比视界配置和显示矩阵。
                 FFmpegException.Check(FF.avcodec_parameters_copy(stream->codecpar, source->codecpar));
-                stream->codecpar->codec_tag = RemuxCodecTag.Select(first.Segment.Settings.Container, source->codecpar);
+                stream->codecpar->codec_tag = RemuxCodecTag.Select(first.Segment.Settings.Container, source->codecpar, output->oformat);
                 RemuxCodecTag.FillChannelLayout(stream->codecpar);
                 if (first.Segment.VerifyJoinerBoundary && first.Segment.Settings.Container == "mkv" &&
                     source->start_time != FF.AV_NOPTS_VALUE && Ticks(first.Start, source->time_base) >= source->start_time)
                     RemoveCopiedMatroskaAudioPriming(stream->codecpar);
             }
             CopyTrackMetadata(stream, source);
+            if (source->start_time != FF.AV_NOPTS_VALUE)
+                ShiftTimecode(stream, first.Start - Seconds(source->start_time, source->time_base));
             if ((source->disposition & 1024) != 0)
                 FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
         }
         RemoveDurationTags(&output->metadata);
+        // 源 MP4/MOV 的文件类型由复用器按输出格式重新写入，不作为元数据保留。
+        foreach (var key in new[] { "major_brand", "minor_version", "compatible_brands" })
+            FFmpegException.Check(FF.av_dict_set(&output->metadata, key, null!, 0));
     }
 
     /// <summary>复制轨道元数据：轨道名统一写为 title，并去掉剪辑后不再准确的时长与统计标签。</summary>
@@ -814,6 +857,27 @@ internal sealed unsafe class RemuxExportService
         if (!string.IsNullOrEmpty(title))
             FFmpegException.Check(FF.av_dict_set(&target->metadata, "title", title, 0));
         RemoveDurationTags(&target->metadata);
+    }
+
+    /// <summary>
+    /// MP4 类的创建时间在写文件头时已由复用器取用，结束时记入影片信息；留在元数据中会再写成一个自定义标签，读出两份。
+    /// </summary>
+    internal static void DropWrittenCreationTime(AVFormatContext* output, string container)
+    {
+        if (RemuxContainers.IsMp4Family(container))
+            FFmpegException.Check(FF.av_dict_set(&output->metadata, "creation_time", null!, 0));
+    }
+
+    /// <summary>源视频记有起始时间码时，按切掉的开头时长推进，使输出首帧的时间码与源中的同一帧相同。</summary>
+    internal static void ShiftTimecode(AVStream* target, double seconds)
+    {
+        const string key = "timecode";
+        if (target->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO ||
+            !new NativeMetadata(target->metadata).TryGetValue(key, out var timecode))
+            return;
+        var rate = target->avg_frame_rate;
+        if (rate.num > 0 && rate.den > 0 && StartTimecode.Shift(timecode, seconds, rate.num / (double)rate.den) is { } shifted)
+            FFmpegException.Check(FF.av_dict_set(&target->metadata, key, shifted, 0));
     }
 
     // Matroska 会把 AAC 的 initial_padding 写成全轨 CodecDelay。若原始预滚已丢弃，不能再跳过第一包真实音频。
@@ -1321,7 +1385,7 @@ internal sealed unsafe class RemuxExportService
                 // MP4 的媒体时长按 DTS 计算。末端重排序延迟增大时，需同步推进终点 DTS，
                 // 否则文件报告的时长可能短于截止帧的播放时间；PTS 和帧显示时长保持不变。
                 // 截止帧之后还有前导画面时，它们写入后 DTS 自然延续到截止帧显示结束，不需要推进。
-                if (isEndFrame && item.Segment.Settings.Container == "mp4" && !item.EndHasLeading[index])
+                if (isEndFrame && RemuxContainers.IsMp4Family(item.Segment.Settings.Container) && !item.EndHasLeading[index])
                     raw->dts = Math.Max(raw->dts, raw->pts - initialCompositionOffsets[index]);
             }
             if (isPgs)

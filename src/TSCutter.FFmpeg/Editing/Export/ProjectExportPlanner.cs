@@ -158,15 +158,19 @@ internal static class ProjectExportPlanner
         ClipOutputNaming.GroupByName(clips, clip => clip.Name, clip => clip.StartTime);
 
     /// <summary>
-    /// 写出多个文件时使用的格式，与桌面端分别导出相同：封装导出的工程按保存的容器，TS 来源按保存的换封装容器或来源的包格式，其他来源为 MKV。
+    /// 写出多个文件时使用的格式，与桌面端分别导出相同：封装导出的工程按保存的容器，TS 来源按保存的换封装容器或来源的包格式，
+    /// 其他来源保持原格式（见 <see cref="RemuxExportService.SourceContainer(string, CancellationToken)"/>，需要 FFmpeg）。
     /// </summary>
-    public static string TimelineContainer(CutterProject project, CancellationToken token)
+    public static string TimelineContainer(CutterProject project, Action? ensureFFmpeg, CancellationToken token)
     {
         if (project.RemuxSettings is { Container: var saved } &&
-            (project.CutMode != ClipCutMode.FrameAccurate || saved is "mkv" or "mp4"))
+            (project.CutMode != ClipCutMode.FrameAccurate || RemuxContainers.IsValid(saved)))
             return saved;
         var layout = TsPacketLayout.Detect(project.Source!.Path, token);
-        return layout.GetSupport() == TsPacketLayoutSupport.Supported ? project.TsExportContainer ?? layout.Extension : "mkv";
+        if (layout.GetSupport() == TsPacketLayoutSupport.Supported)
+            return project.TsExportContainer ?? layout.Extension;
+        ensureFFmpeg?.Invoke();
+        return RemuxExportService.SourceContainer(project.Source!.Path, token);
     }
 
     /// <summary>
@@ -175,7 +179,7 @@ internal static class ProjectExportPlanner
     /// （来源文件名加起止时间）命名；文件名重复时加序号，不避开已有文件（是否覆盖由执行时决定）。
     /// </summary>
     public static IReadOnlyList<TimelineOutput> TimelineFileOutputs(CutterProject project, string outputDirectory,
-        ExportClipSelection selection, CancellationToken token)
+        ExportClipSelection selection, Action? ensureFFmpeg, CancellationToken token)
     {
         var clips = SelectTimelineClips(project, selection);
         if (project.ClipMode == ClipListMode.Remove)
@@ -185,7 +189,7 @@ internal static class ProjectExportPlanner
             throw new OutputDirectoryNotFoundException(outputDirectory);
 
         var inputPath = project.Source!.Path;
-        var extension = TimelineContainer(project, token);
+        var extension = TimelineContainer(project, ensureFFmpeg, token);
         var groups = selection.Mode == TimelineExportMode.ByName
             ? GroupClipsByName(clips)
             : clips.Select(clip => new[] { clip }).ToList();
@@ -222,7 +226,7 @@ internal static class ProjectExportPlanner
         // 封装导出的工程按保存的容器输出；TS 工程也能导出为 MKV/MP4。
         var allowed = project.RemuxSettings is { } saved && !frameAccurate
             ? [saved.Container]
-            : new[] { sourceTs, "mkv", "mp4" }.OfType<string>().ToArray();
+            : sourceTs is not null ? new[] { sourceTs, "mkv", "mp4" } : ["mkv", "mp4", "mov", "m4v", "webm"];
         var delayMs = project.AudioDelayEnabled ? AudioDelay.Clamp(project.AudioDelayMs) : 0;
         var rebuild = AudioRebuildPlan.Create(project.DolbyE ?? [], project.ChannelMerge);
         IReadOnlyList<int>? excluded = project.ExcludedTsPids is { Count: > 0 } pids ? pids : null;

@@ -2123,6 +2123,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             project.Joiner = new ProjectJoiner();
         if (project.Joiner is not null)
             project.Version = Math.Max(project.Version, 7);
+        if (CutterProjectFile.RequiresContainerVersion(project))
+            project.Version = Math.Max(project.Version, 8);
         return project;
     }
 
@@ -3669,8 +3671,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         if (previousExtension.Equals(".ts", StringComparison.OrdinalIgnoreCase) ||
             previousExtension.Equals(".m2ts", StringComparison.OrdinalIgnoreCase) ||
             previousExtension.Equals(".mts", StringComparison.OrdinalIgnoreCase) ||
-            previousExtension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-            previousExtension.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+            RemuxContainers.IsValid(previousExtension.TrimStart('.').ToLowerInvariant()) ||
             previousExtension.Equals(".vob", StringComparison.OrdinalIgnoreCase))
             suggestedName = Path.ChangeExtension(suggestedName, extension);
         var settings = new SaveFileDialogSettings

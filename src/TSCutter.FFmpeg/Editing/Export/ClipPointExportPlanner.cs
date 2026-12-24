@@ -45,13 +45,14 @@ internal static class ClipPointExportPlanner
     }
 
     /// <summary>
-    /// 剪辑输出的格式：只能是 TS、M2TS、MKV 或 MP4，TS 输出须与 TS 来源的包长一致。
+    /// 剪辑输出的格式：TS、M2TS、MKV、MP4，以及只用于非 TS 来源的 MOV、M4V、WebM；TS 输出须与 TS 来源的包长一致。
     /// <paramref name="sourceTs"/> 是来源的 TS 格式，不是 TS 时为 null。
     /// </summary>
     public static void CheckContainer(string outputPath, string? sourceTs)
     {
         var container = ClipCutPlanning.ContainerOf(outputPath);
-        if (container is not ("ts" or "m2ts" or "mkv" or "mp4"))
+        if (container is not ("ts" or "m2ts") && !RemuxContainers.IsValid(container) ||
+            sourceTs is not null && RemuxContainers.NeedsMatchingSource(container))
             throw new ClipExportPlanException(ClipExportPlanError.UnsupportedContainer, Path.GetExtension(outputPath));
         if (container is "ts" or "m2ts" && container != sourceTs)
             throw new ClipExportPlanException(ClipExportPlanError.TsOutputNeedsTsSource, sourceTs ?? "");

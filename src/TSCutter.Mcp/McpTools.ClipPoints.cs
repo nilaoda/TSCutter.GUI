@@ -27,7 +27,7 @@ internal sealed record ClipPointRequest(double Start, double? End, string Name =
 /// </summary>
 internal sealed record ClipPointResult(double Start, double? End, long StartPts, long? EndPts);
 
-/// <summary>剪辑来源：可按字节剪辑的 TS（<see cref="TsExtension"/> 为 ts 或 m2ts）或可重封装的 MP4/MKV；都不是时 <see cref="Container"/> 为 null。</summary>
+/// <summary>剪辑来源：可按字节剪辑的 TS（<see cref="TsExtension"/> 为 ts 或 m2ts）或可重封装的 MP4/MKV 类文件；都不是时 <see cref="Container"/> 为 null。</summary>
 internal sealed record ClipSourceKind(string? TsExtension, string? Container);
 
 internal static partial class McpTools
@@ -40,14 +40,14 @@ internal static partial class McpTools
     private const int ClipThumbnailHeight = 90;
     private const int ClipThumbnailQuality = 80;
 
-    /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 按重封装剪辑。</summary>
+    /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 类文件按重封装剪辑，保持原格式。</summary>
     internal static ClipSourceKind ClipSourceOf(string inputPath, MediaClipIndex index, CancellationToken token)
     {
         var layout = TsPacketLayout.Detect(inputPath, token);
         if (layout.GetSupport() == TsPacketLayoutSupport.Supported)
             return new ClipSourceKind(layout.Extension, layout.Extension);
         return RemuxExportService.IsSupportedInput(index.FormatName)
-            ? new ClipSourceKind(null, index.FormatName.Split(',').Contains("mov") ? "mp4" : "mkv")
+            ? new ClipSourceKind(null, RemuxExportService.SourceContainer(inputPath, token))
             : new ClipSourceKind(null, null);
     }
 
@@ -87,7 +87,7 @@ internal static partial class McpTools
             throw new InvalidDataException("At least one clip is required.");
         var source = ClipSourceOf(inputPath, index, token);
         if (source.Container is null)
-            throw new InvalidDataException("This file cannot be cut: only TS, M2TS, MP4 and MKV sources are supported.");
+            throw new InvalidDataException("This file cannot be cut: only TS, M2TS, MP4, MOV, M4V, MKV and WebM sources are supported.");
         if (frameAccurate && FrameAccurateSupportOf(inputPath, index, source, token) != FrameAccurateSupport.Supported)
             throw new InvalidDataException("Frame-accurate cutting is not supported for this file; use keyframe precision.");
 
@@ -104,7 +104,7 @@ internal static partial class McpTools
                 throw new InvalidDataException($"Start {TsTime(startSeconds)} is outside the video (0 to {TsTime(index.Duration)}).");
             if (endSeconds is { } requestedEnd && (!double.IsFinite(requestedEnd) || requestedEnd < startSeconds))
                 throw new InvalidDataException($"End {TsTime(requestedEnd)} must not be earlier than start {TsTime(startSeconds)}.");
-            var startTarget = request.StartPts ?? index.ToPts(startSeconds);
+            var startTarget = request.StartPts ?? FirstPtsFrom(index, startSeconds);
             long? endTarget = request.EndPts ?? (endSeconds is { } seconds ? ShownByPts(index, seconds) : null);
 
             ClipFrame start;

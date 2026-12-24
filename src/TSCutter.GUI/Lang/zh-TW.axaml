@@ -441,6 +441,9 @@
     <x:String x:Key="String.Export_Kind_M2tsRemux">M2TS 重封裝</x:String>
     <x:String x:Key="String.Export_Kind_Mp4Remux">MP4 重封裝</x:String>
     <x:String x:Key="String.Export_Kind_MkvRemux">MKV 重封裝</x:String>
+    <x:String x:Key="String.Export_Kind_MovRemux">MOV 重封裝</x:String>
+    <x:String x:Key="String.Export_Kind_M4vRemux">M4V 重封裝</x:String>
+    <x:String x:Key="String.Export_Kind_WebmRemux">WebM 重封裝</x:String>
     <x:String x:Key="String.Export_Kind_VobRemux">VOB 重封裝</x:String>
     <x:String x:Key="String.Export_Kind_FrameAccurate">智慧剪輯</x:String>
     <x:String x:Key="String.Settings.TsCheckOnExport">匯出時進行 TS 檢測</x:String>
@@ -1503,7 +1506,7 @@
     <x:String x:Key="String.RemuxExport.Notice">封裝資訊會重新寫入，輸出並非位元組級無損。</x:String>
     <x:String x:Key="String.RemuxExport.ProcessingNotice">已開啟：{0}；輸出會據此改寫。</x:String>
     <x:String x:Key="String.RemuxExport.BoundaryHint">關鍵影格剪輯不重新編碼，封裝資訊會重寫。</x:String>
-    <x:String x:Key="String.RemuxExport.Files">MP4 / MKV 檔案</x:String>
+    <x:String x:Key="String.RemuxExport.Files">{0} 檔案</x:String>
     <x:String x:Key="String.RemuxExport.Error.Container">請為所有片段選擇相同的輸出封裝，並使用對應的檔案副檔名。</x:String>
     <x:String x:Key="String.RemuxExport.Error.Track">所選封裝無法保留此軌道，或無法安全剪輯。請選擇相容封裝或取消保留此軌道。</x:String>
     <x:String x:Key="String.RemuxExport.Error.Compatibility">所選軌道不相容，無法無損合併。請確認編碼及設定、音訊視訊參數、HDR 資料、軌道順序、語言、名稱和標記一致。</x:String>

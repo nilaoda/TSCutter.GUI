@@ -213,6 +213,12 @@ public static class CutterProjectFile
         };
     }
 
+    /// <summary>工程是否保存了旧版程序不能写出的 MOV、M4V 或 WebM 输出，须使用版本 8。</summary>
+    public static bool RequiresContainerVersion(CutterProject project) =>
+        RemuxContainers.NeedsMatchingSource(project.RemuxSettings?.Container) ||
+        project.Queue?.Any(item => RemuxContainers.NeedsMatchingSource(item?.RemuxSettings?.Container) ||
+                                   RemuxContainers.NeedsMatchingSource(item?.FrameAccurate?.Container)) == true;
+
     public static void Validate(CutterProject project) => Validate(project, checkSourceFiles: true);
 
     public static void Validate(CutterProject project, bool checkSourceFiles)
@@ -227,6 +233,8 @@ public static class CutterProjectFile
         if (project.Version < 8 && (project.TsExportContainer is not null ||
                 project.Queue?.Any(item => item?.TsExportContainer is not null) == true))
             throw new InvalidDataException("Changing the container of a TS source requires project version 8.");
+        if (project.Version < 8 && RequiresContainerVersion(project))
+            throw new InvalidDataException("MOV, M4V and WebM output requires project version 8.");
         if (!TsExportContainers.IsValid(project.TsExportContainer) ||
             project.TsExportContainer is not null && project.RemuxSettings is not null)
             throw new InvalidDataException("Invalid media export settings.");
