@@ -93,7 +93,11 @@ public sealed partial class ExportQueueViewModel : ObservableObject
     {
         Name = item.Name, Notes = item.Notes, Color = item.Color, ClipIndex = item.ClipIndex,
         GeneratedFileName = item.GeneratedFileName,
-        Source = new ProjectSource { Path = item.SourceFilePath },
+        Source = new ProjectSource
+        {
+            Path = item.SourceFilePath,
+            Disc = (item.FrameAccurate?.Disc ?? item.RemuxSettings?.Disc) is { } disc ? ProjectDisc.From(disc) : null
+        },
         ProgramId = item.ProgramId,
         AudioDelayMs = item.AudioDelayMs,
         AudioDelayProgramId = item.AudioDelayProgramId,
@@ -149,7 +153,8 @@ public sealed partial class ExportQueueViewModel : ObservableObject
                     MediaFileUtil.PathsEqual(saved.Source.Path, context.VideoPath),
                 IsTsSource = export.Format.IsTsTrackExport && MediaFileUtil.PathsEqual(saved.Source.Path, context.VideoPath),
                 IsStandardTsSource = export.Format.IsStandardTs && MediaFileUtil.PathsEqual(saved.Source.Path, context.VideoPath),
-                EstimatedBytes = Math.Max(0,
+                // 光盘标题的位置不是文件中的位置，大小在导出后确定。
+                EstimatedBytes = saved.Source.Disc is not null ? 0 : Math.Max(0,
                     (saved.EndPosition > 0 ? saved.EndPosition :
                         new FileInfo(saved.Source.Path).Length) - saved.StartPosition)
             });

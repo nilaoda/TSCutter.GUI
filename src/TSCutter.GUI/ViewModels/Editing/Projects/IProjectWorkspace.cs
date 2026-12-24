@@ -10,9 +10,6 @@ internal interface IProjectWorkspace : IEditorContext
 {
     bool IsVideoInitialized { get; }
 
-    /// <summary>当前视频来自光盘，标题选择不能写入工程。</summary>
-    bool IsDiscVideo { get; }
-
     ExportQueueViewModel ExportQueue { get; }
     JoinerQueue JoinerEntries { get; }
 

@@ -667,6 +667,7 @@ Examples:
   <data name="String.Inspect.RoleDonor" xml:space="preserve"><value>donor</value></data>
   <data name="String.Inspect.RolePart" xml:space="preserve"><value>part</value></data>
   <data name="String.Inspect.Source" xml:space="preserve"><value>Source</value></data>
+  <data name="String.Inspect.DiscTitle" xml:space="preserve"><value>Disc title</value></data>
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>Source available</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>Clips</value></data>
   <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>Clips checked for export</value></data>

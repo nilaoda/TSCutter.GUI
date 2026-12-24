@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TSCutter.Core.Discs;
 using TSCutter.Core.Editing;
 using TSCutter.Core.IO;
 using TSCutter.Core.TransportStream.Analysis;
@@ -375,6 +376,12 @@ internal static partial class Commands
         return ExitCodes.Success;
     }
 
+    private static JsonObject? JsonDisc(ProjectDisc? disc) => disc is null ? null : new JsonObject
+    {
+        ["type"] = disc.Kind == DiscKind.Dvd ? "dvd" : "bluray",
+        ["title"] = disc.Title
+    };
+
     /// <summary>
     /// 查看工程（project 命令、export 仅指定工程文件时与 MCP 的 read_project）：显示源文件、保留或删除模式、剪辑方式、
     /// 片段数、合并条目数、导出队列和时间线上的每个片段。片段的序号从 1 起，与 export 的 --clip 一致。
@@ -400,6 +407,7 @@ internal static partial class Commands
         {
             json["project"] = projectPath;
             json["source"] = summary.SourcePath;
+            json["disc"] = JsonDisc(summary.Disc);
             json["source_available"] = timeline ? summary.SourceAvailable : (bool?)null;
             json["mode"] = !timeline ? null : summary.Remove ? "remove" : "keep";
             json["precision"] = !timeline ? null : summary.FrameAccurate ? "frame-accurate" : "keyframe";
@@ -421,6 +429,7 @@ internal static partial class Commands
                 ["queue_item"] = item.Number,
                 ["output"] = item.Output,
                 ["source"] = item.SourcePath,
+                ["disc"] = JsonDisc(item.Disc),
                 ["source_available"] = item.SourceAvailable,
                 ["frame_accurate"] = item.FrameAccurate
             });
@@ -431,6 +440,8 @@ internal static partial class Commands
         if (timeline)
         {
             WriteTextField(text.String_Inspect_Source, summary.SourcePath!);
+            if (summary.Disc is { } disc)
+                WriteTextField(text.String_Inspect_DiscTitle, ProjectSummary.DescribeDisc(disc));
             WriteTextField(text.String_Inspect_SourceAvailable, YesNo(text, summary.SourceAvailable),
                 summary.SourceAvailable ? null : Tone.Error);
             WriteTextField(text.String_Cut_Mode, summary.Remove ? text.String_Cut_ModeRemove : text.String_Cut_ModeKeep);
@@ -462,6 +473,8 @@ internal static partial class Commands
             CLIConsole.Heading(text.String_Inspect_QueueHeading(item.Number));
             WriteTextField("  " + text.String_Merge_Output, item.Output);
             WriteTextField("  " + text.String_Inspect_Source, item.SourcePath);
+            if (item.Disc is { } itemDisc)
+                WriteTextField("  " + text.String_Inspect_DiscTitle, ProjectSummary.DescribeDisc(itemDisc));
             WriteTextField("  " + text.String_Inspect_SourceAvailable, YesNo(text, item.SourceAvailable),
                 item.SourceAvailable ? null : Tone.Error);
             WriteTextField("  " + text.String_Inspect_FrameAccurate, YesNo(text, item.FrameAccurate));

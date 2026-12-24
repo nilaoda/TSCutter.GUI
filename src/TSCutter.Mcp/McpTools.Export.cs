@@ -47,7 +47,9 @@ internal static partial class McpTools
         if (summary.SourcePath is not null)
         {
             Field("Source", summary.SourcePath);
-            Field("Source available", Available(summary.SourcePath, summary.SourceAvailable));
+            if (summary.Disc is { } disc)
+                Field("Disc title", ProjectSummary.DescribeDisc(disc));
+            Field("Source available", Available(summary.SourcePath, summary.SourceAvailable, summary.Disc));
             Field("Mode", summary.Remove ? "remove ranges" : "keep ranges");
             Field("Precision", summary.FrameAccurate ? "frame-accurate" : "keyframe");
             Field("Clips", summary.Clips.Count.ToString(CultureInfo.InvariantCulture));
@@ -77,7 +79,9 @@ internal static partial class McpTools
             text.AppendLine(CultureInfo.InvariantCulture, $"Queue item {item.Number}");
             Field("  Output", item.Output);
             Field("  Source", item.SourcePath);
-            Field("  Source available", Available(item.SourcePath, item.SourceAvailable));
+            if (item.Disc is { } itemDisc)
+                Field("  Disc title", ProjectSummary.DescribeDisc(itemDisc));
+            Field("  Source available", Available(item.SourcePath, item.SourceAvailable, item.Disc));
             Field("  Frame-accurate", YesNo(item.FrameAccurate));
         }
         return McpText(text.ToString().TrimEnd());
@@ -86,10 +90,13 @@ internal static partial class McpTools
 
         // 有范围时，来源在原位置或工程文件夹中、且在范围内才算可用，与导出时的规则相同；
         // 原位置在范围外时只说明在范围外，不查看那里有没有文件。
-        string Available(string source, bool available)
+        // 光盘由外部读取库打开，不受范围约束，有范围时不能使用。
+        string Available(string source, bool available, ProjectDisc? disc)
         {
             if (scope is null)
                 return YesNo(available);
+            if (disc is not null)
+                return "No (this server cannot read discs)";
             var near = Path.Combine(Path.GetDirectoryName(file)!, CutterProjectFile.GetSourceFileName(source));
             if (scope.AllowsInput(source) && File.Exists(source) || scope.AllowsInput(near) && File.Exists(near))
                 return "Yes";
@@ -338,6 +345,8 @@ internal static partial class McpTools
             throw new InvalidDataException("The project file is too large.");
         var saved = CutterProjectFile.Deserialize(File.ReadAllText(file), out _);
         CutterProjectFile.Validate(saved, checkSourceFiles: false);
+        if (CutterProjectFile.HasDiscSources(saved))
+            throw new McpToolException("This server cannot read discs, so projects with a DVD or Blu-ray source cannot be exported here.");
         var folder = Path.GetDirectoryName(file)!;
         var locations = new Dictionary<string, string>(MediaFileUtil.PathComparer);
         foreach (var path in CutterProjectFile.EnumerateSources(saved).Select(source => source.Path).Distinct())

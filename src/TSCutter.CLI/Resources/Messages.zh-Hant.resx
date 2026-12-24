@@ -667,6 +667,7 @@
   <data name="String.Inspect.RoleDonor" xml:space="preserve"><value>輔助來源</value></data>
   <data name="String.Inspect.RolePart" xml:space="preserve"><value>分段</value></data>
   <data name="String.Inspect.Source" xml:space="preserve"><value>來源</value></data>
+  <data name="String.Inspect.DiscTitle" xml:space="preserve"><value>光碟標題</value></data>
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>來源可用</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>片段數</value></data>
   <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>勾選的片段數</value></data>

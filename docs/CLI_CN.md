@@ -469,7 +469,9 @@ tscutter export editing.tscut --queue --output-dir exports
 
 与工程一起移动的来源按文件名在工程所在文件夹中查找，且必须与保存的指纹一致。
 
-光盘、远程工作区和需要交互确认的步骤仍只在桌面端提供。对普通本地文件，命令行不询问而按以下方式处理：
+来源为 DVD 或蓝光的工程（镜像或光盘文件夹）同样可以查看和导出，`-o` 的扩展名须与工程保存的输出格式相同。其他命令不直接读取光盘，请先在桌面端打开标题并保存工程。
+
+远程工作区和需要交互确认的步骤仍只在桌面端提供。命令行不询问而按以下方式处理：
 - 帧精确来源需要时间戳规范化时，自动规范化并在标准错误中说明。
 - 标记为需复核边界的片段照常导出，并在标准错误中报告数量。
 - 切口附近缺少节目表时给出警告。
@@ -933,6 +935,7 @@ claude mcp add tscutter -- tscutter mcp
 | --- | --- | --- |
 | `project` | `str` | 工程绝对路径，见工程查看和成功导出结果 |
 | `source`, `source_available` | `str?`, `bool?` | 工程保存的时间轴来源及其可用性 |
+| `disc` | `obj?` | 来源为光盘时的标题：`type`（`dvd` 或 `bluray`）与 `title`（DVD 标题号或蓝光播放列表编号）；`queue[]` 中也有此字段 |
 | `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | 工程保存的列表模式、剪辑精度、总片段数和勾选的片段数 |
 | `timeline_clips` | `obj[]?` | 查看工程时的时间线片段；没有时间线时为 null |
 | `timeline_clips[].clip`, `.name`, `.notes`, `.start`, `.end` | `int`, `str`, `str`, `num`, `num?` | 从 1 起的序号、名称、备注，以及以秒计的起止时间；片段到文件结尾时终点为 null |

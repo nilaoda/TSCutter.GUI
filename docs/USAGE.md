@@ -324,7 +324,9 @@ Open DVD-Video and unencrypted Blu-ray sources from ISO images or disc folders (
 
 Lossless export rejects playlist joins that enter a clip inside a GOP. Disc M2TS output is remuxed with timestamps rebuilt for the exported timeline.
 
-Playlists whose stream layout changes between PlayItems have not been validated; track selection reflects the streams detected when opening the title. Disc menus, protected Blu-ray discs and saving disc sources in projects are not supported.
+Playlists whose stream layout changes between PlayItems have not been validated; track selection reflects the streams detected when opening the title. Disc menus and protected Blu-ray discs are not supported.
+
+Disc sources can be saved in projects (project version 9, which older versions cannot open), including the selected title, clips, export settings and export queue. Reopening the project checks the disc contents and selects the same title. If the image or disc folder has moved, the app first looks for the same name in the project folder, then asks you to locate it: choose the ISO file for an image, or the folder containing `VIDEO_TS` or `BDMV` for a disc folder. Cut point files, the join queue and remote editing do not support disc sources.
 
 Standalone VOB does not carry the IFO subtitle palette; use MKV to preserve subtitle colors in one file.
 

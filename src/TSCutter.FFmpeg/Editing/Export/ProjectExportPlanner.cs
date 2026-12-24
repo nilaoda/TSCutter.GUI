@@ -176,7 +176,8 @@ internal static class ProjectExportPlanner
     public static string TimelineContainer(CutterProject project, Action? ensureFFmpeg, CancellationToken token)
     {
         if (project.RemuxSettings is { Container: var saved } &&
-            (project.CutMode != ClipCutMode.FrameAccurate || RemuxContainers.IsValid(saved) || saved == "ts"))
+            (project.Source!.Disc is not null || project.CutMode != ClipCutMode.FrameAccurate ||
+             RemuxContainers.IsValid(saved) || saved == "ts"))
             return saved;
         var layout = TsPacketLayout.Detect(project.Source!.Path, token);
         if (layout.GetSupport() == TsPacketLayoutSupport.Supported)
@@ -233,10 +234,12 @@ internal static class ProjectExportPlanner
         var remove = project.ClipMode == ClipListMode.Remove;
         var frameAccurate = project.CutMode == ClipCutMode.FrameAccurate;
         var processing = options.Processing;
-        var layout = TsPacketLayout.Detect(inputPath, token);
-        var sourceTs = layout.GetSupport() == TsPacketLayoutSupport.Supported ? layout.Extension : null;
+        // 光盘来源可以是文件夹，按标题读取，不作为文件检测；只能输出工程保存的容器，轨道是按该容器选择的。
+        var disc = project.RemuxSettings?.Disc;
+        var layout = disc is null ? TsPacketLayout.Detect(inputPath, token) : default;
+        var sourceTs = disc is null && layout.GetSupport() == TsPacketLayoutSupport.Supported ? layout.Extension : null;
         // 封装导出的工程按保存的容器输出；TS 工程也能导出为 MKV/MP4。
-        var allowed = project.RemuxSettings is { } saved && !frameAccurate
+        var allowed = project.RemuxSettings is { } saved && (!frameAccurate || disc is not null)
             ? [saved.Container]
             : sourceTs is not null ? new[] { sourceTs, "mkv", "mp4" } : ["mkv", "mp4", "mov", "m4v", "webm", "ts"];
         var delayMs = project.AudioDelayEnabled ? AudioDelay.Clamp(project.AudioDelayMs) : 0;
@@ -310,7 +313,13 @@ internal static class ProjectExportPlanner
                     }
                 }
 
-                if (frameAccurate)
+                if (disc is not null)
+                {
+                    var settings = project.RemuxSettings!.Snapshot();
+                    settings.AudioDelayMs = delayMs;
+                    (task, kept) = await PlanDiscAsync(project, selected, label, outputPath, settings, options, token);
+                }
+                else if (frameAccurate)
                 {
                     var index = clipIndex ??= ClipCutPlanning.OpenIndex(inputPath, project.PreviewSelection, null, null, token);
                     var settings = ClipCutPlanning.FrameAccurateSettings(inputPath, index, cutContainer, sourceTs, null, excluded,
@@ -413,6 +422,56 @@ internal static class ProjectExportPlanner
             clipIndex?.Dispose();
         }
         return plans;
+    }
+
+    /// <summary>
+    /// 光盘标题的任务，与桌面端相同：轨道与容器取工程保存的设置；删除模式从首个关键帧开始保留，它可以略晚于时间轴原点。
+    /// </summary>
+    private static async Task<(ClipExportTask Task, IReadOnlyList<ClipSpan> Kept)> PlanDiscAsync(CutterProject project,
+        IReadOnlyList<ProjectClip> clips, string label, string outputPath, RemuxExportSettings settings,
+        ProjectExportOptions options, CancellationToken token)
+    {
+        var source = project.Source!;
+        var saved = source.Disc!;
+        IReadOnlyList<KeptRange>? keptRanges = null;
+        if (project.ClipMode == ClipListMode.Remove)
+        {
+            keptRanges = ClipRangePlanner.Complement(clips.Select(RemovedRange.FromClip),
+                new KeptBoundary(saved.FirstFrameTime, saved.FirstFramePts, 0), saved.Duration);
+            if (keptRanges.Count == 0)
+                throw new ClipExportPlanException(ClipExportPlanError.NothingLeft);
+        }
+
+        if (project.CutMode != ClipCutMode.FrameAccurate)
+        {
+            var remux = keptRanges?.Select(range => ClipExportSegments.Remux(source.Path, range, settings, endExclusive: true)).ToArray()
+                        ?? ClipCutPlanning.MergedRemuxSegments(source.Path, clips, settings);
+            return (ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, remux), options.Processing),
+                ClipCutPlanning.RemuxSpans(remux));
+        }
+
+        FrameAccurateExportSettings frameAccurate;
+        AVRational timeBase;
+        using (var input = InterruptibleInputFormatContext.Open(settings.Disc!, () => token.IsCancellationRequested))
+        {
+            input.LoadStreamInfo();
+            if (settings.ReferenceVideoIndex >= input.Streams.Count)
+                throw new ClipExportPlanException(ClipExportPlanError.VideoUnavailable, $"#{settings.ReferenceVideoIndex}");
+            frameAccurate = ClipExportSettings.CreateFrameAccurate(input, settings.ReferenceVideoIndex, settings,
+                settings.Container, settings.Disc);
+            timeBase = input.Streams[settings.ReferenceVideoIndex].TimeBase;
+        }
+        frameAccurate.AudioDelayMs = settings.AudioDelayMs;
+        var segments = keptRanges?.Select(range =>
+                           ClipExportSegments.FrameAccurate(source.Path, range, frameAccurate, endExclusive: true)).ToList()
+                       ?? ClipCutPlanning.FrameAccurateClipSegments(source.Path, clips, saved.FirstFramePts, frameAccurate);
+        // 不为显示去读取标题，终点排除时直接给出保存的切点。
+        var kept = segments.Select(segment => new ClipSpan(Seconds(segment.StartPts),
+            segment.EndPts is { } end ? Seconds(end) : null, segment.StartPts, segment.EndPts)).ToArray();
+        var request = await ClipCutPlanning.PrepareFrameAccurateAsync(new FrameAccurateExportRequest(outputPath, segments), null, token);
+        return (ClipExportTask.FrameAccurate(label, request, null, null, options.Processing), kept);
+
+        double Seconds(long pts) => pts * timeBase.num / (double)timeBase.den - settings.TimelineOriginSeconds;
     }
 
     /// <summary>

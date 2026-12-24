@@ -23,7 +23,7 @@ public sealed class RemuxExportSettings
     /// <summary>指定了语言的音轨（流序号），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int, string>? AudioLanguages { get; set; }
-    // 光盘标题随导出任务快照保留；光盘来源仍不写入工程文件。
+    // 光盘标题随导出任务快照保留；工程中保存在来源上，读取后由 CutterProject.AttachDiscs 填回。
     [JsonIgnore]
     public DiscInput? Disc { get; set; }
 
@@ -58,7 +58,7 @@ public sealed class FrameAccurateExportSettings
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int, string>? AudioLanguages { get; set; }
-    /// <summary>光盘标题：导出时经光盘读取层打开输入；与封装导出相同，随任务快照保留、不写入工程文件。</summary>
+    /// <summary>光盘标题：导出时经光盘读取层打开输入；与封装导出相同，随任务快照保留，工程中保存在来源上。</summary>
     [JsonIgnore]
     public DiscInput? Disc { get; set; }
 

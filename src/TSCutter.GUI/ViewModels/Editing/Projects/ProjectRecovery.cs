@@ -92,26 +92,15 @@ internal sealed class ProjectRecovery(ProjectViewModel session, IProjectWorkspac
         try
         {
             var clips = workspace.ProjectClips;
-            if (session.HasDiscSources)
+            // 换源会解除工程路径关联，但未改动的已保存合并队列仍不需要自动保存。
+            var hasLooseEdits = session.FilePath is null && (clips.Count > 0 || workspace.ExportQueue.Count > 0);
+            if (!session.HasContent || !hasLooseEdits && !session.HasUnsavedChanges)
             {
-                // 光盘标题和任务不能写入工程。导出队列非空时，不用仅含合并队列的快照覆盖原恢复文件。
-                if (workspace.ExportQueue.Count > 0 || !session.HasUnsavedJoinerChanges || workspace.JoinerEntries.Count == 0)
-                    return;
-                project = new CutterProject { Version = 7, Joiner = workspace.JoinerEntries.Capture() };
-                clips = [];
+                if (lastState is not null)
+                    Discard();
+                return;
             }
-            else
-            {
-                // 换源会解除工程路径关联，但未改动的已保存合并队列仍不需要自动保存。
-                var hasLooseEdits = session.FilePath is null && (clips.Count > 0 || workspace.ExportQueue.Count > 0);
-                if (!session.HasContent || !hasLooseEdits && !session.HasUnsavedChanges)
-                {
-                    if (lastState is not null)
-                        Discard();
-                    return;
-                }
-                project = session.Capture(includeNavigation: true);
-            }
+            project = session.Capture(includeNavigation: true);
             // 比较用的内容不含浏览位置，与已保存工程的比较口径一致；只拖动时间轴不会触发写入。
             var navigation = (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart);
             (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart) = (0, 0, 0);
@@ -252,7 +241,7 @@ internal sealed class ProjectRecovery(ProjectViewModel session, IProjectWorkspac
         try
         {
             var entries = await Task.Run(() => store.FindOrphans()
-                .Select(entry => (Entry: entry, SourceExists: entry.SourcePath is not { } path || File.Exists(path)))
+                .Select(entry => (Entry: entry, SourceExists: entry.SourcePath is not { } path || Path.Exists(path)))
                 .ToList());
             for (var index = 0; index < entries.Count; index++)
             {

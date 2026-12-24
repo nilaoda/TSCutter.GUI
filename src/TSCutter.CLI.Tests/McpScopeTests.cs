@@ -97,6 +97,23 @@ public sealed class McpScopeTests : IDisposable
     }
 
     [Fact]
+    public async Task DiscProjectsAreListedButNotExportedInsideAScope()
+    {
+        var scope = new MediaWorkspace(_input, _output);
+        var project = Path.Combine(_input, "disc.tscut");
+        CutExportCommandTests.WriteDiscProject(project, Path.Combine(_input, "movie"));
+
+        Assert.Contains("Source available: Yes", Text(await CallAsync("read_project", new { file = project }, null)));
+        var summary = Text(await CallAsync("read_project", new { file = project }, scope));
+        Assert.Contains("Disc title: DVD 2", summary);
+        Assert.Contains("Source available: No (this server cannot read discs)", summary);
+        var result = await CallAsync("export", new { file = project, output = Path.Combine(_output, "a.vob") }, scope);
+        Assert.True(result.IsError);
+        Assert.Contains("cannot read discs", Text(result));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_output));
+    }
+
+    [Fact]
     public async Task ListFilesShowsTheFoldersItCanUse()
     {
         var scope = new MediaWorkspace(_input, _output);
