@@ -146,6 +146,6 @@ internal sealed class ClipExportJob
 
     /// <summary>不经文件，把剪辑 TS 顺序写入 <paramref name="transport"/>；只用于 <see cref="ClipExportPlan.CanWriteTransport"/> 的导出。</summary>
     public Task<ExportModifiers> WriteTransportAsync(Stream transport, AudioRebuildSideFiles sideFiles,
-        ClipExportProgress progress, CancellationToken token) =>
-        ClipExportExecutor.WriteTransportAsync(Plan, transport, sideFiles, progress, token, Tables);
+        ClipExportProgress progress, CancellationToken token, PgsClipSubtitles? subtitles = null) =>
+        ClipExportExecutor.WriteTransportAsync(Plan, transport, sideFiles, progress, token, Tables, subtitles: subtitles);
 }

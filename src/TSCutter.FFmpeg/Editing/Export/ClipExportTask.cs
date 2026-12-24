@@ -29,8 +29,9 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
     /// <summary>
     /// 把剪辑 TS 顺序写入给定流的写出方式，可直接交给封装器，返回与 <see cref="Run"/> 相同的导出标记；
     /// 重建音轨时写入的是重组后的 TS，独立 FLAC 文件与 <see cref="Run"/> 一样交给给定的宿主。没有这种写出方式时为 null。
+    /// 需要补写 PGS 字幕时另向给定的 <see cref="PgsClipSubtitles"/> 登记各片段。
     /// </summary>
-    public Func<Stream, AudioRebuildSideFiles, IProgress<double>?, CancellationToken, Task<ExportModifiers>>? WriteTransport
+    public Func<Stream, PgsClipSubtitles?, AudioRebuildSideFiles, IProgress<double>?, CancellationToken, Task<ExportModifiers>>? WriteTransport
     {
         get;
         init;
@@ -92,8 +93,8 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
         {
             Job = job,
             WriteTransport = job.Plan.CanWriteTransport
-                ? (transport, sideFiles, progress, token) =>
-                    job.WriteTransportAsync(transport, sideFiles, ExportProgress(progress), token)
+                ? (transport, subtitles, sideFiles, progress, token) =>
+                    job.WriteTransportAsync(transport, sideFiles, ExportProgress(progress), token, subtitles)
                 : null
         };
 
@@ -127,7 +128,7 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
             var job = Job is null ? null : await Job.WithTablesForRemuxAsync(token).ConfigureAwait(false);
             var inner = job is null || ReferenceEquals(job, Job) ? this : WithJob(job);
             var (result, written) = await ClipTransportRemuxer.RunAsync(inner.SourcePath, outputPath, container,
-                (transport, writeToken) => inner.WriteTransport!(transport, sideFiles, progress, writeToken),
+                (transport, subtitles, writeToken) => inner.WriteTransport!(transport, subtitles, sideFiles, progress, writeToken),
                 inner.Plan is { } plan ? ClipExportExecutor.ConfigurationWriter(plan, inner.Job!.Tables) : null, inner.ExcludedPids, null,
                 inner.Plan?.AudioRebuild?.ReplacedPids, inner.Plan?.AudioLanguages, token)
                 .ConfigureAwait(false);

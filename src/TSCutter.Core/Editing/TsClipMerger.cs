@@ -43,6 +43,11 @@ public sealed class TsClipMergeOptions
     /// 用其中该节目的音轨；为 null 时需要才从源文件开头读取。
     /// </summary>
     public TsCheckResult? SourceCatalog { get; init; }
+
+    /// <summary>
+    /// 在写入每个区间的任何包之前调用，参数为区间在源文件中的起点，以及该区间时间戳的校正量（90 kHz，不含音频延迟）。
+    /// </summary>
+    public Action<long, long>? SegmentStarting { get; init; }
 }
 
 /// <summary>合并结果统计；<see cref="PacketBytes"/> 是写给输出的包字节数，不含输出自身另加的内容。</summary>
@@ -359,6 +364,7 @@ public sealed class TsClipMerger
                                 audioTimelines[index].EndPts + previousCorrection - audioHeads[index].MinimumPts);
                     correction = pcrTimeline.ConstrainCorrection(correction);
                 }
+                _options.SegmentStarting?.Invoke(range.StartPosition, correction);
                 if (rangeIndex > 0)
                 {
                     var clockPrefix = pcrTimeline.CreateSwitchPrefix(layout, previousTimeline.Pid,

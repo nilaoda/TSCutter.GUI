@@ -44,7 +44,7 @@ internal static class ClipExportExecutor
         try
         {
             var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
-                (stream, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip),
+                (stream, subtitles, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip, subtitles),
                 ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check,
                 plan.AudioRebuild?.ReplacedPids, plan.AudioLanguages, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -66,16 +66,17 @@ internal static class ClipExportExecutor
             new ClipExportProgress(), token, tables);
 
     /// <param name="stripExcluded">写出的流中不含排除的轨道；为 false 时可能仍含它们，由封装器排除。</param>
+    /// <param name="subtitles">封装方需要补写 PGS 字幕时不为 null，每个片段写出之前向它登记。</param>
     public static async Task<ExportModifiers> WriteTransportAsync(ClipExportPlan plan, Stream transport,
         AudioRebuildSideFiles sideFiles, ClipExportProgress progress, CancellationToken token, TsProgramTableRecovery? tables,
-        bool stripExcluded = false)
+        bool stripExcluded = false, PgsClipSubtitles? subtitles = null)
     {
         if (!plan.CanWriteTransport)
             throw new InvalidOperationException("This export does not produce a transport stream.");
         // 仅选择轨道时由下游封装器按源 PID 排除；重建音轨时在重组流内排除。
         if (plan.AudioRebuild is not { HasWork: true } && !(stripExcluded && plan.ExcludedPids.Count > 0))
         {
-            var service = await WriteAsync(plan, progress, token, null, tables, transport).ConfigureAwait(false);
+            var service = await WriteAsync(plan, progress, token, null, tables, transport, subtitles).ConfigureAwait(false);
             return service | (plan.Route == ClipExportRoute.FrameAccurate && plan.ExcludedPids.Count > 0
                 ? ExportModifiers.TracksSelected : ExportModifiers.None);
         }
@@ -84,29 +85,33 @@ internal static class ClipExportExecutor
         var output = await AudioRebuildExport.RunToStreamAsync(plan.SourcePath, plan.AudioRebuild, plan.ExcludedPids,
             sideFiles, transport, async stream =>
             {
-                modifiers = await WriteAsync(plan, progress, token, null, tables, stream).ConfigureAwait(false);
+                modifiers = await WriteAsync(plan, progress, token, null, tables, stream, subtitles).ConfigureAwait(false);
             }).ConfigureAwait(false);
         return modifiers | output;
     }
 
     private static async Task<ExportModifiers> WriteAsync(ClipExportPlan plan, ClipExportProgress progress,
-        CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, Stream? transport)
+        CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, Stream? transport,
+        PgsClipSubtitles? subtitles = null)
     {
         switch (plan.Route)
         {
             case ClipExportRoute.FrameAccurate:
                 return await new FrameAccurateExportService().ExportAsync(plan.FrameAccurate!, progress.FrameAccurate,
-                    token, check, tables, plan.UseRecoveredProgram, transport).ConfigureAwait(false);
+                    token, check, tables, plan.UseRecoveredProgram, transport,
+                    subtitles is null ? null : subtitles.BeginSegmentAt).ConfigureAwait(false);
             case ClipExportRoute.Remux:
                 return await new RemuxExportService().ExportAsync(plan.Remux!, progress.Remux, token, check).ConfigureAwait(false);
             case ClipExportRoute.Merge:
                 await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
-                    plan.AddProgramTables, check, tables, transport), token).ConfigureAwait(false);
+                    plan.AddProgramTables, check, tables, transport,
+                    subtitles is null ? null : subtitles.BeginSegment), token).ConfigureAwait(false);
                 break;
             default:
                 var range = plan.Transport!.Ranges[0];
                 var start = range.StartPosition;
                 var end = range.EndPosition;
+                subtitles?.BeginSegment(start, 0);
                 var copy = plan.Route switch
                 {
                     ClipExportRoute.Program => Task.Run(() => new TsProgramClipExportService().ExportAsync(plan.SourcePath,

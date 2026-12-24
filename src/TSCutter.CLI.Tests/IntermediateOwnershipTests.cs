@@ -220,9 +220,9 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var copy = ClipExportTask.TsSingle("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
         var task = (copy with
         {
-            WriteTransport = async (transport, sideFiles, progress, token) =>
+            WriteTransport = async (transport, subtitles, sideFiles, progress, token) =>
             {
-                var modifiers = await copy.WriteTransport!(transport, sideFiles, progress, token);
+                var modifiers = await copy.WriteTransport!(transport, subtitles, sideFiles, progress, token);
                 Assert.False(Directory.Exists(IntermediateDirectory));
                 return modifiers;
             },
@@ -420,9 +420,9 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var copy = ClipExportTask.TsSingle("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null, null);
         var task = (copy with
         {
-            WriteTransport = async (transport, sideFiles, progress, token) =>
+            WriteTransport = async (transport, subtitles, sideFiles, progress, token) =>
             {
-                var modifiers = await copy.WriteTransport!(transport, sideFiles, progress, token);
+                var modifiers = await copy.WriteTransport!(transport, subtitles, sideFiles, progress, token);
                 // 预检之后、发布之前，其他程序占用了最终目标。
                 await File.WriteAllTextAsync(Final, "theirs", token);
                 return modifiers;
@@ -440,7 +440,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var first = Path.Combine(_directory, "out.51.flac");
         var second = Path.Combine(_directory, "out.51-2.flac");
         var copy = ClipExportTask.TsSingle("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
-        async Task<ExportModifiers> WriteWithSideFiles(Stream transport, AudioRebuildSideFiles sideFiles,
+        async Task<ExportModifiers> WriteWithSideFiles(Stream transport, PgsClipSubtitles? subtitles, AudioRebuildSideFiles sideFiles,
             IProgress<double>? progress, CancellationToken token)
         {
             Assert.Equal(Final, sideFiles.OutputPath);
@@ -449,7 +449,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
             Assert.False(File.Exists(first));
             await using var occupied = new FileStream(second, FileMode.CreateNew);
             await occupied.WriteAsync("theirs"u8.ToArray(), token);
-            return await copy.WriteTransport!(transport, sideFiles, progress, token);
+            return await copy.WriteTransport!(transport, subtitles, sideFiles, progress, token);
         }
         var task = (copy with { WriteTransport = WriteWithSideFiles }).ThenRemux(Final, "mkv");
 
