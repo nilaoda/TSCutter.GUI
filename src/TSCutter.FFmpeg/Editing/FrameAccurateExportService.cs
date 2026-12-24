@@ -913,7 +913,8 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     private static FrameAccurateVideoEncoder OpenBoundaryEncoder(SpliceContext context, AVFrame* frame,
-        FrameAccurateVideoEncoder.H264RefreshTarget? refresh = null)
+        FrameAccurateVideoEncoder.H264RefreshTarget? refresh = null, AVFieldOrder? fieldOrder = null,
+        Mpeg2Pulldown pulldown = Mpeg2Pulldown.None)
     {
         var source = context.Video;
         AVStream encoderStream;
@@ -926,7 +927,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         }
         // 合并多个源时各段编码器的参数集必须相同，统一按时间基写定时信息，不随各源的帧率声明变化。
         return FrameAccurateVideoEncoder.Open(source, context.ParameterSetId, context.Hevc, context.HighTier,
-            context.FieldOrder, context.SourceBitrate, frame, refresh, context.Mpeg2Sequence, !context.Joined);
+            fieldOrder ?? context.FieldOrder, context.SourceBitrate, frame, refresh, context.Mpeg2Sequence, !context.Joined, pulldown);
     }
 
     /// <summary>
@@ -2045,6 +2046,24 @@ internal sealed unsafe partial class FrameAccurateExportService
         public int Count => frames.Count;
         public bool Contains(long pts) => frames.ContainsKey(pts);
         public void Add(long pts, Frame frame) => frames.Add(pts, frame.CloneReference());
+
+        /// <summary>
+        /// 从 first 起到下一个隔行画面之前，首个带重复标记的画面的软下拉方式：软下拉的首个画面不一定重复，
+        /// 由后续已解码的画面判断。
+        /// </summary>
+        public Mpeg2Pulldown UpcomingPulldown(AVFrame* first)
+        {
+            var pulldown = FrameAccurateVideoEncoder.PulldownOf(first);
+            if (pulldown != Mpeg2Pulldown.None || FieldOrder(first) != AVFieldOrder.AV_FIELD_PROGRESSIVE)
+                return pulldown;
+            foreach (var frame in frames.Values)
+            {
+                pulldown = FrameAccurateVideoEncoder.PulldownOf(frame);
+                if (pulldown != Mpeg2Pulldown.None || FieldOrder(frame) != AVFieldOrder.AV_FIELD_PROGRESSIVE)
+                    return pulldown;
+            }
+            return Mpeg2Pulldown.None;
+        }
 
         public (long Pts, Frame Frame) TakeFirst()
         {
@@ -3191,6 +3210,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 : start ? plan.CopyStartDts
                 : throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "dts");
             nextCopyDts = dts + (packet->duration > 0 ? packet->duration : FrameDuration(context));
+            // MP4 的包时长是解码间隔。MPEG-2 软下拉时各画面时长不同，终点画面须改用显示时长，否则片尾差一场。
+            if (context.Mpeg2 && pts == plan.EndPts && plan.EndExclusive != long.MaxValue)
+                packet->duration = plan.EndExclusive - pts;
             lastVideoEnd = Math.Max(lastVideoEnd, pts + Math.Max(0, packet->duration));
             // H.264 的 TS 输出在每个复制的 IDR 前确保带内参数集；HEVC 在复制区首包前重发原始参数集，
             // 恢复被重编码段带内重新定义的 0 号参数集；MPEG-2 在复制区首包前补原始序列头（量化矩阵等）。
@@ -3468,13 +3490,27 @@ internal sealed unsafe partial class FrameAccurateExportService
                 // 只有逐行刷新衔接的 H.264 头段按完整的编码画面编码。
                 if (!(refreshEncoding && context.Nal))
                     Crop(raw);
+                // MPEG-2 的软下拉与隔行画面可在同一段中交替出现（电影与视频混编）：结束当前序列，按新画面另起一个序列。
+                // 逐行刷新衔接的头段须与复制区属于同一序列，替换拼接视频时按目标的固定格式编码，都不能切换。
+                var switchable = encoding.Mpeg2 && !refreshEncoding && context.PatchTarget is null;
+                if (switchable && encoder is not null && !encoder.Accepts(raw))
+                {
+                    encoder.Send(null, WriteEncoded);
+                    encoder.Dispose();
+                    encoder = null;
+                    firstEncodedPacket = true;
+                }
                 if (encoder is null)
                 {
                     // 规划时判断有无重编码；判断遗漏时重编码画面会按源参数集解码，宁可报错。
                     if (encoding.HevcMp4 && encoding.HevcRenumbering is null)
                         throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, "parameter sets");
                     var target = refreshEncoding && context.Nal ? context.RefreshTarget : null;
-                    encoder = OpenBoundaryEncoder(encoding, raw, target);
+                    var order = FieldOrder(raw);
+                    encoder = switchable
+                        ? OpenBoundaryEncoder(encoding, raw, null, order == AVFieldOrder.AV_FIELD_PROGRESSIVE ? null : order,
+                            reordered.UpcomingPulldown(raw))
+                        : OpenBoundaryEncoder(encoding, raw, target);
                     // 单源 HEVC 的带内参数集可在每段重编码时重新定义；共用配置或写入样本描述时则须与探测结果一致。
                     if ((context.Joined || !encoding.Hevc || encoding.HevcRenumbering is not null) &&
                         !encoder.ParameterSets.SequenceEqual(target is null ? encoding.EncodedParameterSets

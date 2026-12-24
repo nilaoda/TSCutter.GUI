@@ -13,6 +13,14 @@ internal unsafe delegate void EncodedPacketHandler(AVPacket* packet);
 internal readonly record struct DolbyVisionRecord(byte Profile, bool Rpu, bool EnhancementLayer, bool BaseLayer,
     byte Compatibility, byte Compression);
 
+/// <summary>MPEG-2 软下拉的重复方式：隔行序列重复一场，逐行序列重复一到两帧。</summary>
+internal enum Mpeg2Pulldown
+{
+    None,
+    Field,
+    Frame
+}
+
 /// <summary>
 /// 一段边界画面的编码会话，所有会话使用同一配置。不使用 B 帧，编码顺序等于显示顺序，
 /// 解码时间戳由调用方按相邻复制区推导。
@@ -26,6 +34,9 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     private const int AV_CODEC_FLAG_INTERLACED_ME = 1 << 29;
     private AVCodecContext* context;
     private AVFieldOrder fieldOrder;
+    private Mpeg2Pulldown pulldown;
+    // 已送入、尚未输出的软下拉画面的场序与重复标记，按 PTS 取回。
+    private readonly Dictionary<long, (bool TopFieldFirst, bool RepeatFirstField)> repeats = [];
     private bool dolbyVision;
     private bool inferredProfile8;
     private readonly Packet output = new();
@@ -73,13 +84,26 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     /// <param name="sourceBitrate">切点附近原视频的码率（bit/s，0 表示未知），用于限定重编码码率上限。</param>
     /// <param name="mpeg2Sequence">MPEG-2 源的序列头，low_delay 等按它设置；为空时取流参数中的附加数据。</param>
     /// <param name="followSourceFrameRate">H.264 源 SPS 声明固定帧率时，重编码段同样声明。</param>
+    /// <param name="pulldown">MPEG-2 软下拉：按逐行画面编码，并写入各画面的场序与重复标记。</param>
     public static FrameAccurateVideoEncoder Open(AVStream* stream, int parameterSetId, bool hevc, bool highTier,
         AVFieldOrder fieldOrder, long sourceBitrate, AVFrame* firstFrame = null, H264RefreshTarget? refresh = null,
-        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence = null, bool followSourceFrameRate = true)
+        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence = null, bool followSourceFrameRate = true,
+        Mpeg2Pulldown pulldown = Mpeg2Pulldown.None)
     {
+        if (pulldown != Mpeg2Pulldown.None)
+        {
+            // 隔行序列的编码高度按 32 行对齐，逐行序列按 16 行对齐；两者不同时不能把逐行编码的画面标为隔行序列。
+            if (pulldown == Mpeg2Pulldown.Field && (stream->codecpar->height + 15) / 16 % 2 != 0)
+                throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.Pulldown);
+            fieldOrder = AVFieldOrder.AV_FIELD_PROGRESSIVE;
+        }
         if (refresh is null)
-            return OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, null, 0,
+        {
+            var opened = OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, null, 0,
                 mpeg2Sequence, followSourceFrameRate);
+            opened.pulldown = pulldown;
+            return opened;
+        }
         var chromaOffset = refresh.Pps.ChromaQpOffset;
         for (var attempt = 0; ; attempt++)
         {
@@ -429,6 +453,9 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             : VideoBitstream.ReadMpeg2Sequence(new ReadOnlySpan<byte>(source->extradata, source->extradata_size));
         if (sequence?.LowDelay == true)
             context->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        // 软下拉时按画面数统计的平均帧率低于声明值，也不一定是编码器接受的标准帧率。
+        if (sequence?.FrameRate is { } declared)
+            context->framerate = new AVRational { num = declared.Num, den = declared.Den };
         var rate = context->framerate;
         context->time_base = new AVRational { num = rate.den, den = rate.num };
         // mpeg2video 的 GOP 上限为 600 帧；超过时插入新的闭合 GOP。
@@ -596,6 +623,27 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             FF.av_shrink_packet(packet, size);
     }
 
+    /// <summary>画面的软下拉重复方式；没有重复时为 None。</summary>
+    internal static Mpeg2Pulldown PulldownOf(AVFrame* frame) => frame->repeat_pict switch
+    {
+        0 => Mpeg2Pulldown.None,
+        1 => Mpeg2Pulldown.Field,
+        _ => Mpeg2Pulldown.Frame
+    };
+
+    /// <summary>
+    /// MPEG-2 画面能否由当前会话编码：重复方式或隔行场序与会话不同时，须结束会话并按该画面重新打开。
+    /// 没有重复的逐行画面可由任何会话编码。
+    /// </summary>
+    public bool Accepts(AVFrame* frame)
+    {
+        var repeat = PulldownOf(frame);
+        if (repeat != Mpeg2Pulldown.None)
+            return repeat == pulldown;
+        var order = FrameAccurateExportService.FieldOrder(frame);
+        return order == AVFieldOrder.AV_FIELD_PROGRESSIVE || order == fieldOrder;
+    }
+
     /// <summary>送入解码帧；帧的显示时间戳保持源时间基。</summary>
     public void Send(AVFrame* frame, EncodedPacketHandler write, bool forceKey = false)
     {
@@ -608,9 +656,13 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             if (fieldOrder != AVFieldOrder.AV_FIELD_PROGRESSIVE &&
                 FrameAccurateExportService.FieldOrder(frame) is var order && order != AVFieldOrder.AV_FIELD_PROGRESSIVE && order != fieldOrder)
                 throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, "field order");
-            // 软 3:2 下拉（重复场）的显示时长无法在重编码画面中保持。
-            if (frame->repeat_pict != 0)
+            // 软下拉只能在 MPEG-2 会话中写回重复标记，其他编码的重编码画面无法保持。
+            if (PulldownOf(frame) is var repeat && repeat != Mpeg2Pulldown.None && repeat != pulldown)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.Pulldown);
+            // 隔行序列记录首先显示的场；逐行序列中该标志表示重复两帧，没有重复时必须为 0。
+            if (pulldown != Mpeg2Pulldown.None)
+                repeats[frame->pts] = (pulldown == Mpeg2Pulldown.Field
+                    ? (frame->flags & FF.AV_FRAME_FLAG_TOP_FIELD_FIRST) != 0 : frame->repeat_pict >= 4, repeat != Mpeg2Pulldown.None);
             // 杜比视界素材的每一帧都必须带有可重新生成 RPU 的元数据；非杜比素材出现杜比元数据时不能静默丢弃。
             var metadata = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
             if (dolbyVision != (metadata != null) ||
@@ -643,6 +695,10 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             {
                 if (context->codec_id == AVCodecID.AV_CODEC_ID_H264)
                     RemoveEncoderInfo(packet);
+                if (pulldown != Mpeg2Pulldown.None && !(repeats.Remove(packet->pts, out var flags) &&
+                        VideoBitstream.SetMpeg2Pulldown(new Span<byte>(packet->data, packet->size),
+                            pulldown == Mpeg2Pulldown.Frame, flags.TopFieldFirst, flags.RepeatFirstField)))
+                    throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, "pulldown flags");
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
                 write(packet);

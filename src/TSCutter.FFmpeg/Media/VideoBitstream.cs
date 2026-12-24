@@ -559,6 +559,52 @@ internal static class VideoBitstream
     {
         /// <summary>序列扩展的 low_delay：码流不含 B 帧，解码器收到画面即输出。</summary>
         public bool LowDelay => Extension is { Length: >= 10 } extension && (extension[9] & 0x80) != 0;
+
+        /// <summary>
+        /// 声明的帧率：序列头中的标准帧率乘以序列扩展的比例；保留值为 null。软下拉时为重复之后的显示帧率，
+        /// 高于按画面数统计的平均帧率。
+        /// </summary>
+        public (int Num, int Den)? FrameRate
+        {
+            get
+            {
+                (int Num, int Den)? standard = (Header[7] & 0x0F) switch
+                {
+                    1 => (24000, 1001), 2 => (24, 1), 3 => (25, 1), 4 => (30000, 1001),
+                    5 => (30, 1), 6 => (50, 1), 7 => (60000, 1001), 8 => (60, 1),
+                    _ => null
+                };
+                return standard is { } rate && Extension is { Length: >= 10 } extension
+                    ? (rate.Num * (((extension[9] >> 5) & 3) + 1), rate.Den * ((extension[9] & 0x1F) + 1)) : standard;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把软下拉标记写入编码器按逐行序列输出的画面：图像编码扩展的 top_field_first 与 repeat_first_field，
+    /// 以及序列扩展（包内有时）的 progressive_sequence。逐行画面只用帧预测与帧 DCT，
+    /// progressive_sequence 改为 0 不影响宏块语法；没有图像编码扩展时返回 false。
+    /// </summary>
+    public static bool SetMpeg2Pulldown(Span<byte> data, bool progressiveSequence, bool topFieldFirst, bool repeatFirstField)
+    {
+        for (var start = FindStartCode(data, 0); start >= 0 && start + 8 < data.Length; start = FindStartCode(data, start + 3))
+        {
+            var code = data[start + 3];
+            if (code is >= 0x01 and <= 0xAF)
+                return false;
+            if (code != 0xB5)
+                continue;
+            switch (data[start + 4] >> 4)
+            {
+                case 1:
+                    data[start + 5] = (byte)(data[start + 5] & ~0x08 | (progressiveSequence ? 0x08 : 0));
+                    break;
+                case 8:
+                    data[start + 7] = (byte)(data[start + 7] & ~0x82 | (topFieldFirst ? 0x80 : 0) | (repeatFirstField ? 0x02 : 0));
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>读取包内首个序列头及其扩展；没有序列头时返回 null。</summary>
