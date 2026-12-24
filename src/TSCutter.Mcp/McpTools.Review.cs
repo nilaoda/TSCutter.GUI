@@ -115,6 +115,7 @@ internal static partial class McpTools
         {
             using var reader = new FrameSnapshotReader(index, token);
             var decoded = 0;
+            var blackNoted = false;
             var total = rows.Sum(row => row.Frames.Count(frame => frame is not null));
             for (var offset = 0; offset < rows.Count; offset += ReviewRowsPerImage)
             {
@@ -124,6 +125,7 @@ internal static partial class McpTools
                     .ToArray();
                 var tiles = new List<Frame?>(frames.Length);
                 var failed = new bool[frames.Length];
+                var black = new string[frames.Length];
                 SheetLayout? planned = null;
                 try
                 {
@@ -147,7 +149,10 @@ internal static partial class McpTools
                         status.Report("frames", "Decoding boundary frames", ++decoded * 100.0 / total);
                     }
                     for (var i = 0; i < frames.Length; i++)
+                    {
                         failed[i] = frames[i] is not null && tiles[i] is null;
+                        black[i] = BrightenIfBlack(tiles[i]);
+                    }
                     if (planned is { } sheet)
                         images.Add(ImageContentBlock.FromBytes(ContactSheet.Compose(tiles, 4, sheet.TileWidth, sheet.TileHeight,
                             SheetQuality, labels: frames.Select(frame => frame is { } known ? McpClock(index.Seconds(known.Pts)) : "").ToArray(),
@@ -162,6 +167,11 @@ internal static partial class McpTools
                 text.AppendLine(images.Count == offset / ReviewRowsPerImage + 1
                     ? $"Image {offset / ReviewRowsPerImage + 1}:"
                     : $"Image {offset / ReviewRowsPerImage + 1} is missing: none of its frames could be decoded.");
+                if (!blackNoted && black.Any(mark => mark.Length > 0))
+                {
+                    text.AppendLine(BlackTileNote);
+                    blackNoted = true;
+                }
                 for (var r = 0; r < group.Length; r++)
                 {
                     var row = group[r];
@@ -169,7 +179,7 @@ internal static partial class McpTools
                     var cells = row.Frames.Select((frame, i) => frame is { } known
                         ? string.Create(CultureInfo.InvariantCulture,
                             $"{McpClock(index.Seconds(known.Pts))} pts {known.Pts} {(row.Borders[i] == TileBorder.Kept ? "kept" : "cut")}" +
-                            $"{(failed[r * 4 + i] ? ", could not be decoded" : "")}")
+                            $"{black[r * 4 + i]}{(failed[r * 4 + i] ? ", could not be decoded" : "")}")
                         : "none");
                     text.AppendLine(CultureInfo.InvariantCulture,
                         $"Row {offset + r + 1}: clip {row.Clip}{name} {(row.Start ? "start" : "end")}: {string.Join("; ", cells)}");

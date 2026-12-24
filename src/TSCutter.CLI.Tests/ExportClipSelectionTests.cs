@@ -58,6 +58,7 @@ public sealed class ExportClipSelectionTests : IDisposable
             {
                 Name = clip.Name, Notes = index == 0 ? "opening" : "",
                 StartTime = clip.First / 25.0, EndTime = (clip.End - 1) / 25.0,
+                StartPts = clip.First * 3600, EndPts = (clip.End - 1) * 3600,
                 StartPosition = Position(clip.First), EndPosition = Position(clip.End),
                 IsSelected = index == 1, NeedsBoundaryReview = index == 0
             })]
@@ -123,6 +124,8 @@ public sealed class ExportClipSelectionTests : IDisposable
             Assert.Equal("opening", rows[0].Text("notes"));
             Assert.Equal(2.4, rows[0].GetProperty("start").GetDouble(), 6);
             Assert.Equal(2.76, rows[0].GetProperty("end").GetDouble(), 6);
+            Assert.Equal(60 * 3600, rows[0].GetProperty("start_pts").GetInt64());
+            Assert.Equal(69 * 3600, rows[0].GetProperty("end_pts").GetInt64());
         }
     }
 
@@ -292,7 +295,7 @@ public sealed class ExportClipSelectionTests : IDisposable
         var listed = await CallAsync("read_project", new { file = project });
         Assert.True(listed.IsError != true, Text(listed));
         Assert.Contains("Timeline clips", Text(listed));
-        Assert.Contains("  2. Ep1  00:00:00.400 – 00:00:00.760 [selected]", Text(listed));
+        Assert.Matches(@"  2\. Ep1  00:00:00\.400 \(pts 36000\) – 00:00:00\.760 \(pts 68400\) \[selected\]", Text(listed));
         Assert.Contains("  4. (no name)", Text(listed));
         Assert.Contains("Notes: opening", Text(listed));
 

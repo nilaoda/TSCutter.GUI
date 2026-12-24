@@ -74,7 +74,7 @@ internal static partial class McpTools
                     flags.Add("needs review");
                 var flagText = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : "";
                 text.AppendLine(CultureInfo.InvariantCulture,
-                    $"  {clip.Number}. {(clip.Name.Length > 0 ? clip.Name : "(no name)")}  {ClipTime(clip.Start)} – {ClipTime(clip.End)}{flagText}");
+                    $"  {clip.Number}. {(clip.Name.Length > 0 ? clip.Name : "(no name)")}  {ClipTime(clip.Start, clip.StartPts)} – {ClipTime(clip.End, clip.EndPts)}{flagText}");
                 if (!string.IsNullOrWhiteSpace(clip.Notes))
                     text.AppendLine(CultureInfo.InvariantCulture, $"      Notes: {clip.Notes.Trim().ReplaceLineEndings(" ")}");
             }
@@ -107,7 +107,9 @@ internal static partial class McpTools
                 return "Yes";
             return scope.AllowsInput(source) ? "No" : "No (it is outside the folders this server can use)";
         }
-        static string ClipTime(double? seconds) => seconds is { } value ? TsCheckEvent.FormatTime(value) : "end of file";
+        static string ClipTime(double? seconds, long? pts) => seconds is { } value && pts is { } known
+            ? string.Create(CultureInfo.InvariantCulture, $"{TsCheckEvent.FormatTime(value)} (pts {known})")
+            : "end of file";
     }
 
     /// <summary>
