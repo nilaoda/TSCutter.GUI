@@ -189,6 +189,48 @@ public sealed class RemuxExportServiceTests
             AudioStreamParameters.IsIncomplete(((AVFormatContext*)input)->streams[1]->codecpar);
     }
 
+    /// <summary>
+    /// M2TS 把 AAC 声明为私有数据，剪辑中到探测范围之后才有声音时仍要识别出来；所选范围内没有声音时不写入音轨。
+    /// </summary>
+    [RemuxExportFact]
+    public async Task PrivateDataAudioThatStartsLateIsIdentified()
+    {
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var audio = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        using var source = new TemporaryOutput("m2ts");
+        await muxer.ExportAsync(new(source.Path, "m2ts",
+            [new(video, video.Streams[0], "", "", 0, false, false),
+             new(audio, audio.Streams.First(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_AAC), "", "", 14_000, false, false)]));
+        int pid;
+        int expected;
+        using (var input = InterruptibleInputFormatContext.Open(source.Path, static () => false))
+        {
+            input.LoadStreamInfo();
+            pid = input.Streams[1].Id;
+            AudioStreamParameters.Recover(input, [1], default);
+            input.SeekFrame(0, -1);
+            expected = input.ReadPackets().Count(packet => packet.StreamIndex == 1);
+        }
+        var data = File.ReadAllBytes(source.Path);
+        var firstAudio = Enumerable.Range(0, data.Length / 192).Select(index => index * 192)
+            .First(offset => ((data[offset + 5] & 0x1F) << 8 | data[offset + 6]) == pid);
+
+        using var target = new TemporaryOutput("mkv");
+        foreach (var (length, tracks) in new[] { (data.Length, 2), (firstAudio, 1) })
+        {
+            await muxer.ExportTransportAsync(source.Path, target.Path, "mkv", new MemoryStream(data, 0, length), null, default,
+                reopenClip: () => new MemoryStream(data, 0, length));
+            using var output = InterruptibleInputFormatContext.Open(target.Path, static () => false);
+            output.LoadStreamInfo();
+            Assert.Equal(tracks, output.Streams.Count);
+            if (tracks == 1)
+                continue;
+            Assert.InRange(FirstPacketSeconds(target.Path)[1], 13.9, 14.1);
+            Assert.Equal(expected, HashPackets(target.Path, 0, 200, streamIndex: 1).Length);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

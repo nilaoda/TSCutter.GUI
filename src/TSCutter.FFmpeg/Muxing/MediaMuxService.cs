@@ -65,11 +65,15 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         {
             input.CheckReadFailure();
         }
+        // 剪辑流不能定位，探测范围之后才有数据的私有数据流到源文件中识别是不是音频。
+        var kept = input.Streams.Where(stream => !excludedPids.Contains(stream.Id)).ToArray();
+        var identified = LateAudioParameters.IdentifyFromSamples(input, kept.Select(stream => stream.Index), sourcePath, token);
         // 探测范围之后才有数据的音轨从另一份剪辑流取得参数；整个剪辑中都没有数据的音轨不输出。
         var emptyPids = new HashSet<int>();
-        if (reopenClip is not null && !rebuildsAudio)
+        if (reopenClip is null || rebuildsAudio)
+            LateAudioParameters.CompleteFromSamples(input, identified, sourcePath, token);
+        else
         {
-            var kept = input.Streams.Where(stream => !excludedPids.Contains(stream.Id)).ToArray();
             var empty = LateAudioParameters.Complete(input, kept.Select(stream => stream.Index), reopenClip, token);
             emptyPids.UnionWith(kept.Where(stream => empty.Contains(stream.Index)).Select(stream => stream.Id));
             // 音轨在剪辑边界处可能只有不完整的一帧，参数从来源的其他位置取得。
