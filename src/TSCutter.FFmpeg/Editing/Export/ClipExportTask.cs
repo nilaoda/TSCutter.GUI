@@ -17,7 +17,14 @@ internal readonly record struct ClipSpan(double Start, double? End, long? StartP
 
 /// <summary>剪辑计划：执行的任务、请求的区间与实际采用的保留段。</summary>
 internal sealed record CutPlan(ClipExportTask Task, bool Remove, bool FrameAccurate, IReadOnlyList<ClipSpan> Requested,
-    IReadOnlyList<ClipSpan> Kept, IReadOnlyList<ClipSpan> Removed);
+    IReadOnlyList<ClipSpan> Kept, IReadOnlyList<ClipSpan> Removed)
+{
+    /// <summary>
+    /// 按工程导出时，剪辑实际采用的轨道、语言与音轨重建设置，见 <see cref="ProjectExportPlanner.AppliedSettings"/>；只供报告使用，
+    /// 先剪辑再封装为其他容器时，<see cref="Task"/> 中没有这些设置。
+    /// </summary>
+    public ClipExportPlan? Applied { get; init; }
+}
 
 /// <summary>
 /// 一个输出文件的导出任务：剪辑的导出项，或先剪辑为 TS 再封装为其他容器的组合。

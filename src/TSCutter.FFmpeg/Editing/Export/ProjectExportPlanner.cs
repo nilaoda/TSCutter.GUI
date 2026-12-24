@@ -423,11 +423,17 @@ internal static class ProjectExportPlanner
                     }
                 }
 
+                if (!remuxAfter && options.Prepare is { } prepare)
+                    task = await prepare(task, project.PreviewSelection?.ProgramId);
+                // TS 的帧精确剪辑只写出所剪视频所在的节目。
+                var applied = task.Plan!;
+                var writtenProgram = frameAccurate && sourceTs is not null ? project.PreviewSelection?.ProgramId : applied.ProgramId;
+                if (writtenProgram is not null && (applied.ExcludedPids.Count > 0 || applied.AudioLanguages is not null || applied.AudioRebuild is not null))
+                    tsCatalog ??= await ClipCutPlanning.ReadTsCatalogAsync(inputPath, token);
+                applied = AppliedSettings(applied, writtenProgram, tsCatalog);
                 if (remuxAfter)
                     task = task.ThenRemux(finalOutput, container);
-                else if (options.Prepare is { } prepare)
-                    task = await prepare(task, project.PreviewSelection?.ProgramId);
-                plans.Add(new CutPlan(task, remove, frameAccurate, requested, kept, removedSpans));
+                plans.Add(new CutPlan(task, remove, frameAccurate, requested, kept, removedSpans) { Applied = applied });
             }
         }
         finally
@@ -435,6 +441,40 @@ internal static class ProjectExportPlanner
             clipIndex?.Dispose();
         }
         return plans;
+    }
+
+    /// <summary>
+    /// 从规划中去掉实际不起作用的轨道设置，供报告使用。工程可以保存多个节目的设置，只写出 <paramref name="programId"/> 时，
+    /// 属于其他节目的不起作用；已排除的音轨不改写语言，也不重建。
+    /// </summary>
+    internal static ClipExportPlan AppliedSettings(ClipExportPlan plan, int? programId, TsCheckResult? catalog)
+    {
+        var other = new HashSet<int>();
+        if (programId is { } written && catalog?.Programs.TryGetValue(written, out var program) == true)
+        {
+            other.UnionWith(catalog.Programs.Values.SelectMany(item => item.StreamDefinitions.Keys));
+            other.ExceptWith(program.StreamDefinitions.Keys);
+        }
+        var excluded = new HashSet<int>(plan.ExcludedPids);
+        var merges = new List<ChannelMergeSettings>();
+        foreach (var merge in plan.AudioRebuild?.Merges ?? [])
+        {
+            if (programId is not null && merge.ProgramId != programId)
+                continue;
+            if (!excluded.Contains(merge.AnchorPid))
+                merges.Add(merge);
+            // 不输出合并的新音轨时，由它取代的来源也不输出。
+            else if (!merge.KeepOriginal)
+                excluded.UnionWith(merge.SourcePids);
+        }
+        var tracks = plan.AudioRebuild?.Tracks.Where(track => !excluded.Contains(track.Pid) && !other.Contains(track.Pid)) ?? [];
+        var languages = plan.AudioLanguages?.Where(entry => !excluded.Contains(entry.Key) && !other.Contains(entry.Key)).ToDictionary();
+        return plan with
+        {
+            ExcludedPids = excluded.Except(other).Order().ToArray(),
+            AudioRebuild = AudioRebuildPlan.Create(tracks, merges),
+            AudioLanguages = languages is { Count: > 0 } ? languages : null
+        };
     }
 
     /// <summary>

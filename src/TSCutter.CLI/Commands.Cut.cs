@@ -37,11 +37,8 @@ internal sealed record CutOutputOptions(IReadOnlyList<int>? ExcludedPids, int Au
     /// <summary>转码的杜比 E 轨（PID）；没有时为 null。</summary>
     public IReadOnlyList<int>? DolbyEPids { get; init; }
 
-    /// <summary>合并为 5.1 的三条立体声音轨；不合并时为 null。</summary>
-    public MergeMapping? Merge { get; init; }
-
-    /// <summary>合并的映射与分析推出的映射一致；为假表示按 --merge-unverified 合并。</summary>
-    public bool MergeVerified { get; init; }
+    /// <summary>合并的映射与分析推出的映射一致；为假表示按 --merge-unverified 合并。不合并，或映射取自工程而没有分析时为 null。</summary>
+    public bool? MergeVerified { get; init; }
 
     /// <summary>交给导出规划的轨道与音频设置。</summary>
     public ClipOutputSettings Settings => new(ExcludedPids, AudioDelayMs, AudioDelayProgramId, Rebuild, Processing)
@@ -227,11 +224,7 @@ internal static partial class Commands
                 modifiers = done;
                 flacFiles = published;
             }, overwrite);
-            // 导出范围内没有承载这些音轨的节目表时，重建不会生效：输出照常完成，在标准错误中说明。
-            if (options.DolbyEPids is not null && !modifiers.HasFlag(ExportModifiers.DolbyETranscoded))
-                CLIConsole.Warning(text.String_Cut_DolbyENotApplied);
-            if (options.Merge is not null && !modifiers.HasFlag(ExportModifiers.ChannelsMerged))
-                CLIConsole.Warning(text.String_Cut_MergeNotApplied);
+            WarnRebuildNotApplied(text, options, modifiers);
             WriteCutSummary(text, plan, outputPath, json, flacFiles, options);
             return ExitCodes.Success;
         }
@@ -245,6 +238,15 @@ internal static partial class Commands
         {
             index?.Dispose();
         }
+    }
+
+    /// <summary>导出范围内没有承载这些音轨的节目表时，重建不会生效：输出照常完成，在标准错误中说明。</summary>
+    private static void WarnRebuildNotApplied(CLIText text, CutOutputOptions options, ExportModifiers modifiers)
+    {
+        if (options.Rebuild is { HasDolbyE: true } && !modifiers.HasFlag(ExportModifiers.DolbyETranscoded))
+            CLIConsole.Warning(text.String_Cut_DolbyENotApplied);
+        if (options.Rebuild is { HasMerges: true } && !modifiers.HasFlag(ExportModifiers.ChannelsMerged))
+            CLIConsole.Warning(text.String_Cut_MergeNotApplied);
     }
 
     /// <summary>
@@ -429,8 +431,7 @@ internal static partial class Commands
         {
             Rebuild = AudioRebuildPlan.Create(prepared.DolbyE, mergeSettings is null ? null : [mergeSettings]),
             DolbyEPids = prepared.DolbyEPids,
-            Merge = mapping,
-            MergeVerified = verified
+            MergeVerified = mergeSettings is null ? null : verified
         };
     }
 
@@ -718,11 +719,22 @@ internal static partial class Commands
                 return row;
             });
             json["dolby_e_keep"] = JsonNumbers(dolbyTracks.Where(track => track.KeepOriginal).Select(track => track.Pid));
-            json["merge_stereo"] = options?.Merge is { } mapping ? JsonMergeMapping(mapping) : null;
-            json["merge_verified"] = options?.Merge is null ? (bool?)null : options.MergeVerified;
             var mergeSettings = options?.Rebuild?.Merges ?? [];
-            json["merge_output"] = JsonRows(mergeSettings.SelectMany(settings => settings.Outputs.Where(output => output.Enabled)),
-                JsonAudioOutput);
+            json["merge_stereo"] = mergeSettings.Count == 0 ? null : JsonRows(mergeSettings.SelectMany(settings => settings.Sources
+                .Select(source => (settings.ProgramId, Source: source))), entry => new JsonObject
+            {
+                ["program"] = entry.ProgramId,
+                ["pid"] = entry.Source.Pid,
+                ["swap"] = entry.Source.Swap
+            });
+            json["merge_verified"] = options?.MergeVerified;
+            json["merge_output"] = JsonRows(mergeSettings.SelectMany(settings => settings.Outputs
+                .Where(output => output.Enabled).Select(output => (settings.ProgramId, Output: output))), entry =>
+            {
+                var row = JsonAudioOutput(entry.Output);
+                row["program"] = entry.ProgramId;
+                return row;
+            });
             json["merge_keep"] = JsonRows(mergeSettings, settings => settings.KeepOriginal);
             json["audio_delay_seconds"] = options is { AudioDelayMs: not 0 } delay ? delay.AudioDelayMs / 1000.0 : (double?)null;
             json["audio_delay_program"] = options is { AudioDelayMs: not 0 } delayedOptions ? delayedOptions.AudioDelayProgramId : null;
@@ -754,16 +766,15 @@ internal static partial class Commands
             if (track.KeepOriginal)
                 WriteTextField(text.String_Cut_DolbyEKeep, Pid(track.Pid));
         }
-        if (options?.Merge is { } merged)
+        foreach (var settings in options?.Rebuild?.Merges ?? [])
         {
-            WriteTextField(text.String_Cut_MergeStereo, merged.Text);
-            WriteTextField(text.String_Cut_MergeVerified, YesNo(text, options.MergeVerified));
-            foreach (var settings in options.Rebuild?.Merges ?? [])
-            {
-                foreach (var output in settings.Outputs.Where(output => output.Enabled))
-                    WriteTextField(text.String_Cut_MergeOutput, AudioOutputSpec.Format(output));
-                WriteTextField(text.String_Cut_MergeKeep, YesNo(text, settings.KeepOriginal));
-            }
+            WriteTextField(text.String_Cut_MergeStereo,
+                new MergeMapping(settings.Sources.Select(source => (source.Pid, source.Swap)).ToArray()).Text);
+            if (options!.MergeVerified is { } verified)
+                WriteTextField(text.String_Cut_MergeVerified, YesNo(text, verified));
+            foreach (var output in settings.Outputs.Where(output => output.Enabled))
+                WriteTextField(text.String_Cut_MergeOutput, AudioOutputSpec.Format(output));
+            WriteTextField(text.String_Cut_MergeKeep, YesNo(text, settings.KeepOriginal));
         }
         if (options is { AudioDelayMs: not 0 } delayed)
         {
