@@ -107,7 +107,8 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
         Program = Percent<TsFilterProgress>(progress, value => value.Percent),
         Merge = Percent<TsClipMergeProgress>(progress, value => value.Percent),
         Remux = Percent<RemuxExportProgress>(progress, value => value.Percent),
-        FrameAccurate = Percent<FrameAccurateExportProgress>(progress, value => value.Percent)
+        FrameAccurate = Percent<FrameAccurateExportProgress>(progress, value => value.Percent),
+        SubtitleLookback = progress as IProgress<bool>
     };
 
     private static IProgress<T>? Percent<T>(IProgress<double>? progress, Func<T, double> select) =>
@@ -142,6 +143,17 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
     /// <summary>剪辑后再封装时剪辑任务的占位路径：不会写出这个文件，所在目录用作独立 FLAC 的工作目录。</summary>
     public static string TemporaryCutPath(string outputPath, string sourceTs) =>
         Path.Combine(Path.GetDirectoryName(outputPath)!, $".tscutter-cut-{Guid.NewGuid():N}", $"clip.{sourceTs}");
+}
+
+/// <summary>导出任务的进度：百分比，以及当前是否在读取片段开始前的字幕；两者各自更新，报告时沿用另一项最近的值。</summary>
+internal sealed class ClipTaskProgress(Action<double, bool> report) : IProgress<double>, IProgress<bool>
+{
+    private double percent;
+    private bool reading;
+
+    public void Report(double value) => report(percent = value, reading);
+
+    void IProgress<bool>.Report(bool value) => report(percent, reading = value);
 }
 
 /// <summary>在报告线程上直接执行回调，避免进度消息在任务结束后才送出。</summary>

@@ -82,8 +82,9 @@ internal static partial class Commands
             ProtectedPaths = protectedPaths,
             EnsureFFmpeg = ffmpegLoaded ? null : new FFmpegLoader(text, ffmpegRoot).Ensure,
             Progress = index => status.Enabled
-                ? new ImmediateProgress<double>(percent => status.Report("export",
-                    text.String_Export_Progress(index + 1, tasks.Count, Path.GetFileName(tasks[index].OutputPath)), percent))
+                ? new ClipTaskProgress((percent, readingSubtitles) => status.Report("export",
+                    text.String_Export_Progress(index + 1, tasks.Count, Path.GetFileName(tasks[index].OutputPath)), percent,
+                    readingSubtitles ? text.String_Progress_ReadingSubtitles : null))
                 : null,
             ItemEnded = _ => status.End(),
             Completed = (_, modifiers, published) => completed?.Invoke(modifiers, published),

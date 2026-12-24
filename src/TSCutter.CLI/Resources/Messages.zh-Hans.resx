@@ -51,6 +51,7 @@
   <data name="String.Parameters.Progress" xml:space="preserve"><value>进度输出：auto（默认，仅在标准错误接到终端时显示进度条）、plain（每次更新一行文字）、json（每行一个 JSON 对象）或 never。默认值可由 TSCUTTER_PROGRESS 设置。</value></data>
   <data name="String.Parameters.ProgressOutput" xml:space="preserve"><value>把进度写到这个文件或管道，而不是标准错误；未指定 --progress plain 时使用 json。</value></data>
   <data name="String.Progress.Remaining" xml:space="preserve"><value>剩余 {0}</value></data>
+  <data name="String.Progress.ReadingSubtitles" xml:space="preserve"><value>正在读取之前的字幕</value></data>
   <data name="String.Progress.OutputNeedsProgress" xml:space="preserve"><value>--progress-output 不能与 --progress never 同时使用。</value></data>
   <data name="String.Progress.OutputFailed" xml:space="preserve"><value>无法打开进度输出 {0}：{1}</value></data>
   <data name="String.Progress.OutputIsCommandFile" xml:space="preserve"><value>--progress-output 不能是本命令读取或写入的文件：{0}</value></data>

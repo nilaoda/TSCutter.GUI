@@ -12,6 +12,8 @@ internal sealed record ClipExportProgress
     public IProgress<TsClipMergeProgress>? Merge { get; init; }
     public IProgress<RemuxExportProgress>? Remux { get; init; }
     public IProgress<FrameAccurateExportProgress>? FrameAccurate { get; init; }
+    /// <summary>片段开始前读取更早的字幕较慢时报告 true，读完报告 false。</summary>
+    public IProgress<bool>? SubtitleLookback { get; init; }
 }
 
 /// <summary>执行已确定的导出路由，按规划接入音轨重建、轨道删除与输出处理。</summary>
@@ -94,14 +96,17 @@ internal static class ClipExportExecutor
         CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, Stream? transport,
         PgsClipSubtitles? subtitles = null)
     {
+        subtitles?.Lookback = progress.SubtitleLookback;
         switch (plan.Route)
         {
             case ClipExportRoute.FrameAccurate:
-                return await new FrameAccurateExportService().ExportAsync(plan.FrameAccurate!, progress.FrameAccurate,
+                return await new FrameAccurateExportService { SubtitleLookback = progress.SubtitleLookback }.ExportAsync(
+                    plan.FrameAccurate!, progress.FrameAccurate,
                     token, check, tables, plan.UseRecoveredProgram, transport,
                     subtitles is null ? null : subtitles.BeginSegmentAt).ConfigureAwait(false);
             case ClipExportRoute.Remux:
-                return await new RemuxExportService().ExportAsync(plan.Remux!, progress.Remux, token, check).ConfigureAwait(false);
+                return await new RemuxExportService { SubtitleLookback = progress.SubtitleLookback }.ExportAsync(
+                    plan.Remux!, progress.Remux, token, check).ConfigureAwait(false);
             case ClipExportRoute.Merge:
                 await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
                     plan.AddProgramTables, check, tables, transport,

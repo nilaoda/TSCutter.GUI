@@ -73,6 +73,9 @@ internal sealed unsafe class PgsClipSubtitles : IDisposable
     /// <summary>据以定位片段起点的视频轨道；封装时用它的画面调用 <see cref="Advance"/>。</summary>
     public int VideoPid { get; }
 
+    /// <summary>回看较慢时的提示，见 <see cref="SubtitleLookbackNotice"/>。</summary>
+    public IProgress<bool>? Lookback { get; set; }
+
     /// <summary>
     /// 打开来源；没有 PGS 轨道，或来源无法读取时返回 null，不影响导出。流类型来自文件开头的节目表，不探测各轨道的参数。
     /// </summary>
@@ -159,6 +162,7 @@ internal sealed unsafe class PgsClipSubtitles : IDisposable
 
     private void Begin(long startPts, long correction, bool startsAtPicture)
     {
+        using var notice = SubtitleLookbackNotice.Begin(Lookback);
         IReadOnlyDictionary<int, Start> starts = new Dictionary<int, Start>();
         foreach (var lookback in Lookbacks)
         {

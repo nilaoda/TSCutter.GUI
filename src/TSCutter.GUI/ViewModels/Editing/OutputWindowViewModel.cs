@@ -65,6 +65,11 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     [NotifyPropertyChangedFor(nameof(SpeedStr))]
     public partial double Speed { get; set; }
 
+    /// <summary>正在读取片段开始前的字幕，导出进度暂时不前进；此时代替速度显示说明。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SpeedStr))]
+    public partial bool IsReadingSubtitles { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemainingTimeStr))]
     public partial double RemainingSeconds { get; set; }
@@ -86,7 +91,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     public string QueueProgressStr => $"{CurrentTaskIndex} / {TotalTasks}";
 
     public string PercentStr => $"{Percent:0.00}%";
-    public string SpeedStr => $"{CommonUtil.FormatFileSize(Speed)}/s";
+    public string SpeedStr => IsReadingSubtitles ? LocalizationManager.Instance.String_Output_ReadingSubtitles
+        : $"{CommonUtil.FormatFileSize(Speed)}/s";
     public string RemainingTimeStr => FormatRemainingTime(RemainingSeconds);
 
     public int? ProgramId { get; set; }
@@ -622,7 +628,10 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         _exportModifiers = ExportModifiers.None;
         try
         {
-            _exportModifiers = await job.ExecuteAsync(CreateExportProgress(job.Plan.Route, ++_copyGeneration), _cts.Token, session);
+            _exportModifiers = await job.ExecuteAsync(CreateExportProgress(job.Plan.Route, ++_copyGeneration) with
+            {
+                SubtitleLookback = new Progress<bool>(reading => _ = ShowSubtitleLookbackAsync(reading))
+            }, _cts.Token, session);
         }
         catch (AudioRebuildFailedException failed)
         {
@@ -675,6 +684,28 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         // 服务已关闭输出并完成临时文件替换，检测收尾也留在工作线程。
         if (session is not null)
             await Task.Run(session.Complete);
+    }
+
+    private static readonly TimeSpan MinimumSubtitleNotice = TimeSpan.FromMilliseconds(600);
+    private long _subtitleNoticeStarted;
+    private int _subtitleNoticeVersion;
+
+    /// <summary>显示或收起读取字幕的说明；至少显示一小段时间，连续几个片段都要读取时不反复闪烁。</summary>
+    internal async Task ShowSubtitleLookbackAsync(bool reading)
+    {
+        var version = ++_subtitleNoticeVersion;
+        if (reading)
+        {
+            if (!IsReadingSubtitles)
+                _subtitleNoticeStarted = Stopwatch.GetTimestamp();
+            IsReadingSubtitles = true;
+            return;
+        }
+        var left = MinimumSubtitleNotice - Stopwatch.GetElapsedTime(_subtitleNoticeStarted);
+        if (left > TimeSpan.Zero)
+            await Task.Delay(left);
+        if (version == _subtitleNoticeVersion)
+            IsReadingSubtitles = false;
     }
 
     private ClipExportProgress CreateExportProgress(ClipExportRoute route, int generation)
