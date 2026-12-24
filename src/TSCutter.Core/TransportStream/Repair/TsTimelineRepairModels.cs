@@ -37,11 +37,22 @@ public sealed class TsTimelineRepairIssue
     public required int PcrPid { get; init; }
     public required long StartPacket { get; init; }
     public required long EndPacket { get; init; }
-    public required double StartTimeSeconds { get; init; }
-    public required double EndTimeSeconds { get; init; }
+    /// <summary>修正后时间线上的起止位置，从该 PCR PID 的首个 PCR 起算。</summary>
+    public double StartTimeSeconds { get; internal set; }
+    public double EndTimeSeconds { get; internal set; }
     public required double CorrectionSeconds { get; init; }
     public required bool AffectsStreamTimestamps { get; init; }
     public bool IsRepairable { get; init; } = true;
+}
+
+/// <summary>时钟向前跨越且没有回到原时间线的位置：可能是录像缺少内容，不修正。</summary>
+public sealed class TsTimelineKeptGap
+{
+    public required int PcrPid { get; init; }
+    public required long PacketIndex { get; init; }
+    public required double GapSeconds { get; init; }
+    /// <summary>缺口结束处在修正后时间线上的位置。</summary>
+    public double TimeSeconds { get; internal set; }
 }
 
 public sealed class TsTimelineRepairAnalysis
@@ -51,6 +62,8 @@ public sealed class TsTimelineRepairAnalysis
     public required long SyncOffset { get; init; }
     public required TsCheckResult CheckResult { get; init; }
     public List<TsTimelineRepairIssue> Issues { get; } = [];
+    /// <summary>超过 10 秒、按可能的内容缺失保留的正向跨越。</summary>
+    public List<TsTimelineKeptGap> KeptGaps { get; } = [];
     internal List<TsTimelineCorrectionSegment> Segments { get; } = [];
     public int RepairableIssueCount => Issues.FindAll(item => item.IsRepairable).Count;
     public bool HasTimestampCorrections => Issues.Exists(item => item.AffectsStreamTimestamps);

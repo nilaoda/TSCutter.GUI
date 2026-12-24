@@ -158,12 +158,7 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
                 analysis.Issues.Count,
                 analysis.Issues.Select(item => item.PcrPid).Distinct().Count(),
                 analysis.Issues.Count(item => item.AffectsStreamTimestamps));
-            SetStatus(HasRepairableIssues
-                    ? string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_AnalysisCompleted,
-                        analysis.RepairableIssueCount)
-                    : LocalizationManager.Instance.String_TsTimelineRepair_Status_NoIssues,
-                success: !HasRepairableIssues,
-                warning: HasRepairableIssues);
+            SetAnalysisStatus(analysis);
         }
         catch (OperationCanceledException)
         {
@@ -233,16 +228,7 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
             _lastResult = result;
             ProgressText = $"{CommonUtil.FormatFileSize(result.FileSize)} / {CommonUtil.FormatFileSize(result.FileSize)}";
             ElapsedText = result.Elapsed.ToString(@"hh\:mm\:ss\.fff");
-            if (result.RemainingPcrErrorCount == 0 && result.RemainingPcrWarningCount == 0)
-            {
-                SetStatus(string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_Completed,
-                    result.RepairedIssueCount, result.RewrittenPcrCount, result.RewrittenTimestampCount), success: true);
-            }
-            else
-            {
-                SetStatus(string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_CompletedWarning,
-                    result.RemainingPcrErrorCount, result.RemainingPcrWarningCount), warning: true);
-            }
+            SetResultStatus(result, _analysis);
         }
         catch (OperationCanceledException)
         {
@@ -334,6 +320,33 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
         IsErrorStatus = error;
     }
 
+    private void SetAnalysisStatus(TsTimelineRepairAnalysis analysis)
+    {
+        var warning = analysis.RepairableIssueCount > 0 || analysis.KeptGaps.Count > 0;
+        SetStatus((analysis.RepairableIssueCount > 0
+                ? string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_AnalysisCompleted,
+                    analysis.RepairableIssueCount)
+                : LocalizationManager.Instance.String_TsTimelineRepair_Status_NoIssues) + FormatKeptGaps(analysis),
+            success: !warning, warning: warning);
+    }
+
+    private void SetResultStatus(TsTimelineRepairResult result, TsTimelineRepairAnalysis? analysis)
+    {
+        var clean = result.RemainingPcrErrorCount == 0 && result.RemainingPcrWarningCount == 0;
+        SetStatus((clean
+                ? string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_Completed,
+                    result.RepairedIssueCount, result.RewrittenPcrCount, result.RewrittenTimestampCount)
+                : string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_CompletedWarning,
+                    result.RemainingPcrErrorCount, result.RemainingPcrWarningCount)) + FormatKeptGaps(analysis),
+            success: clean, warning: !clean);
+    }
+
+    /// <summary>说明没有修正的向前跳变，另起一行；没有时为空。</summary>
+    private static string FormatKeptGaps(TsTimelineRepairAnalysis? analysis) => analysis is not { KeptGaps: { Count: > 0 } gaps }
+        ? string.Empty
+        : Environment.NewLine + string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_KeptGaps, gaps.Count,
+            TsCheckEvent.FormatTime(gaps.Min(gap => gap.TimeSeconds)), TsCheckEvent.FormatTime(gaps.Max(gap => gap.GapSeconds)));
+
     private string AnalyzeStatusText => _existingCheckResult is null
         ? LocalizationManager.Instance.String_TsTimelineRepair_Status_Analyzing
         : LocalizationManager.Instance.String_TsTimelineRepair_Status_CollectingSamples;
@@ -375,26 +388,12 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
         }
         if (_lastResult is { } result)
         {
-            if (result.RemainingPcrErrorCount == 0 && result.RemainingPcrWarningCount == 0)
-            {
-                SetStatus(string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_Completed,
-                    result.RepairedIssueCount, result.RewrittenPcrCount, result.RewrittenTimestampCount), success: true);
-            }
-            else
-            {
-                SetStatus(string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_CompletedWarning,
-                    result.RemainingPcrErrorCount, result.RemainingPcrWarningCount), warning: true);
-            }
+            SetResultStatus(result, _analysis);
             return;
         }
         if (_analysis is not null)
         {
-            SetStatus(HasRepairableIssues
-                    ? string.Format(LocalizationManager.Instance.String_TsTimelineRepair_Status_AnalysisCompleted,
-                        _analysis.RepairableIssueCount)
-                    : LocalizationManager.Instance.String_TsTimelineRepair_Status_NoIssues,
-                success: !HasRepairableIssues,
-                warning: HasRepairableIssues);
+            SetAnalysisStatus(_analysis);
             return;
         }
         SetStatus(LocalizationManager.Instance.String_TsTimelineRepair_Status_Ready);

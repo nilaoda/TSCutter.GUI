@@ -321,6 +321,8 @@ tscutter check fixed.ts
 - 能否修复；
 - 是否影响流时间戳（`timestamps=yes`）。
 
+时间是修正后时间线上的位置。录制中途换到另一台服务器时，时钟可能来回跳变多次；只要后来回到原来的时间线，中间各段都会接回去。超过 10 秒的向前跳变如果没有再回来，可能是录像缺了内容，不作修正，在报告末尾另外列出。
+
 `--analyze-only` 不创建文件，没有问题的文件同样算成功。
 
 加 `-o` 时修复 PCR，并与桌面端时间轴修复一样，在问题影响流时间戳时同步修正相应的 PTS/DTS。`--pcr-only` 只修复 PCR，不改 PTS/DTS。例如 PCR 和 PTS/DTS 在某处一起倒退 5 秒并一直保持时，默认输出把该处之后的 PCR 和 PTS/DTS 都后移 5 秒，之前的内容不变；加 `--pcr-only` 时只移动 PCR，`check` 仍会报告 PTS/DTS 倒退。
@@ -1287,6 +1289,9 @@ claude mcp add tscutter -- tscutter mcp
 | `events[].start`, `.end`, `.correction` | `num` | 区间与校正量（秒） |
 | `events[].start_packet`, `.end_packet` | `int`, `int?` | 包区间，延续到文件末尾时终点为 null |
 | `events[].repairable`, `.timestamps` | `bool` | 是否可修复、是否影响 PTS/DTS |
+| `kept_gaps` | `obj[]` | 没有修正的向前跳变（超过 10 秒，可能缺少内容） |
+| `kept_gaps[].pcr_pid`, `.packet` | `int` | PCR PID 和跳变后的包序号 |
+| `kept_gaps[].time`, `.gap` | `num` | 跳变后的时间位置与向前跳过的时长（秒） |
 | `mode` | `str` | pcr-only 或 pcr-and-timestamps |
 | `repaired_issues`, `remaining_pcr_errors`, `remaining_pcr_warnings` | `int` | 已修问题数和剩余 PCR 错误、警告数 |
 | `rewritten_pcr`, `rewritten_timestamps` | `int` | 改写的 PCR 和 PTS/DTS 数量 |
@@ -1312,6 +1317,7 @@ claude mcp add tscutter -- tscutter mcp
       "repairable": true,
       "timestamps": true
     }
-  ]
+  ],
+  "kept_gaps": []
 }
 ```
