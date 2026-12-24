@@ -86,7 +86,7 @@
     <x:String x:Key="String.Project.SourceLocateMismatch">The source file does not match the contents saved in this project: {0}&#10;&#10;Would you like to locate the original file?</x:String>
     <x:String x:Key="String.Project.Invalid">The project file or its saved ranges are invalid.</x:String>
     <x:String x:Key="String.Menu.SaveClip">_Save Clip...</x:String>
-    <x:String x:Key="String.Menu.ExportQueue">Export Queue</x:String>
+    <x:String x:Key="String.Menu.ExportQueue">Batch Export Queue</x:String>
     <x:String x:Key="String.Menu.CloseVideo">_Close Video</x:String>
     <x:String x:Key="String.Menu.Exit">_Exit</x:String>
     <x:String x:Key="String.Menu.Tools">_Tools</x:String>
@@ -103,7 +103,7 @@
     <x:String x:Key="String.FrameSearch.StoreError">Could not load reference frames: {0}</x:String>
     <x:String x:Key="String.FrameSearch.InvalidName">Enter a name of 1–100 characters.</x:String>
     <x:String x:Key="String.FrameSearch.Renamed">Reference frame renamed.</x:String>
-    <x:String x:Key="String.FrameSearch.SearchTitle">Picture Search — {0}</x:String>
+    <x:String x:Key="String.FrameSearch.SearchTitle">Find by Picture — {0}</x:String>
     <x:String x:Key="String.FrameSearch.Searching">Searching key frames...</x:String>
     <x:String x:Key="String.FrameSearch.Progress">Searching: {0:0}%</x:String>
     <x:String x:Key="String.FrameSearch.FoundWhileSearching">Found {0} possible matches. Searching: {1:0}% — click a frame to jump now.</x:String>
@@ -389,6 +389,7 @@
     <x:String x:Key="String.ExportQueue.DuplicateOutputPath">The output path “{0}” is already present in the export queue. Choose a different file name or folder.</x:String>
     <!-- 导出记录与导出期 TS 检测 -->
     <x:String x:Key="String.Menu.ExportRecords">Export records…</x:String>
+    <x:String x:Key="String.ExportRecords.Title">Export records</x:String>
     <x:String x:Key="String.Export_Records_Hint">Exports from this session. Select a record to view its summary.</x:String>
     <x:String x:Key="String.Export_Records_Empty">No export records yet</x:String>
     <x:String x:Key="String.Export_Records_OpenFolder">Show in folder</x:String>
@@ -462,7 +463,7 @@
     <x:String x:Key="String.Menu.TsFilterPid">TS Filter by _PID...</x:String>
     <x:String x:Key="String.Menu.TsFilterService">TS Filter by _Service...</x:String>
     <x:String x:Key="String.TsServiceFilter.OpenFile">Open TS file for service filtering</x:String>
-    <x:String x:Key="String.TsServiceFilter.Title">TS Service Filter</x:String>
+    <x:String x:Key="String.TsServiceFilter.Title">TS Filter by Service</x:String>
     <x:String x:Key="String.TsServiceFilter.File">File:</x:String>
     <x:String x:Key="String.TsServiceFilter.FileSize">Size:</x:String>
     <x:String x:Key="String.TsServiceFilter.Status">Status:</x:String>
@@ -672,7 +673,7 @@
     <x:String x:Key="String.TsRepair.Map.TimePoint">{0}{1}</x:String>
     <x:String x:Key="String.TsRepair.Map.Position">Packets {0:N0} – {1:N0}; bytes {2:N0} – {3:N0}</x:String>
     <x:String x:Key="String.TsFilter.OpenFile">Open TS file for stream filtering</x:String>
-    <x:String x:Key="String.TsFilter.Title">TS Stream Filter</x:String>
+    <x:String x:Key="String.TsFilter.Title">TS Filter by PID</x:String>
     <x:String x:Key="String.TsFilter.File">File:</x:String>
     <x:String x:Key="String.TsFilter.FileSize">Size:</x:String>
     <x:String x:Key="String.TsFilter.Status">Status:</x:String>

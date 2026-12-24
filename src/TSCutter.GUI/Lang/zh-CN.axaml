@@ -86,7 +86,7 @@
     <x:String x:Key="String.Project.SourceLocateMismatch">源文件与工程中记录的内容不匹配：{0}&#10;&#10;是否重新选择原始源文件？</x:String>
     <x:String x:Key="String.Project.Invalid">工程文件或其中的剪辑范围无效。</x:String>
     <x:String x:Key="String.Menu.SaveClip">保存片段(_S)...</x:String>
-    <x:String x:Key="String.Menu.ExportQueue">导出队列</x:String>
+    <x:String x:Key="String.Menu.ExportQueue">批量导出队列</x:String>
     <x:String x:Key="String.Menu.CloseVideo">关闭视频</x:String>
     <x:String x:Key="String.Menu.Exit">退出(_E)</x:String>
     <x:String x:Key="String.Menu.Tools">工具(_T)</x:String>
@@ -103,7 +103,7 @@
     <x:String x:Key="String.FrameSearch.StoreError">无法加载参考画面：{0}</x:String>
     <x:String x:Key="String.FrameSearch.InvalidName">请输入 1–100 个字符的名称。</x:String>
     <x:String x:Key="String.FrameSearch.Renamed">参考画面已重命名。</x:String>
-    <x:String x:Key="String.FrameSearch.SearchTitle">画面搜索 — {0}</x:String>
+    <x:String x:Key="String.FrameSearch.SearchTitle">按画面查找 — {0}</x:String>
     <x:String x:Key="String.FrameSearch.Searching">正在搜索关键帧...</x:String>
     <x:String x:Key="String.FrameSearch.Progress">搜索进度：{0:0}%</x:String>
     <x:String x:Key="String.FrameSearch.FoundWhileSearching">已找到 {0} 处可能匹配，搜索进度 {1:0}%。可直接点击画面跳转。</x:String>
@@ -148,7 +148,7 @@
     <x:String x:Key="String.FileTools.TsPacketViewer">TS 包查看器</x:String>
     <x:String x:Key="String.FileTools.RawCutter">TS 原始流截取</x:String>
     <x:String x:Key="String.FileTools.TsFilterPid">TS 按 PID 过滤</x:String>
-    <x:String x:Key="String.FileTools.TsFilterService">TS 按节目过滤</x:String>
+    <x:String x:Key="String.FileTools.TsFilterService">TS 按服务过滤</x:String>
     <x:String x:Key="String.FileTools.TsEsExtractor">TS ES 提取器</x:String>
     <x:String x:Key="String.FileTools.TsRemux">TS 流编辑器</x:String>
     <x:String x:Key="String.FileTools.TsTimelineRepair">TS 时间轴修复</x:String>
@@ -389,6 +389,7 @@
     <x:String x:Key="String.ExportQueue.DuplicateOutputPath">输出路径“{0}”已存在于导出队列中，请选择其他文件名或目录。</x:String>
     <!-- 导出记录与导出期 TS 检测 -->
     <x:String x:Key="String.Menu.ExportRecords">导出记录…</x:String>
+    <x:String x:Key="String.ExportRecords.Title">导出记录</x:String>
     <x:String x:Key="String.Export_Records_Hint">本次运行期间的导出记录。选择记录可查看摘要。</x:String>
     <x:String x:Key="String.Export_Records_Empty">暂无导出记录</x:String>
     <x:String x:Key="String.Export_Records_OpenFolder">在文件夹中显示</x:String>
@@ -462,7 +463,7 @@
     <x:String x:Key="String.Menu.TsFilterPid">TS 按 PID 过滤(_P)...</x:String>
     <x:String x:Key="String.Menu.TsFilterService">TS 按服务过滤(_S)...</x:String>
     <x:String x:Key="String.TsServiceFilter.OpenFile">打开要按服务过滤的 TS 文件</x:String>
-    <x:String x:Key="String.TsServiceFilter.Title">TS 服务过滤器</x:String>
+    <x:String x:Key="String.TsServiceFilter.Title">TS 按服务过滤</x:String>
     <x:String x:Key="String.TsServiceFilter.File">文件：</x:String>
     <x:String x:Key="String.TsServiceFilter.FileSize">大小：</x:String>
     <x:String x:Key="String.TsServiceFilter.Status">状态：</x:String>
@@ -672,7 +673,7 @@
     <x:String x:Key="String.TsRepair.Map.TimePoint">{0}{1}</x:String>
     <x:String x:Key="String.TsRepair.Map.Position">包 {0:N0} – {1:N0}；字节 {2:N0} – {3:N0}</x:String>
     <x:String x:Key="String.TsFilter.OpenFile">打开要过滤的 TS 文件</x:String>
-    <x:String x:Key="String.TsFilter.Title">TS 流过滤器</x:String>
+    <x:String x:Key="String.TsFilter.Title">TS 按 PID 过滤</x:String>
     <x:String x:Key="String.TsFilter.File">文件：</x:String>
     <x:String x:Key="String.TsFilter.FileSize">大小：</x:String>
     <x:String x:Key="String.TsFilter.Status">状态：</x:String>

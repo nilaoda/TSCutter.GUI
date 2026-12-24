@@ -86,7 +86,7 @@
     <x:String x:Key="String.Project.SourceLocateMismatch">來源檔案與專案中記錄的內容不符：{0}&#10;&#10;是否重新選擇原始來源檔案？</x:String>
     <x:String x:Key="String.Project.Invalid">專案檔案或其中的剪輯範圍無效。</x:String>
     <x:String x:Key="String.Menu.SaveClip">儲存片段(_S)...</x:String>
-    <x:String x:Key="String.Menu.ExportQueue">匯出佇列</x:String>
+    <x:String x:Key="String.Menu.ExportQueue">批次匯出佇列</x:String>
     <x:String x:Key="String.Menu.CloseVideo">關閉影片</x:String>
     <x:String x:Key="String.Menu.Exit">離開(_E)</x:String>
     <x:String x:Key="String.Menu.Tools">工具(_T)</x:String>
@@ -103,7 +103,7 @@
     <x:String x:Key="String.FrameSearch.StoreError">無法載入參考畫面：{0}</x:String>
     <x:String x:Key="String.FrameSearch.InvalidName">請輸入 1–100 個字元的名稱。</x:String>
     <x:String x:Key="String.FrameSearch.Renamed">參考畫面已重新命名。</x:String>
-    <x:String x:Key="String.FrameSearch.SearchTitle">畫面搜尋 — {0}</x:String>
+    <x:String x:Key="String.FrameSearch.SearchTitle">依畫面尋找 — {0}</x:String>
     <x:String x:Key="String.FrameSearch.Searching">正在搜尋關鍵影格...</x:String>
     <x:String x:Key="String.FrameSearch.Progress">搜尋進度：{0:0}%</x:String>
     <x:String x:Key="String.FrameSearch.FoundWhileSearching">已找到 {0} 處可能符合，搜尋進度 {1:0}%。可直接按一下畫面跳轉。</x:String>
@@ -148,9 +148,9 @@
     <x:String x:Key="String.FileTools.TsPacketViewer">TS 封包檢視器</x:String>
     <x:String x:Key="String.FileTools.RawCutter">TS 原始流截取</x:String>
     <x:String x:Key="String.FileTools.TsFilterPid">TS 依 PID 過濾</x:String>
-    <x:String x:Key="String.FileTools.TsFilterService">TS 依節目過濾</x:String>
-    <x:String x:Key="String.FileTools.TsEsExtractor">TS ES 提取器</x:String>
-    <x:String x:Key="String.FileTools.TsRemux">TS 流編輯器</x:String>
+    <x:String x:Key="String.FileTools.TsFilterService">TS 依服務過濾</x:String>
+    <x:String x:Key="String.FileTools.TsEsExtractor">TS ES 擷取器</x:String>
+    <x:String x:Key="String.FileTools.TsRemux">TS 串流編輯器</x:String>
     <x:String x:Key="String.FileTools.TsTimelineRepair">TS 時間軸修復</x:String>
     <x:String x:Key="String.ToolBar.MediaInfoTip">顯示媒體資訊</x:String>
     <x:String x:Key="String.ToolBar.MediaInfo">資訊</x:String>
@@ -389,6 +389,7 @@
     <x:String x:Key="String.ExportQueue.DuplicateOutputPath">輸出路徑「{0}」已存在於匯出佇列中，請選擇其他檔名或資料夾。</x:String>
     <!-- 匯出紀錄與匯出期 TS 檢測 -->
     <x:String x:Key="String.Menu.ExportRecords">匯出紀錄…</x:String>
+    <x:String x:Key="String.ExportRecords.Title">匯出紀錄</x:String>
     <x:String x:Key="String.Export_Records_Hint">本次執行期間的匯出記錄。選擇記錄可檢視摘要。</x:String>
     <x:String x:Key="String.Export_Records_Empty">尚無匯出紀錄</x:String>
     <x:String x:Key="String.Export_Records_OpenFolder">在資料夾中顯示</x:String>
@@ -462,7 +463,7 @@
     <x:String x:Key="String.Menu.TsFilterPid">TS 依 PID 過濾(_P)...</x:String>
     <x:String x:Key="String.Menu.TsFilterService">TS 依服務過濾(_S)...</x:String>
     <x:String x:Key="String.TsServiceFilter.OpenFile">開啟要依服務過濾的 TS 檔案</x:String>
-    <x:String x:Key="String.TsServiceFilter.Title">TS 服務過濾器</x:String>
+    <x:String x:Key="String.TsServiceFilter.Title">TS 依服務過濾</x:String>
     <x:String x:Key="String.TsServiceFilter.File">檔案：</x:String>
     <x:String x:Key="String.TsServiceFilter.FileSize">大小：</x:String>
     <x:String x:Key="String.TsServiceFilter.Status">狀態：</x:String>
@@ -672,7 +673,7 @@
     <x:String x:Key="String.TsRepair.Map.TimePoint">{0}{1}</x:String>
     <x:String x:Key="String.TsRepair.Map.Position">封包 {0:N0} – {1:N0}；位元組 {2:N0} – {3:N0}</x:String>
     <x:String x:Key="String.TsFilter.OpenFile">開啟要過濾的 TS 檔案</x:String>
-    <x:String x:Key="String.TsFilter.Title">TS 串流過濾器</x:String>
+    <x:String x:Key="String.TsFilter.Title">TS 依 PID 過濾</x:String>
     <x:String x:Key="String.TsFilter.File">檔案：</x:String>
     <x:String x:Key="String.TsFilter.FileSize">大小：</x:String>
     <x:String x:Key="String.TsFilter.Status">狀態：</x:String>
@@ -730,7 +731,7 @@
     <x:String x:Key="String.TsCheck.Warnings">警告：</x:String>
     <x:String x:Key="String.TsCheck.Start">重新掃描</x:String>
     <x:String x:Key="String.TsCheck.Export">匯出報告</x:String>
-    <x:String x:Key="String.TsCheck.Location.OpenPacketViewer">在包檢視器中開啟</x:String>
+    <x:String x:Key="String.TsCheck.Location.OpenPacketViewer">在封包檢視器中開啟</x:String>
     <x:String x:Key="String.TsCheck.Location.OpenRawCutter">擷取異常附近...</x:String>
     <x:String x:Key="String.TsCheck.Location.Copy">複製定位資訊</x:String>
     <x:String x:Key="String.TsCheck.Location.Copied">異常定位資訊已複製到剪貼簿。</x:String>
