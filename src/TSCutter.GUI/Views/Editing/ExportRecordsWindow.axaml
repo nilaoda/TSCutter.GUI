@@ -6,7 +6,7 @@
         x:DataType="vm:ExportRecordsWindowViewModel"
         Width="900" Height="620" MinWidth="620" MinHeight="460" CanResize="True"
         WindowStartupLocation="CenterOwner"
-        Title="{DynamicResource String.Menu.ExportRecords}">
+        Title="{DynamicResource String.ExportRecords.Title}">
     <Window.Styles>
         <Style Selector="TextBlock.timestamp-warning">
             <Setter Property="Foreground" Value="{DynamicResource AppStatusWarningForegroundBrush}" />

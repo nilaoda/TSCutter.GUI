@@ -304,7 +304,7 @@ DVD seeking is only VOBU-accurate, so preview times may be off by less than a se
 - **TS Quick Check**: Scan for synchronization loss, TEI/continuity/PES errors, PCR/PTS/DTS issues, A/V drift, bitrate changes, and export a text report.
 - **TS Packet Viewer**: Inspect 188-byte TS or 192-byte M2TS packets, navigate by packet number, offset, or PID, and link parsed fields to highlighted Hex bytes. M2TS arrival headers and timestamps are also shown.
 - **TS Elementary Stream Extractor**: Select one or more tracks and export their raw video, audio, subtitle, or data payload after removing TS and PES encapsulation.
-- **TS Stream Filter**: Keep selected PIDs or split selected services while rebuilding the required program and service tables.
+- **TS Filter by PID / TS Filter by Service**: Keep selected PIDs or split selected services while rebuilding the required program and service tables.
 - **TS Stream Editor**: Remove tracks or services, remap identifiers and PIDs, and edit service or language metadata while preserving the original encoded media.
 - **TS Timeline Repair**: Analyze and safely correct supported PCR and timestamp discontinuities without hiding transport or packet-loss errors.
 - **TS Multi-source Repair**: Compare compatible recordings of the same feed and time period, then use healthy packet, PES, or elementary-stream data to repair damaged regions and long gaps where safe. Set **Output range** to **Combined coverage** to add healthy head/tail content while repairing; reference content takes priority within overlaps.
