@@ -9,15 +9,27 @@ These tool windows can stay open alongside the main editor. Escape does not clos
 | Tool | Purpose |
 | --- | --- |
 | **TS Raw Stream Cutter** | Extract a byte or packet range directly from a TS file. |
-| **TS Quick Check** | Scan for synchronization loss, TEI/continuity/PES errors, PCR/PTS/DTS issues, A/V drift and bitrate changes, and export a text report. |
+| **TS Quick Check** | Scan for synchronization loss, TEI/continuity/PES errors, PCR/PTS/DTS issues, A/V drift and bitrate changes, and export a text report. **Details** lists each problem and says how many seconds a timestamp jumped. |
 | **TS Packet Viewer** | Inspect 188-byte TS or 192-byte M2TS packets, navigate by packet number, offset or PID, and link parsed fields to highlighted Hex bytes. M2TS arrival headers and timestamps are also shown. |
 | **TS Elementary Stream Extractor** | Select one or more tracks and export their raw video, audio, subtitle or data payload after removing TS and PES encapsulation. |
 | **TS Filter by PID** | Keep selected PIDs while rebuilding the required program and service tables. |
 | **TS Filter by Service** | Split selected services into separate files while rebuilding the required program and service tables. |
 | **TS Stream Editor** | Remove tracks or services, remap identifiers and PIDs, and edit service or language metadata while preserving the original encoded media. It can also rewrite the transfer characteristics already signaled in an HEVC stream to match what the media actually uses. **Detect codecs** compares each track's actual codec with what the program table declares, and can correct mismatched declarations to the detected codecs in one step; only the declaration changes, nothing is re-encoded. |
-| **TS Timeline Repair** | Analyze and safely correct supported PCR and timestamp discontinuities without hiding transport or packet-loss errors. |
+| **TS Timeline Repair** | Analyze and safely correct supported PCR and timestamp discontinuities without hiding transport or packet-loss errors. See [Repairing recordings with a wrong duration](#repairing-recordings-with-a-wrong-duration). |
 | **TS Multi-source Repair** | Compare compatible recordings of the same feed and time period, then use healthy packet, PES or elementary-stream data to repair damaged regions and long gaps where safe, with optional extension to the combined coverage of overlapping recordings. |
 | **TS Binary Merge** | Append ordered TS segments, remove byte-identical overlaps, or merge overlapping recordings from the same source when only TS continuity counters differ. |
+
+## Repairing recordings with a wrong duration
+
+When a recorder loses its connection and reconnects to a server with a different clock, the time in the recording jumps back and forth, and the duration may show as dozens of hours. To repair such a file:
+
+1. Open **TS Quick Check** and scan the recording. When it finds a timeline problem that may be repairable, a **Repair Timeline...** button appears next to the notice.
+2. Click the button to open **TS Timeline Repair**. The analysis lists the position and correction of each problem. The tool can also be opened directly from the **Tools** menu.
+3. Click **Create Repaired File**. The result is written to a new file and the original recording stays unchanged.
+
+When the clock later returns to the original timeline, every part in between is joined back to it, even if the recording passed through several different clocks. A forward jump of more than 10 seconds that never returns may mean missing content, so it is not corrected; the repair window shows how many there are, where the first one is and how long the longest one is.
+
+Timeline repair only corrects the time; lost or damaged data is not restored. To fill it in from other recordings, repair the timeline first and then use [multi-source repair](#multi-source-repair-and-combined-coverage).
 
 ## Multi-source repair and combined coverage
 

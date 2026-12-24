@@ -50,7 +50,7 @@ tscutter check recording.ts
 - `probe` lists track summaries; `--programs` lists TS program numbers and PIDs.
 - `mediainfo` generates the detailed report shared with the desktop Media Info window, including HDR, color and interlacing details such as scan type and field order; `--format json` returns them as structured fields.
 - `audio` analyzes silent tracks, Dolby E and stereo tracks that may carry a split surround mix.
-- `check` checks the transport stream. It returns exit code `4` when errors are found, so scripts can act on the result.
+- `check` checks the transport stream and lists every error and warning. PCR, PTS and DTS jumps show their size in seconds, and the verdict and error counts come after the list. It returns exit code `4` when errors are found, so scripts can act on the result.
 
 ## Capture frames
 
@@ -136,6 +136,8 @@ tscutter repair damaged.ts --donor backup.ts --analyze-only
 Give every `remux` source with `-i`. When writing from multiple sources, select tracks with `--track source:stream`, using the stream indices from `probe`. **Stream indices and TS PIDs are different**: `extract --pid`, `filter --keep-pid` and similar options use PIDs. Check each command's help for supported packet formats and options.
 
 `--analyze-only` generates no media file. After reviewing the analysis, use `-o fixed.ts` instead with `timeline` or `repair` to write the result.
+
+Use `timeline` for recordings that switched servers partway and show a wrong duration. A forward jump of more than 10 seconds that never returns may mean missing content, so it is not corrected and is listed separately at the end of the analysis (`kept_gaps` in JSON). The rules are the same as in the desktop app, see [Repairing recordings with a wrong duration](./ts-tools#repairing-recordings-with-a-wrong-duration).
 
 ### Repair and combine recording coverage
 

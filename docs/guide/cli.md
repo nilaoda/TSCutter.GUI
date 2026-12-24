@@ -50,7 +50,7 @@ tscutter check recording.ts
 - `probe` 查看轨道摘要；`--programs` 列出 TS 的节目号和 PID。
 - `mediainfo` 输出与桌面端媒体信息窗口共用的详细报告，包括 HDR、色彩，以及扫描方式、场序等隔行信息；加 `--format json` 时以结构化字段输出。
 - `audio` 分析静音轨、Dolby E 和可合并的立体声音轨。
-- `check` 检查传输流；发现错误时退出码为 `4`，可供脚本判断。
+- `check` 检查传输流，列出全部错误和警告；PCR、PTS、DTS 跳变会写明跳了多少秒，结论和错误数在列表之后。发现错误时退出码为 `4`，可供脚本判断。
 
 ## 截取画面
 
@@ -136,6 +136,8 @@ tscutter repair damaged.ts --donor backup.ts --analyze-only
 `remux` 的每个来源都用 `-i` 指定。多来源写出时，使用 `--track 来源:流` 选择轨道；流索引来自 `probe`。**流索引与 TS PID 不同**，`extract --pid`、`filter --keep-pid` 等选项使用 PID。各命令支持的包格式和参数见命令帮助。
 
 `--analyze-only` 只分析，不生成媒体文件。确认方案后，`timeline` 或 `repair` 可改用 `-o fixed.ts` 写出结果。
+
+录制中途换过服务器、时长显示不对的录像，可以用 `timeline` 修复。往前跳超过 10 秒又没有回来的地方可能是缺了内容，不作修正，在分析报告末尾单独列出（JSON 中为 `kept_gaps`）。处理规则与桌面端相同，见[修复时长异常的录像](./ts-tools#修复时长异常的录像)。
 
 ### 修复并合并录制范围
 
