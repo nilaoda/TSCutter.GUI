@@ -35,7 +35,7 @@ internal sealed class AudioRebuildSetup(AudioRebuildPlan? plan, string sourcePat
     public ExportTsCheckSession? Session { get; } = session;
     /// <summary>经工厂打开的输出流个数；为 0 说明这条导出路径没有经过重组。</summary>
     public int StreamCount { get; internal set; }
-    /// <summary>节目表中找到了来源音轨并加入了新音轨。</summary>
+    /// <summary>写出的内容中有来源音轨，并加入了新音轨。</summary>
     public bool Changed { get; internal set; }
     /// <summary>加入了杜比 E 转码的新音轨。</summary>
     public bool DolbyETranscoded { get; internal set; }
@@ -437,9 +437,12 @@ internal sealed class AudioRebuildTsRewriter
                 writer!.Flush();
                 CompleteProcessing();
                 flushOutput();
-                setup.Changed = tracks.Count > 0;
-                foreach (var track in tracks)
+                // 节目表取自源文件，写出的内容可能不含其中一些来源音轨（例如只写出另一个节目）。
+                foreach (var track in tracks.Where(track => track.Transcoder!.DecodedFrames > 0))
+                {
+                    setup.Changed = true;
                     track.MarkChanged(setup);
+                }
             }
             else if (setup.Error is null)
             {
@@ -826,17 +829,17 @@ internal sealed class AudioRebuildTsRewriter
         {
             foreach (var (output, source, flacSuffix) in spec.Outputs)
             {
-                string? flacPath = null;
+                Func<string>? createFlac = null;
                 var separate = output.Codec == AudioOutputCodec.Flac;
                 if (separate && !setup.SideFiles.Discards)
                 {
                     var name = $"{baseName}{flacSuffix}.flac";
                     for (var n = 2; !flacNames.Add(name); n++)
                         name = $"{baseName}{flacSuffix}-{n}.flac";
-                    flacPath = setup.SideFiles.CreateTemporary(name, setup.SourcePath);
+                    createFlac = () => setup.SideFiles.CreateTemporary(name, setup.SourcePath);
                 }
                 var index = chains.Count;
-                chains.Add(new AudioOutputChain(output, index, source, flacPath));
+                chains.Add(new AudioOutputChain(output, index, source, createFlac));
                 if (separate)
                     continue;
                 int pid;
