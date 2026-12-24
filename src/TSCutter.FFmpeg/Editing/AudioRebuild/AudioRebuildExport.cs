@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 
 namespace TSCutter.FFmpeg.Editing.AudioRebuild;
@@ -42,7 +43,7 @@ internal static class AudioRebuildExport
             if (failure is not null)
             {
                 TryDeleteOutput(outputPath);
-                throw new AudioRebuildFailedException(failure);
+                throw Failed(failure);
             }
             if (sideFiles is null)
                 setup.SideFiles.Publish();
@@ -84,8 +85,16 @@ internal static class AudioRebuildExport
         var failure = setup.Error ?? (setup.StreamCount == 0 && plan is { HasWork: true }
             ? new NotSupportedException("This export path does not support audio rebuilding.") : null);
         if (failure is not null)
-            throw new AudioRebuildFailedException(failure);
+            throw Failed(failure);
         return Modifiers(setup, excludedPids, TsOutputProcessing.None);
+    }
+
+    // 收尾时的文件错误（例如独立 FLAC 与已有文件同名）与写出途中一样原样抛出，不算重建失败。
+    private static Exception Failed(Exception failure)
+    {
+        if (failure is IOException)
+            ExceptionDispatchInfo.Throw(failure);
+        return new AudioRebuildFailedException(failure);
     }
 
     private static ExportModifiers Modifiers(AudioRebuildSetup setup, IReadOnlyList<int>? excludedPids,

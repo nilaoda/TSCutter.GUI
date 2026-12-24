@@ -36,9 +36,8 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     private readonly int outputIndex;
     private readonly int channels;
     private readonly ulong mask;
-    private readonly FlacSideFileWriter? flac;
-    /// <summary>独立 FLAC 没有给出路径：不写文件，送入的数据直接忽略。</summary>
-    private readonly bool discards;
+    private readonly Func<string>? createFlac;
+    private FlacSideFileWriter? flac;
     private SwrContext* swr;
     private ulong swrMask;
     private int swrChannels;
@@ -55,7 +54,11 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     private long samplesEncoded;
     private int pcmFraming;
 
-    public AudioOutputChain(AudioOutput output, int outputIndex, AudioSourceLayout source, string? flacPath)
+    /// <param name="createFlac">
+    /// 创建独立 FLAC 文件并返回其路径。送入第一帧时才调用：来源音轨没有写出时不创建文件，也不影响已有的同名文件。
+    /// 输出 FLAC 而这里为 null 时不写文件，送入的数据直接忽略。
+    /// </param>
+    public AudioOutputChain(AudioOutput output, int outputIndex, AudioSourceLayout source, Func<string>? createFlac)
     {
         this.output = output;
         this.outputIndex = outputIndex;
@@ -64,9 +67,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         fifo = new List<float>[channels];
         for (var i = 0; i < channels; i++)
             fifo[i] = [];
-        discards = output.Codec == AudioOutputCodec.Flac && flacPath is null;
-        if (flacPath is not null)
-            flac = new FlacSideFileWriter(flacPath, channels, mask);
+        this.createFlac = createFlac;
     }
 
     public AudioOutput Output => output;
@@ -94,10 +95,11 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     /// </summary>
     public void Push(Frame? source, int silentSamples, long pts90k, bool restart, Action<EncodedAudioUnit> emit)
     {
-        if (discards)
-            return;
-        if (flac is not null)
+        if (output.Codec == AudioOutputCodec.Flac)
         {
+            if (createFlac is null)
+                return;
+            flac ??= new FlacSideFileWriter(createFlac(), channels, mask);
             PushFlac(source, silentSamples, pts90k);
             return;
         }
