@@ -2159,7 +2159,9 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (settings.Container == "mkv" && context.Joined)
                 RemuxExportService.RemoveCopiedMatroskaAudioPriming(stream->codecpar);
             // SMPTE 302M 固定为 48 kHz；AES3 头与 PES 长度不符时探测得不到采样率，复用器写文件头会拒绝。
-            if (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_S302M && stream->codecpar->sample_rate <= 0)
+            // 输出 TS 时，来源中找不到数据的音轨同样如此；TS 不记录采样率，这里的数值不会写进输出。
+            if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && stream->codecpar->sample_rate <= 0 &&
+                (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_S302M || settings.Container is "ts" or "m2ts"))
                 stream->codecpar->sample_rate = 48000;
             stream->time_base = nativeOnly ? new AVRational { num = 1, den = 90_000 } : source->time_base;
             stream->avg_frame_rate = source->avg_frame_rate;

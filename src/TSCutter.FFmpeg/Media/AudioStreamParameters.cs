@@ -24,8 +24,20 @@ internal static unsafe class AudioStreamParameters
         parameters->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && parameters->codec_id != AVCodecID.AV_CODEC_ID_NONE &&
         (parameters->sample_rate <= 0 || parameters->ch_layout.nb_channels <= 0);
 
+    /// <summary>
+    /// 补全 <paramref name="indices"/> 中缺少参数的音轨。TS 文件在读取范围内没有找到时，再到文件其他位置抽查。
+    /// </summary>
     /// <returns>读取过输入时返回 true；调用方继续读包前需要重新定位。</returns>
     public static bool Recover(FormatContext input, IEnumerable<int> indices, CancellationToken token)
+    {
+        var selected = indices.ToArray();
+        var read = RecoverNearStart(input, selected, token);
+        if (input is MediaInputFile { InputPath: { } path } && input.InputFormat?.Name == "mpegts")
+            LateAudioParameters.CompleteFromSamples(input, selected, path, token);
+        return read;
+    }
+
+    private static bool RecoverNearStart(FormatContext input, IEnumerable<int> indices, CancellationToken token)
     {
         AVFormatContext* raw = input;
         var targets = indices.Distinct()
@@ -87,7 +99,10 @@ internal static unsafe class AudioStreamParameters
                     {
                         FFmpegException.Check(FF.avcodec_parameters_from_context(stream->codecpar, (AVCodecContext*)context));
                         if (!IsIncomplete(stream->codecpar))
+                        {
                             Close(decoders, item->stream_index);
+                            input.MarkCompletedAudio(item->stream_index);
+                        }
                         if (decoders.Count == 0)
                             break;
                     }

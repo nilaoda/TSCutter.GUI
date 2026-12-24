@@ -35,13 +35,14 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     /// </summary>
     internal Task<MediaMuxResult> ExportTransportAsync(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null,
-        Func<Stream>? reopenClip = null) =>
-        Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids, reopenClip),
+        Func<Stream>? reopenClip = null, bool rebuildsAudio = false) =>
+        Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids, reopenClip,
+                rebuildsAudio),
             token);
 
     private MediaMuxResult ExportTransport(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids,
-        Func<Stream>? reopenClip = null)
+        Func<Stream>? reopenClip, bool rebuildsAudio)
     {
         excludedPids ??= [];
         var stamp = new FileInfo(sourcePath);
@@ -64,8 +65,20 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         {
             input.CheckReadFailure();
         }
+        // 探测范围之后才有数据的音轨从另一份剪辑流取得参数；整个剪辑中都没有数据的音轨不输出。
+        var emptyPids = new HashSet<int>();
+        if (reopenClip is not null && !rebuildsAudio)
+        {
+            var kept = input.Streams.Where(stream => !excludedPids.Contains(stream.Id)).ToArray();
+            var empty = LateAudioParameters.Complete(input, kept.Select(stream => stream.Index), reopenClip, token);
+            emptyPids.UnionWith(kept.Where(stream => empty.Contains(stream.Index)).Select(stream => stream.Id));
+            // 音轨在剪辑边界处可能只有不完整的一帧，参数从来源的其他位置取得。
+            LateAudioParameters.CompleteFromSamples(input, kept.Select(stream => stream.Index).Where(index => !empty.Contains(index)),
+                sourcePath, token);
+        }
         var source = DescribeSource(sourcePath, size, modified, input);
-        var request = new MediaMuxRequest(outputPath, container, MediaMuxDefaults.WholeFile(source, excludedPids), CopyOnly: true);
+        var tracks = MediaMuxDefaults.WholeFile(source, emptyPids.Count == 0 ? excludedPids : [.. excludedPids, .. emptyPids]);
+        var request = new MediaMuxRequest(outputPath, container, tracks, CopyOnly: true);
         var result = Export(request, progress, fileAccess ?? MediaFileAccessHost.Current, token, input, reopenClip, excludedPids);
         return result with
         {
@@ -299,6 +312,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 var cursor = new InputCursor(source, token, transport, excludedPids ?? []);
                 cursors.Add(group.Key, cursor);
                 cursor.Open();
+                if (transport is null)
+                    cursor.CompleteAudioParameters(group.Select(track => track.Stream.Index), required: request.Container != "ts");
                 if (request.Container == "mp4")
                 {
                     operation = MediaMuxOperation.PrepareTracks;
@@ -331,7 +346,12 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             // 与 FFmpeg -itsoffset 一样只移动所选轨道，负时间戳由封装器按默认规则处理。
             output->avoid_negative_ts = -1;
             var outputIndex = 0;
-            foreach (var track in request.Tracks)
+            // 没有任何数据的音轨缺少采样率，FFmpeg 的封装器不接受，因此不输出；自己的 TS 封装不需要采样率，仍保留声明。
+            var tracks = request.Tracks.Where(track =>
+                !cursors[MediaFileUtil.CanonicalPath(track.Source.Path)].EmptyAudio.Contains(track.Stream.Index)).ToArray();
+            if (tracks.All(track => !track.Stream.IsTimed))
+                throw new MediaMuxException(MediaMuxError.NoPackets);
+            foreach (var track in tracks)
             {
                 logs.Clear();
                 operation = MediaMuxOperation.PrepareTracks;
@@ -343,7 +363,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 var source = input->streams[track.Stream.Index];
                 var canCopy = Supports(request.Container, source);
                 var conversion = canCopy ? null : SubtitleTarget(request.Container, source);
-                if (source->codecpar->codec_id != track.Stream.CodecId || !canCopy && request.CopyOnly ||
+                if (!cursor.MatchesCodec(track.Stream) || !canCopy && request.CopyOnly ||
                     !canCopy && (conversion is null || !CanConvert(source->codecpar->codec_id, conversion.Value)))
                     throw new MediaMuxException(MediaMuxError.UnsupportedTrack, track.Stream.Codec);
                 var stream = FF.avformat_new_stream(output, null);
@@ -634,6 +654,9 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         public double Origin { get; private set; }
         /// <summary>探测之后出现了源 PID 被排除的流。</summary>
         public bool ExcludedStreamAppeared { get; private set; }
+        /// <summary>整个来源中都没有数据的所选音轨。</summary>
+        public IReadOnlySet<int> EmptyAudio { get; private set; } = new HashSet<int>();
+        private readonly Dictionary<int, AVCodecID> completedCodecs = [];
         private bool hasTimedTracks;
         public bool SubtitlesOnly => Source.Streams.All(stream => stream.Type is AVMediaType.AVMEDIA_TYPE_SUBTITLE or AVMediaType.AVMEDIA_TYPE_ATTACHMENT);
 
@@ -648,6 +671,37 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 Input.Streams.Where(stream => stream.StartTime != FF.AV_NOPTS_VALUE)
                     .Select(stream => Seconds(stream.StartTime, stream.TimeBase)).DefaultIfEmpty(0).Min();
         }
+
+        /// <summary>
+        /// TS 文件中探测范围之后才有数据的所选音轨，继续读取来源取得采样率等参数；参数齐全时不读取。
+        /// 参数不是必需时只在有限的位置抽查，不会为没有数据的音轨读完整个文件。
+        /// </summary>
+        public void CompleteAudioParameters(IEnumerable<int> indices, bool required)
+        {
+            if (Input.InputFormat?.Name != "mpegts")
+                return;
+            AVFormatContext* raw = Input;
+            foreach (var index in indices)
+                if (index >= 0 && index < raw->nb_streams && AudioStreamParameters.IsIncomplete(raw->streams[index]->codecpar))
+                    completedCodecs[index] = raw->streams[index]->codecpar->codec_id;
+            if (completedCodecs.Count == 0)
+                return;
+            if (!required)
+            {
+                LateAudioParameters.CompleteFromSamples(Input, completedCodecs.Keys, Source.Path, token);
+                foreach (var index in completedCodecs.Keys)
+                    if (AudioStreamParameters.IsIncomplete(raw->streams[index]->codecpar))
+                        Input.MarkCompletedAudio(index);
+            }
+            else
+                EmptyAudio = LateAudioParameters.Complete(Input, completedCodecs.Keys,
+                    () => MediaFileUtil.OpenRead(Source.Path, 1, FileOptions.SequentialScan), token);
+        }
+
+        /// <summary>编码与选择轨道时一致；补全参数时可能从 MPEG 音频的帧头得到更准确的层。</summary>
+        public bool MatchesCodec(MediaMuxStream stream) =>
+            (completedCodecs.TryGetValue(stream.Index, out var codec)
+                ? codec : ((AVFormatContext*)Input)->streams[stream.Index]->codecpar->codec_id) == stream.CodecId;
 
         public void Initialize()
         {

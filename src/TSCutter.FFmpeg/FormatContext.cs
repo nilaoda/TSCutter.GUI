@@ -23,6 +23,7 @@ public unsafe class FormatContext : SafeHandle
     private Packet? reusablePacket;
     private TsHevcTimestampRecovery?[]? timestampRecovery;
     private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
+    private Dictionary<int, CompletedAudio>? completedAudio;
     private bool readingPackets;
     private AVFormatContext* Raw => (AVFormatContext*)handle;
     public IReadOnlyList<MediaStream> Streams { get; private set; } = [];
@@ -66,8 +67,78 @@ public unsafe class FormatContext : SafeHandle
         FFmpegException.Check(FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags));
     }
 
+    /// <summary>由外部补全参数的音轨。</summary>
+    private sealed class CompletedAudio
+    {
+        public nint Parameters;
+        public long FrameDuration;
+        public long Expected = FF.AV_NOPTS_VALUE;
+    }
+
+    /// <summary>
+    /// 标记参数由外部补全的音轨。解复用器内部仍不知道它的采样率：读包时会把补全的参数改回去，一个 PES 含多帧时
+    /// 也只有首帧带时间戳。因此保留一份参数，读包后恢复，并按每帧样本数补上时长，使后续各帧从上一帧的结束时间接续。
+    /// 参数仍不完整的音轨也可以标记，此时 AAC 的时长按各帧的 ADTS 头计算。
+    /// </summary>
+    internal void MarkCompletedAudio(int index)
+    {
+        var stream = Raw->streams[index];
+        var parameters = stream->codecpar;
+        // AAC 每帧 1024 个样本；HE-AAC 的采样率按扩展后的值计，样本数同样加倍。
+        if (parameters->frame_size <= 0 && parameters->codec_id is AVCodecID.AV_CODEC_ID_AAC or AVCodecID.AV_CODEC_ID_AAC_LATM)
+            parameters->frame_size = parameters->profile is AacProfileHe or AacProfileHeV2 ? 2048 : 1024;
+        completedAudio ??= [];
+        if (!completedAudio.TryGetValue(index, out var completed))
+        {
+            var copy = FF.avcodec_parameters_alloc();
+            if (copy == null)
+                throw new OutOfMemoryException();
+            completedAudio.Add(index, completed = new CompletedAudio { Parameters = (nint)copy });
+        }
+        FFmpegException.Check(FF.avcodec_parameters_copy((AVCodecParameters*)completed.Parameters, parameters));
+        completed.FrameDuration = parameters->frame_size > 0 && parameters->sample_rate > 0
+            ? (long)Math.Round(parameters->frame_size * (double)stream->time_base.den /
+                               ((double)parameters->sample_rate * stream->time_base.num)) : 0;
+    }
+
+    private const int AacProfileHe = 4;
+    private const int AacProfileHeV2 = 28;
+
+    private void RestoreCompletedAudio(AVPacket* packet)
+    {
+        foreach (var (index, completed) in completedAudio!)
+        {
+            var parameters = Raw->streams[index]->codecpar;
+            if (AudioStreamParameters.IsIncomplete(parameters) &&
+                !AudioStreamParameters.IsIncomplete((AVCodecParameters*)completed.Parameters))
+                FFmpegException.Check(FF.avcodec_parameters_copy(parameters, (AVCodecParameters*)completed.Parameters));
+            if (index != packet->stream_index)
+                continue;
+            if (packet->duration <= 0)
+                packet->duration = completed.FrameDuration > 0 ? completed.FrameDuration
+                    : parameters->codec_id == AVCodecID.AV_CODEC_ID_AAC
+                        ? AdtsDuration(new ReadOnlySpan<byte>(packet->data, packet->size), Raw->streams[index]->time_base) : 0;
+            if (packet->pts == FF.AV_NOPTS_VALUE && packet->dts == FF.AV_NOPTS_VALUE)
+                packet->pts = packet->dts = completed.Expected;
+            var start = packet->pts != FF.AV_NOPTS_VALUE ? packet->pts : packet->dts;
+            completed.Expected = start == FF.AV_NOPTS_VALUE ? FF.AV_NOPTS_VALUE : start + packet->duration;
+        }
+    }
+
+    private static long AdtsDuration(ReadOnlySpan<byte> frame, AVRational timeBase)
+    {
+        ReadOnlySpan<int> rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+        if (frame.Length < 7 || frame[0] != 0xFF || (frame[1] & 0xF6) != 0xF0 || (frame[2] >> 2 & 15) >= rates.Length)
+            return 0;
+        var samples = 1024 * ((frame[6] & 3) + 1);
+        return (long)Math.Round(samples * (double)timeBase.den / ((double)rates[frame[2] >> 2 & 15] * timeBase.num));
+    }
+
     internal void ResetPacketAnchors()
     {
+        if (completedAudio is not null)
+            foreach (var completed in completedAudio.Values)
+                completed.Expected = FF.AV_NOPTS_VALUE;
         if (timestampRecovery is not null)
             foreach (var recovery in timestampRecovery)
                 recovery?.Reset();
@@ -110,6 +181,8 @@ public unsafe class FormatContext : SafeHandle
         // TS 中一帧的两个场同在一个 PES 时，给第二场补上时间戳，各处都按两个场各占一个 PES 处理。
         if (result >= 0 && fieldTimestampRecovery is not null && (uint)packet.StreamIndex < fieldTimestampRecovery.Length)
             fieldTimestampRecovery[packet.StreamIndex]?.Observe(packet);
+        if (result >= 0 && completedAudio is not null)
+            RestoreCompletedAudio(packet);
         return result;
     }
 
@@ -123,6 +196,12 @@ public unsafe class FormatContext : SafeHandle
     protected override bool ReleaseHandle()
     {
         reusablePacket?.Dispose();
+        if (completedAudio is not null)
+            foreach (var completed in completedAudio.Values)
+            {
+                var parameters = (AVCodecParameters*)completed.Parameters;
+                FF.avcodec_parameters_free(&parameters);
+            }
         var raw = Raw;
         FF.avformat_close_input(&raw);
         handle = IntPtr.Zero;

@@ -20,11 +20,14 @@ internal static class ClipTransportRemuxer
     /// <param name="writeConfiguration">
     /// 重新写出同一剪辑，只用于寻找出现得较晚的 AV3A 配置，找到后即取消；为 null 时只在已缓存的开头寻找。
     /// </param>
+    /// <param name="rebuildsAudio">
+    /// 写出时重建音轨。<paramref name="writeConfiguration"/> 写出的是重建之前的音轨，不能用来补全音轨参数。
+    /// </param>
     /// <returns>封装结果与写出方报告的导出标记。</returns>
     public static async Task<(MediaMuxResult Mux, ExportModifiers Written)> RunAsync(string sourcePath, string outputPath,
         string container, Func<Stream, CancellationToken, Task<ExportModifiers>> write,
         Func<Stream, CancellationToken, Task>? writeConfiguration, IReadOnlyList<int>? excludedPids,
-        ExportTsCheckSession? check, CancellationToken token)
+        ExportTsCheckSession? check, bool rebuildsAudio, CancellationToken token)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var written = ExportModifiers.None;
@@ -42,7 +45,8 @@ internal static class ClipTransportRemuxer
         try
         {
             result = await new MediaMuxService().ExportTransportAsync(sourcePath, outputPath, container, feed.Reader, null,
-                stop.Token, excludedPids, writeConfiguration is null ? null : () => new Feed(writeConfiguration, stop.Token).Reader)
+                stop.Token, excludedPids, writeConfiguration is null ? null : () => new Feed(writeConfiguration, stop.Token).Reader,
+                rebuildsAudio)
                 .ConfigureAwait(false);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)

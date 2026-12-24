@@ -135,6 +135,14 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void avio_write(AVIOContext* context, byte* buffer, int size);
 
+    [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_parameters_alloc")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial AVCodecParameters* avcodec_parameters_alloc();
+
+    [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_parameters_free")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void avcodec_parameters_free(AVCodecParameters** parameters);
+
     [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_parameters_copy", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int avcodec_parameters_copy(AVCodecParameters* destination, AVCodecParameters* source);

@@ -127,6 +127,68 @@ public sealed class RemuxExportServiceTests
         }
     }
 
+    /// <summary>TS 的音轨在探测范围之后才有数据时，换封装前补全参数；始终没有数据的音轨不写入 MKV。</summary>
+    [RemuxExportFact]
+    public async Task TransportStreamAudioThatStartsLateIsRemuxed()
+    {
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var audio = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        using var source = new TemporaryOutput("ts");
+        await muxer.ExportAsync(new(source.Path, "ts",
+            [new(video, video.Streams[0], "", "", 0, false, false),
+             new(audio, audio.Streams.First(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_AAC), "", "", 14_000, false, false)]));
+
+        int pid;
+        long[] times;
+        using (var input = InterruptibleInputFormatContext.Open(source.Path, static () => false))
+        {
+            input.LoadStreamInfo();
+            pid = input.Streams[1].Id;
+            Assert.True(IsIncomplete(input));
+            AudioStreamParameters.Recover(input, [0, 1], default);
+            Assert.False(IsIncomplete(input));
+            input.SeekFrame(0, -1);
+            // 每个 PES 含多帧，补全之后每一帧都有各自的时间戳。
+            times = input.ReadPackets().Where(packet => packet.StreamIndex == 1).Select(packet => packet.Pts).ToArray();
+            Assert.False(IsIncomplete(input));
+        }
+        Assert.NotEmpty(times);
+        Assert.All(times.Zip(times.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, 1, 90_000 / 10));
+
+        using var target = new TemporaryOutput("mkv");
+        await muxer.ExportAsync(new(target.Path, "mkv", MediaMuxDefaults.WholeFile(await muxer.ProbeAsync(source.Path))));
+        Assert.InRange(FirstPacketSeconds(target.Path)[1], 13.9, 14.1);
+        Assert.Equal(times.Length, HashPackets(target.Path, 0, 200, streamIndex: 1).Length);
+
+        var data = File.ReadAllBytes(source.Path);
+        bool IsAudio(int offset) => ((data[offset + 1] & 0x1F) << 8 | data[offset + 2]) == pid;
+
+        // 剪辑中只有首帧的开头：剪辑本身得不到参数，从来源的其他位置取得，不影响导出。
+        var firstAudio = Enumerable.Range(0, data.Length / 188).First(index => IsAudio(index * 188)) * 188;
+        var clip = Enumerable.Range(0, data.Length / 188).Select(index => index * 188)
+            .Where(offset => offset <= firstAudio || !IsAudio(offset)).SelectMany(offset => data[offset..(offset + 188)]).ToArray();
+        await muxer.ExportTransportAsync(source.Path, target.Path, "mkv", new MemoryStream(clip), null, default,
+            reopenClip: () => new MemoryStream(clip));
+        using (var partial = InterruptibleInputFormatContext.Open(target.Path, static () => false))
+        {
+            partial.LoadStreamInfo();
+            Assert.Equal(2, partial.Streams.Count);
+        }
+
+        for (var offset = 0; offset < data.Length; offset += 188)
+            if (IsAudio(offset))
+                (data[offset + 1], data[offset + 2]) = (0x1F, 0xFF);
+        File.WriteAllBytes(source.Path, data);
+        await muxer.ExportAsync(new(target.Path, "mkv", MediaMuxDefaults.WholeFile(await muxer.ProbeAsync(source.Path))));
+        using var output = InterruptibleInputFormatContext.Open(target.Path, static () => false);
+        output.LoadStreamInfo();
+        Assert.Single(output.Streams);
+
+        static unsafe bool IsIncomplete(FormatContext input) =>
+            AudioStreamParameters.IsIncomplete(((AVFormatContext*)input)->streams[1]->codecpar);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
