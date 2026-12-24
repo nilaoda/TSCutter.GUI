@@ -2346,7 +2346,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     private async Task RestoreProjectAsync(CutterProject project)
     {
-        ExportCurrentProgramOnly = project.ExportCurrentProgramOnly;
+        ApplyExportCurrentProgramOnly(project.ExportCurrentProgramOnly);
         ApplyCutMode(project.CutMode);
         ClipMode = project.ClipMode;
         var currentSourceLength = project.Source is null ? 0 : new FileInfo(project.Source.Path).Length;
@@ -2956,7 +2956,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         var uninstalled = prepared;
         var replacingSource = false;
         _isLoadingVideo = true;
-        ResetCutModePreference();
         // 换源从等待预览任务时就禁用标记，避免用旧画面的位置扫描新路径。
         DecodingOpCount++;
         try
@@ -2975,6 +2974,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 VideoPath = preparedSource;
             }
             ClearVars();
+            ResetProjectPreferences();
             ResetPreviewDefaults();
             SetProjectPath(null);
             _videoInstance?.Close();
@@ -3234,8 +3234,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     public void Close()
     {
-        ResetCutModePreference();
         CancelJoinerDraft();
+        // 结束条目编辑会还原编辑前的模式，恢复偏好须在其后。
+        ResetProjectPreferences();
         clipPointCancellation?.Cancel();
         timestampCheckCancellation?.Cancel();
         StopPlaybackSession();
