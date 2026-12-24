@@ -171,6 +171,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private Frame? reusableSoftwareFrame;
     private Frame? reusableDecodeFrame;
     private Packet? avs2KeyFrameBoundaryPacket;
+    private H264FieldPairReader? fieldPairReader;
     private (long Position, long Pts, PacketEndSignature Signature)[] keyPacketBoundaries = [];
     private int keyPacketBoundaryCount;
     private int nextKeyPacketBoundary;
@@ -340,6 +341,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         videoStreamIndex = inVideoStream.Index;
         timeBase = inVideoStream.TimeBase;
+        fieldPairReader = CreateFieldPairReader();
         FrameAccurateSupport = !CanClip ? FrameAccurateSupport.Container
             : FrameAccurateExportService.CheckSupport(inFc, videoStreamIndex,
                 CreateFrameAccurateSettings(CanRemuxClip ? CreateExportSettings() : null).StreamIndices, ClipExtension);
@@ -906,7 +908,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private DecodeResult? DecodeKeyFramePacket(Packet packet, CancellationToken cancellationToken,
         int maxWidth, int maxHeight, bool preserveRemainingOutput = false)
     {
-        var result = DecodePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: preserveRemainingOutput);
+        // 场编码的关键帧连同第二场一起解码；完整解码时两个场都会依次送入。
+        var fieldPair = useFullPacketDecoding ? null : fieldPairReader?.Join(packet, inFc);
+        activeReadDeadline?.ThrowIfInterrupted();
+        var result = DecodePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: preserveRemainingOutput,
+            payload: fieldPair);
         // HEVC 和 AVS2 仅喂关键包时会积压延迟输出；HEVC 还可能因跳过 POC 回绕而误判重复画面。
         // 每个关键包独立排空并重置解码状态，避免误回退为整个 GOP 的完整解码。
         // 硬解同样需要：重排序深度较大时，不重置的解码器要积压多帧才输出；IDR 与场景切换处的 CRA 混用时，
@@ -934,6 +940,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         }
         return result;
     }
+
+    private unsafe H264FieldPairReader? CreateFieldPairReader() => H264FieldPairReader.Create(inFc, inVideoStream.Codecpar!);
 
     private unsafe Packet GetAvs2KeyFrameBoundaryPacket()
     {
@@ -1544,6 +1552,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         reusableDecodeFrame = null;
         avs2KeyFrameBoundaryPacket?.Dispose();
         avs2KeyFrameBoundaryPacket = null;
+        fieldPairReader?.Dispose();
+        fieldPairReader = null;
         retainedPreviewFrame?.Dispose();
         retainedPreviewFrame = null;
         retainedPreviewInfo = null;
@@ -1703,13 +1713,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         UsesMpeg2RefreshPoints &&
         Array.IndexOf(mpeg2RefreshFramePts, frame.Pts != FF.AV_NOPTS_VALUE ? frame.Pts : frame.BestEffortTimestamp) >= 0;
 
+    /// <summary>
+    /// <paramref name="payload"/> 是实际送入解码器的包（场编码关键帧的两个场），不指定时送入 <paramref name="packet"/>；
+    /// 剪辑点等记录始终按 <paramref name="packet"/>。
+    /// </summary>
     private DecodeResult? DecodePacket(
         Packet? packet,
         CancellationToken cancellationToken,
         int maxWidth,
         int maxHeight,
         bool receiveOnly = false,
-        bool preserveRemainingOutput = false)
+        bool preserveRemainingOutput = false,
+        Packet? payload = null)
     {
         try
         {
@@ -1735,7 +1750,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             var destRef = reusableDecodeFrame;
             // 1 packet -> 0..N frame
             var frames = receiveOnly ? videoDecoder.ReceiveFrames(destRef)
-                : videoDecoder.DecodePacket(packet, destRef, preserveRemainingOutput);
+                : videoDecoder.DecodePacket(payload ?? packet, destRef, preserveRemainingOutput);
             foreach (var frame in frames)
             {
                 cancellationToken.ThrowIfCancellationRequested();
