@@ -54,6 +54,42 @@ public sealed class RemuxPgsTests
         }, CancellationToken.None);
     }
 
+    /// <summary>
+    /// 拼接时刻正好落在两个毫秒之间时，前一段的清屏与后一段的起点状态须取整到同一毫秒。
+    /// 改写素材的时间刻度，使第二段与第三段的接缝在 5.9145 秒。
+    /// </summary>
+    [RemuxExportFact]
+    public async Task PgsMergeKeepsTheClearAndTheNextStateInOrderBetweenMilliseconds()
+    {
+        const int scale = 985_750;
+        var source = Path.Combine(Path.GetTempPath(), $"tscutter-pgs-{Guid.NewGuid():N}-source.mkv");
+        var output = Path.Combine(Path.GetTempPath(), $"tscutter-pgs-{Guid.NewGuid():N}.mkv");
+        try
+        {
+            var data = File.ReadAllBytes(Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "bitmap.mkv"));
+            // TimestampScale：默认 1,000,000 纳秒。
+            var position = data.AsSpan().IndexOf<byte>([0x2A, 0xD7, 0xB1, 0x83, 0x0F, 0x42, 0x40]);
+            Assert.True(position >= 0);
+            data[position + 4] = scale >> 16;
+            data[position + 5] = (scale >> 8) & 0xFF;
+            data[position + 6] = scale & 0xFF;
+            File.WriteAllBytes(source, data);
+            var settings = new RemuxExportSettings { Container = "mkv", ReferenceVideoIndex = 0, StreamIndices = [0, 2] };
+            // 关键帧间隔 2000 个刻度。
+            const double interval = 2000 * scale / 1e9;
+            RemuxExportSegment Clip(int start, int end) =>
+                new(source, start * interval, end * interval, settings, EndExclusive: true);
+            await new RemuxExportService().ExportAsync(new(output, [Clip(1, 3), Clip(1, 2), Clip(1, 2)]));
+            using var input = FormatContext.OpenInputUrl(output);
+            input.LoadStreamInfo();
+            var times = input.ReadPackets().Where(packet => packet.StreamIndex == 1).Select(packet => packet.Pts).ToArray();
+            Assert.Equal(times.Order(), times);
+            // 接缝处依次是清屏与起点状态。
+            Assert.Equal(2, times.Count(time => Math.Abs(time - 5914.5) < 1));
+        }
+        finally { File.Delete(source); File.Delete(output); }
+    }
+
     [RemuxExportFact]
     public async Task PgsMergeStartsTheNextPictureAtTheSpliceAndMp4StillRejectsPgs()
     {
@@ -144,6 +180,16 @@ public sealed class RemuxPgsTests
             last = output.Dts;
         }
     }
+
+    /// <summary>相邻片段在拼接时刻各写一个集合，只抹平取整造成的一个刻度，不掩盖更大的倒退。</summary>
+    [Theory]
+    [InlineData(5_041, 5_042, 5_042)]
+    [InlineData(5_042, 5_042, 5_042)]
+    [InlineData(5_043, 5_042, 5_043)]
+    [InlineData(5_040, 5_042, 5_040)]
+    [InlineData(0, long.MinValue, 0)]
+    public void SpliceDisplaySetsOnlyAbsorbRounding(long time, long last, long expected) =>
+        Assert.Equal(expected, RemuxExportService.PgsSpliceTime(time, last));
 
     [Fact]
     public void TruncatedPgsIsRejectedBeforeRebuildingAFrame()

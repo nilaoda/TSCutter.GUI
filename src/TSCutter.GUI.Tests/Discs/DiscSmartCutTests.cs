@@ -131,6 +131,99 @@ public sealed class DiscSmartCutTests
         }
     }
 
+    /// <summary>
+    /// 真实光盘合并两段输出 MKV，两段都从字幕显示期间开始（标题没有字幕时取固定位置）。
+    /// 毫秒时间基下，各切点落在相邻的不同帧时，拼接时刻取整的方向不同；只有蓝光字幕在拼接处补写，
+    /// 逐一组合第一段起止与第二段起点的相邻三帧，都要能写出并保持字幕顺序。DVD 只检查一种组合。
+    /// </summary>
+    [NativeMediaFact(sampleVariable: "TSCUTTER_DISC_PROJECT_SAMPLE")]
+    public async Task RealDiscClipsMergeIntoMkvAtEveryFrame()
+    {
+        var scan = await DiscScanService.ScanAsync(Environment.GetEnvironmentVariable("TSCUTTER_DISC_PROJECT_SAMPLE")!,
+            CancellationToken.None);
+        var input = int.TryParse(Environment.GetEnvironmentVariable("TSCUTTER_DISC_PROJECT_TITLE"), out var title)
+            ? scan.Inputs.Single(item => item.TitleNumber == title) : scan.Inputs[scan.RecommendedIndex];
+        var output = Path.Combine(Path.GetTempPath(), $"tscutter-disc-merge-{Guid.NewGuid():N}.mkv");
+        try
+        {
+            await DiscIntegrationTests.RunUiAsync(async () =>
+            {
+                using var video = new VideoInstance(input.SourcePath, discInput: input);
+                video.InitVideo();
+                var settings = video.CreateFrameAccurateSettings(video.CreateExportSettings());
+                settings.Container = "mkv";
+                var duration = input.Duration.TotalSeconds;
+                var first = FindSubtitle(video, input, 0.02, 0.45) ?? duration * 0.2;
+                var second = FindSubtitle(video, input, 0.5, 0.9) ?? duration * 0.6;
+                var shifts = input.Kind == DiscKind.BluRay ? 3 : 1;
+                var starts = await PickAll(first);
+                var ends = await PickAll(first + 2);
+                var seconds = await PickAll(second);
+                var last = await Pick(video, second + 2, 1);
+                foreach (var start in starts)
+                foreach (var end in ends)
+                foreach (var next in seconds)
+                {
+                    await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                    [
+                        new FrameAccurateExportSegment(input.SourcePath, start.Pts, end.Pts, settings,
+                            StartSignature: start.Anchor, EndSignature: end.Anchor),
+                        new FrameAccurateExportSegment(input.SourcePath, next.Pts, last.Pts, settings,
+                            StartSignature: next.Anchor, EndSignature: last.Anchor)
+                    ]));
+                    AssertSubtitleOrder(output, input.Kind == DiscKind.BluRay && video.PreviewSubtitleTracks.Count > 0);
+                }
+                return true;
+
+                async Task<List<(long Pts, string? Anchor)>> PickAll(double position)
+                {
+                    var frames = new List<(long, string?)>();
+                    for (var shift = 0; shift < shifts; shift++)
+                    {
+                        var frame = await Pick(video, position, shift + 1);
+                        frames.Add((frame.Pts, frame.Anchor));
+                    }
+                    return frames;
+                }
+            });
+        }
+        finally
+        {
+            File.Delete(output);
+        }
+    }
+
+    /// <summary>在标题的一段比例范围内找一个显示着字幕的时间；没有字幕轨道或没有找到时返回 null。</summary>
+    private static double? FindSubtitle(VideoInstance video, DiscInput input, double from, double to)
+    {
+        if (video.PreviewSubtitleTracks.FirstOrDefault() is not { } track)
+            return null;
+        const int probes = 24;
+        for (var i = 0; i <= probes; i++)
+        {
+            var seconds = input.Duration.TotalSeconds * (from + (to - from) * i / probes);
+            if (SubtitleVisible(input.SourcePath, track, video, seconds, input))
+                return seconds;
+        }
+        return null;
+    }
+
+    private static void AssertSubtitleOrder(string path, bool subtitlesExpected)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        var last = new Dictionary<int, long>();
+        foreach (var packet in input.ReadPackets())
+        {
+            if (input.Streams[packet.StreamIndex].Codecpar?.CodecType != AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+                continue;
+            Assert.True(!last.TryGetValue(packet.StreamIndex, out var previous) || packet.Pts >= previous,
+                $"#{packet.StreamIndex}: {packet.Pts} < {previous}");
+            last[packet.StreamIndex] = packet.Pts;
+        }
+        Assert.True(last.Count > 0 || !subtitlesExpected);
+    }
+
     [DiscMediaFact]
     public async Task UnsafeBlurayPlayItemBoundaryDoesNotProduceAnOutputFile()
     {

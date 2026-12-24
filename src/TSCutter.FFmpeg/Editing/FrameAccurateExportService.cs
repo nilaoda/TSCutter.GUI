@@ -3275,7 +3275,8 @@ internal sealed unsafe partial class FrameAccurateExportService
             FFmpegException.Check(FF.av_new_packet(raw, bytes.Length));
             bytes.CopyTo(new Span<byte>(raw->data, raw->size));
             raw->stream_index = outputIndex;
-            raw->pts = raw->dts = writer.MapTime(sourcePts, videoTimeBase, outputIndex);
+            raw->pts = raw->dts = RemuxExportService.PgsSpliceTime(
+                writer.MapTime(sourcePts, videoTimeBase, outputIndex), writer.LastDts(outputIndex));
             raw->pos = -1;
             raw->flags = 1;
             writer.Write(raw, outputIndex, strict: false, -1);
