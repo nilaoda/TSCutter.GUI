@@ -77,27 +77,30 @@ public sealed class DiscProjectWorkflowTests
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(first, [null])!);
                 first.ExportSettings.CutMode.IsFrameAccurateMode = smart;
 
-                // 删除模式只留下开头、中间和结尾的几秒，避免写出整部影片；蓝光智能剪辑从开头删起，只留中间和结尾。
+                // 删除模式只留下开头、中间和结尾的几秒，避免写出整部影片；保留模式的第一段只标记终点，从标题开头开始。
                 var length = Math.Min(6, duration / 10);
-                (double Start, double End)[] marks = remove
-                    ? [(input.Kind == DiscKind.BluRay && smart ? 0 : length, duration * 0.4), (duration * 0.4 + length, duration - length)]
-                    : [(duration * 0.3, duration * 0.3 + length), (duration * 0.6, duration * 0.6 + length)];
+                (double? Start, double End)[] marks = remove
+                    ? [(length, duration * 0.4), (duration * 0.4 + length, duration - length)]
+                    : [(null, length), (duration * 0.6, duration * 0.6 + length)];
                 foreach (var (start, end) in marks)
                 {
-                    await SeekAsync(first, start);
-                    await first.AddClipCommand.ExecuteAsync(null);
-                    await first.MarkClipStartShortcutCommand.ExecuteAsync(null);
+                    if (start is { } marked)
+                    {
+                        await SeekAsync(first, marked);
+                        await first.AddClipCommand.ExecuteAsync(null);
+                        await first.MarkClipStartShortcutCommand.ExecuteAsync(null);
+                    }
                     await SeekAsync(first, end);
                     await first.MarkClipEndShortcutCommand.ExecuteAsync(null);
                     await RemoveModeWorkflowTests.Settle();
                 }
                 Assert.Equal(2, first.Clips.Count);
                 var queuedPath = Path.Combine(directory, "queued." + first.ExportSettings.Format.Extension);
-                var queued = first.ClipTasks.CreateSeparateTask(first.Clips[0], queuedPath);
+                var queued = first.ClipTasks.CreateSeparateTask(first.Clips[1], queuedPath);
                 first.ExportQueue.Items.Add(new ExportQueueItem
                 {
                     SourceFilePath = input.SourcePath, OutputFilePath = queuedPath, StartPosition = queued.StartPosition,
-                    EndPosition = queued.EndPosition, StartTimeSeconds = first.Clips[0].StartTime, EndTimeSeconds = first.Clips[0].EndTime,
+                    EndPosition = queued.EndPosition, StartTimeSeconds = first.Clips[1].StartTime, EndTimeSeconds = first.Clips[1].EndTime,
                     RemuxSettings = queued.RemuxSettings, FrameAccurate = queued.FrameAccurate, StartPts = queued.StartPts,
                     EndPts = queued.EndPts, StartSignature = queued.StartSignature, EndSignature = queued.EndSignature
                 });

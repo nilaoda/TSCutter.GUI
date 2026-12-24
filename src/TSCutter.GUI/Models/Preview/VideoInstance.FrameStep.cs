@@ -102,8 +102,11 @@ public partial class VideoInstance
 
     public FrameAccurateSupport FrameAccurateSupport { get; private set; } = FrameAccurateSupport.Container;
 
-    /// <summary>时间轴原点（首个可显示画面）的 PTS；片段从文件开头开始时以此为起点。</summary>
-    internal long FirstFramePts => firstFrameTimestamp;
+    /// <summary>
+    /// 首个可显示画面的 PTS；片段从文件开头开始时以此为起点。普通文件与 DVD 以它为时间轴原点；
+    /// 蓝光标题以标题起点为原点，首个画面可能略晚于原点，按原点的 PTS 找不到画面。
+    /// </summary>
+    internal long FirstFramePts => discTimeline is null ? firstFrameTimestamp : firstKeyFramePts;
 
     /// <summary>
     /// 帧精确导出的轨道：MP4/MKV 沿用封装导出的轨道选择；TS 取预览视频所在节目的音视频和字幕，

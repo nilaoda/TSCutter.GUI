@@ -184,6 +184,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private int videoStreamIndex = 0;
     private AVRational timeBase;
     private long firstFrameTimestamp = -1;
+    private long firstKeyFramePts;
     private bool firstFrameTimestampResolved;
     private long maxPts;
     private long currentKeyFramePts;
@@ -363,6 +364,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var (firstPts, gap) = ReadKeyFramePacketPts(cancellationToken);
         firstFrameTimestamp = discTimeline is null ? firstPts : 0;
         firstFrameTimestampResolved = true;
+        firstKeyFramePts = firstPts;
         FirstKeyFrameSeconds = discTimeline is null ? 0 : Math.Max(0, firstPts * timeBase.num / (double)timeBase.den);
         var isFlv = inFc.InputFormat?.Name is "flv" or "live_flv";
         if (isFlv && inVideoStream.Duration <= 0)
