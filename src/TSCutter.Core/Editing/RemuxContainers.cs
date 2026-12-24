@@ -11,6 +11,9 @@ public static class RemuxContainers
 
     public static bool IsValid(string? container) => IsMp4Family(container) || IsMatroskaFamily(container);
 
+    /// <summary>写成 TS 传输包的容器：188 字节包的 TS 与 192 字节包的 M2TS。</summary>
+    public static bool IsTransportStream(string? container) => container is "ts" or "m2ts";
+
     /// <summary>只作为同格式来源的输出提供的容器；TS 与光盘来源不能换成这些格式。</summary>
     public static bool NeedsMatchingSource(string? container) => container is "mov" or "m4v" or "webm";
 

@@ -7,7 +7,7 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 namespace TSCutter.FFmpeg.Media;
 
 /// <summary>一次写出长度前缀 HEVC 包，保留 hvc1/dvh1 转换时可能被移除的帧内参数。</summary>
-internal sealed unsafe class HevcMp4PacketConverter : IDisposable
+internal sealed unsafe class HevcMp4PacketConverter : IVideoPacketConverter
 {
     private readonly Packet converted = new();
 

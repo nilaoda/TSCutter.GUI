@@ -218,7 +218,7 @@ public sealed class OriginalContainerExportTests : IDisposable
         Assert.EndsWith("." + container, ClipOutputNaming.Generate("{name}", path, "clip", 1, 0, 1, container));
     }
 
-    /// <summary>主窗口：载入 MOV 后文件名、导出设置和文件类型都是 MOV，工程以版本 8 保存；改选 MP4 后不再需要该版本。</summary>
+    /// <summary>主窗口：载入 MOV 后文件名、导出设置和文件类型都是 MOV，工程以版本 8 保存；改选 MP4 后不再需要该版本，改选 TS 时需要。</summary>
     [NativeMediaFact("frameaccurate")]
     public async Task TheDesktopDefaultsToTheSourceContainer()
     {
@@ -246,6 +246,9 @@ public sealed class OriginalContainerExportTests : IDisposable
                 Get<RemuxExportSettings>("CurrentRemuxSettings").Container = "mp4";
                 Assert.True(Capture().Version < 8);
                 Assert.Equal("MP4 文件", Get<string>("ExportFileFilterName"));
+                Get<RemuxExportSettings>("CurrentRemuxSettings").Container = "ts";
+                Assert.Equal((8, "ts"), (Capture().Version, Capture().RemuxSettings!.Container));
+                Assert.Equal(("ts", "TS 文件"), (Get<string>("ClipExtension"), Get<string>("ExportFileFilterName")));
             }
             finally
             {

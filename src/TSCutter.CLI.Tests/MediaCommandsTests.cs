@@ -1,5 +1,9 @@
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.Editing;
 using TSCutter.Core.IO;
+using TSCutter.Core.TransportStream.Packets;
+using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.FFmpeg.Muxing;
 using Xunit;
 
@@ -64,6 +68,79 @@ public sealed class MediaCommandsTests : IDisposable
         Assert.Contains("English", report.Output);
         Assert.DoesNotContain("input-format:", report.Output);
         Assert.Equal(report.Output, (await RunAsync(0, "mediainfo", source, "--format", "text")).Output);
+    }
+
+    /// <summary>MP4、MKV 来源剪辑与按工程导出为 TS：放不下的轨道列在标准错误中，输出处理生效，不能写成 M2TS。</summary>
+    [FFmpegMediaFact]
+    public async Task OtherSourcesAreCutToTs()
+    {
+        var source = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FFmpegMediaFactAttribute.Sample))!, "remux", "multi.mkv");
+        var service = new MediaMuxService();
+        async Task CheckAsync(string path, int audioTracks)
+        {
+            var probed = await service.ProbeAsync(path);
+            Assert.Equal("ts", TsPacketLayout.Detect(path).Extension);
+            Assert.Equal(1, probed.Streams.Count(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO));
+            Assert.Equal(audioTracks, probed.Streams.Count(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO));
+            Assert.Equal(audioTracks + 1, probed.AllStreams.Count);
+        }
+        foreach (var arguments in new[] { [], new[] { "--frame-accurate" }, ["--remove"], ["--zero-start-time", "--remove-null-packets", "--remove-stuffing-packets"] })
+        {
+            var output = Path.Combine(_directory, "cut.ts");
+            var cut = await RunAsync(0, ["cut", source, "-o", output, "--range", "2:4", "--overwrite", .. arguments]);
+            Assert.Contains("TS cannot hold these source tracks", cut.Error);
+            await CheckAsync(output, 2);
+        }
+        Assert.Contains("cannot be cut to M2TS", (await RunAsync(1, "cut", source, "-o", Path.Combine(_directory, "cut.m2ts"), "--range", "2:4")).Error);
+
+        // 工程保存了 TS 格式和一条音轨：分别导出时各写一个 TS，不再提示未选择的轨道。
+        var tracks = (await service.ProbeAsync(source)).Streams;
+        var kept = new[] { AVMediaType.AVMEDIA_TYPE_VIDEO, AVMediaType.AVMEDIA_TYPE_AUDIO }
+            .Select(type => tracks.First(stream => stream.Type == type).Index).ToList();
+        using var index = MediaClipIndex.Open(source);
+        long Pts(double seconds) => ClipCutPlanning.FirstPtsFrom(index, seconds);
+        foreach (var mode in new[] { ClipCutMode.KeyFrame, ClipCutMode.FrameAccurate })
+        {
+            var project = new CutterProject
+            {
+                Version = 8, CutMode = mode, Source = CutterProjectFile.Snapshot(source),
+                RemuxSettings = new RemuxExportSettings { Container = "ts", ReferenceVideoIndex = kept[0], StreamIndices = kept },
+                Clips = [.. new[] { 1.0, 4.0 }.Select(start => new ProjectClip
+                {
+                    Name = $"part {start}", StartTime = start, EndTime = start + 2, StartPts = Pts(start), EndPts = Pts(start + 2),
+                    StartPosition = 0, EndPosition = 1, FrameAccurate = mode == ClipCutMode.FrameAccurate
+                })]
+            };
+            var path = Path.Combine(_directory, "project.tscut");
+            await File.WriteAllTextAsync(path, CutterProjectFile.Serialize(project));
+            var folder = Directory.CreateDirectory(Path.Combine(_directory, mode.ToString())).FullName;
+            var exported = await RunAsync(0, "export", path, "--separate", "--output-dir", folder);
+            Assert.DoesNotContain("cannot hold", exported.Error);
+            var files = Directory.GetFiles(folder);
+            Assert.Equal(2, files.Length);
+            foreach (var file in files)
+            {
+                Assert.EndsWith(".ts", file);
+                await CheckAsync(file, 1);
+            }
+
+            // 没有保存导出设置的工程（MCP 写出的）按扩展名输出全部轨道，放不下的轨道只在写 TS 时排除；分别导出保持来源格式。
+            project.RemuxSettings = null;
+            foreach (var clip in project.Clips)
+                clip.IsSelected = true;
+            await File.WriteAllTextAsync(path, CutterProjectFile.Serialize(project));
+            var joined = Path.Combine(_directory, $"{mode}.ts");
+            Assert.Contains("cannot hold these source tracks", (await RunAsync(0, "export", path, "-o", joined)).Error);
+            await CheckAsync(joined, 2);
+            var original = Directory.CreateDirectory(Path.Combine(_directory, mode + "-original")).FullName;
+            Assert.DoesNotContain("cannot hold", (await RunAsync(0, "export", path, "--separate", "--output-dir", original)).Error);
+            foreach (var file in Directory.GetFiles(original))
+            {
+                Assert.EndsWith(".mkv", file);
+                Assert.Equal((await service.ProbeAsync(source)).AllStreams.Count, (await service.ProbeAsync(file)).AllStreams.Count);
+            }
+            Assert.Equal(2, Directory.GetFiles(original).Length);
+        }
     }
 
     [FFmpegMediaFact]

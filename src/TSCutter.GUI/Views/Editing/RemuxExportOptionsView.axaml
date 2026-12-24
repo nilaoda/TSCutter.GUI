@@ -99,6 +99,8 @@
                     </TextBlock>
                     <TextBlock Text="{DynamicResource String.RemuxExport.BoundaryHint}" TextWrapping="Wrap"
                                IsVisible="{Binding IsRemuxOutput}" />
+                    <TextBlock Text="{DynamicResource String.RemuxExport.TsHint}" TextWrapping="Wrap" Opacity="0.7"
+                               IsVisible="{Binding ShowsTsOutputHint}" />
                     <TextBlock Text="{DynamicResource String.Disc.VobExportHint}" TextWrapping="Wrap" Opacity="0.7"
                                Background="Transparent" Cursor="Help" IsVisible="{Binding IsVobOutput}">
                         <ToolTip.Tip>

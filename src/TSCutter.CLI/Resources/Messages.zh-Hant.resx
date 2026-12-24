@@ -264,7 +264,7 @@
   <data name="String.Repair.InvalidData" xml:space="preserve"><value>修復資料無效，請重新執行修復。</value></data>
   <data name="String.Repair.SourceChanged" xml:space="preserve"><value>輔助來源在分析後發生了變化。</value></data>
   <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>參考來源已變更或與分析結果不再一致。</value></data>
-  <data name="String.Cut.Description" xml:space="preserve"><value>保留或刪除視訊中的若干區間，寫成新檔案（TS 來源可寫成 .ts 或 .m2ts，也可寫成 .mkv 或 .mp4；其他來源還可寫成 .mov、.m4v 或 .webm）。
+  <data name="String.Cut.Description" xml:space="preserve"><value>保留或刪除視訊中的若干區間，寫成新檔案（可寫成 .mkv 或 .mp4；TS 來源還可按原封包長度寫成 .ts 或 .m2ts，其他來源還可寫成 .ts、.mov、.m4v 或 .webm）。
 每個 --range 寫成 起點:終點，單位為相對所選視訊播放起點的秒數，終點畫面保留，與桌面端的出點相同；加 --remove 時刪除 [起點, 終點)，終點畫面同樣保留；起點:（例如 35:）表示到素材結尾。預設保留這些區間並按素材中的位置拼接；加 --remove 時刪除這些區間、保留其餘內容；--points 改用桌面端儲存的剪輯點檔案。
 預設按關鍵影格剪輯，與桌面端相同，不重新編碼；--frame-accurate 按顯示時間精確剪輯，只重新編碼切口附近的畫面。
 不提供 -o 時顯示素材：TS 來源列出節目，其他來源列出軌道。匯出桌面端專案（.tscut）請用 tscutter export。
@@ -287,7 +287,7 @@
   <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets 只用於 188 位元組封包的 TS 輸出，不用於 M2TS。</value></data>
   <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>剪輯點檔案無效，不是 TSCutter 匯出的剪輯點檔案。</value></data>
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>關鍵影格剪輯保持來源格式：請輸出 .{0}。需要 .mkv 或 .mp4 時加 --frame-accurate，或對結果使用 tscutter remux。</value></data>
-  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>該來源不能剪輯輸出為 TS，請使用 .mp4、.mov、.m4v、.mkv 或 .webm。</value></data>
+  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>該來源不能剪輯輸出為 M2TS，請使用 .ts、.mp4、.mov、.m4v、.mkv 或 .webm。</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>輸出 TS 需要封包格式相同的 TS 來源（188 位元組封包輸出 .ts，192 位元組封包輸出 .m2ts）。</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>無法使用該視訊軌道：{0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起點為 {0} 的區間晚於視訊結尾（{1}）。</value></data>

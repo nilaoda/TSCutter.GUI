@@ -94,6 +94,7 @@ public sealed class ExportRecordView
         ExportKind.TsCopy => strings.String_Export_Kind_TsCopy,
         ExportKind.TsPacket => strings.String_Export_Kind_TsPacket,
         ExportKind.TsMerge => strings.String_Export_Kind_TsMerge,
+        ExportKind.TsRemux => strings.String_Export_Kind_TsRemux,
         ExportKind.M2tsRemux => strings.String_Export_Kind_M2tsRemux,
         ExportKind.Mp4Remux => strings.String_Export_Kind_Mp4Remux,
         ExportKind.MkvRemux => strings.String_Export_Kind_MkvRemux,

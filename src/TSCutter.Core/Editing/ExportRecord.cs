@@ -24,7 +24,8 @@ public enum ExportKind
     FrameAccurate,
     MovRemux,
     M4vRemux,
-    WebmRemux
+    WebmRemux,
+    TsRemux
 }
 
 /// <summary>导出时在基本类型之外做过的改动，在导出记录与结果中作为附加标签或详情显示。</summary>

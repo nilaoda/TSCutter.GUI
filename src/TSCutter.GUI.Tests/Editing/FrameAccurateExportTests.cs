@@ -412,6 +412,8 @@ public sealed class FrameAccurateExportTests
             WriteDolbyTransportStream(sample, transport);
             foreach (var container in new[] { "mp4", "mkv", "ts" })
                 await CutDolbyVision(container == "ts" ? transport : sample, container, profile, compatibility);
+            // MP4 直接写成 TS，描述符由配置记录生成。
+            await CutDolbyVision(sample, "ts", profile, compatibility);
         }
         finally { File.Delete(transport); }
         await MergeDolbyVision(sample, profile, compatibility);
@@ -425,8 +427,8 @@ public sealed class FrameAccurateExportTests
         {
             var settings = Settings(source);
             settings.Container = container;
-            // MP4 源中的 mov_text 字幕不能写入 MKV。
-            if (container == "mkv")
+            // MP4 源中的 mov_text 字幕不能写入 MKV 与 TS。
+            if (container is "mkv" or "ts")
                 settings.StreamIndices = settings.StreamIndices.Where(index => !IsSubtitle(source, index)).ToList();
             var output = Temporary("." + container);
             try
@@ -557,7 +559,7 @@ public sealed class FrameAccurateExportTests
             byte[] record = [1, 0, (byte)profile, 6, 1, (byte)(enhancementLayer ? 1 : 0), 1, (byte)compatibility, (byte)compression];
             record.CopyTo(new Span<byte>(side->data, record.Length));
             var settings = Settings(path);
-            foreach (var container in settings.Container == "ts" ? new[] { "ts" } : ["mp4", "mkv"])
+            foreach (var container in settings.Container == "ts" ? new[] { "ts" } : ["mp4", "mkv", "ts"])
                 Assert.Equal(expected, FrameAccurateExportService.CheckSupport(input, settings.VideoIndex, settings.StreamIndices, container));
         }
     }

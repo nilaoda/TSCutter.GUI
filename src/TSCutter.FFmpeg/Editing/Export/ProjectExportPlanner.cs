@@ -55,7 +55,9 @@ internal sealed class ProjectExportOptions
     /// <summary>帧精确导出的 TS 来源时间戳需要归一化，已按桌面端确认后的方式处理。参数为输出路径。</summary>
     public Action<string>? TimestampsNormalized { get; init; }
 
-    /// <summary>按工程保存的换封装容器导出时，容器无法保留、因此没有输出的轨道。参数为容器与这些轨道的说明，每个来源只调用一次。</summary>
+    /// <summary>
+    /// 容器无法保留、因此没有输出的轨道：按工程保存的换封装容器导出，或 MP4、MKV 等来源输出 TS 时。参数为容器与这些轨道的说明，每个来源只调用一次。
+    /// </summary>
     public Action<string, IReadOnlyList<string>>? UnsupportedTracksExcluded { get; init; }
 
     /// <summary>
@@ -164,7 +166,7 @@ internal static class ProjectExportPlanner
     public static string TimelineContainer(CutterProject project, Action? ensureFFmpeg, CancellationToken token)
     {
         if (project.RemuxSettings is { Container: var saved } &&
-            (project.CutMode != ClipCutMode.FrameAccurate || RemuxContainers.IsValid(saved)))
+            (project.CutMode != ClipCutMode.FrameAccurate || RemuxContainers.IsValid(saved) || saved == "ts"))
             return saved;
         var layout = TsPacketLayout.Detect(project.Source!.Path, token);
         if (layout.GetSupport() == TsPacketLayoutSupport.Supported)
@@ -226,7 +228,7 @@ internal static class ProjectExportPlanner
         // 封装导出的工程按保存的容器输出；TS 工程也能导出为 MKV/MP4。
         var allowed = project.RemuxSettings is { } saved && !frameAccurate
             ? [saved.Container]
-            : sourceTs is not null ? new[] { sourceTs, "mkv", "mp4" } : ["mkv", "mp4", "mov", "m4v", "webm"];
+            : sourceTs is not null ? new[] { sourceTs, "mkv", "mp4" } : ["mkv", "mp4", "mov", "m4v", "webm", "ts"];
         var delayMs = project.AudioDelayEnabled ? AudioDelay.Clamp(project.AudioDelayMs) : 0;
         var rebuild = AudioRebuildPlan.Create(project.DolbyE ?? [], project.ChannelMerge);
         IReadOnlyList<int>? excluded = project.ExcludedTsPids is { Count: > 0 } pids ? pids : null;
@@ -300,9 +302,10 @@ internal static class ProjectExportPlanner
                 if (frameAccurate)
                 {
                     var index = clipIndex ??= ClipCutPlanning.OpenIndex(inputPath, project.PreviewSelection, null, null, token);
-                    var settings = ClipCutPlanning.FrameAccurateSettings(inputPath, index, cutContainer, sourceTs, null, excluded);
-                    if (project.RemuxSettings is { } remuxSaved && sourceTs is null)
-                        settings.StreamIndices = settings.StreamIndices.Where(remuxSaved.StreamIndices.Contains).ToList();
+                    var settings = ClipCutPlanning.FrameAccurateSettings(inputPath, index, cutContainer, sourceTs, null, excluded,
+                        tracksExcluded: unsupportedChecked ? null : options.UnsupportedTracksExcluded,
+                        streamIndices: sourceTs is null ? project.RemuxSettings?.StreamIndices : null);
+                    unsupportedChecked = true;
                     settings.AudioDelayMs = delayMs;
                     var segments = new List<FrameAccurateExportSegment>();
                     if (remove)
@@ -320,9 +323,17 @@ internal static class ProjectExportPlanner
                         options.TimestampsNormalized is { } normalized ? () => normalized(finalOutput) : null, token);
                     task = ClipExportTask.FrameAccurate(label, request, rebuild, excluded, processing);
                 }
-                else if (project.RemuxSettings is { } remuxSettings)
+                else if (project.RemuxSettings is not null || sourceTs is null)
                 {
-                    var settings = remuxSettings.Snapshot();
+                    // 不是由桌面端保存的工程可以没有封装导出设置，此时输出全部轨道。
+                    var settings = project.RemuxSettings?.Snapshot();
+                    if (settings is null)
+                    {
+                        clipIndex ??= ClipCutPlanning.OpenIndex(inputPath, project.PreviewSelection, null, null, token);
+                        settings = ClipCutPlanning.RemuxSettings(inputPath, clipIndex, container, null, delayMs,
+                            unsupportedChecked ? null : options.UnsupportedTracksExcluded);
+                        unsupportedChecked = true;
+                    }
                     settings.AudioDelayMs = delayMs;
                     IReadOnlyList<RemuxExportSegment> segments;
                     if (remove)

@@ -66,6 +66,27 @@ public sealed class TsPacketLayoutTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>MP4、MKV 的数据中碰巧有按 TS 包长重复的同步字节时，按文件头判断，不当作 TS。</summary>
+    [Theory]
+    [InlineData("1A45DFA3A342868101")]
+    [InlineData("000000206674797069736F6D00000200")]
+    public void SyncBytesInsideOtherContainersAreNotTransportStreams(string header)
+    {
+        foreach (var length in new[] { 2_000, 200_000 })
+        {
+            var data = new byte[length];
+            // 文件末尾与中间各有一处。
+            for (var index = 0; index < 4; index++)
+                data[length - 1 - 188 - index * 188] = data[600 + index * 188] = 0x47;
+            using var input = new MemoryStream(data);
+            Assert.Equal(188, TsPacketLayout.Detect(input).PacketSize);
+            Convert.FromHexString(header).CopyTo(data, 0);
+            foreach (var start in new long[] { 0, 500 })
+                Assert.Equal(default, TsPacketLayout.Detect(input, startPosition: start));
+            Assert.Equal(0, input.Position);
+        }
+    }
+
     private static byte[] CreatePackets(int packetCount, int prefix)
     {
         var data = new byte[prefix + packetCount * TsPacketLayout.M2tsPacketSize];

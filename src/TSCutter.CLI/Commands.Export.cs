@@ -153,8 +153,7 @@ internal static partial class Commands
         RequireTsOutput = missingTables is not (MissingTablesMode.Auto or MissingTablesMode.Keep),
         EnsureFFmpeg = ffmpeg.Ensure,
         TimestampsNormalized = _ => CLIConsole.Warning(text.String_Cut_TimestampsNormalized),
-        UnsupportedTracksExcluded = (container, tracks) => CLIConsole.Warning(
-            text.String_Export_UnsupportedTracks(container.ToUpperInvariant(), string.Join(", ", tracks))),
+        UnsupportedTracksExcluded = TracksExcluded(text),
         Prepare = (task, currentProgram) => ApplyMissingTablesAsync(text, task, missingTables, currentProgram, token, batch)
     };
 }

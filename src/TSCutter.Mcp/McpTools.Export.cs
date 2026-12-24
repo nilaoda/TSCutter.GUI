@@ -537,7 +537,7 @@ internal static partial class McpTools
                 $"The output extension \"{arguments[0]}\" is not supported. Use .ts, .m2ts, .mkv or .mp4; " +
                 "sources other than TS can also use .mov, .m4v or .webm.",
             ClipExportPlanError.TsOutputNeedsTsSource => ((string)arguments[0]).Length == 0
-                ? "This source cannot be cut to TS. Use .mp4, .mov, .m4v, .mkv or .webm."
+                ? "This source cannot be cut to M2TS. Use .ts, .mp4, .mov, .m4v, .mkv or .webm."
                 : "TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).",
             ClipExportPlanError.PointsOtherSource => "These clip points were exported from a different file (its size or content " +
                                                     "differs). Open this file in the desktop app to relocate them.",
