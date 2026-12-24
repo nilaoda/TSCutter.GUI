@@ -302,6 +302,45 @@ internal static class VideoBitstream
         }
     }
 
+    // x264 写入编码参数说明时使用的 user_data_unregistered 标识。
+    private static ReadOnlySpan<byte> X264InfoId =>
+        [0xDC, 0x45, 0xE9, 0xBD, 0xE6, 0xD9, 0x48, 0xB7, 0x96, 0x2C, 0xD8, 0x20, 0xD9, 0x23, 0xEE, 0xEF];
+
+    /// <summary>
+    /// 从 Annex B 访问单元中原地去掉 x264 的编码参数说明（版本与全部参数文字），返回剩余长度；没有时数据不变。
+    /// 只检查首个切片之前的 SEI，其他 SEI 保留。说明不参与解码。
+    /// </summary>
+    public static int RemoveX264Info(Span<byte> data)
+    {
+        foreach (var range in EnumerateNals(data, 0))
+        {
+            var nal = data[range];
+            var type = NalType(nal, false);
+            if (type is >= 1 and <= 5)
+                break;
+            if (type != 6 || !IsX264Info(nal))
+                continue;
+            var start = range.Start.Value - 3;
+            if (start > 0 && data[start - 1] == 0)
+                start--;
+            data[range.End.Value..].CopyTo(data[start..]);
+            return data.Length - (range.End.Value - start);
+        }
+        return data.Length;
+    }
+
+    private static bool IsX264Info(ReadOnlySpan<byte> sei)
+    {
+        // SEI 头之后依次为消息类型 5、按 255 累加的长度和 16 字节标识。
+        if (sei.Length < 2 || sei[1] != 5)
+            return false;
+        var position = 2;
+        while (position < sei.Length && sei[position] == 0xFF)
+            position++;
+        position++;
+        return position < sei.Length && sei[position..].StartsWith(X264InfoId);
+    }
+
     /// <summary>从 avcC/hvcC 或 Annex B 附加数据中按原顺序取出参数集；返回长度字段字节数（Annex B 为 0）。</summary>
     /// <param name="keepLatestById">源参数集遇到同类型、同编号时采用最后读取的一份。</param>
     public static int ReadParameterSets(ReadOnlySpan<byte> extradata, bool hevc, List<byte[]> sets, bool keepLatestById = false,

@@ -71,6 +71,37 @@ public sealed class FrameAccurateExportTests
         }
     }
 
+    /// <summary>重编码画面不带编码器的参数说明；复制区保留源视频自带的说明。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task ReencodedVideoCarriesNoEncoderSettings()
+    {
+        foreach (var (name, start, end) in new[]
+                 {
+                     ("h264.ts", 40, 200), ("h264.mp4", 40, 200), ("h264.mkv", 65, 80), ("h264.ts", 0, 200), ("hevc-hlg.ts", 60, 70)
+                 })
+        {
+            var source = Fixture(name);
+            var frames = Decode(source, out _);
+            var output = Temporary(name);
+            try
+            {
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[start].Pts, frames[end].Pts, Settings(source))]));
+                Assert.True(Assert.Single(service.Reports).EncodedFrames > 0, $"{name} {start}-{end}");
+                // 从首帧开始的片段直接复制开头，其中有源视频自带的一份说明。
+                Assert.Equal(start == 0 ? 1 : 0, EncoderSettingsCount(output));
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
+    internal static int EncoderSettingsCount(string path)
+    {
+        var data = File.ReadAllBytes(path).AsSpan();
+        return data.Count("x264 - core"u8) + data.Count("x265 (build"u8);
+    }
+
     /// <summary>
     /// 进度报告附带导出计划：各片段按输出时间轴依次排列的重新编码/直接复制部分（时长与帧数成比例、首尾相接、总和等于总时长），
     /// 阶段按 定位 → 片头重编码 → 复制 → 片尾重编码 → 完成 的顺序推进，位置不回退，最终计数与实际处理结果一致。

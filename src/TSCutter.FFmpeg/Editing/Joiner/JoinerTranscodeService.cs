@@ -284,6 +284,8 @@ internal sealed partial class JoinerTranscodeService : IDisposable
                 FFmpegException.Check(result);
                 if (packet->pts == FF.AV_NOPTS_VALUE || packet->dts == FF.AV_NOPTS_VALUE)
                     throw new RemuxExportException(RemuxExportError.MissingTimestamp, $"#{slot + 1}");
+                if (Encoder->codec_id == AVCodecID.AV_CODEC_ID_H264)
+                    FrameAccurateVideoEncoder.RemoveEncoderInfo(packet);
                 if (PatchOutput is not null)
                 {
                     try { PatchOutput(packet); }
