@@ -23,9 +23,11 @@ These tool windows can stay open alongside the main editor. Escape does not clos
 
 When a recorder loses its connection and reconnects to a server with a different clock, the time in the recording jumps back and forth, and the duration may show as dozens of hours. To repair such a file:
 
-1. Open **TS Quick Check** and scan the recording. When it finds a timeline problem that may be repairable, a **Repair Timeline...** button appears next to the notice.
+1. Open the recording. When the displayed duration is several times off from the content, a notice at the top of the main window shows an estimated duration and a **Repair Timeline...** button.
 2. Click the button to open **TS Timeline Repair**. The analysis lists the position and correction of each problem. The tool can also be opened directly from the **Tools** menu.
 3. Click **Create Repaired File**. The result is written to a new file and the original recording stays unchanged.
+
+The notice does not appear for smaller differences. If the time still looks wrong, scan the recording with **TS Quick Check**, which also shows a **Repair Timeline...** button when it finds a timeline problem that may be repairable. The duration is not checked when opening MP4, MKV and other formats.
 
 When the clock later returns to the original timeline, every part in between is joined back to it, even if the recording passed through several different clocks. A forward jump of more than 10 seconds that never returns may mean missing content, so it is not corrected; the repair window shows how many there are, where the first one is and how long the longest one is.
 
