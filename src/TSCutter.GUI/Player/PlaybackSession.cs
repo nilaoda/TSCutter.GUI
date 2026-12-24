@@ -55,6 +55,9 @@ public sealed class PlaybackSession : IAsyncDisposable
     private int stopped, disposed, presentationPending, terminalReported;
     private volatile PlaybackState state;
     private IDisposable? timerResolution;
+    // 提前准备的会话停在这里：首帧和声音都已就绪，等待 BeginAsync 才显示和走表。
+    private TaskCompletionSource? beginGate;
+    private readonly TaskCompletionSource prepared = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private PlaybackSession(PlaybackOptions options, Action<Action>? uiPost, CancellationToken token)
     {
@@ -109,7 +112,7 @@ public sealed class PlaybackSession : IAsyncDisposable
     public event Action<PlaybackAudioStatus>? AudioStatusChanged;
     public PlaybackState State => state;
     public PlaybackClock Clock => clock;
-    internal double? EndSeconds => options.EndSeconds;
+    internal PlaybackRange Range => new(options.StartSeconds, options.EndSeconds, options.EndExclusive);
     internal string? HardwareDecodingDevice => options.HardwareDecodingDevice;
     internal double LastPresentedSeconds => Interlocked.CompareExchange(ref lastPresentedSeconds, 0, 0);
     public PlaybackAudioStatus AudioStatus { get; private set; } = PlaybackAudioStatus.Normal;
@@ -165,6 +168,41 @@ public sealed class PlaybackSession : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// 打开来源并解码到起始位置，不显示画面也不出声，调用 <see cref="BeginAsync"/> 后立即开始播放。
+    /// 用于在当前会话播放结束前准备好下一段。
+    /// </summary>
+    internal static async Task<PlaybackSession> PrepareAsync(PlaybackOptions options, CancellationToken cancellationToken,
+        Action<PlaybackSession>? initialize = null, Func<IAudioOutput?>? audioOutputFactory = null, Action<Action>? uiPost = null)
+    {
+        var session = new PlaybackSession(options, uiPost, cancellationToken)
+        {
+            beginGate = new(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        try
+        {
+            initialize?.Invoke(session);
+            session.state = PlaybackState.Starting;
+            session.audioOutputFactory = audioOutputFactory;
+            session.initializationTask = session.InitializeAsync(initializeAudio: true);
+            // 准备失败时初始化任务先结束，在这里抛出原因。
+            await (await Task.WhenAny(session.prepared.Task, session.initializationTask).ConfigureAwait(false)).ConfigureAwait(false);
+            return session;
+        }
+        catch
+        {
+            await session.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>开始播放由 <see cref="PrepareAsync"/> 准备好的会话。</summary>
+    internal Task BeginAsync()
+    {
+        beginGate?.TrySetResult();
+        return initializationTask ?? Task.CompletedTask;
+    }
+
     private async Task InitializeAsync(bool initializeAudio)
     {
         var token = runCancellation.Token;
@@ -184,6 +222,12 @@ public sealed class PlaybackSession : IAsyncDisposable
         await engine.PrerollCompletion.WaitAsync(token).ConfigureAwait(false);
         if (audioPipeline is { } pipeline)
             await pipeline.PrerollAsync(token).ConfigureAwait(false);
+        if (beginGate is { } gate)
+        {
+            prepared.TrySetResult();
+            await gate.Task.WaitAsync(token).ConfigureAwait(false);
+            beginGate = null;
+        }
         await PrepareFirstGpuFrameAsync(token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         clock.Start(options.StartSeconds);
@@ -260,8 +304,11 @@ public sealed class PlaybackSession : IAsyncDisposable
     }
 
     /// <summary>同一来源中重新定位，清除旧队列并复用输入、解码器、音频设备和呈现器。</summary>
-    public async Task SeekAsync(double startSeconds, double? endSeconds = null)
+    public Task SeekAsync(double startSeconds, double? endSeconds = null) => SeekAsync(new PlaybackRange(startSeconds, endSeconds));
+
+    internal async Task SeekAsync(PlaybackRange range)
     {
+        var (startSeconds, endSeconds, endExclusive) = range;
         if (!double.IsFinite(startSeconds) || startSeconds < 0 ||
             endSeconds is { } end && (!double.IsFinite(end) || end < startSeconds))
             throw new ArgumentOutOfRangeException(nameof(startSeconds));
@@ -273,7 +320,7 @@ public sealed class PlaybackSession : IAsyncDisposable
             await StopRunAsync().ConfigureAwait(false);
             lifecycle.Token.ThrowIfCancellationRequested();
             clock.Pause();
-            options = options with { StartSeconds = startSeconds, EndSeconds = endSeconds };
+            options = options with { StartSeconds = startSeconds, EndSeconds = endSeconds, EndExclusive = endExclusive };
             runCancellation.Dispose();
             runCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifecycle.Token);
             frameQueue.Dispose();

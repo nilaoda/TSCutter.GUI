@@ -151,7 +151,7 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
 
     /// <summary>播放区间终点（原始 PTS）；null 表示播到文件尾。</summary>
     public double? AudioEndSeconds => options.EndSeconds is { } end
-        ? end + FrameDurationSeconds : options.Disc?.Duration.TotalSeconds;
+        ? options.EndExclusive ? end : end + FrameDurationSeconds : options.Disc?.Duration.TotalSeconds;
 
     private double FrameDurationSeconds => videoStream.AvgFrameRate.num > 0 && videoStream.AvgFrameRate.den > 0
         ? videoStream.AvgFrameRate.den / (double)videoStream.AvgFrameRate.num : 1.0 / 25;
@@ -253,7 +253,7 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
         reusableDecodeFrame?.Unref();
         reusableSoftwareFrame?.Unref();
         reusableFilteredFrame?.Unref();
-        endPts = options.EndSeconds is { } end ? TimelineSecondsToPts(end) : null;
+        endPts = ResolveEndPts();
         reachedInputEof = reachedEndBoundary = prerollCompleted = audioTailRead = false;
         waitingForKeyFrame = true;
         hardwareNoFrameCount = 0;
@@ -408,9 +408,12 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
         firstPts = (long)Math.Round(options.TimelineOriginSeconds * timeBase.den / (double)timeBase.num);
         keyFrameGapPts = Math.Max(1, (long)Math.Round(
             options.EstimatedKeyFrameIntervalSeconds * timeBase.den / (double)timeBase.num));
-        if (options.EndSeconds is { } endSeconds)
-            endPts = TimelineSecondsToPts(endSeconds);
+        endPts = ResolveEndPts();
     }
+
+    // endPts 是最后一个可以显示的时间戳；不含终点时取终点画面之前。
+    private long? ResolveEndPts() => options.EndSeconds is { } end
+        ? TimelineSecondsToPts(end) - (options.EndExclusive ? 1 : 0) : null;
 
     private void OpenVideoDecoder()
     {

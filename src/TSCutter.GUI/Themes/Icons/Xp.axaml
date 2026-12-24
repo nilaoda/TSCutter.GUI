@@ -609,6 +609,58 @@
             </DrawingGroup>
         </DrawingImage.Drawing>
     </DrawingImage>
+    <DrawingImage x:Key="Icon.preview">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0 H32 V32 H0 Z" />
+                <GeometryDrawing Geometry="F1 M2.5 3.5h25v19h-25Z">
+                    <GeometryDrawing.Brush>
+                        <SolidColorBrush Color="#2E4359" Opacity="1" />
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="1" LineCap="Round" LineJoin="Round">
+                            <Pen.Brush>
+                                <SolidColorBrush Color="#174A8B" Opacity="1" />
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M4 9h22v8H4Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%" Opacity="1">
+                            <GradientStop Offset="0.0" Color="#91D9FF" />
+                            <GradientStop Offset="1.0" Color="#2673CD" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M5 5h3v2H5Z M11 5h3v2h-3Z M17 5h3v2h-3Z M23 5h3v2h-3Z M5 19h3v2H5Z M11 19h3v2h-3Z">
+                    <GeometryDrawing.Brush>
+                        <SolidColorBrush Color="#DBE9F7" Opacity="1" />
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M9.5,20.0 a10.5,10.5 0 1 0 21.0,0 a10.5,10.5 0 1 0 -21.0,0 Z">
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%" Opacity="1">
+                            <GradientStop Offset="0.0" Color="#D2F5A8" />
+                            <GradientStop Offset="1.0" Color="#3A9A1C" />
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Pen>
+                        <Pen Thickness="1" LineCap="Flat" LineJoin="Miter">
+                            <Pen.Brush>
+                                <SolidColorBrush Color="#1F5E10" Opacity="1" />
+                            </Pen.Brush>
+                        </Pen>
+                    </GeometryDrawing.Pen>
+                </GeometryDrawing>
+                <GeometryDrawing Geometry="F1 M16 13v14l11-7Z">
+                    <GeometryDrawing.Brush>
+                        <SolidColorBrush Color="#FFFFFF" Opacity="1" />
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
     <DrawingImage x:Key="Icon.cut-frame">
         <DrawingImage.Drawing>
             <DrawingGroup>

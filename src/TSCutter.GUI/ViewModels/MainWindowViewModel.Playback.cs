@@ -94,11 +94,15 @@ public partial class MainWindowViewModel
     {
         UpdateStripWaveformSource();
         var resume = IsPlaybackActive;
-        var end = playbackSession?.EndSeconds;
+        var range = playbackSession?.Range ?? default;
         StopPlaybackSession();
         if (resume)
-            _ = StartPlaybackWithOptions(CurrentTime, end);
+            _ = RestartPlaybackAsync(range);
     }
+
+    /// <summary>从当前位置重新开始播放：预览成片时继续播放成片，否则播到 <paramref name="previous"/> 的终点。</summary>
+    private Task RestartPlaybackAsync(PlaybackRange previous) => IsPreviewingResult
+        ? StartResultPlaybackAsync(replay: false) : StartPlaybackWithOptions(previous with { Start = CurrentTime });
 
     private bool playbackStarting;
     private IDisposable? playbackLoadingDelay;
@@ -112,6 +116,9 @@ public partial class MainWindowViewModel
     private bool timelineScrubActive;
     private bool scrubResumePlayback;
 
+    // 释放暂停的会话后，从原处继续播放时仍止于原来的终点。
+    private PlaybackRange? releasedRange;
+
     private bool playbackSuspending, playbackNavigationPending;
     private Task playbackPauseTask = Task.CompletedTask;
 
@@ -122,7 +129,10 @@ public partial class MainWindowViewModel
     public bool IsPlaybackPlaying => !playbackSuspending && !playbackNavigationPending
         && playbackSession is { State: PlaybackState.Playing };
 
-    public bool IsPlaybackStarting => playbackStarting || !playbackSuspending && !playbackNavigationPending
+    public bool IsPlaybackStarting => !resultAdvancing && IsPlaybackPending;
+
+    // 预览成片越过接缝时也在起播，但界面保持播放中的样子。
+    private bool IsPlaybackPending => playbackStarting || !playbackSuspending && !playbackNavigationPending
         && playbackSession is { State: PlaybackState.Starting };
 
     public bool CanTogglePlayback => IsVideoInitialized && !_isLoadingVideo
@@ -142,9 +152,38 @@ public partial class MainWindowViewModel
             }
             return;
         }
-        var end = playbackSession is { State: PlaybackState.Paused, EndSeconds: { } boundary }
-            && CurrentTime <= boundary ? (double?)boundary : null;
-        await StartPlaybackWithOptions(CurrentTime, end);
+        if (IsPreviewingResult)
+        {
+            await StartResultPlaybackAsync();
+            return;
+        }
+        var range = PausedRange is { End: { } boundary } paused && CurrentTime <= boundary ? paused : default;
+        await StartPlaybackWithOptions(range with { Start = CurrentTime });
+    }
+
+    // 暂停时的播放区间；预览成片时的区间只是其中一小段，退出预览后不沿用。
+    private PlaybackRange? PausedRange => pausedInResult || IsPreviewingResult ? null
+        : playbackSession is { State: PlaybackState.Paused } session ? session.Range : releasedRange;
+
+    /// <summary>
+    /// 打开系统文件对话框之前停止播放，并等待声音设备和解码器释放，包括预览成片时为下一段提前准备的那一套，
+    /// 使对话框打开时与没有播放过一样。当前画面、位置和成片预览保持不变，之后可继续播放。
+    /// </summary>
+    public async Task PrepareForPickerAsync()
+    {
+        // 网页端的文件对话框在页面中显示，不受影响。
+        if (WebUiSession.Current is not null)
+            return;
+        if (playbackSession is not null || playbackStarting || upcomingPlayback is not null)
+        {
+            await PausePlaybackForNavigationAsync();
+            var range = PausedRange;
+            StopPlaybackSession();
+            releasedRange = range;
+        }
+        // 设备迟迟不退出时也要能打开对话框。
+        if (!playbackStopTask.IsCompleted)
+            await Task.WhenAny(playbackStopTask, Task.Delay(TimeSpan.FromSeconds(2)));
     }
 
     private void StopPlaybackPerformance()
@@ -200,7 +239,7 @@ public partial class MainWindowViewModel
         await playbackPauseTask;
     }
 
-    public bool CanPlaySelectedClip => CanTogglePlayback
+    public bool CanPlaySelectedClip => CanTogglePlayback && !IsPreviewingResult
         && SelectedClip is { } clip && clip.EndTime > clip.StartTime;
 
     /// <summary>播放当前选中片段：使用片段实际保存的边界，到终点自动暂停（结束状态保留画面）。</summary>
@@ -211,7 +250,7 @@ public partial class MainWindowViewModel
             return;
         await PausePlaybackForNavigationAsync();
         // 现有语义：EndTime 即用户所选截止关键帧的显示时间，播放包含该帧。
-        await StartPlaybackWithOptions(clip.StartTime, clip.EndTime);
+        await StartPlaybackWithOptions(new(clip.StartTime, clip.EndTime));
     }
 
     /// <summary>时间轴拖动开始：记录播放状态并暂停输出，保留会话供跳转后复用。</summary>
@@ -240,14 +279,14 @@ public partial class MainWindowViewModel
             return;
         }
         scrubResumePlayback = false;
-        _ = StartPlaybackWithOptions(CurrentTime, endSeconds: null);
+        _ = RestartPlaybackAsync(default);
     }
 
     public bool IsTimelineScrubActive => timelineScrubActive;
 
     private void NotifyPlaybackStateChanged()
     {
-        if (!IsPlaybackStarting)
+        if (!IsPlaybackPending)
         {
             playbackLoadingDelay?.Dispose();
             playbackLoadingDelay = null;
@@ -265,6 +304,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(IsPlaybackStarting));
         OnPropertyChanged(nameof(PlaybackButtonToolTip));
         TogglePlaybackCommand.NotifyCanExecuteChanged();
+        NotifyResultPositionChanged();
     }
 
     /// <summary>预览音量（0..1）；只作用于预览输出，不影响源数据与导出。</summary>
@@ -340,11 +380,17 @@ public partial class MainWindowViewModel
     private CancellationTokenSource? playbackStartCancellation;
     private Task playbackStopTask = Task.CompletedTask;
 
-    private async Task StartPlaybackWithOptions(double startSeconds, double? endSeconds)
+    /// <param name="range">播放区间。</param>
+    /// <param name="upcoming">为这个区间提前准备的会话；没有或准备失败时重新定位现有会话。</param>
+    private async Task StartPlaybackWithOptions(PlaybackRange range, UpcomingPlayback? upcoming = null)
     {
         var instance = _videoInstance;
         if (instance is null || !CanTogglePlayback || IsPlaybackActive)
             return;
+        if (upcoming is null)
+            DiscardUpcomingPlayback();
+        pausedInResult = false;
+        releasedRange = null;
         var hardwareDevice = _configService.CurrentConfig.HardwareDecodingDevice;
         // 设备未变时继续复用暂停会话；换设备后在本次起播中重新创建解码器。
         if (playbackSession is { } previous && previous.HardwareDecodingDevice != hardwareDevice)
@@ -355,7 +401,7 @@ public partial class MainWindowViewModel
         // 短暂起播只更新按钮；持续等待半秒后再显示提示，避免快速加载时闪烁。
         playbackLoadingDelay = DispatcherTimer.RunOnce(() =>
         {
-            if (ReferenceEquals(playbackStartCancellation, cancellation) && IsPlaybackStarting)
+            if (ReferenceEquals(playbackStartCancellation, cancellation) && IsPlaybackPending)
                 ShowPlaybackLoading = true;
         }, TimeSpan.FromMilliseconds(500));
         var requestGeneration = Interlocked.Read(ref playbackRequestGeneration);
@@ -365,50 +411,31 @@ public partial class MainWindowViewModel
         {
             await playbackStopTask;
             cancellation.Token.ThrowIfCancellationRequested();
-            var targetSize = PlaybackTargetSize;
             await playbackPauseTask;
             cancellation.Token.ThrowIfCancellationRequested();
             playbackNavigationPending = false;
-            if (playbackSession is { State: PlaybackState.Paused or PlaybackState.Ended } retained)
+            if (upcoming is not null && await TakeUpcomingPlaybackAsync(upcoming, cancellation.Token) is { } next)
+            {
+                session = next;
+                await next.BeginAsync();
+            }
+            else if (playbackSession is { State: PlaybackState.Paused or PlaybackState.Ended } retained)
             {
                 session = retained;
-                if (retained.State == PlaybackState.Paused && retained.EndSeconds == endSeconds
-                    && Math.Abs(retained.LastPresentedSeconds - startSeconds) < 0.001)
+                if (retained.State == PlaybackState.Paused && retained.Range with { Start = range.Start } == range
+                    && Math.Abs(retained.LastPresentedSeconds - range.Start) < 0.001)
                     await retained.ResumeAsync();
                 else
-                    await retained.SeekAsync(startSeconds, endSeconds);
+                    await retained.SeekAsync(range);
             }
             else
             {
-                session = await PlaybackSession.StartAsync(new PlaybackOptions
-                {
-                    FilePath = VideoPath, Disc = instance.Disc,
-                    StartSeconds = startSeconds, EndSeconds = endSeconds,
-                    TimelineOriginSeconds = instance.TimelineOriginSeconds,
-                    AudioDelaySeconds = EffectiveAudioDelayMs / 1000.0,
-                    EstimatedKeyFrameIntervalSeconds = instance.EstimatedKeyFrameIntervalSeconds,
-                    MinimumPrerollSeconds = instance.RecoveryPrerollSeconds,
-                    Mpeg2RefreshPoints = instance.UsesMpeg2RefreshPoints,
-                    StreamSelection = instance.StreamSelection, AudioSelection = SelectedPreviewAudioTrack?.Selection,
-                    AudioDolbyEProgram = SelectedPreviewAudioTrack?.DolbyEProgram,
-                    AudioChannelMerge = SelectedPreviewAudioTrack?.ChannelMerge,
-                    TsSyncOffset = instance.TsSyncOffset,
-                    EnableSdrToneMapping = EnableSdrToneMapping, Volume = EffectivePreviewVolume,
-                    PreferHardwareDecoding = preferHardwareDecodingForPreview,
-                    // 无头截图需要系统内存中的画面。硬解可用时先解码，再把帧回读给截图。
-                    EnableGpuPresentation = WebUiSession.Current is null,
-                    EnableHardwareSurfacePresentation = WebUiSession.Current is null,
-                    HardwareDecodingDevice = hardwareDevice,
-                    MaxPresentWidth = targetSize.Width, MaxPresentHeight = targetSize.Height,
-                }, uiPost: null, cancellationToken: cancellation.Token, initialize: owner =>
-                {
-                    playbackSession = owner;
-                    owner.CapturePresentedFrame += instance.RetainPlaybackFrame;
-                    owner.FramePresented += result => OnPlaybackFramePresented(owner, result);
-                    owner.Ended += () => OnPlaybackEnded(owner);
-                    owner.Failed += exception => OnPlaybackFailed(owner, exception);
-                    owner.AudioStatusChanged += status => OnPlaybackAudioStatusChanged(owner, status);
-                }, audioOutputFactory: WebUiSession.Current is { } webSession ? webSession.CreateAudioOutput : null);
+                session = await PlaybackSession.StartAsync(CreatePlaybackOptions(instance, range), uiPost: null,
+                    cancellationToken: cancellation.Token, initialize: owner =>
+                    {
+                        playbackSession = owner;
+                        AttachPlaybackSession(owner, instance);
+                    }, audioOutputFactory: WebUiSession.Current is { } webSession ? webSession.CreateAudioOutput : null);
             }
             if (!ReferenceEquals(_videoInstance, instance) || cancellation.IsCancellationRequested ||
                 Interlocked.Read(ref playbackRequestGeneration) != requestGeneration)
@@ -445,7 +472,7 @@ public partial class MainWindowViewModel
             if (ReferenceEquals(playbackStartCancellation, cancellation))
             {
                 playbackStartCancellation = null;
-                playbackStarting = false;
+                playbackStarting = resultAdvancing = false;
                 if (playbackSession?.State == PlaybackState.Idle)
                     StopPlaybackSession();
                 NotifyPlaybackStateChanged();
@@ -453,11 +480,48 @@ public partial class MainWindowViewModel
         }
     }
 
+    private PlaybackOptions CreatePlaybackOptions(VideoInstance instance, PlaybackRange range)
+    {
+        var targetSize = PlaybackTargetSize;
+        return new()
+        {
+            FilePath = VideoPath, Disc = instance.Disc,
+            StartSeconds = range.Start, EndSeconds = range.End, EndExclusive = range.EndExclusive,
+            TimelineOriginSeconds = instance.TimelineOriginSeconds,
+            AudioDelaySeconds = EffectiveAudioDelayMs / 1000.0,
+            EstimatedKeyFrameIntervalSeconds = instance.EstimatedKeyFrameIntervalSeconds,
+            MinimumPrerollSeconds = instance.RecoveryPrerollSeconds,
+            Mpeg2RefreshPoints = instance.UsesMpeg2RefreshPoints,
+            StreamSelection = instance.StreamSelection, AudioSelection = SelectedPreviewAudioTrack?.Selection,
+            AudioDolbyEProgram = SelectedPreviewAudioTrack?.DolbyEProgram,
+            AudioChannelMerge = SelectedPreviewAudioTrack?.ChannelMerge,
+            TsSyncOffset = instance.TsSyncOffset,
+            EnableSdrToneMapping = EnableSdrToneMapping, Volume = EffectivePreviewVolume,
+            PreferHardwareDecoding = preferHardwareDecodingForPreview,
+            // 无头截图需要系统内存中的画面。硬解可用时先解码，再把帧回读给截图。
+            EnableGpuPresentation = WebUiSession.Current is null,
+            EnableHardwareSurfacePresentation = WebUiSession.Current is null,
+            HardwareDecodingDevice = _configService.CurrentConfig.HardwareDecodingDevice,
+            MaxPresentWidth = targetSize.Width, MaxPresentHeight = targetSize.Height
+        };
+    }
+
+    private void AttachPlaybackSession(PlaybackSession owner, VideoInstance instance)
+    {
+        owner.CapturePresentedFrame += instance.RetainPlaybackFrame;
+        owner.FramePresented += result => OnPlaybackFramePresented(owner, result);
+        owner.Ended += () => OnPlaybackEnded(owner);
+        owner.Failed += exception => OnPlaybackFailed(owner, exception);
+        owner.AudioStatusChanged += status => OnPlaybackAudioStatusChanged(owner, status);
+    }
+
     /// <summary>取消正在启动或播放的会话，后台释放；下一次启动会等待上次设备退出。</summary>
     private void StopPlaybackSession()
     {
         StopPlaybackPerformance();
-        playbackSuspending = playbackNavigationPending = false;
+        DiscardUpcomingPlayback();
+        playbackSuspending = playbackNavigationPending = resultAdvancing = false;
+        releasedRange = null;
         Interlocked.Increment(ref playbackRequestGeneration);
         playbackStartCancellation?.Cancel();
         playbackStartCancellation = null;
@@ -505,6 +569,7 @@ public partial class MainWindowViewModel
         CurrentTime = result.FrameTimestamp.TotalSeconds;
         if (firstFrame)
             NotifyVideoCapabilityChanged();
+        PrepareNextResultPiece();
         // 播放期间不推进缩略图条；字幕合并刷新请求，复用未变化的渲染结果，
         // 避免逐帧重建解码/渲染任务；暂停后由导航路径恢复缩略图条刷新。
         if (playbackStripThrottle.ElapsedMilliseconds >= 33)
@@ -554,6 +619,8 @@ public partial class MainWindowViewModel
     private void OnPlaybackEnded(PlaybackSession owner)
     {
         if (!ReferenceEquals(playbackSession, owner))
+            return;
+        if (PlayNextResultPiece())
             return;
         // 保留已打开的资源，结束后再次定位仍可复用。
         StopPlaybackPerformance();

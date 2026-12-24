@@ -134,6 +134,7 @@ public partial class MainWindowViewModel
         ExportAllCommand.NotifyCanExecuteChanged();
         ExportByNameCommand.NotifyCanExecuteChanged();
         ExportRemovingSelectedRangesCommand.NotifyCanExecuteChanged();
+        NotifyResultPreviewAvailability();
     }
 
     /// <summary>文字中带有片段编号，增删或移动片段后编号会变，也需刷新。</summary>

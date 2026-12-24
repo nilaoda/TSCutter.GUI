@@ -52,7 +52,7 @@ using TSCutter.GUI.ViewModels.TransportStream.Repair;
 
 namespace TSCutter.GUI.ViewModels;
 
-public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<PropertyChangedEventArgs>
+public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<PropertyChangedEventArgs>, IPickerOwner
 {
     private const int DefaultScrubPreviewWidth = 1280;
     private const int DefaultScrubPreviewHeight = 720;
@@ -155,6 +155,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 Clips[index].DisplayNumber = index + 1;
             OnPropertyChanged(nameof(ClipRanges));
             NotifyClipOutputTextChanged();
+            NotifyResultPreviewAvailability();
         };
         // 沿用上次的删除模式选择；打开工程时再按工程记录的模式恢复。
         ClipMode = configService.CurrentConfig.ClipListMode;
@@ -195,6 +196,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         NotifyClipOutputTextChanged();
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
         OnPropertyChanged(nameof(SelectedClipsSummaryStr));
+        OnPropertyChanged(nameof(ResultDurationText));
+        OnPropertyChanged(nameof(ResultPreviewText));
+        OnPropertyChanged(nameof(ResultSourceTimeText));
         OnPropertyChanged(nameof(RemoveModeToolTip));
         OnPropertyChanged(nameof(FrameAccurateUnavailableText));
         OnPropertyChanged(nameof(FrameAccurateToolTip));
@@ -499,14 +503,22 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
         
         var vm = _dialogService.CreateViewModel<JumpTimeViewModel>();
-        var currentTimeStr = CommonUtil.FormatSeconds(CurrentTime);
+        // 预览成片时输入的是成片时间。
+        var currentTimeStr = CommonUtil.FormatSeconds(DisplayedTime);
         vm.InputText = currentTimeStr;
         var result = await _dialogService.ShowDialogAsync(this, vm);
         
         if (result is false || result is null || currentTimeStr == vm.InputText) return;
         
-        if (CommonUtil.TryParseFormattedTime(vm.InputText, out var newTime) && newTime < DurationMax)
+        if (CommonUtil.TryParseFormattedTime(vm.InputText, out var newTime) && newTime < DisplayedDuration)
         {
+            if (IsPreviewingResult)
+            {
+                await PausePlaybackForNavigationAsync();
+                await CompleteScrubPreviewAsync();
+                await SeekDisplayedTimeAsync(newTime);
+                return;
+            }
             await SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(Math.Max(0, newTime - 1)));
             return;
         }
@@ -584,7 +596,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         return newClip;
     }
 
-    [RelayCommand(CanExecute = nameof(CanEditSelectedClip))]
+    private bool CanRemoveClip => CanEditSelectedClip && !IsPreviewingResult;
+
+    [RelayCommand(CanExecute = nameof(CanRemoveClip))]
     private void RemoveClip()
     {
         var index = Clips.ToList().FindIndex(x => x.ClipID == SelectedClip?.ClipID);
@@ -749,8 +763,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             AddClipCore();
     }
 
-    private bool CanUndo => !clipPointTransferActive && _undoHistory.Count > 0;
-    private bool CanRedo => !clipPointTransferActive && _redoHistory.Count > 0;
+    private bool CanUndo => !clipPointTransferActive && !IsPreviewingResult && _undoHistory.Count > 0;
+    private bool CanRedo => !clipPointTransferActive && !IsPreviewingResult && _redoHistory.Count > 0;
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
@@ -1591,6 +1605,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(AddClipCommand))]
+    [NotifyPropertyChangedFor(nameof(DisplayedDuration))]
     public partial double DurationMax { get; set; } = 0.0;
 
     [ObservableProperty]
@@ -1604,6 +1619,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     partial void OnCurrentTimeChanged(double value)
     {
         TimelineViewport.SetPlayhead(value);
+        LeaveResultPreviewOutsidePlan(value);
+        NotifyResultPositionChanged();
         // 播放期间挂起缩略图条和 EPG 探测，暂停或导航后再按当前画面刷新。
         if (!keyFrameStripScrubbing && !_isLoadingVideo && !IsPlaybackActive)
         {
@@ -1991,8 +2008,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             if (_projectPath is not null)
             {
                 settings.SuggestedStartLocation = new DesktopDialogStorageFolder(Path.GetDirectoryName(_projectPath)!);
-                result = await _dialogService.ShowSaveFileDialogAsync(this, settings);
-                DialogFolderMemory.Shared.RememberExport(result?.LocalPath);
+                result = await _dialogService.ShowSaveFileInFolderAsync(this, settings);
             }
             else
             {
@@ -2789,7 +2805,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     
     public async Task DrawNextFrameAsync(int count = 1, bool clampAtEnd = false)
     {
-        if (!IsVideoInitialized || IsDecoding) return;
+        // 预览成片时按接缝移动，不逐个关键帧走进不输出的部分。
+        if (!IsVideoInitialized || IsDecoding || IsPreviewingResult) return;
         // 帧精确模式的导航条按帧排列，按 GOP 跳转时不能预先移动一格。
         if ((count is 1 or -1) && ShowKeyFrameStrip && !UsesFrameAccurateCut)
             KeyFrameStrip.PreviewStep(count);
@@ -3290,7 +3307,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     private bool CanEditVideo => !_isLoadingVideo && !clipPointTransferActive && _videoInstance is { Inited: true, CanClip: true };
     private bool CanEditSelectedClip => CanEditVideo && HasSelectedClip;
     // 标记取已显示帧的快照，后台 seek 不影响可用状态；加载、边界扫描和无效帧仍需禁用。
-    private bool CanMarkVideo => CanEditVideo && !_isResolvingClipEnd
+    private bool CanMarkVideo => CanEditVideo && !IsPreviewingResult && !_isResolvingClipEnd
         && (lastFrameFromPlayback || PositionInFile >= 0 || IsRemuxExport || UsesFrameAccurateCut) && CurrentPts != long.MinValue;
     private bool CanMarkSelectedClip => CanMarkVideo && HasSelectedClip;
 

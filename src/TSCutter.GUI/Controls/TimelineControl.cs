@@ -58,6 +58,18 @@ public sealed class TimelineControl : Control
     public static readonly StyledProperty<IReadOnlyList<ClipTimelineRange>?> RangesProperty =
         AvaloniaProperty.Register<TimelineControl, IReadOnlyList<ClipTimelineRange>?>(nameof(Ranges));
 
+    /// <summary>预览成片时会输出的各段，按输出顺序；设置后其余部分变灰，相邻两段之间显示接缝编号。</summary>
+    public static readonly StyledProperty<IReadOnlyList<TimelineKeptRange>?> ResultRangesProperty =
+        AvaloniaProperty.Register<TimelineControl, IReadOnlyList<TimelineKeptRange>?>(nameof(ResultRanges));
+
+    /// <summary>当前位置附近的接缝编号，从 1 开始；0 表示没有。</summary>
+    public static readonly StyledProperty<int> ActiveJointProperty =
+        AvaloniaProperty.Register<TimelineControl, int>(nameof(ActiveJoint));
+
+    /// <summary>接缝编号的提示格式：编号、前一段的结束时间、后一段的开始时间。</summary>
+    public static readonly StyledProperty<string> JointTipProperty =
+        AvaloniaProperty.Register<TimelineControl, string>(nameof(JointTip), string.Empty);
+
     public static readonly StyledProperty<IBrush?> BackgroundBrushProperty =
         AvaloniaProperty.Register<TimelineControl, IBrush?>(nameof(BackgroundBrush));
 
@@ -108,6 +120,7 @@ public sealed class TimelineControl : Control
     private enum HitPart
     {
         None,
+        Joint,
         Main,
         Overview,
         Viewport,
@@ -132,6 +145,7 @@ public sealed class TimelineControl : Control
         MaxLines = 8, TextTrimming = TextTrimming.CharacterEllipsis
     };
     private HitPart _hoveredPart;
+    private int _hoveredJoint = -1;
     private HitPart _pressedPart;
     private DragMode _dragMode;
     private double _dragStartX;
@@ -147,6 +161,7 @@ public sealed class TimelineControl : Control
         AffectsRender<TimelineControl>(
             MinimumProperty, MaximumProperty, ValueProperty,
             ViewportStartProperty, ViewportEndProperty, ZoomLevelProperty, RangesProperty,
+            ResultRangesProperty, ActiveJointProperty,
             BackgroundBrushProperty, TrackBrushProperty, EmptyTrackBrushProperty, BorderDarkBrushProperty,
             BorderLightBrushProperty, TextBrushProperty, MutedTextBrushProperty,
             ClipBrushProperty, RemovedBrushProperty, AccentBrushProperty, ViewportBrushProperty);
@@ -173,6 +188,9 @@ public sealed class TimelineControl : Control
     public double ViewportEnd { get => GetValue(ViewportEndProperty); set => SetValue(ViewportEndProperty, value); }
     public double ZoomLevel { get => GetValue(ZoomLevelProperty); set => SetValue(ZoomLevelProperty, value); }
     public IReadOnlyList<ClipTimelineRange>? Ranges { get => GetValue(RangesProperty); set => SetValue(RangesProperty, value); }
+    public IReadOnlyList<TimelineKeptRange>? ResultRanges { get => GetValue(ResultRangesProperty); set => SetValue(ResultRangesProperty, value); }
+    public int ActiveJoint { get => GetValue(ActiveJointProperty); set => SetValue(ActiveJointProperty, value); }
+    public string JointTip { get => GetValue(JointTipProperty); set => SetValue(JointTipProperty, value); }
     public IBrush? BackgroundBrush { get => GetValue(BackgroundBrushProperty); set => SetValue(BackgroundBrushProperty, value); }
     public IBrush? TrackBrush { get => GetValue(TrackBrushProperty); set => SetValue(TrackBrushProperty, value); }
     public IBrush? EmptyTrackBrush { get => GetValue(EmptyTrackBrushProperty); set => SetValue(EmptyTrackBrushProperty, value); }
@@ -189,6 +207,8 @@ public sealed class TimelineControl : Control
     public string ScrollTip { get => GetValue(ScrollTipProperty); set => SetValue(ScrollTipProperty, value); }
 
     public event EventHandler<double>? SeekRequested;
+    /// <summary>点击接缝编号，参数为从 0 开始的接缝序号。</summary>
+    public event EventHandler<int>? JointRequested;
     public event EventHandler? ScrubStarted;
     public event EventHandler<double>? ScrubPositionChanged;
     public event EventHandler<double>? ScrubPreviewRequested;
@@ -238,8 +258,10 @@ public sealed class TimelineControl : Control
         context.FillRectangle(background, new Rect(Bounds.Size));
         var mainBounds = GetMainBounds();
         DrawSunkenRect(context, mainBounds, track, dark, light);
+        DrawSkippedParts(context, mainBounds, muted);
         DrawRuler(context, mainBounds, muted);
         DrawVisibleClips(context, mainBounds, clip);
+        DrawJoints(context, background, dark, text, accent);
         DrawPlayhead(context, mainBounds, accent);
         DrawOverview(context, track, dark, light, clip, viewport);
         DrawControls(context, background, track, dark, light, text, muted, accent);
@@ -283,12 +305,77 @@ public sealed class TimelineControl : Control
             context.DrawText(endLabel, new Point(endLabelX, labelY));
     }
 
+    // 预览成片时画会输出的各段，其他时候画片段。
+    private IReadOnlyList<ClipTimelineRange>? DrawnRanges => ResultRanges is { } result
+        ? [.. result.Select(range => new ClipTimelineRange(range.Start, range.End, IsActive: true))] : Ranges;
+
+    // 不输出的部分整块变灰。
+    private void DrawSkippedParts(DrawingContext context, Rect bounds, IBrush brush)
+    {
+        if (ResultRanges is not { } result || VisibleDuration <= 0)
+            return;
+        using var opacity = context.PushOpacity(0.35);
+        var time = VisibleStart;
+        foreach (var range in result.OrderBy(range => range.Start).Append(new(VisibleEnd, VisibleEnd)))
+        {
+            var end = Math.Min(range.Start, VisibleEnd);
+            if (end > time)
+            {
+                var left = TimeToMainX(time, bounds);
+                context.FillRectangle(brush, new Rect(left, bounds.Top + 1, TimeToMainX(end, bounds) - left, bounds.Height - 2));
+            }
+            time = Math.Max(time, range.End);
+        }
+    }
+
+    private void DrawJoints(DrawingContext context, IBrush background, IBrush border, IBrush text, IBrush accent)
+    {
+        foreach (var (joint, bounds) in GetJointMarkers())
+        {
+            var brush = joint + 1 == ActiveJoint ? accent : _hoveredJoint == joint ? text : border;
+            context.DrawRectangle(background, new Pen(brush, 1), bounds, 2, 2);
+            var label = CreateText((joint + 1).ToString(CultureInfo.InvariantCulture), 10, joint + 1 == ActiveJoint ? accent : text);
+            context.DrawText(label, new Point(bounds.Center.X - label.Width / 2, bounds.Center.Y - label.Height / 2));
+        }
+    }
+
+    /// <summary>可见的接缝编号：位于被跳过部分的中间，后一段在原片中更早时位于前一段的末尾。互相遮挡时只留先排的，当前接缝最先排。</summary>
+    internal IReadOnlyList<(int Joint, Rect Bounds)> GetJointMarkers()
+    {
+        var markers = new List<(int, Rect)>();
+        if (ResultRanges is not { Count: > 1 } result || VisibleDuration <= 0)
+            return markers;
+        var main = GetMainBounds();
+        foreach (var joint in Enumerable.Range(0, result.Count - 1).OrderBy(joint => joint + 1 != ActiveJoint))
+        {
+            var from = result[joint].End;
+            var to = Math.Max(from, result[joint + 1].Start);
+            if (to < VisibleStart || from > VisibleEnd)
+                continue;
+            var time = (Math.Max(from, VisibleStart) + Math.Min(to, VisibleEnd)) / 2;
+            var width = joint < 9 ? 16 : joint < 99 ? 20 : 26;
+            var left = Math.Clamp(TimeToMainX(time, main) - width / 2.0, main.Left + 1, Math.Max(main.Left + 1, main.Right - width - 1));
+            var bounds = new Rect(Math.Round(left) + 0.5, main.Top + 1.5, width, 13);
+            if (!markers.Any(marker => marker.Item2.Inflate(1).Intersects(bounds)))
+                markers.Add((joint, bounds));
+        }
+        return markers;
+    }
+
+    private int JointAt(Point point)
+    {
+        foreach (var (joint, bounds) in GetJointMarkers())
+            if (bounds.Inflate(1).Contains(point))
+                return joint;
+        return -1;
+    }
+
     private void DrawVisibleClips(DrawingContext context, Rect bounds, IBrush brush)
     {
-        if (Ranges is not { Count: > 0 } || VisibleDuration <= 0)
+        if (DrawnRanges is not { Count: > 0 } ranges || VisibleDuration <= 0)
             return;
 
-        foreach (var range in Ranges.OrderBy(item => item.IsIncluded).ThenBy(item => item.IsActive))
+        foreach (var range in ranges.OrderBy(item => item.IsIncluded).ThenBy(item => item.IsActive))
         {
             var start = Math.Max(range.Start, VisibleStart);
             var end = Math.Min(range.End, VisibleEnd);
@@ -339,9 +426,9 @@ public sealed class TimelineControl : Control
         if (Maximum <= Minimum)
             return;
 
-        if (IsZoomed && Ranges is { Count: > 0 })
+        if (IsZoomed && DrawnRanges is { Count: > 0 } ranges)
         {
-            foreach (var range in Ranges.Where(range => range.IsIncluded))
+            foreach (var range in ranges.Where(range => range.IsIncluded))
             {
                 var start = Math.Clamp(range.Start, Minimum, Maximum);
                 var end = Math.Clamp(range.End, Minimum, Maximum);
@@ -420,6 +507,9 @@ public sealed class TimelineControl : Control
         _pressedPart = part;
         switch (part)
         {
+            case HitPart.Joint:
+                JointRequested?.Invoke(this, JointAt(point));
+                break;
             case HitPart.Main:
                 _dragMode = DragMode.Seek;
                 _dragValue = MainXToTime(point.X);
@@ -495,11 +585,12 @@ public sealed class TimelineControl : Control
         else
         {
             _hoveredPart = HitTest(point);
+            _hoveredJoint = _hoveredPart == HitPart.Joint ? JointAt(point) : -1;
             UpdateTooltip(point, _hoveredPart);
             Cursor = _hoveredPart switch
             {
                 HitPart.Viewport or HitPart.Overview => new Cursor(StandardCursorType.SizeWestEast),
-                HitPart.Fit or HitPart.ZoomOut or HitPart.ZoomIn => new Cursor(StandardCursorType.Hand),
+                HitPart.Joint or HitPart.Fit or HitPart.ZoomOut or HitPart.ZoomIn => new Cursor(StandardCursorType.Hand),
                 HitPart.Zoom => new Cursor(StandardCursorType.SizeWestEast),
                 _ => new Cursor(StandardCursorType.Arrow)
             };
@@ -556,6 +647,7 @@ public sealed class TimelineControl : Control
         if (_dragMode != DragMode.None)
             return;
         _hoveredPart = HitPart.None;
+        _hoveredJoint = -1;
         _pressedPart = HitPart.None;
         _tooltip.IsVisible = false;
         InvalidateVisual();
@@ -593,6 +685,9 @@ public sealed class TimelineControl : Control
     {
         _tooltipText.Text = part switch
         {
+            HitPart.Joint when ResultRanges is { } result && _hoveredJoint >= 0 && _hoveredJoint + 1 < result.Count =>
+                string.Format(JointTip, _hoveredJoint + 1, CommonUtil.FormatSeconds(result[_hoveredJoint].End),
+                    CommonUtil.FormatSeconds(result[_hoveredJoint + 1].Start)),
             HitPart.Main => ClipTooltip(MainXToTime(point.X)),
             HitPart.Viewport or HitPart.Overview => ScrollTip,
             HitPart.Fit => FitTip,
@@ -628,6 +723,8 @@ public sealed class TimelineControl : Control
             return HitPart.Viewport;
         if (IsZoomed && GetOverviewBounds().Contains(point))
             return HitPart.Overview;
+        if (JointAt(point) >= 0)
+            return HitPart.Joint;
         if (GetMainBounds().Contains(point))
             return HitPart.Main;
         return HitPart.None;

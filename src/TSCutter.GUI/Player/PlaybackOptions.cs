@@ -28,6 +28,8 @@ public sealed record PlaybackOptions
     public bool Mpeg2RefreshPoints { get; init; }
     /// <summary>停止播放的时间线秒数；null 表示播到文件尾。</summary>
     public double? EndSeconds { get; init; }
+    /// <summary>为真时止于 <see cref="EndSeconds"/> 显示的画面之前，否则包含该画面。</summary>
+    public bool EndExclusive { get; init; }
     /// <summary>与导航预览一致的节目/视频轨选择；null 表示默认视频轨。</summary>
     public PreviewStreamSelection? StreamSelection { get; init; }
     public PreviewStreamSelection? AudioSelection { get; init; }
