@@ -44,7 +44,7 @@ internal sealed unsafe class RemuxExportService
     private static string FormatSeconds(double seconds)
     {
         var time = TimeSpan.FromSeconds(seconds);
-        return $"{time.Hours:D2}:{time.Minutes:D2}:{time.Seconds:D2}.{time.Milliseconds:D3}";
+        return $"{(int)time.TotalHours:D2}:{time.Minutes:D2}:{time.Seconds:D2}.{time.Milliseconds:D3}";
     }
 
     internal static IReadOnlyList<RemuxExportTrack> DescribeTracks(FormatContext input) => input.Streams.Select(stream =>

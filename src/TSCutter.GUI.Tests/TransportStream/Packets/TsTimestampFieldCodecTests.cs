@@ -131,4 +131,22 @@ public sealed class TsTimestampFieldCodecTests
         value %= TimestampWrap;
         return value < 0 ? value + TimestampWrap : value;
     }
+
+    /// <summary>没有可选 PES 头的流类型（填充流等）后面是填充字节，看似带有 PTS/DTS 标志也不能改写。</summary>
+    [Theory]
+    [InlineData(0xBE)]
+    [InlineData(0xBC)]
+    [InlineData(0xBF)]
+    [InlineData(0xF2)]
+    public void StreamsWithoutAPesHeaderAreLeftUntouched(int streamId)
+    {
+        var packet = Enumerable.Repeat((byte)0xFF, TsPacket.Size).ToArray();
+        byte[] start = [0x47, 0x41, 0x00, 0x10, 0x00, 0x00, 0x01, (byte)streamId, 0x00, 0xB2];
+        start.CopyTo(packet, 0);
+        var original = packet.ToArray();
+
+        Assert.False(TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out _, out _));
+        Assert.Equal(0, TsTimestampFieldCodec.RewritePesTimestamps(packet, 90_000));
+        Assert.Equal(original, packet);
+    }
 }

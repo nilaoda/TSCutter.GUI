@@ -843,6 +843,7 @@
     <x:String x:Key="String.TsTimelineRepair.Status.CollectingSamples">Collecting PCR samples and building the repair plan...</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.AnalysisCompleted">Analysis completed. {0} repairable timeline anomaly/anomalies found.</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.NoIssues">No repairable timeline anomaly was found. The source file will not be modified.</x:String>
+    <x:String x:Key="String.TsTimelineRepair.Status.KeptGaps">{0} forward jump(s) were not corrected (first at {1}, longest {2}); the recording may be missing content there.</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.Repairing">Writing and validating the repaired timeline...</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.Completed">Timeline output completed and passed inline PCR validation: {0} anomaly/anomalies repaired; {1:N0} PCR and {2:N0} PTS/DTS values rewritten.</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.CompletedWarning">Output completed, but inline validation still found {0} PCR error(s) and {1} warning(s).</x:String>

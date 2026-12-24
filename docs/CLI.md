@@ -312,6 +312,8 @@ With neither `--analyze-only` nor `-o`/`--output`, `timeline` displays the TS pa
 - whether it can be repaired;
 - whether it affects the stream timestamps (`timestamps=yes`).
 
+Times are positions on the corrected timeline. When a recording switches to another server, its clock can jump several times; as long as it later returns to the original timeline, every part in between is joined back to it. A forward jump of more than 10 seconds that never returns may mean missing content, so it is not corrected and is listed separately at the end of the report.
+
 `--analyze-only` creates no file, and a file without problems is still a successful result.
 
 With `-o` the PCR is repaired and, as in the desktop timeline repair, the PTS/DTS of the streams are corrected where a problem affects them. `--pcr-only` repairs only the PCR and leaves PTS/DTS unchanged. For example, when the PCR and the PTS/DTS all step back 5 seconds at some point and stay there, the default output moves all of them forward by 5 seconds after that point and nothing before it; with `--pcr-only` only the PCR moves, and `check` still reports the PTS/DTS step.
@@ -1278,6 +1280,9 @@ With `-o`, the report also includes the fields from the `cut` write summary. `pr
 | `events[].start`, `.end`, `.correction` | `num` | Range and correction in seconds |
 | `events[].start_packet`, `.end_packet` | `int`, `int?` | Packet range, null end when it extends through EOF |
 | `events[].repairable`, `.timestamps` | `bool` | Repairable and affects PTS/DTS flags |
+| `kept_gaps` | `obj[]` | Forward jumps not corrected (over 10 seconds, content may be missing) |
+| `kept_gaps[].pcr_pid`, `.packet` | `int` | PCR PID and packet index after the jump |
+| `kept_gaps[].time`, `.gap` | `num` | Position after the jump and the time skipped, in seconds |
 | `mode` | `str` | pcr-only or pcr-and-timestamps |
 | `repaired_issues`, `remaining_pcr_errors`, `remaining_pcr_warnings` | `int` | Fixed issues and remaining PCR errors and warnings |
 | `rewritten_pcr`, `rewritten_timestamps` | `int` | PCR and PTS/DTS values rewritten |
@@ -1303,6 +1308,7 @@ With `-o`, the report also includes the fields from the `cut` write summary. `pr
       "repairable": true,
       "timestamps": true
     }
-  ]
+  ],
+  "kept_gaps": []
 }
 ```

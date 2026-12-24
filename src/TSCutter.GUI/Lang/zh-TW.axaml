@@ -843,6 +843,7 @@
     <x:String x:Key="String.TsTimelineRepair.Status.CollectingSamples">正在收集 PCR 樣本並建立修復方案...</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.AnalysisCompleted">分析完成，發現 {0} 處可修復的時間軸異常。</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.NoIssues">未發現可修復的時間軸異常，不會改寫來源檔案。</x:String>
+    <x:String x:Key="String.TsTimelineRepair.Status.KeptGaps">另有 {0} 處向前跳變沒有修正（最早在 {1}，最長 {2}），錄影中間可能缺少內容。</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.Repairing">正在輸出並即時複核修復後的時間軸...</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.Completed">時間軸輸出完成並通過 PCR 即時複核：修復 {0} 處異常，改寫 {1:N0} 個 PCR 和 {2:N0} 個 PTS/DTS。</x:String>
     <x:String x:Key="String.TsTimelineRepair.Status.CompletedWarning">輸出完成，但即時複核仍發現 {0} 個 PCR 錯誤和 {1} 個警告。</x:String>

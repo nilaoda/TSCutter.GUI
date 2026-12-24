@@ -420,6 +420,9 @@
   <data name="String.Timeline.RepairableIssues" xml:space="preserve"><value>可修復</value></data>
   <data name="String.Timeline.TimestampCorrections" xml:space="preserve"><value>修正 PTS/DTS</value></data>
   <data name="String.Timeline.IssueLine" xml:space="preserve"><value>  {0}：PCR PID {1}，{2} – {3}，修正 {4} 秒，可修復：{5}，影響 PTS/DTS：{6}</value></data>
+  <data name="String.Timeline.KeptGaps" xml:space="preserve"><value>未修正的向前跳變</value></data>
+  <data name="String.Timeline.KeptGapLine" xml:space="preserve"><value>  {0}：PCR PID {1}，{2}，{3} 秒，此處可能缺少內容</value></data>
+  <data name="String.Timeline.Kind.KeptGap" xml:space="preserve"><value>向前跳變</value></data>
   <data name="String.Timeline.Kind.TemporaryOffset" xml:space="preserve"><value>暫時 PCR 偏移</value></data>
   <data name="String.Timeline.Kind.GradualDrift" xml:space="preserve"><value>PCR 漸進漂移</value></data>
   <data name="String.Timeline.Kind.PersistentDiscontinuity" xml:space="preserve"><value>持續時鐘跳變</value></data>

@@ -420,6 +420,9 @@ Examples:
   <data name="String.Timeline.RepairableIssues" xml:space="preserve"><value>Repairable</value></data>
   <data name="String.Timeline.TimestampCorrections" xml:space="preserve"><value>Corrects PTS/DTS</value></data>
   <data name="String.Timeline.IssueLine" xml:space="preserve"><value>  {0}: PCR PID {1}, {2} – {3}, correction {4} s, repairable: {5}, affects PTS/DTS: {6}</value></data>
+  <data name="String.Timeline.KeptGaps" xml:space="preserve"><value>Forward jumps not corrected</value></data>
+  <data name="String.Timeline.KeptGapLine" xml:space="preserve"><value>  {0}: PCR PID {1}, {2}, {3} s, the recording may be missing content here</value></data>
+  <data name="String.Timeline.Kind.KeptGap" xml:space="preserve"><value>Forward jump</value></data>
   <data name="String.Timeline.Kind.TemporaryOffset" xml:space="preserve"><value>Temporary PCR offset</value></data>
   <data name="String.Timeline.Kind.GradualDrift" xml:space="preserve"><value>Gradual PCR drift</value></data>
   <data name="String.Timeline.Kind.PersistentDiscontinuity" xml:space="preserve"><value>Persistent clock discontinuity</value></data>

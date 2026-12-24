@@ -180,6 +180,27 @@ public sealed class TimelineFilterCommandTests : IDisposable
         AssertOnlyFiles("source.ts", "out.ts");
     }
 
+    /// <summary>丢包处时钟向前跳 20 秒且没有回来：不算可修复的问题，在 JSON 和文本报告中单独列出位置与时长。</summary>
+    [Fact]
+    public async Task ForwardJumpThatNeverReturnsIsListedSeparately()
+    {
+        RepairCommandTests.WriteStream(Source, 20, _ => true);
+        using (var stream = new FileStream(Source, FileMode.Append, FileAccess.Write))
+            for (var index = 0; index < 200; index++)
+                stream.Write(ClockPacket(index + (index >= 100 ? 5 : 0), 9_000_000 + index * 9_000L + (index >= 100 ? 1_800_000 : 0)));
+
+        var report = (await RunAsync(ExitCodes.Success, CancellationToken.None, "timeline", Source, "--analyze-only")).Output.Report();
+        Assert.Equal(0, report.Number("issues"));
+        var gap = Assert.Single(report.Rows("kept_gaps"));
+        Assert.Equal(0x0101, gap.GetProperty("pcr_pid").GetInt32());
+        Assert.Equal(20, gap.GetProperty("gap").GetDouble(), 3);
+        Assert.Equal(30, gap.GetProperty("time").GetDouble(), 3);
+
+        var text = (await RunAsync(ExitCodes.Success, CancellationToken.None, "timeline", Source, "--analyze-only", "--format", "text")).Output;
+        Assert.Contains("Forward jumps not corrected: 1", text);
+        Assert.Contains("Forward jump: PCR PID 0x0101, 00:00:30.000, +20.000 s", text);
+    }
+
     private static byte[][] Packets(byte[] data) =>
         Enumerable.Range(0, data.Length / 188).Select(index => data[(index * 188)..((index + 1) * 188)]).ToArray();
 
@@ -450,7 +471,7 @@ public sealed class TimelineFilterCommandTests : IDisposable
         int code;
         try
         {
-            code = await CommandLine.RunAsync([.. args, "--lang", "en-US", "--format", "json"], token);
+            code = await CommandLine.RunAsync([.. args, "--lang", "en-US", .. args.Contains("--format") ? Array.Empty<string>() : ["--format", "json"]], token);
         }
         finally
         {

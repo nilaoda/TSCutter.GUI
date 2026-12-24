@@ -154,7 +154,7 @@ public sealed partial class TsMultiSourceRepairService
         if (referencePcrCollector is not null)
         {
             reference.TimelineAnalysis = TsTimelineRepairService.BuildAnalysisFromPcrSamples(
-                reference.FilePath, reference.Catalog, referencePcrCollector.Samples);
+                reference.FilePath, reference.Catalog, referencePcrCollector.Samples, joinClockSwitches: false);
             ApplyReferenceTimelineNormalization(
                 reference, referenceStates.Values, result.ReferenceBroadcastTimes);
         }
@@ -190,7 +190,7 @@ public sealed partial class TsMultiSourceRepairService
                             value.BytesPerSecond, value.Elapsed,
                             Phase: TsMultiSourceProgressPhase.DonorTimelineAnalysis)));
                 source.TimelineAnalysis = await timelineService.AnalyzeAsync(
-                        source.FilePath, source.Catalog, timelineProgress, cancellationToken)
+                        source.FilePath, source.Catalog, timelineProgress, cancellationToken, joinClockSwitches: false)
                     .ConfigureAwait(false);
             }
             var mappings = BuildTrackMappings(source, referenceStates);
