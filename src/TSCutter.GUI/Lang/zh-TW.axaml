@@ -1590,7 +1590,6 @@
     <x:String x:Key="String.Disc.TitleSelection">選擇光碟標題</x:String>
     <x:String x:Key="String.Disc.TitleSelectionHeading">已辨識 {0} 來源：{1}，請選擇要開啟的標題。</x:String>
     <x:String x:Key="String.Disc.SelectionHint">每行為一個可播放標題（藍光播放清單或 DVD 標題），已推薦時長最長的正片。</x:String>
-    <x:String x:Key="String.Disc.ProjectNotice">光碟來源暫不支援儲存到專案檔。</x:String>
     <x:String x:Key="String.Disc.Recommended">正片</x:String>
     <x:String x:Key="String.Disc.Chapters">{0} 章節</x:String>
     <x:String x:Key="String.Disc.Angles">{0} 角度</x:String>
@@ -1926,10 +1925,10 @@
     <x:String x:Key="String.CutMode.Unavailable">無法使用智慧剪輯：{0}</x:String>
     <x:String x:Key="String.CutMode.FallbackKeyFrame">目前改用關鍵影格剪輯；&#10;開啟支援的視訊時會自動恢復智慧剪輯。</x:String>
     <x:String x:Key="String.CutMode.Reason.Codec">目前僅支援以下視訊：&#10;H.264（Baseline、Main、High 或 High 4:2:2 設定檔）&#10;HEVC（Main、Main 10 或 4:2:2 設定檔）&#10;MPEG-2（Main、Simple 或 4:2:2 設定檔）&#10;AV1（Main 設定檔）和 VP9（Profile 0 或 2）</x:String>
-    <x:String x:Key="String.CutMode.Reason.Interlaced">暫不支援交錯式視訊。</x:String>
+    <x:String x:Key="String.CutMode.Reason.Interlaced">暫不支援此視訊的交錯方式。</x:String>
     <x:String x:Key="String.CutMode.Reason.PixelFormat">目前僅支援 4:2:0 視訊&#10;（8 位元；HEVC、AV1 與 VP9 也支援 10 位元），&#10;以及 4:2:2 視訊（8 位元或 10 位元的 H.264、HEVC，&#10;8 位元的 MPEG-2）。</x:String>
     <x:String x:Key="String.CutMode.Reason.DynamicHdr">無法安全保留來源素材的&#10;逐影格動態 HDR 中繼資料。</x:String>
-    <x:String x:Key="String.CutMode.Reason.Pulldown">重新編碼的畫面無法保留軟性下拉（重複圖場）。</x:String>
+    <x:String x:Key="String.CutMode.Reason.Pulldown">重新編碼的畫面無法保留此視訊的軟性下拉（重複圖場）。</x:String>
     <x:String x:Key="String.CutMode.Reason.DolbyVision">目前僅支援單層杜比視界 Profile 5、8.1 和 8.4，&#10;此視訊的杜比視界格式暫不支援。</x:String>
     <x:String x:Key="String.CutMode.Reason.DolbyVisionContainer">輸出格式與來源檔案不同（TS 與 M2TS 互轉）時，&#10;無法保留杜比視界標識。</x:String>
     <x:String x:Key="String.CutMode.Reason.MultipleVideo">選擇了多個視訊軌道。</x:String>
@@ -1955,7 +1954,7 @@
     <x:String x:Key="String.Export.DiskFull">目標磁碟空間已滿，匯出未完成。請釋放空間或改用其他儲存位置後重試。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.Invalid">匯出工作無效。請檢查輸出檔案副檔名和所選片段。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.FrameNotFound">在檔案中找不到所選的畫面。請重新標記片段邊界。</x:String>
-    <x:String x:Key="String.FrameAccurate.Error.NoRandomAccessPoint">切點附近沒有可獨立解碼的關鍵影格，無法安全地重新編碼並銜接邊界（例如開放式 GOP 視訊）。請在同一 GOP 內選擇範圍，或使用關鍵影格剪輯。</x:String>
+    <x:String x:Key="String.FrameAccurate.Error.NoRandomAccessPoint">切點附近沒有可獨立解碼的關鍵影格，無法安全地重新編碼並銜接邊界（例如部分開放式 GOP 視訊）。請在同一 GOP 內選擇範圍，或使用關鍵影格剪輯。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.TooLong">需要重新編碼的部分超過 {0} 秒。請選擇更靠近關鍵影格的邊界，或使用關鍵影格剪輯。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.AudioRebuildWithDtsCorrection">此素材需要修正視訊 DTS，影格精確匯出無法同時重建音軌。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.AudioRebuildRequiresNativeTs">目前選用的 TS 寫出器無法在影格精確匯出時重建音軌。</x:String>
@@ -2229,7 +2228,7 @@
     <x:String x:Key="String.Settings.RememberRecentItems">記住最近開啟的檔案</x:String>
     <x:String x:Key="String.Settings.RememberRecentItemsTip">在「檔案 → 最近開啟」中列出最近開啟的影片、光碟和專案。&#10;關閉後會同時清空清單。</x:String>
     <x:String x:Key="String.Settings.AutoSaveRecovery">自動儲存復原資訊</x:String>
-    <x:String x:Key="String.Settings.AutoSaveRecoveryTip">定時把尚未儲存的片段、匯出佇列和專案設定寫入應用程式資料夾中的復原檔案，不會變更專案檔案。&#10;程式當機或斷電後，下次啟動時提示復原。&#10;正常關閉、儲存專案或捨棄變更時刪除復原檔案。&#10;光碟來源不支援復原。</x:String>
+    <x:String x:Key="String.Settings.AutoSaveRecoveryTip">定時把尚未儲存的片段、匯出佇列和專案設定寫入應用程式資料夾中的復原檔案，不會變更專案檔案。&#10;程式當機或斷電後，下次啟動時提示復原。&#10;正常關閉、儲存專案或捨棄變更時刪除復原檔案。</x:String>
     <x:String x:Key="String.Settings.AutoSaveInterval">儲存間隔</x:String>
     <x:String x:Key="String.Settings.AutoSaveInterval.Seconds">{0} 秒</x:String>
     <x:String x:Key="String.Settings.AutoSaveInterval.Minute">1 分鐘</x:String>

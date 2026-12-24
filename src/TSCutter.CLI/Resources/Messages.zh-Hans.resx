@@ -304,7 +304,7 @@
   <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>该视频不能帧精确剪辑：{0}</value></data>
   <data name="String.Cut.FrameNotFound" xml:space="preserve"><value>无法在视频中定位切口画面：{0}</value></data>
   <data name="String.Cut.Support.Codec" xml:space="preserve"><value>不支持该视频编码</value></data>
-  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支持隔行视频</value></data>
+  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支持此视频的隔行方式</value></data>
   <data name="String.Cut.Support.PixelFormat" xml:space="preserve"><value>不支持该像素格式</value></data>
   <data name="String.Cut.Support.Encoder" xml:space="preserve"><value>没有可用的对应编码器</value></data>
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>输出容器无法容纳这些轨道</value></data>

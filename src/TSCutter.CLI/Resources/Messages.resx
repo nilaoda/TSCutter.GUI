@@ -304,7 +304,7 @@ Examples:
   <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>Frame-accurate cutting is not available for this video: {0}</value></data>
   <data name="String.Cut.FrameNotFound" xml:space="preserve"><value>A cut frame cannot be located in the video: {0}</value></data>
   <data name="String.Cut.Support.Codec" xml:space="preserve"><value>the video codec is not supported</value></data>
-  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>interlaced video is not supported</value></data>
+  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>this type of interlaced video is not supported</value></data>
   <data name="String.Cut.Support.PixelFormat" xml:space="preserve"><value>the pixel format is not supported</value></data>
   <data name="String.Cut.Support.Encoder" xml:space="preserve"><value>no matching encoder is available</value></data>
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>the output container cannot hold these tracks</value></data>

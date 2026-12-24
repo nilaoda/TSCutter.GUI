@@ -304,7 +304,7 @@
   <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>該視訊不能影格精確剪輯：{0}</value></data>
   <data name="String.Cut.FrameNotFound" xml:space="preserve"><value>無法在視訊中定位切口畫面：{0}</value></data>
   <data name="String.Cut.Support.Codec" xml:space="preserve"><value>不支援該視訊編碼</value></data>
-  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支援交錯視訊</value></data>
+  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支援此視訊的交錯方式</value></data>
   <data name="String.Cut.Support.PixelFormat" xml:space="preserve"><value>不支援該像素格式</value></data>
   <data name="String.Cut.Support.Encoder" xml:space="preserve"><value>沒有可用的對應編碼器</value></data>
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>輸出容器無法容納這些軌道</value></data>

@@ -1590,7 +1590,6 @@
     <x:String x:Key="String.Disc.TitleSelection">选择光盘标题</x:String>
     <x:String x:Key="String.Disc.TitleSelectionHeading">已识别 {0} 来源：{1}，请选择要打开的标题。</x:String>
     <x:String x:Key="String.Disc.SelectionHint">每行为一个可播放标题（蓝光播放列表或 DVD 标题），已推荐时长最长的正片。</x:String>
-    <x:String x:Key="String.Disc.ProjectNotice">光盘来源暂不支持保存到工程文件。</x:String>
     <x:String x:Key="String.Disc.Recommended">正片</x:String>
     <x:String x:Key="String.Disc.Chapters">{0} 章节</x:String>
     <x:String x:Key="String.Disc.Angles">{0} 角度</x:String>
@@ -1926,10 +1925,10 @@
     <x:String x:Key="String.CutMode.Unavailable">无法使用智能剪辑：{0}</x:String>
     <x:String x:Key="String.CutMode.FallbackKeyFrame">目前改用关键帧剪辑；&#10;打开支持的视频时会自动恢复智能剪辑。</x:String>
     <x:String x:Key="String.CutMode.Reason.Codec">目前仅支持以下视频：&#10;H.264（Baseline、Main、High 或 High 4:2:2 档次）&#10;HEVC（Main、Main 10 或 4:2:2 档次）&#10;MPEG-2（Main、Simple 或 4:2:2 档次）&#10;AV1（Main 档次）和 VP9（Profile 0 或 2）</x:String>
-    <x:String x:Key="String.CutMode.Reason.Interlaced">暂不支持隔行视频。</x:String>
+    <x:String x:Key="String.CutMode.Reason.Interlaced">暂不支持此视频的隔行方式。</x:String>
     <x:String x:Key="String.CutMode.Reason.PixelFormat">目前仅支持 4:2:0 视频&#10;（8 位；HEVC、AV1 与 VP9 也支持 10 位），&#10;以及 4:2:2 视频（8 位或 10 位的 H.264、HEVC，&#10;8 位的 MPEG-2）。</x:String>
     <x:String x:Key="String.CutMode.Reason.DynamicHdr">无法安全保留源素材的&#10;逐帧动态 HDR 元数据。</x:String>
-    <x:String x:Key="String.CutMode.Reason.Pulldown">重新编码的画面无法保留软下拉（重复场）。</x:String>
+    <x:String x:Key="String.CutMode.Reason.Pulldown">重新编码的画面无法保留此视频的软下拉（重复场）。</x:String>
     <x:String x:Key="String.CutMode.Reason.DolbyVision">目前仅支持单层杜比视界 Profile 5、8.1 和 8.4，&#10;此视频的杜比视界格式暂不支持。</x:String>
     <x:String x:Key="String.CutMode.Reason.DolbyVisionContainer">输出格式与源文件不同（TS 与 M2TS 互转）时，&#10;无法保留杜比视界标识。</x:String>
     <x:String x:Key="String.CutMode.Reason.MultipleVideo">选择了多个视频轨道。</x:String>
@@ -1955,7 +1954,7 @@
     <x:String x:Key="String.Export.DiskFull">目标磁盘空间已满，导出没有完成。请释放空间或换一个保存位置后重试。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.Invalid">导出任务无效。请检查输出文件扩展名和所选片段。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.FrameNotFound">在文件中找不到所选的画面。请重新标记片段边界。</x:String>
-    <x:String x:Key="String.FrameAccurate.Error.NoRandomAccessPoint">切点附近没有可独立解码的关键帧，无法安全地重新编码并衔接边界（例如开放 GOP 视频）。请在同一 GOP 内选择范围，或使用关键帧剪辑。</x:String>
+    <x:String x:Key="String.FrameAccurate.Error.NoRandomAccessPoint">切点附近没有可独立解码的关键帧，无法安全地重新编码并衔接边界（例如部分开放 GOP 视频）。请在同一 GOP 内选择范围，或使用关键帧剪辑。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.TooLong">需要重新编码的部分超过 {0} 秒。请选择更靠近关键帧的边界，或使用关键帧剪辑。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.AudioRebuildWithDtsCorrection">此素材需要修正视频 DTS，帧精确导出无法同时重建音轨。</x:String>
     <x:String x:Key="String.FrameAccurate.Error.AudioRebuildRequiresNativeTs">当前选用的 TS 写出器无法在帧精确导出时重建音轨。</x:String>
@@ -2229,7 +2228,7 @@
     <x:String x:Key="String.Settings.RememberRecentItems">记住最近打开的文件</x:String>
     <x:String x:Key="String.Settings.RememberRecentItemsTip">在“文件 → 最近打开”中列出最近打开的视频、光盘和工程。&#10;关闭后会同时清空列表。</x:String>
     <x:String x:Key="String.Settings.AutoSaveRecovery">自动保存恢复信息</x:String>
-    <x:String x:Key="String.Settings.AutoSaveRecoveryTip">定时把未保存的片段、导出队列和工程设置写入应用数据目录中的恢复文件，不会改动工程文件。&#10;程序崩溃或断电后，下次启动时提示恢复。&#10;正常关闭、保存工程或放弃修改时删除恢复文件。&#10;光盘来源不支持恢复。</x:String>
+    <x:String x:Key="String.Settings.AutoSaveRecoveryTip">定时把未保存的片段、导出队列和工程设置写入应用数据目录中的恢复文件，不会改动工程文件。&#10;程序崩溃或断电后，下次启动时提示恢复。&#10;正常关闭、保存工程或放弃修改时删除恢复文件。</x:String>
     <x:String x:Key="String.Settings.AutoSaveInterval">保存间隔</x:String>
     <x:String x:Key="String.Settings.AutoSaveInterval.Seconds">{0} 秒</x:String>
     <x:String x:Key="String.Settings.AutoSaveInterval.Minute">1 分钟</x:String>
