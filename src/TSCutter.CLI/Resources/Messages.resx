@@ -672,6 +672,7 @@ Examples:
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>Source available</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>Clips</value></data>
   <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>Clips checked for export</value></data>
+  <data name="String.Inspect.AudioDelayEnabled" xml:space="preserve"><value>Audio delay enabled</value></data>
   <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>Joiner entries</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>Queue items</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>Queue item {0}</value></data>

@@ -672,6 +672,7 @@
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>来源可用</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>片段数</value></data>
   <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>勾选的片段数</value></data>
+  <data name="String.Inspect.AudioDelayEnabled" xml:space="preserve"><value>启用音频延迟</value></data>
   <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>合并条目数</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>队列项数</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>队列项 {0}</value></data>

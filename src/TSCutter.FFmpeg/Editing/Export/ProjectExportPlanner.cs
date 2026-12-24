@@ -48,6 +48,19 @@ internal sealed class ProjectExportOptions
     /// <summary>输出必须是 TS 或 M2TS（例如要求处理缺少的节目表时）；导出队列中至少要有一项写出 TS。</summary>
     public bool RequireTsOutput { get; init; }
 
+    /// <summary>
+    /// 音频相对视频的延迟（毫秒，见 <see cref="AudioDelay"/>），代替工程中保存的数值；为 null 时使用保存的数值。
+    /// 导出队列中的每一项始终使用它自己的值。
+    /// </summary>
+    public int? AudioDelayMs { get; init; }
+
+    /// <summary>是否应用音频延迟，代替工程中保存的开关；为 null 时，给出 <see cref="AudioDelayMs"/> 即应用，否则按保存的开关。</summary>
+    public bool? AudioDelayEnabled { get; init; }
+
+    /// <summary>实际应用的音频延迟（毫秒），不应用时为 0。剪辑点文件没有保存延迟，不给参数。</summary>
+    public int AppliedAudioDelay(int savedMs = 0, bool savedEnabled = false) =>
+        AudioDelayEnabled ?? (AudioDelayMs is not null || savedEnabled) ? AudioDelay.Clamp(AudioDelayMs ?? savedMs) : 0;
+
     /// <summary>规划需要读取媒体时调用，加载不了 FFmpeg 时由它抛出；第一次调用之后不再调用。</summary>
     public Action? EnsureFFmpeg { get; init; }
 
@@ -242,7 +255,7 @@ internal static class ProjectExportPlanner
         var allowed = project.RemuxSettings is { } saved && (!frameAccurate || disc is not null)
             ? [saved.Container]
             : sourceTs is not null ? new[] { sourceTs, "mkv", "mp4" } : ["mkv", "mp4", "mov", "m4v", "webm", "ts"];
-        var delayMs = project.AudioDelayEnabled ? AudioDelay.Clamp(project.AudioDelayMs) : 0;
+        var delayMs = options.AppliedAudioDelay(project.AudioDelayMs, project.AudioDelayEnabled);
         var rebuild = AudioRebuildPlan.Create(project.DolbyE ?? [], project.ChannelMerge);
         IReadOnlyList<int>? excluded = project.ExcludedTsPids is { Count: > 0 } pids ? pids : null;
         var languages = project.TsAudioLanguages;

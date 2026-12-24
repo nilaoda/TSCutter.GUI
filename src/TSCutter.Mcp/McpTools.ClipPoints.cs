@@ -182,20 +182,21 @@ internal static partial class McpTools
         WriteEditFileAsync(outputPath, ClipPointExtension, "clip point file", file.Source.Path,
             () => CutterProjectFile.SerializeClipPoints(file), overwrite, token);
 
-    /// <summary>把剪辑点写成桌面端工程（.tscut），写出方式与剪辑点文件相同。</summary>
-    internal static Task WriteProjectAsync(ClipPointFile file, string outputPath, bool overwrite, CancellationToken token) =>
+    /// <summary>把剪辑点写成桌面端工程（.tscut），写出方式与剪辑点文件相同，并保存音频延迟的数值与是否启用。</summary>
+    internal static Task WriteProjectAsync(ClipPointFile file, string outputPath, bool overwrite, CancellationToken token,
+        int audioDelayMs = 0, bool audioDelayEnabled = false) =>
         WriteEditFileAsync(outputPath, ProjectExtension, "project file", file.Source.Path,
-            () => CutterProjectFile.Serialize(ProjectOf(file)), overwrite, token);
+            () => CutterProjectFile.Serialize(ProjectOf(file, audioDelayMs, audioDelayEnabled)), overwrite, token);
 
     /// <summary>
-    /// 剪辑点对应的工程：与桌面端打开同一视频、标记同样的片段后保存的工程相同，没有导出队列，导出设置都取默认值。
+    /// 剪辑点对应的工程：与桌面端打开同一视频、标记同样的片段后保存的工程相同，没有导出队列，除音频延迟外导出设置都取默认值。
     /// 版本号的规则也与桌面端相同：删除模式用 6，逐帧剪辑用 5，其余用 4。
     /// </summary>
-    internal static CutterProject ProjectOf(ClipPointFile file) => new()
+    internal static CutterProject ProjectOf(ClipPointFile file, int audioDelayMs = 0, bool audioDelayEnabled = false) => new()
     {
         Version = file.ClipMode == ClipListMode.Remove ? 6 : file.CutMode == ClipCutMode.FrameAccurate ? 5 : 4,
         Source = file.Source, PreviewSelection = file.PreviewSelection, CutMode = file.CutMode, ClipMode = file.ClipMode,
-        Clips = file.Clips
+        AudioDelayMs = audioDelayMs, AudioDelayEnabled = audioDelayEnabled, Clips = file.Clips
     };
 
     private static string TsTime(double seconds) => TsCheckEvent.FormatTime(seconds);

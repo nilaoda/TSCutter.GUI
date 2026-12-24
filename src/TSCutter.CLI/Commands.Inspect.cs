@@ -411,6 +411,8 @@ internal static partial class Commands
             json["source_available"] = timeline ? summary.SourceAvailable : (bool?)null;
             json["mode"] = !timeline ? null : summary.Remove ? "remove" : "keep";
             json["precision"] = !timeline ? null : summary.FrameAccurate ? "frame-accurate" : "keyframe";
+            json["saved_audio_delay_seconds"] = timeline ? summary.AudioDelayMs / 1000.0 : (double?)null;
+            json["saved_audio_delay_enabled"] = timeline ? summary.AudioDelayEnabled : (bool?)null;
             json["clips"] = timeline ? summary.Clips.Count : (int?)null;
             json["selected_clips"] = timeline ? summary.SelectedClips : (int?)null;
             json["joiner_entries"] = summary.JoinerEntries;
@@ -447,6 +449,11 @@ internal static partial class Commands
             WriteTextField(text.String_Cut_Mode, summary.Remove ? text.String_Cut_ModeRemove : text.String_Cut_ModeKeep);
             WriteTextField(text.String_Cut_Precision,
                 summary.FrameAccurate ? text.String_Cut_PrecisionFrame : text.String_Cut_PrecisionKeyFrame);
+            if (summary.AudioDelayMs != 0)
+            {
+                WriteTextField(text.String_Merge_AudioDelayLabel, Invariant(summary.AudioDelayMs));
+                WriteTextField(text.String_Inspect_AudioDelayEnabled, YesNo(text, summary.AudioDelayEnabled));
+            }
             WriteTextField(text.String_Inspect_Clips, Invariant(summary.Clips.Count));
             WriteTextField(text.String_Inspect_SelectedClips, Invariant(summary.SelectedClips));
         }
