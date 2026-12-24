@@ -805,7 +805,7 @@
     <x:String x:Key="String.TsCheck.Timeline.EstimatedNotice">检测到时钟不连续，图表已使用估算的 0-based 时间轴；详情中的原始时间戳保持不变。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.MediaClockNotice">PCR 与媒体时钟不一致，图表已参考同一节目的 DTS 估算时间轴；原始时间戳保持不变。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.UnreliableNotice">部分区间缺少可靠时钟，图表按段展示，仅供参考；未自动修复源时间戳。</x:String>
-    <x:String x:Key="String.TsCheck.Timeline.RepairCandidateNotice">检测到可能可校正的 PCR 时间轴异常；修复窗口会进一步分析后再决定是否输出。</x:String>
+    <x:String x:Key="String.TsCheck.Timeline.RepairCandidateNotice">检测到时间轴异常，可能可以修复；点“修复时间轴...”会先分析，再决定能否修复。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.NoRepairCandidateNotice">检测到时钟不连续，但未发现可由时间轴工具校正的 PCR 偏移；请先检查详情中的传输错误或丢包。</x:String>
     <x:String x:Key="String.TsCheck.Timeline.Repair">修复时间轴...</x:String>
     <x:String x:Key="String.TsCheck.Export.Title">导出 TS 检查报告</x:String>

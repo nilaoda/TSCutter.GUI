@@ -226,14 +226,22 @@ public partial class TsCheckWindowViewModel : ViewModelBase, IModalDialogViewMod
     public bool ShowTimelineNotice => HasMediaTimeline || HasUnreliableTimeline || HasTimelineRepairCandidate ||
                                       HasEstimatedTimeline && (ErrorCount > 0 || WarningCount > 0);
     public bool CanRepairTimeline => HasResult && !IsScanning && HasTimelineRepairCandidate;
-    public string TimelineNoticeText => HasUnreliableTimeline
-        ? _text.Strings.String_TsCheck_Timeline_UnreliableNotice
-        : HasMediaTimeline ? _text.Strings.String_TsCheck_Timeline_MediaClockNotice
-        : HasTimelineRepairCandidate
-        ? HasEstimatedTimeline
-            ? _text.Strings.String_TsCheck_Timeline_EstimatedNotice
-            : _text.Strings.String_TsCheck_Timeline_RepairCandidateNotice
-        : _text.Strings.String_TsCheck_Timeline_NoRepairCandidateNotice;
+    // 能进一步分析修复时先说明这一点，图表精度另起一行。
+    public string TimelineNoticeText
+    {
+        get
+        {
+            var chartNotice = HasUnreliableTimeline ? _text.Strings.String_TsCheck_Timeline_UnreliableNotice
+                : HasMediaTimeline ? _text.Strings.String_TsCheck_Timeline_MediaClockNotice
+                : null;
+            if (!HasTimelineRepairCandidate)
+                return chartNotice ?? _text.Strings.String_TsCheck_Timeline_NoRepairCandidateNotice;
+            if (HasEstimatedTimeline)
+                chartNotice ??= _text.Strings.String_TsCheck_Timeline_EstimatedNotice;
+            var repairNotice = _text.Strings.String_TsCheck_Timeline_RepairCandidateNotice;
+            return chartNotice is null ? repairNotice : $"{repairNotice}\n{chartNotice}";
+        }
+    }
     public string FileName => Path.GetFileName(FilePath);
     public string FileSizeText => _result is not null ? CommonUtil.FormatFileSize(_result.FileSize)
         : File.Exists(FilePath) ? CommonUtil.FormatFileSize(new FileInfo(FilePath).Length) : "-";
