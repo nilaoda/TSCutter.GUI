@@ -387,6 +387,62 @@ public sealed class ClipSelectionTests
         }, CancellationToken.None);
     }
 
+    [NativeMediaTheory("keyframes")]
+    [InlineData("zh-CN")]
+    [InlineData("zh-TW")]
+    [InlineData("en-US")]
+    public async Task ClipSummaryShowsTheWholeDurationAtTheDefaultWindowSize(string language)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage(language);
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            // MP4 的大小要导出后才能确定，对应的文字最长。
+            var vm = new MainWindowViewModel(
+                new DialogService(DispatchProxy.Create<IDialogManager, UnusedDialogs>()), new MemoryConfiguration())
+            { VideoPath = Path.Combine(NativeTestEnvironment.FixtureDirectory("keyframes"), "fixed.mp4") };
+            var window = new MainWindow { DataContext = vm };
+            try
+            {
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel)
+                    .GetMethod("LoadVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, [null])!);
+                for (var index = 0; index < 3; index++)
+                {
+                    vm.AddClipCommand.Execute(null);
+                    vm.SelectedClip!.StartTime = index * 3;
+                    vm.SelectedClip.EndTime = index * 3 + 2;
+                }
+                window.Show();
+                var summary = window.FindControl<TextBlock>("ClipSummaryText")!;
+                var navigation = window.FindControl<StackPanel>("PlaybackNavigationControls")!;
+                bool IsTrimmed()
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    Assert.NotEmpty(summary.Text!);
+                    // 窗口再窄也不与播放操作重叠。
+                    Assert.True(summary.TranslatePoint(default, window)!.Value.X >=
+                                navigation.TranslatePoint(new Point(navigation.Bounds.Width, 0), window)!.Value.X);
+                    return summary.TextLayout.TextLines.Any(line => line.HasCollapsed);
+                }
+                foreach (var (remove, smart) in new[] { (false, false), (true, false), (false, true), (true, true) })
+                {
+                    vm.IsRemoveMode = remove;
+                    vm.IsFrameAccurateMode = smart;
+                    Assert.False(IsTrimmed(), $"{remove} {smart} {summary.Text}");
+                }
+                window.Width = window.MinWidth;
+                IsTrimmed();
+            }
+            finally { vm.Close(); window.Close(); }
+            return true;
+        }, CancellationToken.None);
+    }
+
     public class UnusedDialogs : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => null;
