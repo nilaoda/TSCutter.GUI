@@ -21,7 +21,7 @@ public sealed class ProjectDisc
     public double Duration { get; set; }
     /// <summary>蓝光播放列表的各个片段；DVD 为空。</summary>
     public List<DiscSegment> Segments { get; set; } = [];
-    /// <summary>首个关键帧在标题时间轴上的位置（秒）与时间戳，删除模式从这里开始保留；导出队列中的来源不记录。</summary>
+    /// <summary>首个关键帧在标题时间轴上的位置（秒）与时间戳，从标题开头保留时以它为起点；导出队列中的来源不记录。</summary>
     public double FirstFrameTime { get; set; }
     public long FirstFramePts { get; set; }
 
