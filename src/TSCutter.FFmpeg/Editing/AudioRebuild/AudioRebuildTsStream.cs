@@ -13,11 +13,13 @@ namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 /// </summary>
 internal sealed class AudioRebuildSetup(AudioRebuildPlan? plan, string sourcePath, string outputPath, ExportTsCheckSession? session,
     IReadOnlyCollection<int>? excludedPids = null, TsOutputProcessing processing = TsOutputProcessing.None,
-    AudioRebuildSideFiles? sideFiles = null)
+    AudioRebuildSideFiles? sideFiles = null, IReadOnlyDictionary<int, string>? audioLanguages = null)
 {
     public AudioRebuildPlan Plan { get; } = plan ?? new AudioRebuildPlan();
     /// <summary>不输出的轨道（PID）：这些包从输出中删去，节目表中的对应条目一并去掉。</summary>
     public IReadOnlySet<int> ExcludedPids { get; } = new HashSet<int>(excludedPids ?? []);
+    /// <summary>要在节目表中改写语言的来源音轨（PID），见 <see cref="AudioTrackLanguages"/>；新音轨的语言在重建设置中。</summary>
+    public IReadOnlyDictionary<int, string> AudioLanguages { get; } = audioLanguages ?? new Dictionary<int, string>();
     /// <summary>对最终输出字节做的附加处理（重组之后、写入文件与检测之前）。</summary>
     public TsOutputProcessing Processing { get; } = processing;
     /// <summary>进入输出处理流程并确认包长的流个数。</summary>
@@ -302,6 +304,7 @@ internal sealed class AudioRebuildTransportStream : Stream
 /// 载有 PCR 的包改为只含适配字段的包，PCR 原样保留。</item>
 /// <item>新音轨：每个编码帧一个 PES，放在与其时间对应的锚定 PES 之前；新 PID 的 CC 从 0 连续。</item>
 /// <item>未选的轨道：包全部删去，PMT 中的条目一并去掉；若它承载节目的 PCR，带 PCR 的包改为只含适配字段的包。</item>
+/// <item>指定了语言的音轨：只改写 PMT 中的语言，音轨的包原样写出。</item>
 /// </list>
 /// 来源包写入时即解码、编码。新音轨要比对应的来源帧提前放入，因此输出暂存到解码领先若干个锚定 PES 后再写出，
 /// 暂存量有上限。损坏或缺失的来源帧在新音轨中表现为同样的间隙。检测会话收到的是最终写出的字节。
@@ -486,7 +489,7 @@ internal sealed class AudioRebuildTsRewriter
             }
             while (data.Length >= size)
             {
-                // 只删轨道时，连续的普通包（不删去、不是节目表）整块写出。
+                // 只删轨道或改写语言时，连续的普通包（不删去、不是节目表）整块写出。
                 var run = tracks.Count == 0 ? PlainRun(data) : 0;
                 if (run > 0)
                 {
@@ -594,7 +597,7 @@ internal sealed class AudioRebuildTsRewriter
             var excludedPids = new HashSet<int>(setup.ExcludedPids);
             var work = setup.Tracks(excludedPids);
             // 只做输出处理时不重组，也不必预扫描源文件的节目表。
-            if (work.Count == 0 && excludedPids.Count == 0)
+            if (work.Count == 0 && excludedPids.Count == 0 && setup.AudioLanguages.Count == 0)
                 return;
             // 只删轨道时不分配新 PID，读到全部节目表即可停止预扫描。
             var programs = Prescan(setup.SourcePath, layout, CancellationToken.None, work.Count > 0, out var usedPids,
@@ -619,14 +622,15 @@ internal sealed class AudioRebuildTsRewriter
                     .ToArray();
                 track.Transcoder = spec.CreateTranscoder(track.Chains, sources);
             }
-            if (tracks.Count == 0 && excludedPids.Count == 0)
+            if (tracks.Count == 0 && excludedPids.Count == 0 && setup.AudioLanguages.Count == 0)
                 return;
             byPid = tracks.SelectMany(track => track.SourcePids.Select(pid => (pid, track)))
                 .ToDictionary(pair => pair.pid, pair => pair.track);
-            pmt = new PmtRewriter(byPid, excludedPids, pcrPids, layout, pmtPids, () => setup.TracksRemoved = true);
+            pmt = new PmtRewriter(byPid, excludedPids, setup.AudioLanguages, pcrPids, layout, pmtPids,
+                () => setup.TracksRemoved = true);
             writer = new PacketWriter(EmitBlock, layout);
             partial = new byte[layout.PacketSize];
-            // 只删轨道时逐包直接写出，不需要暂存。
+            // 只删轨道或改写语言时逐包直接写出，不需要暂存。
             if (tracks.Count > 0)
                 held = new byte[layout.PacketSize * 4096];
             active = true;
@@ -1011,12 +1015,13 @@ internal sealed class AudioRebuildTsRewriter
 
     /// <summary>
     /// 按设置改写 PMT 的流列表：新音轨写在锚定来源的位置（之前或之后），替换时去掉各来源的条目。
-    /// 既不含来源音轨、也不含未选轨道的节目返回 null（原样保留）。
+    /// <paramref name="languages"/> 中的来源条目改写语言。不含来源音轨、未选轨道与这些条目的节目返回 null（原样保留）。
     /// </summary>
     private static byte[]? RewritePmt(ReadOnlySpan<byte> section, PmtInfo info, IReadOnlyDictionary<int, Track> byPid,
-        IReadOnlySet<int> excluded)
+        IReadOnlySet<int> excluded, IReadOnlyDictionary<int, string> languages)
     {
-        if (!info.Streams.Any(stream => excluded.Contains(stream.Pid) || byPid.ContainsKey(stream.Pid)))
+        if (!info.Streams.Any(stream => excluded.Contains(stream.Pid) || byPid.ContainsKey(stream.Pid) ||
+                                        languages.ContainsKey(stream.Pid)))
             return null;
         var infoLength = ((section[10] & 0x0F) << 8) | section[11];
         var result = new List<byte>(section[..(12 + infoLength)].ToArray());
@@ -1026,14 +1031,14 @@ internal sealed class AudioRebuildTsRewriter
                 continue;
             if (!byPid.TryGetValue(entry.Pid, out var track))
             {
-                AppendEntry(result, entry.StreamType, entry.Pid, entry.Info);
+                AppendSource(entry);
                 continue;
             }
             var anchor = entry.Pid == track.AnchorPid;
             if (anchor && track.NewEntriesFirst)
                 AppendNewEntries(result, track);
             if (track.KeepOriginal)
-                AppendEntry(result, entry.StreamType, entry.Pid, entry.Info);
+                AppendSource(entry);
             if (anchor && !track.NewEntriesFirst)
                 AppendNewEntries(result, track);
         }
@@ -1046,6 +1051,9 @@ internal sealed class AudioRebuildTsRewriter
         var bytes = result.ToArray();
         TsPsiSectionBuilder.WriteCrc(bytes);
         return bytes;
+
+        void AppendSource(EsEntry entry) => AppendEntry(result, entry.StreamType, entry.Pid,
+            languages.TryGetValue(entry.Pid, out var language) ? TsAudioLanguageDescriptor.Set(entry.Info, language) : entry.Info);
     }
 
     private static void AppendNewEntries(List<byte> section, Track track)
@@ -1278,11 +1286,11 @@ internal sealed class AudioRebuildTsRewriter
     }
 
     /// <summary>
-    /// 改写含来源音轨或未选轨道的 PMT：在 PMT PID 上缓存一个完整段的包，完整且 CRC 正确时按原包位置写入新段，
+    /// 改写含来源音轨、未选轨道或要改写语言的音轨的 PMT：在 PMT PID 上缓存一个完整段的包，完整且 CRC 正确时按原包位置写入新段，
     /// 否则原样写出。PMT PID 由 PAT 确定，写出时随 PAT 更新；完整的 PMT 同时更新各节目的 PCR PID。
     /// </summary>
-    private sealed class PmtRewriter(IReadOnlyDictionary<int, Track> byPid, IReadOnlySet<int> excluded, HashSet<int> pcrPids,
-        TsPacketLayout layout, IEnumerable<int> knownPmtPids, Action onRemoved)
+    private sealed class PmtRewriter(IReadOnlyDictionary<int, Track> byPid, IReadOnlySet<int> excluded,
+        IReadOnlyDictionary<int, string> languages, HashSet<int> pcrPids, TsPacketLayout layout, IEnumerable<int> knownPmtPids, Action onRemoved)
     {
         private readonly Dictionary<int, State> states = [];
         // 按 PID 索引，逐包判断。
@@ -1392,7 +1400,7 @@ internal sealed class AudioRebuildTsRewriter
             if (tail.All(value => value == 0xFF) && TsPsiSectionBuilder.HasValidCrc(section) && ParsePmt(section) is { } info)
             {
                 pcrPids.Add(info.PcrPid);
-                rewritten = RewritePmt(section, info, byPid, excluded);
+                rewritten = RewritePmt(section, info, byPid, excluded, languages);
                 if (rewritten is not null && info.Streams.Any(stream => excluded.Contains(stream.Pid)))
                     onRemoved();
             }

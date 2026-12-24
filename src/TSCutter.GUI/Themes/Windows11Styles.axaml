@@ -612,23 +612,6 @@
         <Setter Property="Margin" Value="6,4,6,8" />
         <Setter Property="BoxShadow" Value="0 3 8 0 #26000000" />
     </Style>
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBox">
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <!-- 自定义语言列表位于独立弹出根，需与窗口内列表使用同一套 Fluent 行样式。 -->
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBoxItem">
-        <Setter Property="Template" Value="{StaticResource Windows11ListItemTemplate}" />
-        <Setter Property="Padding" Value="10,5" />
-        <Setter Property="Margin" Value="0,1" />
-    </Style>
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBoxItem:pointerover:not(:disabled), FlyoutPresenter.language-picker.fluent ListBoxItem:selected:not(:disabled)">
-        <Setter Property="Foreground" Value="{DynamicResource {x:Static common:SystemColors.ControlTextBrushKey}}" />
-        <Setter Property="Background" Value="{DynamicResource Windows11SubtleBrush}" />
-    </Style>
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBoxItem:selected /template/ Border#Windows11SelectionIndicator">
-        <Setter Property="IsVisible" Value="True" />
-    </Style>
     <Style Selector="FlyoutPresenter.fluent">
         <Setter Property="Template" Value="{StaticResource Windows11FlyoutTemplate}" />
         <Setter Property="Background" Value="{DynamicResource Windows11MenuBrush}" />

@@ -28,8 +28,8 @@ internal static class ClipExportExecutor
             plan.ExcludedPids, plan.OutputProcessing, check, async session =>
             {
                 service = await WriteAsync(plan, progress, token, session, tables, null).ConfigureAwait(false);
-            }, sideFiles).ConfigureAwait(false);
-        return service | output;
+            }, sideFiles, plan.AudioLanguages).ConfigureAwait(false);
+        return service | output | plan.LanguageModifier;
     }
 
     /// <summary>剪出的 TS 经内存管道直接封装，同时交给检测会话；独立音轨文件由本方法或 <paramref name="sideFiles"/> 的宿主发布。</summary>
@@ -46,11 +46,11 @@ internal static class ClipExportExecutor
             var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
                 (stream, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip),
                 ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check,
-                plan.AudioRebuild?.ReplacedPids, token).ConfigureAwait(false);
+                plan.AudioRebuild?.ReplacedPids, plan.AudioLanguages, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (sideFiles is null)
                 side.Publish(token);
-            return written | (mux.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
+            return written | plan.LanguageModifier | (mux.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
         }
         catch
         {

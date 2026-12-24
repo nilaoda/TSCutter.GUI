@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="using:TSCutter.GUI.Models.Editing"
+             x:Class="TSCutter.GUI.Controls.LanguagePicker">
+    <!-- 输入框叠在下拉框上，填写自定义代码时才显示；下拉框仍占位，行高不变。行高较小时输入框也不出现滚动条。 -->
+    <Panel>
+        <ComboBox Name="Choices" MinWidth="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="models:TrackLanguageOption">
+                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBox Name="Editor" IsVisible="False" MaxLength="3" MinWidth="0" MinHeight="0"
+                 Height="{Binding #Choices.Bounds.Height}" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                 VerticalContentAlignment="Center" Watermark="{DynamicResource String.LanguagePicker.Watermark}" />
+    </Panel>
+</UserControl>

@@ -305,6 +305,7 @@ internal sealed unsafe class RemuxExportService
                 muxer.Complete();
             else
                 FFmpegException.Check(FF.av_write_trailer(output));
+            var movLanguages = MovAudioLanguages.Collect(output, first.Segment.Settings.Container);
             if (useCustomAvio)
             {
                 // 自定义 AVIO 不能走 avio_closep 的 URL 关闭逻辑：先冲出封装器缓冲
@@ -315,6 +316,9 @@ internal sealed unsafe class RemuxExportService
             else
             {
                 FFmpegException.Check(FF.avio_closep(&output->pb));
+                if (movLanguages.Count > 0)
+                    using (var written = access.OpenOutput(temporary, FileMode.Open, FileAccess.ReadWrite))
+                        MovAudioLanguages.Write(written, movLanguages);
             }
             token.ThrowIfCancellationRequested();
             access.PublishOutput(temporary, request.OutputPath, overwrite: false);
@@ -867,6 +871,7 @@ internal sealed unsafe class RemuxExportService
                     RemoveCopiedMatroskaAudioPriming(stream->codecpar);
             }
             CopyTrackMetadata(stream, source);
+            SetAudioLanguage(stream, first.Segment.Settings.AudioLanguages, index);
             if (source->start_time != FF.AV_NOPTS_VALUE)
                 ShiftTimecode(stream, first.Start - Seconds(source->start_time, source->time_base));
             if ((source->disposition & 1024) != 0)
@@ -890,6 +895,18 @@ internal sealed unsafe class RemuxExportService
         if (!string.IsNullOrEmpty(title))
             FFmpegException.Check(FF.av_dict_set(&target->metadata, "title", title, 0));
         RemoveDurationTags(&target->metadata);
+    }
+
+    /// <summary><paramref name="languages"/> 中指定了 <paramref name="key"/> 的音轨改用该语言，否则保持来源的语言。</summary>
+    internal static void SetAudioLanguage(AVStream* target, IReadOnlyDictionary<int, string>? languages, int key)
+    {
+        if (languages is null || target->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_AUDIO ||
+            !languages.TryGetValue(key, out var language))
+            return;
+        FFmpegException.Check(FF.av_dict_set(&target->metadata, "language", language, 0));
+        // 来源另外记录的 BCP 47 语言不再相符。
+        foreach (var name in new[] { "language_ietf", "language-ietf" })
+            FFmpegException.Check(FF.av_dict_set(&target->metadata, name, null!, 0));
     }
 
     /// <summary>

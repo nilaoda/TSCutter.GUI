@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:TSCutter.GUI.ViewModels.Editing"
+        xmlns:controls="using:TSCutter.GUI.Controls"
         x:Class="TSCutter.GUI.Views.Editing.RemuxExportOptionsView"
         x:DataType="vm:RemuxExportOptionsViewModel"
         Width="500" SizeToContent="Height" CanResize="False"
@@ -25,7 +26,7 @@
             <ComboBox Grid.Column="2" ItemsSource="{Binding Containers}" SelectedItem="{Binding Container, Mode=TwoWay}" Width="136" />
         </Grid>
         <Grid Grid.Row="1" RowDefinitions="Auto,Auto" RowSpacing="6">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <Grid Name="TrackHeader" ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <TextBlock Text="{DynamicResource String.RemuxExport.Tracks}" FontWeight="Bold" />
                 <TextBlock Grid.Column="1" Text="{DynamicResource String.RemuxExport.TrackHint}" Opacity="0.7"
                            TextWrapping="Wrap" HorizontalAlignment="Right" IsVisible="{Binding IsRemuxOutput}" />
@@ -33,26 +34,39 @@
                            TextWrapping="Wrap" HorizontalAlignment="Right" IsVisible="{Binding IsTsSource}" />
             </Grid>
             <StackPanel Grid.Row="1" Spacing="6">
-                <ScrollViewer MaxHeight="224" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding Tracks}">
+                <!-- 滚动条放在窗口右侧的留白里，语言框始终与上方的封装框对齐。 -->
+                <ScrollViewer MaxHeight="224" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Margin="0,0,-16,0">
+                    <ItemsControl ItemsSource="{Binding Tracks}" HorizontalAlignment="Left" Width="{Binding #TrackHeader.Bounds.Width}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:RemuxExportTrackChoice">
                                 <StackPanel>
                                     <!-- TS 多节目时，每个节目的第一条轨道上方显示节目名。 -->
                                     <TextBlock Text="{Binding GroupHeader}" IsVisible="{Binding HasGroupHeader}"
                                                FontWeight="SemiBold" Margin="0,8,0,2" TextTrimming="CharacterEllipsis" />
-                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding CanSelect}"
-                                              MinHeight="28" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                                        <StackPanel Margin="2,3,0,3">
-                                            <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
-                                            <!-- 所选封装无法保留的轨道不会输出。 -->
-                                            <TextBlock Text="{Binding UnsupportedText}" IsVisible="{Binding IsUnsupported}"
-                                                       FontSize="12" TextWrapping="Wrap" />
-                                            <!-- 静音检测的结果：峰值，静音时醒目显示。 -->
-                                            <TextBlock Classes="level" Text="{Binding LevelText}" IsVisible="{Binding HasLevel}"
-                                                       FontSize="12" Classes.silent="{Binding IsSilent}" />
-                                        </StackPanel>
-                                    </CheckBox>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding CanSelect}"
+                                                  MinHeight="28" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                            <StackPanel Margin="2,3,0,3">
+                                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+                                                <!-- 所选封装无法保留的轨道不会输出。 -->
+                                                <TextBlock Text="{Binding UnsupportedText}" IsVisible="{Binding IsUnsupported}"
+                                                           FontSize="12" TextWrapping="Wrap" />
+                                                <!-- 静音检测的结果：峰值，静音时醒目显示。 -->
+                                                <TextBlock Classes="level" Text="{Binding LevelText}" IsVisible="{Binding HasLevel}"
+                                                           FontSize="12" Classes.silent="{Binding IsSilent}" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <!-- 音轨的输出语言，默认保持来源的语言。 -->
+                                        <controls:LanguagePicker Grid.Column="1" Width="136" Margin="0,2" VerticalAlignment="Center"
+                                                                 Language="{Binding Language, Mode=TwoWay}" KnownLanguages="{Binding KnownLanguages}"
+                                                                 EmptyText="{DynamicResource String.RemuxExport.LanguageKeep}"
+                                                                 IsVisible="{Binding CanSetLanguage}" IsEnabled="{Binding IsSelected}"
+                                                                 AutomationProperties.Name="{DynamicResource String.RemuxExport.Language}">
+                                            <ToolTip.Tip>
+                                                <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.RemuxExport.LanguageTip}" />
+                                            </ToolTip.Tip>
+                                        </controls:LanguagePicker>
+                                    </Grid>
                                 </StackPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

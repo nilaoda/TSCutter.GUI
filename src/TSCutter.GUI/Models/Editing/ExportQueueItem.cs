@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TSCutter.GUI.Utils;
@@ -39,7 +40,10 @@ public partial class ExportQueueItem : ObservableObject
     /// <summary>音轨重建计划（杜比 E 转码、多轨合并；加入队列时的快照）；都不处理时为 null。</summary>
     public AudioRebuildPlan? AudioRebuild { get; init; }
     /// <summary>TS 导出时不输出的轨道（PID，加入队列时的快照）；全部保留时为 null。</summary>
-    public System.Collections.Generic.IReadOnlyList<int>? ExcludedPids { get; init; }
+    public IReadOnlyList<int>? ExcludedPids { get; init; }
+
+    /// <summary>TS 来源中指定了语言的音轨（PID，加入队列时的快照）；都保持来源的语言时为 null。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
 
     /// <summary>TS 导出换成的封装（mp4 或 mkv，加入队列时的快照）；保持来源格式时为 null。</summary>
     public string? TsExportContainer { get; init; }

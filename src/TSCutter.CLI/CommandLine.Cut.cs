@@ -44,6 +44,15 @@ internal sealed partial class CLICommands
         };
         cut.Options.Add(cutExcludedPids);
         _checks.Add(cutExcludedPids, (value => TryParsePid(value, out _) ? null : text.String_Cut_InvalidExcludePid(value), false, true));
+        var cutAudioLanguages = new Option<string[]>("--audio-language")
+        {
+            Description = text.String_Cut_AudioLanguageOption,
+            HelpName = "track=code",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutAudioLanguages);
+        _checks.Add(cutAudioLanguages, (value => TryParseAudioLanguage(value, out _) ? null
+            : text.String_Cut_InvalidAudioLanguage(value), false, true));
         var cutAudioDelay = AddValueOption(cut, "--audio-delay-ms", text.String_Cut_AudioDelayOption, "ms",
             value => TryParseAudioDelay(value, out _) ? null
                 : text.String_Merge_InvalidAudioDelay(value, -MaximumAudioDelayMs, MaximumAudioDelayMs));
@@ -100,7 +109,7 @@ internal sealed partial class CLICommands
         _sectionedHelp.Add(cut);
         GroupOptions(OptionGroup.Output, cutOutput, cutOverwrite);
         GroupOptions(OptionGroup.Range, cutRanges, cutRemove, cutPoints, cutFrameAccurate);
-        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids);
+        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids, cutAudioLanguages);
         GroupOptions(OptionGroup.AudioDelay, cutAudioDelay);
         GroupOptions(OptionGroup.DolbyE, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep);
         GroupOptions(OptionGroup.StereoMerge, cutMerge, cutMergeUnverified, cutMergeOutput, cutMergeKeep);
@@ -110,11 +119,14 @@ internal sealed partial class CLICommands
         _commandChecks.Add(cut, result =>
         {
             if (OutputRequiredFor(result, cutOutput, [cutRanges, cutPoints, cutRemove, cutFrameAccurate, cutProgram, cutVideoPid,
-                    cutExcludedPids, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
+                    cutExcludedPids, cutAudioLanguages, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
                     cutMergeOutput, cutMergeKeep, ..cutProcessing, cutMissingTables, cutOverwrite]) is { } missing)
                 return missing;
             if (!Given(result, cutOutput))
                 return null;
+            // 同一音轨只能有一种语言；写法不同（十进制、十六进制）而结果相同时只算一次。
+            if (ReadAudioLanguages(result).GroupBy(entry => entry.Track).FirstOrDefault(track => track.Distinct().Count() > 1) is { } repeated)
+                return text.String_Cut_AudioLanguageRepeated(string.Join(", ", repeated.Distinct().Select(entry => entry.Code)));
             // 强制合并只用于明确给出的映射：auto 本身就以分析结论为准。
             if (result.GetValue(cutMergeUnverified) && result.GetValue(cutMerge) is null or "auto")
                 return text.String_Cut_MergeUnverifiedNeedsMapping;
@@ -153,9 +165,13 @@ internal sealed partial class CLICommands
                         result.GetValue(cutMergeKeep))
                 },
                 ReadProcessing(result, cutProcessing), result.GetValue(cutFFmpegRoot), JsonResult, token,
-                result.GetValue(cutOverwrite), ReadMissingTables(result, cutMissingTables))
+                result.GetValue(cutOverwrite), ReadMissingTables(result, cutMissingTables),
+                ReadAudioLanguages(result).Distinct().ToDictionary(entry => entry.Track, entry => entry.Code))
             : Commands.DescribeInputAsync(text, result.GetValue(cutInput)!, InputView.Material, result.GetValue(cutFFmpegRoot),
                 JsonResult, token));
+
+        (int Track, string Code)[] ReadAudioLanguages(ParseResult result) => (result.GetValue(cutAudioLanguages) ?? [])
+            .Select(value => TryParseAudioLanguage(value, out var entry) ? entry : default).ToArray();
 
         DolbyERequest ReadDolbyE(ParseResult result) => new(
             (result.GetValue(cutDolbyE) ?? []).Select(value => TryParsePid(value, out var pid) ? pid : -1).ToArray(),

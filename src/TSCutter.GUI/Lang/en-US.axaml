@@ -1279,6 +1279,16 @@
     <x:String x:Key="String.TsRemux.Language.German">German</x:String>
     <x:String x:Key="String.TsRemux.Language.Spanish">Spanish</x:String>
     <x:String x:Key="String.TsRemux.Language.Italian">Italian</x:String>
+    <x:String x:Key="String.TsRemux.Language.Mandarin">Mandarin</x:String>
+    <x:String x:Key="String.TsRemux.Language.Cantonese">Cantonese</x:String>
+    <x:String x:Key="String.TsRemux.Language.Portuguese">Portuguese</x:String>
+    <x:String x:Key="String.TsRemux.Language.Russian">Russian</x:String>
+    <x:String x:Key="String.TsRemux.Language.Arabic">Arabic</x:String>
+    <x:String x:Key="String.TsRemux.Language.Hindi">Hindi</x:String>
+    <x:String x:Key="String.TsRemux.Language.Thai">Thai</x:String>
+    <x:String x:Key="String.TsRemux.Language.Vietnamese">Vietnamese</x:String>
+    <x:String x:Key="String.TsRemux.Language.Indonesian">Indonesian</x:String>
+    <x:String x:Key="String.TsRemux.Language.Malay">Malay</x:String>
     <x:String x:Key="String.TsRemux.WriteServiceName">Write service name</x:String>
     <x:String x:Key="String.TsRemux.WriteProviderName">Write provider name</x:String>
     <x:String x:Key="String.TsRemux.KeepEpg">Keep EPG for selected services</x:String>
@@ -1534,6 +1544,11 @@
     <x:String x:Key="String.RemuxExport.Container">Output container</x:String>
     <x:String x:Key="String.RemuxExport.Tracks">Tracks to keep</x:String>
     <x:String x:Key="String.RemuxExport.TrackHint">Source order · Current video required</x:String>
+    <x:String x:Key="String.RemuxExport.Language">Audio language</x:String>
+    <x:String x:Key="String.RemuxExport.LanguageKeep">Keep original</x:String>
+    <x:String x:Key="String.RemuxExport.LanguageTip">Language written for this audio track.&#10;By default the source language is left unchanged.&#10;For another language, choose Custom…, type its three-letter code and press Enter.</x:String>
+    <x:String x:Key="String.LanguagePicker.Custom">Custom…</x:String>
+    <x:String x:Key="String.LanguagePicker.Watermark">3-letter code</x:String>
     <x:String x:Key="String.RemuxExport.TrackUnsupported">{0} cannot hold this track; it is left out</x:String>
     <x:String x:Key="String.RemuxExport.FastSubtitleSeek">Fast MKV text subtitle seeking</x:String>
     <x:String x:Key="String.RemuxExport.FastSubtitleSeekHint">Read text subtitles from about 30 seconds before each cut. Earlier text spanning the cut may be omitted. PGS display state is restored separately.</x:String>
@@ -1775,7 +1790,7 @@
     <x:String x:Key="String.MediaMux.Status">Status</x:String>
     <x:String x:Key="String.MediaMux.Properties">Track properties</x:String>
     <x:String x:Key="String.MediaMux.TrackName">Track name</x:String>
-    <x:String x:Key="String.MediaMux.LanguageHint">ISO 639 code, e.g. chi / eng / jpn. Leave empty to remove the language tag.</x:String>
+    <x:String x:Key="String.MediaMux.LanguageHint">Choose Custom… to enter another three-letter ISO 639 code, or Not specified to remove the language tag.</x:String>
     <x:String x:Key="String.MediaMux.Default">Default track</x:String>
     <x:String x:Key="String.MediaMux.Forced">Forced subtitle</x:String>
     <x:String x:Key="String.MediaMux.FastStart">Optimize for web playback</x:String>
@@ -2163,6 +2178,7 @@
     <x:String x:Key="String.Export_Tag_ProgramOnly">Current program only</x:String>
     <x:String x:Key="String.Export_Tag_TablesSupplemented">Program tables added</x:String>
     <x:String x:Key="String.Export_Tag_TracksSelected">Tracks selected</x:String>
+    <x:String x:Key="String.Export_Tag_AudioLanguageSet">Audio language set</x:String>
     <x:String x:Key="String.Export_Tag_AudioDelay">Audio delay {0} ms</x:String>
     <!-- TS 导出的轨道选择 -->
     <x:String x:Key="String.TsTracks.SameAsSource">Same as source</x:String>
@@ -2173,14 +2189,15 @@
     <x:String x:Key="String.TsTracks.PcmContainer">The audio settings output PCM, which {0} cannot hold as is. Choose a codec such as AC-3 or AAC, or keep the source format in Export Settings.</x:String>
     <x:String x:Key="String.TsTracks.TrackHint">Sorted by PID · Current video required</x:String>
     <x:String x:Key="String.TsTracks.Notice">Copied as is with all tracks kept; unchecked tracks also leave the program tables.</x:String>
-    <x:String x:Key="String.TsTracks.NoticeTip">With all tracks kept, the clip is copied as is. Unchecked tracks are removed from the output and their entries are dropped from the program tables; all other packets are copied unchanged.</x:String>
+    <x:String x:Key="String.TsTracks.NoticeTip">With all tracks kept, the clip is copied as is. Unchecked tracks are removed from the output and their entries are dropped from the program tables; all other packets are copied unchanged. Choosing a language for an audio track only rewrites it in the program tables.</x:String>
     <x:String x:Key="String.TsTracks.NoticeProcessed">Unchecked tracks also leave the program tables.</x:String>
-    <x:String x:Key="String.TsTracks.NoticeProcessedTip">Unchecked tracks are removed from the output and their entries are dropped from the program tables.</x:String>
+    <x:String x:Key="String.TsTracks.NoticeProcessedTip">Unchecked tracks are removed from the output and their entries are dropped from the program tables. Choosing a language for an audio track only rewrites it in the program tables.</x:String>
     <x:String x:Key="String.TsTracks.ProcessingNotice">Enabled: {0}. The output is rewritten accordingly.</x:String>
     <x:String x:Key="String.TsTracks.ProcessingAvailable">TS output processing is available in Settings → Export.</x:String>
     <x:String x:Key="String.TsTracks.ProcessingTip">Start at time zero shifts timestamps so the file starts at zero.&#10;Remove null packets drops PID 0x1FFF packets.&#10;Remove pure stuffing packets drops packets containing only adaptation-field padding in 188-byte TS.</x:String>
     <x:String x:Key="String.TsTracks.FrameAccurateHint">Smart cut only outputs the previewed program.</x:String>
     <x:String x:Key="String.TsTracks.SummaryAll">All {0} tracks exported</x:String>
+    <x:String x:Key="String.TsTracks.SummaryLanguages">{0} audio languages changed</x:String>
     <x:String x:Key="String.TsTracks.Summary">{0} of {1} tracks exported · program tables rewritten</x:String>
     <x:String x:Key="String.SilenceDetect.Button">Detect silent tracks</x:String>
     <x:String x:Key="String.SilenceDetect.Tip">Decodes 12 short samples (1.5 seconds each) spread over the file.&#10;Audio tracks peaking below −60 dBFS are treated as silent&#10;and unchecked; you can check them again.&#10;Dolby E is checked per channel group and unchecked&#10;only when every group is silent.&#10;A track with sound in only one part of the file may be misjudged.</x:String>

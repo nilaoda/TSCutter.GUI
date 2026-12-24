@@ -102,16 +102,6 @@ public partial class MediaMuxWindow : ClassicWindow
             _viewModel.SelectedTrack = track;
     }
 
-    private void LanguageChoice_OnChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (sender is ListBox { SelectedItem: MediaMuxLanguageChoice language } choices && _viewModel?.SelectedTrack is { } track)
-        {
-            track.Language = language.Code;
-            LanguagePickerButton.Flyout?.Hide();
-            choices.SelectedItem = null;
-        }
-    }
-
     private void TrackHandle_OnPressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is Border { Tag: MediaMuxTrackItem track } handle && _viewModel?.CanEdit == true &&

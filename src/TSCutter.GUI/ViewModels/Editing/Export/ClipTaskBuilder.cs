@@ -66,7 +66,8 @@ internal sealed class ClipTaskBuilder(IEditorContext context, ExportSettingsView
             Format.Remux?.Snapshot(), clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
             StartSignature: clip.StartSignature, EndSignature: clip.EndPosition < 0 ? null : clip.EndSignature,
             AudioDelayMs: export.AudioDelay.EffectiveMs, AudioDelayProgramId: export.AudioDelayProgramId,
-            AudioRebuild: export.AudioRebuild, ExcludedPids: Format.ExcludedPids) { RemuxContainer = Format.TsContainer };
+            AudioRebuild: export.AudioRebuild, ExcludedPids: Format.ExcludedPids)
+            { RemuxContainer = Format.TsContainer, AudioLanguages = Format.AudioLanguages };
         if (!CutMode.UsesFrameAccurate)
             return task;
         var (settings, startPts, endPts) = CreateFrameAccurateTask(clip);
@@ -88,7 +89,7 @@ internal sealed class ClipTaskBuilder(IEditorContext context, ExportSettingsView
             FrameAccurate: merge.FrameAccurate?.Segments[0].Settings,
             AudioDelayMs: export.AudioDelay.EffectiveMs, AudioDelayProgramId: export.AudioDelayProgramId,
             AudioRebuild: export.AudioRebuild, ExcludedPids: Format.ExcludedPids)
-            { Merge = merge, RemuxContainer = Format.TsContainer };
+            { Merge = merge, RemuxContainer = Format.TsContainer, AudioLanguages = Format.AudioLanguages };
     }
 
     /// <summary>按当前导出设置为按起点排好序的片段生成合并导出的快照。</summary>

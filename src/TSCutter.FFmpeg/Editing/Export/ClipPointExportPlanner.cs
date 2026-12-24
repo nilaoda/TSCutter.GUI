@@ -19,6 +19,9 @@ internal sealed record ClipOutputSettings(IReadOnlyList<int>? ExcludedPids, int 
     AudioRebuildPlan? Rebuild, TsOutputProcessing Processing)
 {
     public static readonly ClipOutputSettings None = new(null, 0, null, null, TsOutputProcessing.None);
+
+    /// <summary>指定了语言的音轨，键是 PID（TS 来源）或流序号（其他来源），见 <see cref="AudioTrackLanguages"/>；没有时为 null。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
 }
 
 /// <summary>
@@ -143,6 +146,8 @@ internal static class ClipPointExportPlanner
         {
             var settings = ClipCutPlanning.FrameAccurateSettings(inputPath, index!, container, sourceTs, programId,
                 options.ExcludedPids, options.AudioDelayMs, tracksExcluded);
+            if (sourceTs is null)
+                settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.AudioLanguages);
             var segments = keptRanges is not null
                 ? keptRanges.Select(range => ClipExportSegments.FrameAccurate(inputPath,
                     ClipCutPlanning.AlignFieldBoundaries(range, index!), settings, endExclusive: true)).ToList()
@@ -150,7 +155,8 @@ internal static class ClipPointExportPlanner
             var kept = ClipCutPlanning.FrameAccurateSpans(index!, segments);
             var request = await ClipCutPlanning.PrepareFrameAccurateAsync(new FrameAccurateExportRequest(outputPath, segments),
                 timestampsNormalized, token).ConfigureAwait(false);
-            return new CutPlan(ClipExportTask.FrameAccurate(label, request, options.Rebuild, options.ExcludedPids, options.Processing),
+            return new CutPlan(ClipExportTask.FrameAccurate(label, request, options.Rebuild, options.ExcludedPids, options.Processing,
+                    audioLanguages: sourceTs is null ? null : options.AudioLanguages),
                 remove, true, requested, kept, removedApplied);
         }
 
@@ -159,6 +165,7 @@ internal static class ClipPointExportPlanner
             if (sourceTs is not null)
                 throw new ClipExportPlanException(ClipExportPlanError.PointsTimeBased);
             var settings = ClipCutPlanning.RemuxSettings(inputPath, index!, container, programId, options.AudioDelayMs, tracksExcluded);
+            settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.AudioLanguages);
             IReadOnlyList<RemuxExportSegment> segments = keptRanges is not null
                 ? keptRanges.Select(range => ClipExportSegments.Remux(inputPath, range, settings, endExclusive: true)).ToArray()
                 : ClipCutPlanning.MergedRemuxSegments(inputPath, clips, settings);
@@ -192,7 +199,8 @@ internal static class ClipPointExportPlanner
     {
         if (ranges.Count == 1 && !forceMerge)
             return ClipExportTask.TsSingle(label, inputPath, outputPath, ranges[0].StartPosition, ranges[0].EndPosition, programId,
-                options.AudioDelayMs, options.AudioDelayProgramId, options.Rebuild, options.ExcludedPids, options.Processing);
+                options.AudioDelayMs, options.AudioDelayProgramId, options.Rebuild, options.ExcludedPids, options.Processing,
+                audioLanguages: options.AudioLanguages);
         catalog ??= await ClipCutPlanning.ReadTsCatalogAsync(inputPath, token).ConfigureAwait(false);
         if (programId is { } program && !catalog.Programs.ContainsKey(program))
             throw new ClipExportPlanException(ClipExportPlanError.ProgramNotFound, program);
@@ -202,6 +210,6 @@ internal static class ClipPointExportPlanner
             AudioPids = ClipCutPlanning.AudioPids(catalog, programId), Ranges = ranges,
             AudioOffset90k = AudioDelay.To90k(options.AudioDelayMs), AudioDelayProgramId = options.AudioDelayProgramId
         };
-        return ClipExportTask.TsMerge(label, request, options.Rebuild, options.ExcludedPids, options.Processing);
+        return ClipExportTask.TsMerge(label, request, options.Rebuild, options.ExcludedPids, options.Processing, options.AudioLanguages);
     }
 }

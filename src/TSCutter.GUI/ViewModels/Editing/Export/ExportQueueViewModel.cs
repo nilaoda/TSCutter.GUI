@@ -100,6 +100,7 @@ public sealed partial class ExportQueueViewModel : ObservableObject
         AudioRebuild = item.AudioRebuild?.Snapshot(),
         ExcludedPids = item.ExcludedPids?.ToList(),
         TsExportContainer = item.TsExportContainer,
+        AudioLanguages = AudioTrackLanguages.Snapshot(item.AudioLanguages),
         RemuxSettings = item.RemuxSettings?.Snapshot(),
         FrameAccurate = item.FrameAccurate?.Snapshot(),
         StartPts = item.StartPts,
@@ -130,6 +131,7 @@ public sealed partial class ExportQueueViewModel : ObservableObject
                 AudioRebuild = saved.AudioRebuild?.Snapshot(),
                 ExcludedPids = saved.ExcludedPids is { Count: > 0 } excluded ? excluded.ToArray() : null,
                 TsExportContainer = saved.TsExportContainer,
+                AudioLanguages = AudioTrackLanguages.Snapshot(saved.AudioLanguages),
                 RemuxSettings = WithAudioDelay(saved.RemuxSettings?.Snapshot(), AudioDelay.Clamp(saved.AudioDelayMs)),
                 FrameAccurate = WithAudioDelay(saved.FrameAccurate?.Snapshot(), AudioDelay.Clamp(saved.AudioDelayMs)),
                 StartPts = saved.StartPts,
@@ -232,6 +234,7 @@ public sealed partial class ExportQueueViewModel : ObservableObject
             AudioRebuild = export.AudioRebuild,
             ExcludedPids = format.ExcludedPids,
             TsExportContainer = format.TsContainer,
+            AudioLanguages = format.AudioLanguages,
             RemuxSettings = frameAccurate is null ? format.Remux?.Snapshot() : null,
             OutputFilePath = outputPath,
             OverwriteApproval = overwriteApproval,
@@ -318,7 +321,7 @@ public sealed partial class ExportQueueViewModel : ObservableObject
                 item.RemuxSettings?.Snapshot(), item.StartTimeSeconds, item.EndPosition < 0 ? null : item.EndTimeSeconds,
                 item.FrameAccurate?.Snapshot(), item.StartPts, item.EndPts, item.StartSignature, item.EndSignature,
                 item.AudioDelayMs, item.AudioDelayProgramId, item.AudioRebuild?.Snapshot(), item.ExcludedPids)
-            { OverwriteApproval = item.OverwriteApproval, RemuxContainer = item.TsExportContainer }
+            { OverwriteApproval = item.OverwriteApproval, RemuxContainer = item.TsExportContainer, AudioLanguages = item.AudioLanguages }
         ).ToList();
 
         var output = dialogs.CreateViewModel<OutputWindowViewModel>();

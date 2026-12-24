@@ -241,7 +241,7 @@ public static class CutterProjectFile
             throw new InvalidDataException("Changing the container of a TS source requires project version 8.");
         if (project.Version < 8 && RequiresContainerVersion(project))
             throw new InvalidDataException("MOV, M4V and WebM output, and TS output from other formats, requires project version 8.");
-        if (!TsExportContainers.IsValid(project.TsExportContainer) ||
+        if (!TsExportContainers.IsValid(project.TsExportContainer) || !AudioTrackLanguages.IsValid(project.TsAudioLanguages) ||
             project.TsExportContainer is not null && project.RemuxSettings is not null)
             throw new InvalidDataException("Invalid media export settings.");
         if (project.RemuxSettings is { IsValid: false } ||
@@ -278,7 +278,7 @@ public static class CutterProjectFile
                 item.ClipIndex < 1 || item.GeneratedFileName is null || item.GeneratedFileName.Length > 255 ||
                 item.ProgramId is < 1 or > 65535 || item.RemuxSettings is { IsValid: false } ||
                 item.RemuxSettings is not null && (item.ProgramId is not null || item.TsExportContainer is not null) ||
-                !TsExportContainers.IsValid(item.TsExportContainer) ||
+                !TsExportContainers.IsValid(item.TsExportContainer) || !AudioTrackLanguages.IsValid(item.AudioLanguages) ||
                 !IsValidSignature(item.StartSignature) || !IsValidSignature(item.EndSignature))
                 throw new InvalidDataException("A queued export is invalid.");
             ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);

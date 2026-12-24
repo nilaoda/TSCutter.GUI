@@ -27,6 +27,28 @@ public partial class RemuxExportTrackChoice : ObservableObject
     /// <summary>音轨在源文件中的流序号，静音检测用；不是音轨时为 -1。</summary>
     public int AudioStreamIndex { get; init; } = -1;
     [ObservableProperty] private bool _isSelected;
+
+    /// <summary>来源各轨道与已保存设置中的语言，便于用于其他音轨。</summary>
+    public IReadOnlyList<string> KnownLanguages { get; private set; } = [];
+    /// <summary>为音轨指定的语言代码；保持来源的语言时为空。</summary>
+    [ObservableProperty] private string _language = "";
+    /// <summary>可以指定语言：不是音轨，或语言由音轨重建设置决定时为 false。</summary>
+    internal bool HasLanguage { get; private set; }
+    /// <summary>所选封装能写入语言（VOB 的语言记录在光盘的 IFO 中，文件本身不含）。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSetLanguage))]
+    private bool _containerHoldsLanguage = true;
+    public bool CanSetLanguage => ContainerHoldsLanguage && HasLanguage;
+
+    /// <param name="language">已指定的语言；保持来源的语言时为 null。</param>
+    internal void EnableLanguage(IReadOnlyList<string> knownLanguages, string? language)
+    {
+        KnownLanguages = knownLanguages;
+        HasLanguage = true;
+        Language = language ?? "";
+        OnPropertyChanged(nameof(CanSetLanguage));
+    }
+
     /// <summary>静音检测的结果（峰值或“静音”），检测前为空。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasLevel))]
@@ -55,6 +77,7 @@ public partial class RemuxExportTrackChoice : ObservableObject
     /// <param name="container">所选封装；为 null 表示保持来源格式。</param>
     internal void UpdateContainer(string? container)
     {
+        ContainerHoldsLanguage = container != "vob";
         var supported = container is null || !CanChange || CopyContainers is null || CopyContainers.Contains(container);
         if (supported && IsUnsupported)
         {
@@ -302,11 +325,16 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
     /// <summary>窗口以其他方式关闭（标题栏关闭按钮）时停止检测。</summary>
     internal void StopSilenceDetection() => _detection?.Cancel();
 
+    /// <summary>指定了语言的音轨，键是轨道的 <see cref="RemuxExportTrackChoice.Index"/>；没有输出的轨道也保留选择。</summary>
+    internal Dictionary<int, string> SelectedLanguages() => Tracks.Where(track => track.Language.Length > 0)
+        .ToDictionary(track => track.Index, track => track.Language);
+
     internal RemuxExportSettings Apply(RemuxExportSettings source)
     {
         var result = source.Snapshot();
         result.Container = Container;
         result.FastSubtitleSeek = FastSubtitleSeek;
+        result.AudioLanguages = AudioTrackLanguages.Snapshot(SelectedLanguages());
         result.StreamIndices = Tracks.Where(track => track.IsSelected).Select(track => track.Index).ToList();
         return result;
     }

@@ -281,6 +281,100 @@ public sealed class CutCommandTests : IDisposable
         AssertNoTemporaryFiles();
     }
 
+    // 工程与导出队列中为音轨指定的语言写入输出，TS 原包、换封装与智能剪辑都一样。
+    [NativeMediaFact("frameaccurate")]
+    public async Task SavedAudioLanguagesApplyToFilesAndQueues()
+    {
+        var source = Fixture("h264.ts");
+        var languages = new Dictionary<int, string> { [AudioPid(source)] = "yue" };
+        var item = await QueueItemAsync(source, ClipCutMode.FrameAccurate, Out("queued.ts"));
+        item.AudioLanguages = languages;
+        var keyFrame = await SaveProjectAsync(source, ClipCutMode.KeyFrame, ClipListMode.Keep, "language", value =>
+        {
+            value.TsAudioLanguages = languages;
+            value.Queue = [item];
+        });
+        var smart = await SaveProjectAsync(source, ClipCutMode.FrameAccurate, ClipListMode.Keep, "language-smart",
+            value => value.TsAudioLanguages = languages);
+        var other = await SaveProjectAsync(Fixture("h264.mkv"), ClipCutMode.FrameAccurate, ClipListMode.Keep, "language-mkv", value =>
+        {
+            using var input = FormatContext.OpenInputUrl(Fixture("h264.mkv"));
+            input.LoadStreamInfo();
+            var video = input.GetVideoStream();
+            value.RemuxSettings = ClipExportSettings.CreateRemux(input, video.Index, 0, video.TimeBase, "mkv");
+            value.RemuxSettings.AudioLanguages = new() { [input.GetAudioStream().Index] = "yue" };
+        });
+        foreach (var (project, name) in new[] { (keyFrame, "out.ts"), (keyFrame, "out.mp4"), (smart, "smart.ts"), (smart, "smart.mkv"), (other, "other.mkv") })
+        {
+            Assert.Equal(0, (await RunAsync(["export", project, "-o", Out(name)])).ExitCode);
+            Assert.Equal("yue", AudioLanguage(Out(name)));
+        }
+        Assert.Equal(0, (await RunAsync(["export", keyFrame, "--queue"])).ExitCode);
+        Assert.Equal("yue", AudioLanguage(Out("queued.ts")));
+    }
+
+    // cut --audio-language 与桌面端导出设置中的音轨语言相同：TS 来源按 PID，其他来源按流序号，各种精度与输出格式都生效。
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("h264.ts", "ts")]
+    [InlineData("h264.ts", "mp4")]
+    [InlineData("h264.mkv", "mkv")]
+    [InlineData("h264.mkv", "ts")]
+    public async Task CutWritesTheGivenAudioLanguage(string fixture, string container)
+    {
+        var source = Fixture(fixture);
+        int track;
+        using (var input = FormatContext.OpenInputUrl(source))
+        {
+            input.LoadStreamInfo();
+            track = fixture.EndsWith(".ts", StringComparison.Ordinal) ? AudioPid(source) : input.GetAudioStream().Index;
+        }
+        var points = await SavePointsAsync(source, ClipCutMode.KeyFrame, ClipListMode.Keep, "language");
+        var smartPoints = await SavePointsAsync(source, ClipCutMode.FrameAccurate, ClipListMode.Keep, "language-smart");
+        string[][] modes = [["--range", "1:3"], ["--range", "1:3", "--range", "5:7"], ["--range", "1:3", "--frame-accurate"],
+            ["--range", "1:3", "--remove"], ["--range", "1:3", "--remove", "--frame-accurate"], ["--points", points], ["--points", smartPoints]];
+        for (var i = 0; i < modes.Length; i++)
+        {
+            var output = Out($"language-{i}.{container}");
+            var result = await RunAsync(["cut", source, "-o", output, .. modes[i], "--audio-language", $"{track}=YUE"]);
+            Assert.True(result.ExitCode == 0, result.Error);
+            Assert.Equal("yue", AudioLanguage(output));
+            var entry = JsonSerializer.Deserialize<JsonElement>(result.Output).GetProperty("audio_languages").EnumerateArray().Single();
+            Assert.Equal((track, "yue"), (entry.GetProperty("track").GetInt32(), entry.GetProperty("language").GetString()));
+        }
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task AudioLanguagesThatCannotApplyAreRefusedBeforeWriting()
+    {
+        var ts = Fixture("h264.ts");
+        var pid = AudioPid(ts);
+        var output = Out("refused.ts");
+        // 不是音轨、不存在、同时被排除、两种语言、代码不是三个字母。
+        foreach (var arguments in new string[][]
+                 {
+                     ["--audio-language", "0x0100=yue"], ["--audio-language", "0x0999=yue"],
+                     ["--audio-language", $"{pid}=yue", "--exclude-pid", $"{pid}"],
+                     ["--audio-language", $"{pid}=yue", "--audio-language", $"0x{pid:X}=cmn"],
+                     ["--audio-language", $"{pid}=zh"], ["--audio-language", $"{pid}="]
+                 })
+        {
+            Assert.NotEqual(0, (await RunAsync(["cut", ts, "-o", output, "--range", "1:3", .. arguments])).ExitCode);
+            Assert.False(File.Exists(output));
+        }
+        Assert.NotEqual(0, (await RunAsync(["cut", Fixture("h264.mkv"), "-o", Out("refused.mkv"), "--range", "1:3",
+            "--audio-language", "0=yue"])).ExitCode);
+        // 同一语言写两次只算一次。
+        Assert.Equal(0, (await RunAsync(["cut", ts, "-o", output, "--range", "1:3", "--audio-language", $"{pid}=yue",
+            "--audio-language", $"0x{pid:X}=yue"])).ExitCode);
+    }
+
+    private static string AudioLanguage(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        return input.GetAudioStream().Metadata.TryGetValue("language", out var language) ? language : "";
+    }
+
     // 工程选择 MP4 时，放不下的 DVB 字幕自动排除并说明；没有在工程中选择的容器仍要求保留全部轨道。
     [NativeMediaFact("subtitles")]
     public async Task TracksTheSavedContainerCannotHoldAreLeftOut()
@@ -631,8 +725,12 @@ public sealed class CutCommandTests : IDisposable
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
-    private static int AudioPid(string path) => Pids(path).Where(pid => pid is >= 0x20 and < 0x1FFF)
-        .GroupBy(pid => pid).OrderBy(group => group.Count()).First().Key;
+    private static int AudioPid(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        return input.GetAudioStream().Id;
+    }
 
     private static List<int> Pids(string path)
     {

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace TSCutter.FFmpeg.Editing.Export;
 
@@ -14,6 +15,8 @@ internal sealed record ClipExportOptions(IReadOnlyList<int> ExcludedPids)
     public int? RecoveredProgramId { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
+    /// <summary>TS 来源中指定了语言的音轨（PID），见 <see cref="AudioTrackLanguages"/>；重新封装的请求在其设置中指定。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
     /// <summary>剪出的 TS 直接封装成的容器（mkv 或 mp4）；为 null 时写出 TS。只用于写出 TS 的剪辑请求。</summary>
     public string? RemuxContainer { get; init; }
 }
@@ -28,9 +31,26 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     public bool UseRecoveredProgram { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public IReadOnlyList<int> ExcludedPids { get; init; } = [];
+    /// <summary>指定了语言的来源音轨（PID），不含由新音轨取代的来源；没有时为 null。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
     /// <summary>剪出的 TS 不写入文件，直接封装成的容器；为 null 时按 <see cref="Route"/> 写出文件。</summary>
     public string? RemuxContainer { get; init; }
+
+    /// <summary>为音轨指定了语言时的导出标记；重新封装与其他来源的帧精确剪辑在各自的设置中指定。VOB 文件不记录语言。</summary>
+    public ExportModifiers LanguageModifier
+    {
+        get
+        {
+            var (container, languages, streams) = Remux?.Segments[0].Settings is { } remux
+                ? (remux.Container, remux.AudioLanguages, remux.StreamIndices)
+                : FrameAccurate?.Segments[0].Settings is { } smart ? (smart.Container, smart.AudioLanguages, smart.StreamIndices)
+                : ("", null, []);
+            return AudioLanguages is { Count: > 0 } ||
+                   container != "vob" && languages is not null && languages.Keys.Any(streams.Contains)
+                ? ExportModifiers.AudioLanguageSet : ExportModifiers.None;
+        }
+    }
 
     public bool CanWriteTransport => (ProducesTs || RemuxContainer is not null) && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
     public IReadOnlyList<int>? MuxExcludedPids => CanWriteTransport && ExcludedPids.Count > 0 &&
@@ -70,6 +90,7 @@ internal static class ClipExportPlanner
             AddProgramTables = options.AddProgramTables, UseRecoveredProgram = options.RecoveredProgramId is not null,
             AudioRebuild = options.IsRawByteRange ? null : options.AudioRebuild,
             ExcludedPids = options.IsRawByteRange ? [] : options.ExcludedPids,
+            AudioLanguages = options.IsRawByteRange ? null : SourceLanguages(options),
             OutputProcessing = options.IsRawByteRange || remux is not null ? TsOutputProcessing.None : options.OutputProcessing
         };
     }
@@ -98,6 +119,9 @@ internal static class ClipExportPlanner
         var excluded = rebuild ? options.ExcludedPids : [];
         if (excluded.Count > 0)
             request = request with { ExcludedSourcePids = excluded };
+        var languages = rebuild ? SourceLanguages(options) : null;
+        if (languages is not null)
+            request = request with { AudioLanguages = languages };
 
         var remux = rebuild ? options.RemuxContainer : null;
         var processing = rebuild && remux is null ? options.OutputProcessing : TsOutputProcessing.None;
@@ -107,8 +131,17 @@ internal static class ClipExportPlanner
         {
             RemuxContainer = remux,
             FrameAccurate = request, AudioRebuild = rebuild ? options.AudioRebuild : null, ExcludedPids = excluded,
-            OutputProcessing = processing, AddProgramTables = options.AddProgramTables,
+            AudioLanguages = languages, OutputProcessing = processing, AddProgramTables = options.AddProgramTables,
             UseRecoveredProgram = options.RecoveredProgramId is not null
         };
+    }
+
+    // 被取代的来源不再输出，新音轨可能沿用它的 PID，语言以重建设置为准。
+    private static IReadOnlyDictionary<int, string>? SourceLanguages(ClipExportOptions options)
+    {
+        if (options.AudioLanguages is not { Count: > 0 } languages || options.AudioRebuild?.ReplacedPids is not { Count: > 0 } replaced)
+            return options.AudioLanguages is { Count: > 0 } ? options.AudioLanguages : null;
+        var kept = languages.Where(entry => !replaced.Contains(entry.Key)).ToDictionary();
+        return kept.Count > 0 ? kept : null;
     }
 }

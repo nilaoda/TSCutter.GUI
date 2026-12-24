@@ -27,6 +27,8 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     private RemuxExportSettings? remux;
     // TS 来源中取消勾选的轨道。
     private HashSet<int> uncheckedPids = [];
+    // TS 来源中指定了语言的音轨。
+    private Dictionary<int, string> tsLanguages = [];
     // TS 换成的封装；保持来源格式时为 null。与轨道选择一样随文件恢复默认。
     private string? tsContainer;
     // 当前轨道选择所属的文件；切换预览轨道会重新打开同一文件，此时保留选择。
@@ -90,9 +92,26 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         return excluded.Length > 0 ? excluded : null;
     }
 
+    /// <summary>
+    /// 导出任务使用的快照：TS 来源中指定了语言的音轨（PID），只含范围内会输出、且没有由新音轨取代的音轨；都保持来源的语言时为 null。
+    /// 其他来源的语言在封装设置中。
+    /// </summary>
+    internal IReadOnlyDictionary<int, string>? AudioLanguages
+    {
+        get
+        {
+            if (!IsTsTrackExport || tsLanguages.Count == 0)
+                return null;
+            var unavailable = (ExcludedPids ?? []).Concat(export.AudioRebuild?.ReplacedPids ?? []).ToHashSet();
+            return AudioTrackLanguages.Snapshot(TracksInScope.Select(track => track.Pid)
+                .Where(pid => tsLanguages.ContainsKey(pid) && !unavailable.Contains(pid))
+                .ToDictionary(pid => pid, pid => tsLanguages[pid]));
+        }
+    }
+
     public bool HasTrackSelection => ExcludedPids is not null;
-    /// <summary>换了封装或排除了轨道，按钮上显示圆点。</summary>
-    public bool HasCustomTs => HasTrackSelection || TsContainer is not null;
+    /// <summary>换了封装、排除了轨道或指定了音轨语言，按钮上显示圆点。</summary>
+    public bool HasCustomTs => HasTrackSelection || TsContainer is not null || AudioLanguages is not null;
 
     internal static TsOutputProcessing ConfiguredProcessing => OutputWindowViewModel.ResolveOutputProcessing();
 
@@ -120,13 +139,15 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         {
             var total = TracksInScope.Count();
             var excluded = ExcludedPids?.Count ?? 0;
+            string[] languages = AudioLanguages is { Count: var changed }
+                ? [string.Format(LocalizationManager.Instance.String_TsTracks_SummaryLanguages, changed)] : [];
             if (TsContainer is { } container)
-                return string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux, container.ToUpperInvariant(),
-                    total - excluded, total);
+                return string.Join(" · ", languages.Prepend(string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux,
+                    container.ToUpperInvariant(), total - excluded, total)));
             var summary = excluded == 0
                 ? string.Format(LocalizationManager.Instance.String_TsTracks_SummaryAll, total)
                 : string.Format(LocalizationManager.Instance.String_TsTracks_Summary, total - excluded, total);
-            return string.Join(" · ", GetTsOutputProcessingNames(IsStandardTs).Prepend(summary));
+            return string.Join(" · ", [summary, .. languages, .. GetTsOutputProcessingNames(IsStandardTs)]);
         }
     }
 
@@ -134,10 +155,11 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     internal void ResetTracks()
     {
         var path = IsTsTrackExport ? export.Context.VideoPath : null;
-        var cleared = path != tracksSourcePath && (uncheckedPids.Count > 0 || tsContainer is not null);
+        var cleared = path != tracksSourcePath && (uncheckedPids.Count > 0 || tsLanguages.Count > 0 || tsContainer is not null);
         if (path != tracksSourcePath)
         {
             uncheckedPids = [];
+            tsLanguages = [];
             tsContainer = null;
         }
         tracksSourcePath = path;
@@ -146,10 +168,12 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     }
 
     /// <summary>从工程恢复：只恢复当前文件中仍存在的轨道。</summary>
-    internal void RestoreTracks(IEnumerable<int>? saved, string? container)
+    internal void RestoreTracks(IEnumerable<int>? saved, string? container,
+        IReadOnlyDictionary<int, string>? languages = null)
     {
         var pids = TsTracks.Select(track => track.Pid).ToHashSet();
         uncheckedPids = (saved ?? []).Where(pids.Contains).ToHashSet();
+        tsLanguages = languages?.Where(entry => pids.Contains(entry.Key)).ToDictionary() ?? [];
         tsContainer = container;
         tracksSourcePath = IsTsTrackExport ? export.Context.VideoPath : null;
         NotifyTracksChanged();
@@ -158,6 +182,8 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     internal List<int>? CaptureExcludedPids() => IsTsTrackExport && uncheckedPids.Count > 0
         ? uncheckedPids.Order().ToList()
         : null;
+
+    internal Dictionary<int, string>? CaptureAudioLanguages() => IsTsTrackExport ? AudioTrackLanguages.Snapshot(tsLanguages) : null;
 
     internal string? CaptureTsContainer() => IsTsTrackExport ? tsContainer : null;
 
@@ -204,6 +230,8 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         // 多个节目时按节目分组；同一 PID 只列在它所属的第一个节目下。
         var grouped = tracks.GroupBy(track => track.Programs.Count > 0 ? track.Programs[0] : (int?)null)
             .OrderBy(group => group.Key is null).ThenBy(group => group.Key).ToArray();
+        var replaced = plan?.ReplacedPids ?? [];
+        var languages = tracks.Select(track => track.Track.Language).Concat(tsLanguages.Values).Distinct().ToArray();
         var choices = new List<RemuxExportTrackChoice>();
         foreach (var group in grouped)
         {
@@ -219,7 +247,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
                             ? " · " + string.Format(strings.String_ChannelMerge_TrackTagSource, $"0x{merged.AnchorPid:X4}")
                             : "";
                 var mergedAway = mergedSources.ContainsKey(track.Pid);
-                choices.Add(new RemuxExportTrackChoice
+                var choice = new RemuxExportTrackChoice
                 {
                     Index = track.Pid,
                     Description = track.Description + tag,
@@ -228,7 +256,11 @@ public sealed partial class ExportFormatViewModel : ObservableObject
                     IsSelected = track.Pid == video.VideoPid || mergedAway || !uncheckedPids.Contains(track.Pid),
                     CopyContainers = track.Pid == video.VideoPid || rebuilt.Contains(track.Pid) ? null : track.CopyContainers,
                     AudioStreamIndex = track.Track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Track.Index : -1
-                });
+                };
+                // 由新音轨取代的来源，语言在杜比 E 或多轨合并的设置中。
+                if (choice.AudioStreamIndex >= 0 && !replaced.Contains(track.Pid))
+                    choice.EnableLanguage(languages, tsLanguages.GetValueOrDefault(track.Pid));
+                choices.Add(choice);
                 header = "";
             }
         }
@@ -243,16 +275,25 @@ public sealed partial class ExportFormatViewModel : ObservableObject
             return;
         var before = ExcludedPids ?? [];
         var containerBefore = TsContainer;
+        var languagesBefore = AudioLanguages;
         tsContainer = dialog.TsExportContainer;
         // 范围之外（其他节目）的选择保持不变。
         var scope = tracks.Select(track => track.Pid).ToHashSet();
         uncheckedPids.RemoveWhere(scope.Contains);
         uncheckedPids.UnionWith(dialog.Tracks.Where(track => !track.IsWanted && !mergedSources.ContainsKey(track.Index))
             .Select(track => track.Index));
-        if (containerBefore != TsContainer || !before.SequenceEqual(ExcludedPids ?? []))
+        foreach (var track in dialog.Tracks.Where(track => track.HasLanguage))
+            tsLanguages.Remove(track.Index);
+        foreach (var (pid, language) in dialog.SelectedLanguages())
+            tsLanguages[pid] = language;
+        if (containerBefore != TsContainer || !before.SequenceEqual(ExcludedPids ?? []) ||
+            !SameLanguages(languagesBefore, AudioLanguages))
             export.Invalidate();
         NotifyTracksChanged();
     }
+
+    private static bool SameLanguages(IReadOnlyDictionary<int, string>? first, IReadOnlyDictionary<int, string>? second) =>
+        (AudioTrackLanguages.Snapshot(first) ?? []).SequenceEqual(AudioTrackLanguages.Snapshot(second) ?? []);
 
     private string ProgramTitle(int? program) => program is { } id
         ? export.Context.PreviewPrograms.FirstOrDefault(option => option.Id == id)?.DisplayText ??
@@ -281,15 +322,24 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         var dialog = dialogs.CreateViewModel<RemuxExportOptionsViewModel>();
         // 光盘只写 M2TS，文件只写普通 TS。
         var processing = GetTsOutputProcessingNames(standardTs: settings.Disc is null);
-        dialog.Initialize(settings, video!.ExportTracks.Where(track => !track.IsVideoTimecode).Select(track => new RemuxExportTrackChoice
+        var tracks = video!.ExportTracks.Where(track => !track.IsVideoTimecode).ToArray();
+        var languages = tracks.Select(track => track.Language)
+            .Concat(settings.AudioLanguages?.Values ?? Enumerable.Empty<string>()).Distinct().ToArray();
+        dialog.Initialize(settings, tracks.Select(track =>
         {
-            Index = track.Index, Description = track.Description,
-            CanChange = track.Index != settings.ReferenceVideoIndex,
-            IsTextSubtitle = track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
-                track.Codec is not ("hdmv_pgs_subtitle" or "dvd_subtitle"),
-            IsSelected = settings.StreamIndices.Contains(track.Index),
-            CopyContainers = track.CopyContainers,
-            AudioStreamIndex = track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Index : -1
+            var choice = new RemuxExportTrackChoice
+            {
+                Index = track.Index, Description = track.Description,
+                CanChange = track.Index != settings.ReferenceVideoIndex,
+                IsTextSubtitle = track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
+                    track.Codec is not ("hdmv_pgs_subtitle" or "dvd_subtitle"),
+                IsSelected = settings.StreamIndices.Contains(track.Index),
+                CopyContainers = track.CopyContainers,
+                AudioStreamIndex = track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Index : -1
+            };
+            if (choice.AudioStreamIndex >= 0)
+                choice.EnableLanguage(languages, settings.AudioLanguages?.GetValueOrDefault(track.Index));
+            return choice;
         }), video.ClipExtension, video.ClipExtensionMatchesSource, processing.Count == 0 ? ""
             : string.Format(LocalizationManager.Instance.String_RemuxExport_ProcessingNotice, string.Join(" · ", processing)));
         dialog.EnableSilenceDetection(AnalyzeAudioTracks(video, export.Context.VideoPath));
@@ -297,7 +347,8 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         if (dialog.DialogResult != true || !ReferenceEquals(video, export.Context.Video)) return;
         var updated = dialog.Apply(settings);
         if (updated.Container != settings.Container || updated.FastSubtitleSeek != settings.FastSubtitleSeek ||
-            !updated.StreamIndices.SequenceEqual(settings.StreamIndices))
+            !updated.StreamIndices.SequenceEqual(settings.StreamIndices) ||
+            !SameLanguages(updated.AudioLanguages, settings.AudioLanguages))
             export.Invalidate();
         remux = updated;
         export.Context.NotifyProjectChanged();

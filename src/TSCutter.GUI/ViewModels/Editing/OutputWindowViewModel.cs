@@ -33,6 +33,9 @@ public record BatchTask(string SourcePath, string DestinationPath, long StartPos
     /// <summary>剪出的 TS 直接换成的封装（mp4 或 mkv）；为 null 时按来源格式或任务设置写出。</summary>
     public string? RemuxContainer { get; init; }
 
+    /// <summary>TS 来源中指定了语言的音轨（PID）；都保持来源的语言时为 null，其他来源在任务设置中指定。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
+
     /// <summary>不为 null 时本项把多段合并成一个文件，按其中的请求导出；起止位置等单段字段只用于进度和关闭窗口的判断。</summary>
     internal BatchMerge? Merge { get; init; }
 }
@@ -109,6 +112,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     public IReadOnlyList<int>? ExcludedPids { get; set; }
     /// <summary>单个导出、合并与删除模式导出时换成的封装，见 <see cref="BatchTask.RemuxContainer"/>。</summary>
     public string? RemuxContainer { get; set; }
+    /// <summary>单个导出、合并与删除模式导出时的音轨语言，见 <see cref="BatchTask.AudioLanguages"/>。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; set; }
     public long StartPts { get; set; }
     public long? EndPts { get; set; }
     /// <summary>单个 DVD 片段的起止画面签名（关键帧剪辑为切点关键帧，智能剪辑为附近关键帧与偏移）；其他来源为 null。</summary>
@@ -406,7 +411,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     {
         try
         {
-            await ExecuteMergedAsync(CurrentMerge(), ExcludedPids, AudioRebuild, RemuxContainer);
+            await ExecuteMergedAsync(CurrentMerge(), ExportOptions(ExcludedPids, AudioRebuild, RemuxContainer, AudioLanguages));
             Percent = 100;
             RemainingSeconds = 0;
             DialogResult = true;
@@ -424,10 +429,9 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     }
 
     /// <summary>把多段合并成一个文件并登记导出记录；取消或失败时登记为未完成后抛出。</summary>
-    private async Task ExecuteMergedAsync(BatchMerge merge, IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild,
-        string? remuxContainer)
+    private async Task ExecuteMergedAsync(BatchMerge merge, ClipExportOptions options)
     {
-        var job = ApplyPreparedChoices(CreateJob(merge, ExportOptions(excluded, rebuild, remuxContainer)));
+        var job = ApplyPreparedChoices(CreateJob(merge, options));
         var plan = job.Plan;
         ExportKind kind;
         int delay;
@@ -524,7 +528,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
             _lastUpdateTime = _startTime;
             await CopyClipAsync(new BatchTask(SourceFilePath!, OutputPath!, StartPosition, EndPosition, ProgramId,
                 RemuxSettings, StartSeconds, EndSeconds, FrameAccurate, StartPts, EndPts, StartSignature, EndSignature,
-                AudioDelayMs, AudioDelayProgramId, AudioRebuild, ExcludedPids) { RemuxContainer = RemuxContainer });
+                AudioDelayMs, AudioDelayProgramId, AudioRebuild, ExcludedPids) { RemuxContainer = RemuxContainer, AudioLanguages = AudioLanguages });
             Percent = 100;
             RemainingSeconds = 0;
             DialogResult = true;
@@ -549,12 +553,16 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     // 当前任务的导出服务、音轨重建和输出处理标记，登记导出记录时使用。
     private ExportModifiers _exportModifiers;
 
-    private ClipExportOptions ExportOptions(IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild, string? remuxContainer) =>
+    private ClipExportOptions ExportOptions(IReadOnlyList<int>? excluded, AudioRebuildPlan? rebuild, string? remuxContainer,
+        IReadOnlyDictionary<int, string>? audioLanguages) =>
         new(excluded ?? [])
         {
             IsRawByteRange = IsRawByteRange, AudioRebuild = rebuild, OutputProcessing = _outputProcessing,
-            RemuxContainer = remuxContainer
+            RemuxContainer = remuxContainer, AudioLanguages = audioLanguages
         };
+
+    private ClipExportOptions ExportOptions(BatchTask task) =>
+        ExportOptions(task.ExcludedPids, task.AudioRebuild, task.RemuxContainer, task.AudioLanguages);
 
     /// <summary>单段任务的导出项，尚未应用导出前确认的选择（见 <see cref="ApplyPreparedChoices"/>）。</summary>
     internal static ClipExportJob CreateJob(BatchTask task, ClipExportOptions options)
@@ -587,15 +595,14 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     private ClipExportJob[] PreparationJobs()
     {
         if (IsBatchMode)
-            return _tasks.Select(task => CreateJob(task,
-                ExportOptions(task.ExcludedPids, task.AudioRebuild, task.RemuxContainer))).ToArray();
+            return _tasks.Select(task => CreateJob(task, ExportOptions(task))).ToArray();
         if (IsMergeMode)
-            return [CreateJob(CurrentMerge(), ExportOptions(ExcludedPids, AudioRebuild, RemuxContainer))];
+            return [CreateJob(CurrentMerge(), ExportOptions(ExcludedPids, AudioRebuild, RemuxContainer, AudioLanguages))];
         if (SourceFilePath is null)
             return [];
         return [CreateJob(new BatchTask(SourceFilePath, OutputPath ?? "", StartPosition, EndPosition, ProgramId, RemuxSettings,
             StartSeconds, EndSeconds, FrameAccurate, StartPts, EndPts, StartSignature, EndSignature, AudioDelayMs,
-            AudioDelayProgramId, AudioRebuild, ExcludedPids), ExportOptions(ExcludedPids, AudioRebuild, RemuxContainer))];
+            AudioDelayProgramId, AudioRebuild, ExcludedPids), ExportOptions(ExcludedPids, AudioRebuild, RemuxContainer, AudioLanguages))];
     }
 
     /// <summary>应用导出前确认的时间戳归一化与缺少节目表时的处理。</summary>
@@ -628,11 +635,10 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     {
         if (task.Merge is { } merge)
         {
-            await ExecuteMergedAsync(merge, task.ExcludedPids, task.AudioRebuild, task.RemuxContainer);
+            await ExecuteMergedAsync(merge, ExportOptions(task));
             return;
         }
-        var job = ApplyPreparedChoices(CreateJob(task,
-            ExportOptions(task.ExcludedPids, task.AudioRebuild, task.RemuxContainer)));
+        var job = ApplyPreparedChoices(CreateJob(task, ExportOptions(task)));
         var plan = job.Plan;
         var (kind, checkApplicable) = ResolveTaskKind(task);
         var delay = task.FrameAccurate?.AudioDelayMs ?? task.RemuxSettings?.AudioDelayMs ??
