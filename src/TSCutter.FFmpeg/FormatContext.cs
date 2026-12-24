@@ -21,6 +21,7 @@ public unsafe class FormatContext : SafeHandle
     public static implicit operator AVFormatContext*(FormatContext? value)
         => value is null ? null : (AVFormatContext*)value.handle;
     private Packet? reusablePacket;
+    private Packet? returnedPacket;
     private TsHevcTimestampRecovery?[]? timestampRecovery;
     private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
     private Dictionary<int, CompletedAudio>? completedAudio;
@@ -136,6 +137,7 @@ public unsafe class FormatContext : SafeHandle
 
     internal void ResetPacketAnchors()
     {
+        returnedPacket?.Unref();
         if (completedAudio is not null)
             foreach (var completed in completedAudio.Values)
                 completed.Expected = FF.AV_NOPTS_VALUE;
@@ -186,8 +188,22 @@ public unsafe class FormatContext : SafeHandle
         return result;
     }
 
+    /// <summary>退回向后多读的一个包，下次 <see cref="ReadPackets"/> 先给出它；定位后作废。</summary>
+    internal void ReturnPacket(Packet packet)
+    {
+        returnedPacket ??= new Packet();
+        returnedPacket.Unref();
+        FFmpegException.Check(FF.av_packet_ref(returnedPacket, packet));
+    }
+
     private bool TryReadPacket(Packet packet)
     {
+        if (returnedPacket is not null && ((AVPacket*)returnedPacket)->data != null)
+        {
+            FFmpegException.Check(FF.av_packet_ref(packet, returnedPacket));
+            returnedPacket.Unref();
+            return true;
+        }
         var result = ReadPacket(packet);
         if (result == FF.AVERROR_EOF) return false;
         FFmpegException.Check(result);
@@ -196,6 +212,7 @@ public unsafe class FormatContext : SafeHandle
     protected override bool ReleaseHandle()
     {
         reusablePacket?.Dispose();
+        returnedPacket?.Dispose();
         if (completedAudio is not null)
             foreach (var completed in completedAudio.Values)
             {
