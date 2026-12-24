@@ -18,6 +18,9 @@ public partial class MainWindowViewModel : IPreviewHost, IPickerOwner
     public SubtitlePreviewViewModel Subtitles => Preview.Subtitles;
     public TimelineSegmentsViewModel Segments => Preview.Segments;
 
+    /// <summary>录像时长明显不对时的提示。</summary>
+    public DurationNoticeViewModel DurationNotice { get; } = new();
+
     internal bool IsLoadingMedia => Preview.IsLoading;
 
     ClipTaskBuilder IPreviewHost.ClipTasks => ClipTasks;

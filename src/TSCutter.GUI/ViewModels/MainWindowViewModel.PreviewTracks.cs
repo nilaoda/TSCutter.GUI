@@ -205,6 +205,7 @@ public partial class MainWindowViewModel
             frame = null;
             Preview.UpdateDecodeMode();
             WeakReferenceMessenger.Default.Send(new FitMessage());
+            DurationNotice.Check(Preview.Video, VideoPath);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {

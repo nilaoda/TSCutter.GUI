@@ -141,6 +141,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         foreach (var clip in Clips)
             clip.RefreshLocalizedText();
         ExportQueue.RefreshLocalizedText();
+        DurationNotice.RefreshLocalizedText();
 
         OnPropertyChanged(nameof(ZoomFactorStr));
         OnPropertyChanged(nameof(WindowTitle));
@@ -1369,6 +1370,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         Preview.IsPlaybackFrame = false;
         Strip.Reset();
         Segments.Reset();
+        DurationNotice.Reset();
         ExportSettings.AudioDelay.Reset();
         Preview.SetDynamicRange(VideoDynamicRange.Standard);
         SetPreviewTrackChoices([], null);
@@ -1462,6 +1464,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 WeakReferenceMessenger.Default.Send(new FitMessage());
             });
             cancellationToken.ThrowIfCancellationRequested();
+            DurationNotice.Check(Preview.Video, VideoPath);
             if (Preview.Video is { HasIncompleteMatroska: true })
                 await MainWindowMessages.ShowAsync(LocalizationManager.Instance.String_Matroska_IncompleteWarning,
                     LocalizationManager.Instance.String_Matroska_IncompleteTitle, MessageBoxIcon.Warning);
@@ -1600,6 +1603,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         Playback.Stop();
         Strip.Reset();
         Segments.Reset();
+        DurationNotice.Reset();
         ExportSettings.AudioDelay.Reset();
         _previewSelectionCancellation?.Cancel();
         SetPreviewTrackChoices([], null);

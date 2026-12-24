@@ -2244,6 +2244,9 @@
     <x:String x:Key="String.WebUi.Menu">遠端剪輯…</x:String>
     <x:String x:Key="String.WebUi.Title">遠端剪輯</x:String>
     <x:String x:Key="String.WebUi.Description">透過瀏覽器存取，在此電腦上剪輯與匯出影片。</x:String>
+    <x:String x:Key="String.DurationNotice.Text">時長顯示為 {0}，可能不對，依內容估算約 {1}。錄製中途時鐘跳變會造成這種情況。</x:String>
+    <x:String x:Key="String.DurationNotice.Dismiss">忽略</x:String>
+    <x:String x:Key="String.DurationNotice.DismissToolTip">關閉這則提示，下次開啟此檔案時仍會檢查。</x:String>
     <x:String x:Key="String.WebUi.Running">遠端剪輯執行中，此視窗暫停編輯</x:String>
     <x:String x:Key="String.WebUi.Manage">管理</x:String>
     <x:String x:Key="String.WebUi.ExitAndStop">結束並停止</x:String>

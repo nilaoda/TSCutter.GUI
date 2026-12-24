@@ -445,6 +445,30 @@
                     <Button Content="{DynamicResource String.WebUi.Manage}" Click="WebUiMenu_OnClick" MinWidth="72" />
                 </StackPanel>
             </Border>
+            <Border x:Name="DurationNoticeBar" DockPanel.Dock="Top" IsVisible="{Binding DurationNotice.IsVisible}"
+                    BorderThickness="0,0,0,1"
+                    BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.ControlDarkBrushKey}}"
+                    Background="{DynamicResource AppStatusWarningBackgroundBrush}"
+                    Padding="8,4">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0"
+                                VerticalAlignment="Center">
+                        <Button Content="{DynamicResource String.TsCheck.Timeline.Repair}" MinWidth="72"
+                                IsVisible="{Binding DurationNotice.CanRepair}"
+                                Command="{Binding Tools.TsTimelineRepairClickCommand}"
+                                CommandParameter="{Binding VideoPath}" />
+                        <Button Content="{DynamicResource String.DurationNotice.Dismiss}" MinWidth="72"
+                                Command="{Binding DurationNotice.DismissCommand}">
+                            <ToolTip.Tip>
+                                <TextBlock Text="{DynamicResource String.DurationNotice.DismissToolTip}" MaxWidth="320"
+                                           TextWrapping="Wrap" />
+                            </ToolTip.Tip>
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Text="{Binding DurationNotice.Text}" TextWrapping="Wrap" VerticalAlignment="Center"
+                               Foreground="{DynamicResource AppStatusWarningForegroundBrush}" />
+                </DockPanel>
+            </Border>
             <!-- 状态栏 -->
             <commonControls:StatusBar x:Name="EditorStatusBar" DockPanel.Dock="Bottom"
                                       VerticalAlignment="Center">
