@@ -23,6 +23,7 @@ using CommunityToolkit.Mvvm.Messaging;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.FileSystem;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Rendering;
 using TSCutter.GUI.Rendering.Gpu;
 using TSCutter.GUI.Models.Application;
@@ -42,6 +43,7 @@ using TSCutter.GUI.Web;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels.Application;
 using TSCutter.GUI.ViewModels.Editing;
+using TSCutter.GUI.ViewModels.Media;
 using TSCutter.GUI.ViewModels.FrameSearch;
 using TSCutter.GUI.ViewModels.Preview;
 using TSCutter.GUI.ViewModels.TransportStream.Analysis;
@@ -134,7 +136,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         {
             var processing = ConfiguredTsOutputProcessing;
             foreach (var item in e.NewItems?.OfType<ExportQueueItem>() ?? [])
-                item.SizeIsUpperBound = item.IsTsSource && RemovesTsPackets(processing, item.IsStandardTsSource);
+                item.SizeIsUpperBound = QueueSizeIsUpperBound(item, processing);
             NotifyQueueChanged();
         };
         // 片段的模式和显示序号由当前工作区列表统一维护。
@@ -1365,6 +1367,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         var output = _dialogService.CreateViewModel<OutputWindowViewModel>();
         output.AudioRebuild = CurrentAudioRebuildPlan;
         output.ExcludedPids = CurrentExcludedPids;
+        output.RemuxContainer = TsExportContainer;
         ConfigureMergeExportTask(output, snapshot, string.Empty);
         if (!await ConfirmGradualRefreshExportAsync()) return;
         if (!await PrepareProgramTableExportAsync(output,
@@ -1402,6 +1405,13 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             return FormatRemuxExportError(remuxException);
         if (exception is FrameAccurateExportException frameAccurateException)
             return FormatFrameAccurateError(frameAccurateException);
+        if (exception is MediaMuxException { Code: MediaMuxError.InvalidRequest })
+            return LocalizationManager.Instance.String_RemuxExport_Error_Container;
+        if (exception is MediaMuxException or MediaMuxFailureException)
+            return MediaMuxWindowViewModel.FormatError(exception);
+        if (exception is ClipExportPlanException { Code: ClipExportPlanError.PcmContainer } pcm)
+            return string.Format(LocalizationManager.Instance.String_TsTracks_PcmContainer,
+                pcm.Arguments[2].ToString()!.ToUpperInvariant());
         if (exception is TsFilterException filterException)
         {
             var strings = LocalizationManager.Instance;
@@ -2112,7 +2122,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         if (project.Joiner is null && CanSaveClearedJoiner)
             project.Joiner = new ProjectJoiner();
         if (project.Joiner is not null)
-            project.Version = 7;
+            project.Version = Math.Max(project.Version, 7);
         return project;
     }
 
@@ -2124,9 +2134,11 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     private CutterProject BuildMainProject(bool includeThumbnails, IList<PickedClip> clips, PickedClip? selected,
         ClipCutMode cutMode, ClipListMode listMode) => new()
     {
+        // 旧版程序不认识换封装设置，会按来源格式写出，使用版本 8。
         // 含帧精确内容的工程使用新版本号，旧版程序不会把它们误当作关键帧片段。
         // 删除模式的片段表示要删除的范围，旧版程序会误当作保留片段，至少使用版本 6；含删除模式导出记录时同样如此。
-        Version = listMode == ClipListMode.Remove || clips.Any(clip => clip.MergedOutput?.Removed == true) ? 6
+        Version = CaptureTsExportContainer() is not null || ExportQueue.Any(item => item.TsExportContainer is not null) ? 8
+            : listMode == ClipListMode.Remove || clips.Any(clip => clip.MergedOutput?.Removed == true) ? 6
             : cutMode == ClipCutMode.FrameAccurate || clips.Any(clip => clip.RequiresFrameAccurate) ||
               ExportQueue.Any(item => item.FrameAccurate is not null) ? 5 : 4,
         CutMode = cutMode,
@@ -2140,6 +2152,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         DolbyE = CaptureDolbyESettings(),
         ChannelMerge = CaptureChannelMergeSettings(),
         ExcludedTsPids = CaptureTsTrackSelection(),
+        TsExportContainer = CaptureTsExportContainer(),
         Clips = clips.Select(clip => new ProjectClip
         {
             Name = clip.Name, Notes = clip.Notes, Color = clip.Color,
@@ -2170,6 +2183,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             AudioDelayProgramId = item.AudioDelayProgramId,
             AudioRebuild = item.AudioRebuild?.Snapshot(),
             ExcludedPids = item.ExcludedPids?.ToList(),
+            TsExportContainer = item.TsExportContainer,
             RemuxSettings = item.RemuxSettings?.Snapshot(),
             FrameAccurate = item.FrameAccurate?.Snapshot(),
             StartPts = item.StartPts,
@@ -2391,7 +2405,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         RestoreAudioDelay(AudioDelay.Clamp(project.AudioDelayMs), project.AudioDelayEnabled);
         RestoreDolbyESettings(project.DolbyE);
         RestoreChannelMergeSettings(project.ChannelMerge);
-        RestoreTsTrackSelection(project.ExcludedTsPids);
+        RestoreTsTrackSelection(project.ExcludedTsPids, project.TsExportContainer);
         ExportQueue.Clear();
         foreach (var saved in project.Queue)
             ExportQueue.Add(new ExportQueueItem
@@ -2405,6 +2419,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 AudioDelayProgramId = saved.AudioDelayProgramId,
                 AudioRebuild = saved.AudioRebuild?.Snapshot(),
                 ExcludedPids = saved.ExcludedPids is { Count: > 0 } excluded ? excluded.ToArray() : null,
+                TsExportContainer = saved.TsExportContainer,
                 RemuxSettings = WithAudioDelay(saved.RemuxSettings?.Snapshot(), AudioDelay.Clamp(saved.AudioDelayMs)),
                 FrameAccurate = WithAudioDelay(saved.FrameAccurate?.Snapshot(), AudioDelay.Clamp(saved.AudioDelayMs)),
                 StartPts = saved.StartPts,
@@ -3414,6 +3429,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         dialogViewModel.AudioDelayProgramId = AudioDelayProgramId;
         dialogViewModel.AudioRebuild = CurrentAudioRebuildPlan;
         dialogViewModel.ExcludedPids = CurrentExcludedPids;
+        dialogViewModel.RemuxContainer = TsExportContainer;
         if (UsesFrameAccurateCut)
         {
             (dialogViewModel.FrameAccurate, dialogViewModel.StartPts, dialogViewModel.EndPts) = CreateFrameAccurateTask(clip);
@@ -3530,7 +3546,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             CurrentRemuxSettings?.Snapshot(), clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
             StartSignature: clip.StartSignature, EndSignature: clip.EndPosition < 0 ? null : clip.EndSignature,
             AudioDelayMs: EffectiveAudioDelayMs, AudioDelayProgramId: AudioDelayProgramId,
-            AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids);
+            AudioRebuild: CurrentAudioRebuildPlan, ExcludedPids: CurrentExcludedPids) { RemuxContainer = TsExportContainer };
         if (!UsesFrameAccurateCut)
             return task;
         var (settings, startPts, endPts) = CreateFrameAccurateTask(clip);
@@ -3597,7 +3613,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         _dialogService.Show(this, viewModel);
     }
 
-    private string ClipExtension => CurrentRemuxSettings?.Container ?? _videoInstance?.ClipExtension ?? "ts";
+    private string ClipExtension => CurrentRemuxSettings?.Container ?? TsExportContainer ?? _videoInstance?.ClipExtension ?? "ts";
 
     private async Task<string> GetClipExtensionAsync(string sourcePath)
     {
@@ -3607,6 +3623,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         {
             var queued = ExportQueue.LastOrDefault(item => PathsEqual(item.SourceFilePath, sourcePath));
             if (queued?.RemuxSettings is { } media) return media.Container;
+            if (queued?.TsExportContainer is { } container) return container;
             return await Task.Run(() => TsPacketLayout.Detect(sourcePath).Extension);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -3709,6 +3726,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             AudioDelayProgramId = AudioDelayProgramId,
             AudioRebuild = CurrentAudioRebuildPlan,
             ExcludedPids = CurrentExcludedPids,
+            TsExportContainer = TsExportContainer,
             RemuxSettings = frameAccurate is null ? CurrentRemuxSettings?.Snapshot() : null,
             OutputFilePath = outputPath,
             OverwriteApproval = overwriteApproval,
@@ -3770,7 +3788,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 item.RemuxSettings?.Snapshot(), item.StartTimeSeconds, item.EndPosition < 0 ? null : item.EndTimeSeconds,
                 item.FrameAccurate?.Snapshot(), item.StartPts, item.EndPts, item.StartSignature, item.EndSignature,
                 item.AudioDelayMs, item.AudioDelayProgramId, item.AudioRebuild?.Snapshot(), item.ExcludedPids)
-            { OverwriteApproval = item.OverwriteApproval }
+            { OverwriteApproval = item.OverwriteApproval, RemuxContainer = item.TsExportContainer }
         ).ToList();
 
         var dialogViewModel = _dialogService.CreateViewModel<OutputWindowViewModel>();

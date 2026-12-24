@@ -29,13 +29,13 @@ public partial class MainWindowViewModel
         ? _remuxExportSettings ??= CreateRemuxExportSettings(_videoInstance!) : null;
     private string ExportFileFilterName => CurrentRemuxSettings?.Container is "vob" or "m2ts"
         ? LocalizationManager.Instance.String_Disc_ExportFiles
-        : IsRemuxExport ? LocalizationManager.Instance.String_RemuxExport_Files : LocalizationManager.Instance.String_TsFiles;
+        : IsRemuxExport || TsExportContainer is not null ? LocalizationManager.Instance.String_RemuxExport_Files : LocalizationManager.Instance.String_TsFiles;
     private bool CanConfigureRemuxExport => CanEditVideo && !IsEditingJoinerEntry && (IsRemuxExport || IsTsTrackExport);
 
     [RelayCommand(CanExecute = nameof(CanConfigureRemuxExport))]
     private async Task RemuxExportOptionsAsync()
     {
-        // TS 原包导出只能选择轨道，封装格式与源文件相同。
+        // TS 来源按 PID 选择轨道，默认保持来源格式。
         if (!IsRemuxExport)
         {
             await ConfigureTsTracksAsync();
@@ -52,8 +52,9 @@ public partial class MainWindowViewModel
             IsTextSubtitle = track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
                 track.Codec is not ("hdmv_pgs_subtitle" or "dvd_subtitle"),
             IsSelected = settings.StreamIndices.Contains(track.Index),
+            CopyContainers = track.CopyContainers,
             AudioStreamIndex = track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Index : -1
-        }), video.Disc is null && video.ClipExtension == "mkv", processing.Count == 0 ? ""
+        }), video.ClipExtension, video.ClipExtensionMatchesSource, processing.Count == 0 ? ""
             : string.Format(LocalizationManager.Instance.String_RemuxExport_ProcessingNotice, string.Join(" · ", processing)));
         dialog.EnableSilenceDetection(AnalyzeAudioTracks(video, VideoPath));
         await _dialogService.ShowDialogAsync(this, dialog);

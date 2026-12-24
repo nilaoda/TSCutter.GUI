@@ -107,8 +107,10 @@ public sealed class ExportRecord
     /// <summary>已知的剪辑范围描述（各片段起止时间的拼接，过长时截断）。</summary>
     public string ClipRangeSummary { get; init; } = "";
     public bool CheckEnabled { get; init; }
-    /// <summary>该输出类型是否适用 TS 检测（MP4/MKV/VOB 不适用）。</summary>
+    /// <summary>该输出是否适用 TS 检测（来源不是 TS 的 MP4/MKV 与 VOB 不适用）。</summary>
     public bool CheckApplicable { get; init; }
+    /// <summary>TS 换封装：检测的是封装前的数据，结果中的位置不对应输出文件。</summary>
+    public bool CheckedBeforeRemux { get; init; }
     public TsExportCheckState CheckState { get; init; } = TsExportCheckState.NotStarted;
     public TsCheckVerdict? CheckVerdict { get; init; }
     public int ErrorCount { get; init; }

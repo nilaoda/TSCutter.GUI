@@ -65,7 +65,7 @@ public sealed class RemuxExportServiceTests
         dialog.Initialize(settings,
             [new() { Index = 0, IsSelected = true, CanChange = false },
              new() { Index = 1, IsSelected = true, IsTextSubtitle = true },
-             new() { Index = 2, IsSelected = true, Description = "PGS" }], isMatroskaSource);
+             new() { Index = 2, IsSelected = true, Description = "PGS" }], isMatroskaSource ? "mkv" : "mp4", matchesFile: true);
         Assert.Equal(isMatroskaSource, dialog.CanUseFastSubtitleSeek);
         dialog.Container = "mp4";
         Assert.Equal(isMatroskaSource, dialog.CanUseFastSubtitleSeek);

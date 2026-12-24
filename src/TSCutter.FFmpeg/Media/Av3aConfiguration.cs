@@ -8,7 +8,7 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Media;
 
-/// <summary>流式预读到达内存上限，尚未查完目标音轨。</summary>
+/// <summary>流式预读到达内存上限，尚未查完目标音轨，也没有另一份剪辑流可以继续查找。</summary>
 internal sealed class Av3aPrefixLimitException : Exception;
 
 /// <summary>从 AV3A 压缩帧头恢复缺少的封装配置，不解码音频。</summary>
@@ -63,7 +63,10 @@ internal static unsafe class Av3aConfiguration
         return recovered;
     }
 
-    /// <summary>恢复实际所选轨道的配置。顺序输入保留有界前缀，可重读的剪辑输入使用独立的定向读取。</summary>
+    /// <summary>
+    /// 恢复实际所选轨道的配置。顺序输入先查有界的开头，读过的包留在内存中继续使用；到达上限仍未查完时，
+    /// 从 <paramref name="reopenClip"/> 另取一份同样的剪辑流，只读到找到配置为止。
+    /// </summary>
     public static bool RecoverTransport(TransportStreamInput input, IEnumerable<int> indices, CancellationToken token,
         Func<int, Exception> unsupportedTrack, Func<Stream>? reopenClip = null)
     {
@@ -71,26 +74,29 @@ internal static unsafe class Av3aConfiguration
         if (missing.Length == 0)
             return false;
 
-        using var replayStream = reopenClip?.Invoke();
-        using var replay = replayStream is null ? null : TransportStreamInput.Open(replayStream, token);
-        replay?.LoadStreamInfo();
-        var reader = replay ?? input;
-        var parsers = new Dictionary<int, (int Index, RecoveryParser Parser)>();
+        if (!ReadPrefix(input, missing, token, unsupportedTrack))
+        {
+            missing = missing.Where(index => NeedsRecovery(input.Streams[index])).ToArray();
+            if (reopenClip is null)
+                throw new Av3aPrefixLimitException();
+            using var clip = reopenClip();
+            ReadClip(input, clip, missing, token, unsupportedTrack);
+        }
+        return true;
+    }
+
+    /// <returns>全部恢复时返回 true；到达内存上限仍有轨道未恢复时返回 false。</returns>
+    private static bool ReadPrefix(TransportStreamInput input, int[] missing, CancellationToken token,
+        Func<int, Exception> unsupportedTrack)
+    {
+        var parsers = new Dictionary<int, RecoveryParser>();
         try
         {
             foreach (var index in missing)
             {
-                var track = input.Streams[index];
-                var readerTrack = index < reader.Streams.Count ? reader.Streams[index] : default;
-                if (!readerTrack.IsValid || readerTrack.Id != track.Id || readerTrack.Codecpar?.CodecId != track.Codecpar?.CodecId)
-                    throw unsupportedTrack(index);
-                AVStream* stream = track;
-                parsers.Add(readerTrack.Index, (index, new RecoveryParser(stream->codecpar, () => unsupportedTrack(index))));
+                AVStream* stream = input.Streams[index];
+                parsers.Add(index, new RecoveryParser(stream->codecpar, () => unsupportedTrack(index)));
             }
-            if (replay is not null)
-                foreach (var track in replay.Streams)
-                    if (!parsers.ContainsKey(track.Index))
-                        ((AVStream*)track)->discard = AVDiscard.AVDISCARD_ALL;
 
             var remaining = parsers.Count;
             long bytes = 0;
@@ -98,40 +104,84 @@ internal static unsafe class Av3aConfiguration
             for (var count = 0; remaining > 0; count++)
             {
                 token.ThrowIfCancellationRequested();
-                var result = reader.ReadUnbufferedPacket(packet);
+                if (count == MaxPrefixPackets || bytes > MaxPrefixBytes)
+                    return false;
+                var result = input.ReadUnbufferedPacket(packet);
                 if (result == FF.AVERROR_EOF)
-                    break;
+                    throw unsupportedTrack(parsers.First(target => !target.Value.Recovered).Key);
                 FFmpegException.Check(result);
                 AVPacket* raw = packet;
-                if (replay is null)
-                {
-                    bytes += raw->size;
-                    for (var i = 0; i < raw->side_data_elems; i++)
-                        bytes += (long)raw->side_data[i].size;
-                    if (count == MaxPrefixPackets || bytes > MaxPrefixBytes)
-                        throw new Av3aPrefixLimitException();
-                }
-                if (parsers.TryGetValue(raw->stream_index, out var target) && !target.Parser.Recovered)
-                {
-                    if (target.Parser.Read(raw))
-                        remaining--;
-                    else if (target.Parser.PacketsRead == MaxTrackPackets)
-                        throw unsupportedTrack(target.Index);
-                }
-                if (replay is null)
-                    input.BufferPacket(packet);
-                else
-                    packet.Unref();
+                bytes += raw->size;
+                for (var i = 0; i < raw->side_data_elems; i++)
+                    bytes += (long)raw->side_data[i].size;
+                remaining -= ReadTrack(parsers, raw->stream_index, raw, unsupportedTrack, raw->stream_index);
+                input.BufferPacket(packet);
             }
-            if (remaining > 0)
-                throw unsupportedTrack(parsers.Values.First(target => !target.Parser.Recovered).Index);
             return true;
         }
         finally
         {
-            foreach (var target in parsers.Values)
-                target.Parser.Dispose();
+            foreach (var parser in parsers.Values)
+                parser.Dispose();
         }
+    }
+
+    /// <summary>从另一份剪辑流读取 <paramref name="input"/> 中各轨道的配置；轨道按 PID 与编码对应。</summary>
+    private static void ReadClip(TransportStreamInput input, Stream clip, int[] missing, CancellationToken token,
+        Func<int, Exception> unsupportedTrack)
+    {
+        using var reader = TransportStreamInput.Open(clip, token);
+        reader.LoadStreamInfo();
+        reader.CheckReadFailure();
+        var parsers = new Dictionary<int, RecoveryParser>();
+        var origins = new Dictionary<int, int>();
+        try
+        {
+            foreach (var index in missing)
+            {
+                var track = input.Streams[index];
+                var match = reader.Streams.FirstOrDefault(item =>
+                    item.Id == track.Id && item.Codecpar?.CodecId == track.Codecpar?.CodecId);
+                if (!match.IsValid || !origins.TryAdd(match.Index, index))
+                    throw unsupportedTrack(index);
+                AVStream* stream = track;
+                parsers.Add(match.Index, new RecoveryParser(stream->codecpar, () => unsupportedTrack(index)));
+            }
+            foreach (var track in reader.Streams)
+                if (!parsers.ContainsKey(track.Index))
+                    ((AVStream*)track)->discard = AVDiscard.AVDISCARD_ALL;
+
+            var remaining = parsers.Count;
+            using var packet = new Packet();
+            while (remaining > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                var result = reader.ReadUnbufferedPacket(packet);
+                if (result == FF.AVERROR_EOF)
+                    throw unsupportedTrack(origins[parsers.First(target => !target.Value.Recovered).Key]);
+                FFmpegException.Check(result);
+                AVPacket* raw = packet;
+                remaining -= ReadTrack(parsers, raw->stream_index, raw, unsupportedTrack,
+                    origins.GetValueOrDefault(raw->stream_index));
+                packet.Unref();
+            }
+        }
+        finally
+        {
+            foreach (var parser in parsers.Values)
+                parser.Dispose();
+        }
+    }
+
+    /// <returns>这个包使轨道的配置恢复时返回 1，否则返回 0。</returns>
+    private static int ReadTrack(Dictionary<int, RecoveryParser> parsers, int streamIndex, AVPacket* packet,
+        Func<int, Exception> unsupportedTrack, int track)
+    {
+        if (!parsers.TryGetValue(streamIndex, out var parser) || parser.Recovered)
+            return 0;
+        if (parser.Read(packet))
+            return 1;
+        return parser.PacketsRead < MaxTrackPackets ? 0 : throw unsupportedTrack(track);
     }
 
     private sealed class RecoveryParser : IDisposable

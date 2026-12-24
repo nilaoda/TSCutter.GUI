@@ -164,6 +164,7 @@ public partial class MainWindowViewModel
         var output = _dialogService.CreateViewModel<OutputWindowViewModel>();
         output.AudioRebuild = CurrentAudioRebuildPlan;
         output.ExcludedPids = CurrentExcludedPids;
+        output.RemuxContainer = TsExportContainer;
         ConfigureMergeExportTask(output, snapshot, string.Empty);
         if (!await ConfirmGradualRefreshExportAsync()) return;
         if (!await PrepareProgramTableExportAsync(output, removed.Select(GetProgramTableClipLabel).ToArray(), IsCurrent))

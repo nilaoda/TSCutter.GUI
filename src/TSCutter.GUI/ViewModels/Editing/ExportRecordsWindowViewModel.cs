@@ -141,7 +141,9 @@ public sealed class ExportRecordView
             _ => string.Format(strings.String_Export_Check_ErrorCount, record.ErrorCount, record.WarningCount)
         };
         detail = summary;
-        if (!ExportRecordRegistry.IsOutputUnchanged(record))
+        if (record.CheckedBeforeRemux)
+            detail += "\n" + strings.String_Export_Check_BeforeRemux;
+        else if (!ExportRecordRegistry.IsOutputUnchanged(record))
             detail += "\n" + strings.String_Export_Records_FileChanged;
         else if (!record.HasRetainedResult)
             detail += "\n" + strings.String_Export_Check_DetailsReleased;
@@ -246,7 +248,7 @@ public partial class ExportRecordsWindowViewModel : ViewModelBase, IModalDialogV
     private void ViewDetails()
     {
         var record = SelectedRecord?.Record;
-        if (record is null)
+        if (record is null || record.CheckedBeforeRemux)
             return;
         RefreshRecords();
         // 打开基于文件位置的详情前，检查输出是否还存在、是否已被覆盖；

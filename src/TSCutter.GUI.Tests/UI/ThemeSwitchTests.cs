@@ -11,7 +11,9 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
+using Classic.CommonControls;
 using Splat;
+using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Themes;
 using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.Views.Editing;
@@ -58,6 +60,41 @@ public sealed class ThemeSwitchTests
 
         static List<string> Families(TextLayout text) => text.TextLines.SelectMany(line => line.TextRuns)
             .OfType<ShapedTextRun>().Select(run => run.GlyphRun.GlyphTypeface.FamilyName).ToList();
+    }
+
+    /// <summary>对话框底部的分隔线在每个主题中都有颜色；经典系列取各配色的控件阴影色，切换主题后随之更新。</summary>
+    [Fact]
+    public async Task TheDialogFooterDividerIsVisibleInEveryTheme()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            var footer = new Border { Child = new TextBlock { Text = "footer" } };
+            footer.Classes.Add("dialog-footer");
+            var window = new Window { Content = footer };
+            window.Show();
+            try
+            {
+                var classic = ClassicTheme.AllVariants.ToHashSet();
+                foreach (var theme in ThemeModel.AllThemes.Concat(ThemeModel.AllDarkThemes).Append(ThemeModel.AllThemes[0]))
+                {
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme.Variant;
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Equal(new Thickness(0, 1, 0, 0), footer.BorderThickness);
+                    var divider = Assert.IsAssignableFrom<ISolidColorBrush>(footer.BorderBrush);
+                    Assert.True(divider.Color.A > 0, theme.Name);
+                    if (classic.Contains(theme.Variant))
+                    {
+                        Assert.True(window.TryFindResource(SystemColors.ControlDarkColorKey, theme.Variant, out var shadow));
+                        Assert.True(Equals(shadow, divider.Color), $"{theme.Name}: {shadow} / {divider.Color}");
+                    }
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }, CancellationToken.None);
     }
 
     [Theory]

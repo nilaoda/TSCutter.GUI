@@ -61,15 +61,18 @@ internal sealed class ClipExportJob
         _remux?.Segments.Select(segment => segment.SourcePath).Distinct(MediaFileUtil.PathComparer).ToArray() ??
         [Plan.SourcePath];
 
-    /// <summary>帧精确剪辑、重新封装与重建音轨需要 FFmpeg；其他 TS 剪辑只读写字节。</summary>
+    /// <summary>帧精确剪辑、重新封装、换成其他容器与重建音轨需要 FFmpeg；其他 TS 剪辑只读写字节。</summary>
     public bool NeedsFFmpeg => Plan.Route is ClipExportRoute.FrameAccurate or ClipExportRoute.Remux ||
-                               Plan.AudioRebuild is { HasWork: true };
+                               Plan.RemuxContainer is not null || Plan.AudioRebuild is { HasWork: true };
 
     /// <summary>
     /// 剪辑起点附近缺少节目表时需要检查的导出：写出 TS 或 M2TS 的帧精确剪辑，以及不按节目导出的 TS 剪辑。
     /// TS 原始流截取原样复制所选字节，不检查。
     /// </summary>
-    internal bool ChecksProgramTables => Plan.ProducesTs && Plan.Route switch
+    internal bool ChecksProgramTables => Plan.ProducesTs && DependsOnSourceTables;
+
+    /// <summary>剪出的 TS 使用所选范围内的节目表，起点附近缺少时开头的轨道没有说明；按节目导出时会重建节目表。</summary>
+    internal bool DependsOnSourceTables => Plan.Route switch
     {
         ClipExportRoute.FrameAccurate => true,
         ClipExportRoute.Copy or ClipExportRoute.Merge => Plan.Transport is { ProgramId: null },
@@ -93,6 +96,18 @@ internal sealed class ClipExportJob
             default:
                 throw new TsClipMergeException(TsClipMergeErrorCode.ProgramTablesUnavailable);
         }
+    }
+
+    /// <summary>
+    /// 剪出的 TS 要封装为其他容器时使用的导出项：起点附近缺少节目表、但能在切点附近找到时补上，否则返回本项。
+    /// 封装器只能猜测没有节目表的轨道，会漏掉字幕等无法从内容识别的轨道；封装后的文件不含节目表，不需要用户选择。
+    /// </summary>
+    public async Task<ClipExportJob> WithTablesForRemuxAsync(CancellationToken token)
+    {
+        if (Tables is not null || !DependsOnSourceTables)
+            return this;
+        var recovery = await new ClipExportPreflight().RecoverTablesForRemuxAsync(this, token).ConfigureAwait(false);
+        return recovery is { CanSupplement: true } ? WithProgramTables(ProgramTablesChoice.Supplement, recovery) : this;
     }
 
     /// <summary>帧精确剪辑按归一化的时间戳写出；其他导出返回本项。</summary>
@@ -122,12 +137,15 @@ internal sealed class ClipExportJob
     };
 
     /// <summary>写出到 <see cref="OutputPath"/>，返回导出服务与音轨重建报告的导出标记。</summary>
-    public Task<ExportModifiers> ExecuteAsync(ClipExportProgress progress, CancellationToken token,
-        ExportTsCheckSession? check = null, AudioRebuildSideFiles? sideFiles = null) =>
-        ClipExportExecutor.ExecuteAsync(Plan, progress, token, check, Tables, sideFiles);
+    public async Task<ExportModifiers> ExecuteAsync(ClipExportProgress progress, CancellationToken token,
+        ExportTsCheckSession? check = null, AudioRebuildSideFiles? sideFiles = null)
+    {
+        var job = Plan.RemuxContainer is null ? this : await WithTablesForRemuxAsync(token).ConfigureAwait(false);
+        return await ClipExportExecutor.ExecuteAsync(job.Plan, progress, token, check, job.Tables, sideFiles).ConfigureAwait(false);
+    }
 
     /// <summary>不经文件，把剪辑 TS 顺序写入 <paramref name="transport"/>；只用于 <see cref="ClipExportPlan.CanWriteTransport"/> 的导出。</summary>
     public Task<ExportModifiers> WriteTransportAsync(Stream transport, AudioRebuildSideFiles sideFiles,
         ClipExportProgress progress, CancellationToken token) =>
-        ClipExportExecutor.WriteTransportAsync(Plan, transport, sideFiles, progress, token);
+        ClipExportExecutor.WriteTransportAsync(Plan, transport, sideFiles, progress, token, Tables);
 }

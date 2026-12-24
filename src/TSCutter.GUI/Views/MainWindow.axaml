@@ -897,14 +897,14 @@
                                                         <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" />
                                                         <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding RemuxExportOptionsCommand}" />
                                                     </StackPanel>
-                                                    <!-- TS 原包导出：显示输出轨道数；排除部分轨道时，按钮上显示圆点。 -->
+                                                    <!-- TS 导出：显示换成的封装与输出轨道数；换了封装或排除部分轨道时，按钮上显示圆点。 -->
                                                     <StackPanel Spacing="4" IsVisible="{Binding IsTsTrackExport}">
                                                         <TextBlock Text="{Binding TsTrackSummary}" TextWrapping="Wrap" FontSize="11" />
                                                         <Button Command="{Binding RemuxExportOptionsCommand}">
                                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                                 <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.RemuxExport.Options}" />
                                                                 <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                                         IsVisible="{Binding HasTsTrackSelection}"
+                                                                         IsVisible="{Binding HasCustomTsExport}"
                                                                          Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
                                                             </StackPanel>
                                                         </Button>

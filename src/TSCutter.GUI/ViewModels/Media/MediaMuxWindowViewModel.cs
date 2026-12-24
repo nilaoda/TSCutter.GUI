@@ -493,7 +493,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
     [RelayCommand(CanExecute = nameof(IsBusy))]
     private void Cancel() => _cancellation?.Cancel();
 
-    private static string FormatError(Exception exception) => exception switch
+    internal static string FormatError(Exception exception) => exception switch
     {
         MediaMuxFailureException failure => string.Format(Strings.String_MediaMux_Error_FFmpegFailure,
             failure.Container.ToUpperInvariant(), (failure.Operation switch

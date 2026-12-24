@@ -109,7 +109,7 @@ public sealed class SilenceDetectionDialogTests
             new() { Index = 5, IsSelected = true, AudioStreamIndex = 5, CanChange = false, Description = "locked" },
             new() { Index = 6, IsSelected = true, AudioStreamIndex = 6, Description = "Dolby E, one group silent" },
             new() { Index = 7, IsSelected = true, AudioStreamIndex = 7, Description = "Dolby E, all groups silent" }
-        ], false);
+        ], "mp4", matchesFile: true);
         return dialog;
     }
 }

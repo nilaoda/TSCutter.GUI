@@ -41,6 +41,9 @@ public partial class ExportQueueItem : ObservableObject
     /// <summary>TS 导出时不输出的轨道（PID，加入队列时的快照）；全部保留时为 null。</summary>
     public System.Collections.Generic.IReadOnlyList<int>? ExcludedPids { get; init; }
 
+    /// <summary>TS 导出换成的封装（mp4 或 mkv，加入队列时的快照）；保持来源格式时为 null。</summary>
+    public string? TsExportContainer { get; init; }
+
     public string SourceFilePath { get; init; } = "";
 
     public string OutputFilePath { get; init; } = "";

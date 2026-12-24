@@ -185,7 +185,7 @@
   <data name="String.Remux.Tracks" xml:space="preserve"><value>轨道数</value></data>
   <data name="String.Remux.Av3aRecovered" xml:space="preserve"><value>已补全 AV3A 配置</value></data>
   <data name="String.Remux.UnsupportedContainer" xml:space="preserve"><value>输出扩展名“{0}”不对应支持的容器，请使用：{1}。</value></data>
-  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>{0} 容器不重新编码就无法容纳这些轨道：{1}。请换用其他容器，例如 mkv。</value></data>
+  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>{0} 容器不重新编码就无法容纳这些轨道：{1}。请换用其他容器，或不输出这些轨道。</value></data>
   <data name="String.Remux.NoTracks" xml:space="preserve"><value>输入中没有可重封装的视频、音频或字幕轨道。</value></data>
   <data name="String.Remux.InvalidMedia" xml:space="preserve"><value>无法把输入作为媒体读取：{0}</value></data>
   <data name="String.Remux.ProbeTimeout" xml:space="preserve"><value>读取流信息超时</value></data>
@@ -307,6 +307,7 @@
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>输出容器无法容纳这些轨道</value></data>
   <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>该视频使用逐行刷新，没有完整关键帧</value></data>
   <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>来源时间戳有跳变，本次导出需要归一化时间戳。</value></data>
+  <data name="String.Export.UnsupportedTracks" xml:space="preserve"><value>{0} 容器无法保留以下来源轨道，输出中不包含它们：{1}</value></data>
   <data name="String.Cut.TablesMissing" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），输出保持源包原样。</value></data>
   <data name="String.Cut.TablesSupplemented" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），将切点附近找到的 PAT/PMT 补充到输出开头。</value></data>
   <data name="String.Cut.TablesCurrentProgramUsed" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），切点附近也没有找到每个节目的完整节目表；只写出节目 {1} 并重建其节目表，其他节目不保留。</value></data>

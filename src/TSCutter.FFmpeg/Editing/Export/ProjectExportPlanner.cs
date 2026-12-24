@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FFmpeg.AutoGen.Abstractions;
 using TSCutter.Core.Editing;
 using TSCutter.Core.IO;
 using TSCutter.Core.Media;
@@ -53,6 +54,9 @@ internal sealed class ProjectExportOptions
 
     /// <summary>帧精确导出的 TS 来源时间戳需要归一化，已按桌面端确认后的方式处理。参数为输出路径。</summary>
     public Action<string>? TimestampsNormalized { get; init; }
+
+    /// <summary>按工程保存的换封装容器导出时，容器无法保留、因此没有输出的轨道。参数为容器与这些轨道的说明，每个来源只调用一次。</summary>
+    public Action<string, IReadOnlyList<string>>? UnsupportedTracksExcluded { get; init; }
 
     /// <summary>
     /// 每个直接写出的任务（不是先剪辑再封装为其他容器的任务）规划完成后调用，可以换成另一个任务，例如处理缺少的节目表。
@@ -154,7 +158,7 @@ internal static class ProjectExportPlanner
         ClipOutputNaming.GroupByName(clips, clip => clip.Name, clip => clip.StartTime);
 
     /// <summary>
-    /// 写出多个文件时使用的格式，与桌面端分别导出相同：封装导出的工程按保存的容器，TS 来源按来源的包格式，其他来源为 MKV。
+    /// 写出多个文件时使用的格式，与桌面端分别导出相同：封装导出的工程按保存的容器，TS 来源按保存的换封装容器或来源的包格式，其他来源为 MKV。
     /// </summary>
     public static string TimelineContainer(CutterProject project, CancellationToken token)
     {
@@ -162,7 +166,7 @@ internal static class ProjectExportPlanner
             (project.CutMode != ClipCutMode.FrameAccurate || saved is "mkv" or "mp4"))
             return saved;
         var layout = TsPacketLayout.Detect(project.Source!.Path, token);
-        return layout.GetSupport() == TsPacketLayoutSupport.Supported ? layout.Extension : "mkv";
+        return layout.GetSupport() == TsPacketLayoutSupport.Supported ? project.TsExportContainer ?? layout.Extension : "mkv";
     }
 
     /// <summary>
@@ -225,6 +229,7 @@ internal static class ProjectExportPlanner
         var ffmpegLoaded = false;
         MediaClipIndex? clipIndex = null;
         TsCheckResult? tsCatalog = null;
+        var unsupportedChecked = false;
         var plans = new List<CutPlan>();
         try
         {
@@ -259,6 +264,34 @@ internal static class ProjectExportPlanner
 
                 if (remuxAfter && rebuild is { } audio)
                     ClipCutPlanning.CheckPcmContainer(audio, container, cutContainer);
+                // 与桌面端相同：使用工程中选择的容器时，自动排除它无法保留的轨道；另外指定的容器仍要求保留全部轨道。
+                if (remuxAfter && container == project.TsExportContainer && !unsupportedChecked)
+                {
+                    unsupportedChecked = true;
+                    // 仅导出当前节目时只看该节目的轨道，其他节目的轨道本来就不输出。
+                    IReadOnlyCollection<int>? programPids = null;
+                    if (project is { ExportCurrentProgramOnly: true, PreviewSelection.ProgramId: { } exported })
+                    {
+                        tsCatalog ??= await ClipCutPlanning.ReadTsCatalogAsync(inputPath, token);
+                        if (tsCatalog.Programs.Count > 1 && tsCatalog.Programs.TryGetValue(exported, out var program))
+                            programPids = program.StreamDefinitions.Keys.ToArray();
+                    }
+                    var streams = (await new MediaMuxService().ProbeAsync(inputPath, token)).AllStreams
+                        .Where(stream => stream.Pid is { } pid && excluded?.Contains(pid) != true &&
+                                         programPids?.Contains(pid) != false).ToArray();
+                    // 所剪的视频始终保留；容器不支持它时由封装器报错，不能写出没有画面的文件。
+                    var mainVideo = project.PreviewSelection?.StreamId ??
+                                    streams.FirstOrDefault(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO)?.Pid;
+                    var unsupported = ClipCutPlanning.UnsupportedPids(streams.Where(stream => stream.Pid != mainVideo).Select(stream =>
+                        (stream.Pid!.Value, stream.IsSelectable && stream.CanCopyTo(container))), rebuild);
+                    if (unsupported.Count > 0)
+                    {
+                        excluded = [.. excluded ?? [], .. unsupported];
+                        options.UnsupportedTracksExcluded?.Invoke(container, streams
+                            .Where(stream => unsupported.Contains(stream.Pid!.Value))
+                            .Select(stream => $"0x{stream.Pid:X4} {stream.Codec}".TrimEnd()).ToArray());
+                    }
+                }
 
                 if (frameAccurate)
                 {
@@ -371,7 +404,7 @@ internal static class ProjectExportPlanner
             if (!Directory.Exists(outputDirectory))
                 throw new OutputDirectoryNotFoundException(outputDirectory);
         }
-        if (project.Queue.Any(item => item.FrameAccurate is not null))
+        if (project.Queue.Any(item => item.FrameAccurate is not null || item.TsExportContainer is not null))
             options.EnsureFFmpeg?.Invoke();
 
         var tasks = new List<ClipExportTask>();
@@ -384,6 +417,8 @@ internal static class ProjectExportPlanner
             var label = Path.GetFileName(output);
             var delayMs = AudioDelay.Clamp(item.AudioDelayMs);
             IReadOnlyList<int>? excluded = item.ExcludedPids is { Count: > 0 } pids ? pids : null;
+            if (item is { TsExportContainer: { } remuxContainer, AudioRebuild: { } audio })
+                ClipCutPlanning.CheckPcmContainer(audio, remuxContainer, TsPacketLayout.Detect(source, token).Extension);
             if (item.FrameAccurate is { } saved)
             {
                 var settings = saved.Snapshot();
@@ -392,7 +427,8 @@ internal static class ProjectExportPlanner
                     [new FrameAccurateExportSegment(source, item.StartPts, item.EndPts, settings,
                         StartSignature: item.StartSignature, EndSignature: item.EndSignature)]),
                     options.TimestampsNormalized is { } normalized ? () => normalized(output) : null, token);
-                tasks.Add(ClipExportTask.FrameAccurate(label, request, item.AudioRebuild, excluded, processing));
+                tasks.Add(ClipExportTask.FrameAccurate(label, request, item.AudioRebuild, excluded, processing,
+                    item.TsExportContainer));
             }
             else if (item.RemuxSettings is { } remux)
             {
@@ -409,7 +445,7 @@ internal static class ProjectExportPlanner
                                      TsPacketLayout.Detect(source, token).Extension == "m2ts"
                     ? processing & ~TsOutputProcessing.RemoveStuffingPackets : processing;
                 tasks.Add(ClipExportTask.TsSingle(label, source, output, item.StartPosition, item.EndPosition, item.ProgramId,
-                    delayMs, item.AudioDelayProgramId, item.AudioRebuild, excluded, itemProcessing));
+                    delayMs, item.AudioDelayProgramId, item.AudioRebuild, excluded, itemProcessing, item.TsExportContainer));
             }
         }
         foreach (var flag in new[]

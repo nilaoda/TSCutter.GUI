@@ -14,7 +14,7 @@ namespace TSCutter.Core.Editing;
 
 /// <summary>
 /// 工程（.tscut）与剪辑点文件（.tscutpoints）的读取、校验与源文件定位，桌面端与命令行共用。
-/// 支持工程版本 1–7。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
+/// 支持工程版本 1–8。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
 /// </summary>
 public static class CutterProjectFile
 {
@@ -220,10 +220,16 @@ public static class CutterProjectFile
         if (project.PreviewSelection is { } selection &&
             (project.Source is null || selection.StreamIndex < 0))
             throw new InvalidDataException("The saved preview track is invalid.");
-        if (project.Version is < 1 or > 7)
+        if (project.Version is < 1 or > 8)
             throw new InvalidDataException($"Unsupported project version: {project.Version}.");
         if (project.Joiner is not null && project.Version < 7)
             throw new InvalidDataException("A join queue requires project version 7.");
+        if (project.Version < 8 && (project.TsExportContainer is not null ||
+                project.Queue?.Any(item => item?.TsExportContainer is not null) == true))
+            throw new InvalidDataException("Changing the container of a TS source requires project version 8.");
+        if (!TsExportContainers.IsValid(project.TsExportContainer) ||
+            project.TsExportContainer is not null && project.RemuxSettings is not null)
+            throw new InvalidDataException("Invalid media export settings.");
         if (project.RemuxSettings is { IsValid: false } ||
             project.Queue?.Any(item => item?.FrameAccurate is { IsValid: false }) == true)
             throw new InvalidDataException("Invalid media export settings.");
@@ -257,7 +263,8 @@ public static class CutterProjectFile
             if (item is null || item.Source is null || !ClipLabels.IsValid(item.Name, item.Notes, item.Color) ||
                 item.ClipIndex < 1 || item.GeneratedFileName is null || item.GeneratedFileName.Length > 255 ||
                 item.ProgramId is < 1 or > 65535 || item.RemuxSettings is { IsValid: false } ||
-                item.RemuxSettings is not null && item.ProgramId is not null ||
+                item.RemuxSettings is not null && (item.ProgramId is not null || item.TsExportContainer is not null) ||
+                !TsExportContainers.IsValid(item.TsExportContainer) ||
                 !IsValidSignature(item.StartSignature) || !IsValidSignature(item.EndSignature))
                 throw new InvalidDataException("A queued export is invalid.");
             ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);

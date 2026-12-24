@@ -149,6 +149,7 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
         // 导出范围随“仅导出当前节目”与所选节目变化，轨道摘要随之更新。
         OnPropertyChanged(nameof(HasTsTrackSelection));
+        OnPropertyChanged(nameof(HasCustomTsExport));
         OnPropertyChanged(nameof(TsTrackSummary));
         LoadVideoClickCommand.NotifyCanExecuteChanged();
         OpenDiscFolderCommand.NotifyCanExecuteChanged();

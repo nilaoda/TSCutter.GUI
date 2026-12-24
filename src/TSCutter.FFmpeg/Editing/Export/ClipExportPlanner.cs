@@ -14,6 +14,8 @@ internal sealed record ClipExportOptions(IReadOnlyList<int> ExcludedPids)
     public int? RecoveredProgramId { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
+    /// <summary>剪出的 TS 直接封装成的容器（mkv 或 mp4）；为 null 时写出 TS。只用于写出 TS 的剪辑请求。</summary>
+    public string? RemuxContainer { get; init; }
 }
 
 internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, string OutputPath, bool ProducesTs)
@@ -27,8 +29,10 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public IReadOnlyList<int> ExcludedPids { get; init; } = [];
     public TsOutputProcessing OutputProcessing { get; init; }
+    /// <summary>剪出的 TS 不写入文件，直接封装成的容器；为 null 时按 <see cref="Route"/> 写出文件。</summary>
+    public string? RemuxContainer { get; init; }
 
-    public bool CanWriteTransport => ProducesTs && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
+    public bool CanWriteTransport => (ProducesTs || RemuxContainer is not null) && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
     public IReadOnlyList<int>? MuxExcludedPids => CanWriteTransport && ExcludedPids.Count > 0 &&
         AudioRebuild is not { HasWork: true } ? ExcludedPids : null;
 }
@@ -58,13 +62,15 @@ internal static class ClipExportPlanner
             };
         }
 
-        return new(route, request.SourcePath, request.OutputPath, !options.IsRawByteRange)
+        var remux = options.IsRawByteRange ? null : options.RemuxContainer;
+        return new(route, request.SourcePath, request.OutputPath, !options.IsRawByteRange && remux is null)
         {
+            RemuxContainer = remux,
             Transport = request, ProgramId = program,
             AddProgramTables = options.AddProgramTables, UseRecoveredProgram = options.RecoveredProgramId is not null,
             AudioRebuild = options.IsRawByteRange ? null : options.AudioRebuild,
             ExcludedPids = options.IsRawByteRange ? [] : options.ExcludedPids,
-            OutputProcessing = options.IsRawByteRange ? TsOutputProcessing.None : options.OutputProcessing
+            OutputProcessing = options.IsRawByteRange || remux is not null ? TsOutputProcessing.None : options.OutputProcessing
         };
     }
 
@@ -89,11 +95,13 @@ internal static class ClipExportPlanner
         if (excluded.Count > 0)
             request = request with { ExcludedSourcePids = excluded };
 
-        var processing = rebuild ? options.OutputProcessing : TsOutputProcessing.None;
+        var remux = rebuild ? options.RemuxContainer : null;
+        var processing = rebuild && remux is null ? options.OutputProcessing : TsOutputProcessing.None;
         if (container == "m2ts" || first.Settings.Disc is not null)
             processing &= ~TsOutputProcessing.RemoveStuffingPackets;
-        return new(ClipExportRoute.FrameAccurate, first.SourcePath, request.OutputPath, ts)
+        return new(ClipExportRoute.FrameAccurate, first.SourcePath, request.OutputPath, ts && remux is null)
         {
+            RemuxContainer = remux,
             FrameAccurate = request, AudioRebuild = rebuild ? options.AudioRebuild : null, ExcludedPids = excluded,
             OutputProcessing = processing, AddProgramTables = options.AddProgramTables,
             UseRecoveredProgram = options.RecoveredProgramId is not null

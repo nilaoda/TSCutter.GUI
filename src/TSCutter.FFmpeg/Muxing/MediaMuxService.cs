@@ -34,17 +34,10 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     /// 剪辑写出器保留源 PID，这些轨道不参与参数探测、配置恢复与容器检查，输出与先删去它们再封装相同。
     /// </summary>
     internal Task<MediaMuxResult> ExportTransportAsync(string sourcePath, string outputPath, string container, Stream transport,
-        IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null) =>
-        Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids), token);
-
-    internal Task<MediaMuxResult> ExportTransportFileAsync(string clipPath, string outputPath, string container,
-        IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null) =>
-        Task.Run(() =>
-        {
-            using var transport = File.OpenRead(clipPath);
-            return ExportTransport(clipPath, outputPath, container, transport, progress, token, excludedPids,
-                () => File.OpenRead(clipPath));
-        }, token);
+        IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null,
+        Func<Stream>? reopenClip = null) =>
+        Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids, reopenClip),
+            token);
 
     private MediaMuxResult ExportTransport(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids,
@@ -192,6 +185,16 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     }
 
     internal static bool SupportsCodec(string container, AVCodecID codec) => SupportsCodec(container, codec, null);
+
+    /// <summary>不经转码即可保留该轨道的换封装容器（见 <see cref="TsExportContainers"/>）；数据轨与未识别的编码为空。</summary>
+    internal static IReadOnlyList<string> DescribeCopyContainers(MediaStream stream)
+    {
+        AVStream* raw = stream;
+        if (raw->codecpar->codec_id == AVCodecID.AV_CODEC_ID_NONE || raw->codecpar->codec_type is not
+                (AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or AVMediaType.AVMEDIA_TYPE_SUBTITLE))
+            return [];
+        return TsExportContainers.All.Where(container => Supports(container, raw)).ToArray();
+    }
 
     private static bool SupportsCodec(string container, AVCodecID codec, AVCodecParameters* parameters)
     {

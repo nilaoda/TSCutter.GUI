@@ -166,6 +166,8 @@ internal static partial class McpTools
         {
             TimestampsNormalized = path =>
                 notes.Add($"{Path.GetFileName(path)}: the source timestamps jump, so this export normalizes them."),
+            UnsupportedTracksExcluded = (container, tracks) =>
+                notes.Add($"{container.ToUpperInvariant()} cannot hold these source tracks, so the outputs leave them out: {string.Join(", ", tracks)}."),
             // 指定了 auto、keep 以外的处理时只能写出 TS 或 M2TS，与命令行的 --missing-tables 相同。
             RequireTsOutput = tables is not (MissingTables.Auto or MissingTables.Keep),
             Prepare = (task, currentProgram) => ApplyMissingTablesAsync(task, currentProgram, tables, files, notes, token)
@@ -478,7 +480,7 @@ internal static partial class McpTools
             MediaMuxError.SourceChanged => "The source changed while it was being exported.",
             MediaMuxError.UnsupportedTrack => $"The {(container.Length > 0 ? container : "output")} container cannot hold these " +
                                               $"tracks without re-encoding: {mux.Message}. " +
-                                              "Choose another container, such as mkv.",
+                                              "Choose another container or leave these tracks out.",
             MediaMuxError.MissingTimestamp => $"Packets without timestamps cannot be remuxed without re-encoding: {mux.Message}",
             MediaMuxError.NonMonotonicTimestamp => $"Timestamps go backwards; this cannot be remuxed without re-encoding: {mux.Message}",
             MediaMuxError.NoPackets => "The input has no video, audio or subtitle tracks to export.",
@@ -528,7 +530,7 @@ internal static partial class McpTools
             ClipExportPlanError.FrameAccurateUnsupported =>
                 $"Frame-accurate cutting is not available for this video: {SupportText((FrameAccurateSupport)arguments[0])}",
             ClipExportPlanError.UnsupportedTracks => $"The {arguments[0]} container cannot hold these tracks without re-encoding: " +
-                                                     $"{arguments[1]}. Choose another container, such as mkv.",
+                                                     $"{arguments[1]}. Choose another container or leave these tracks out.",
             ClipExportPlanError.DuplicateOutput => $"Two files would be written to the same path: {arguments[0]}",
             ClipExportPlanError.TsOutputRequired => "missing_tables other than auto and keep only applies to TS or M2TS output.",
             ClipExportPlanError.UnsupportedContainer =>

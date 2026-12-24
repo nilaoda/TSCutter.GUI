@@ -80,6 +80,30 @@ internal sealed class ClipExportPreflight
     {
         if (!job.ChecksProgramTables)
             return null;
+        return await FindCutWithoutTablesAsync(job, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 剪出的 TS 送去封装前，起点附近缺少节目表时在切点前后查找；节目表完整、找不到或读取出错时返回 null，
+    /// 读取错误留给导出时报告。
+    /// </summary>
+    internal async Task<TsProgramTableRecovery?> RecoverTablesForRemuxAsync(ClipExportJob job, CancellationToken token)
+    {
+        try
+        {
+            return await FindCutWithoutTablesAsync(job, token).ConfigureAwait(false) is { } cut
+                ? await TsExportProgramTableProbe.InspectNearCutAsync(job.Plan.SourcePath, cut.Position, cut.Program, token)
+                    .ConfigureAwait(false)
+                : null;
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested && IsItemReadError(exception))
+        {
+            return null;
+        }
+    }
+
+    private async Task<(long Position, int? Program)?> FindCutWithoutTablesAsync(ClipExportJob job, CancellationToken token)
+    {
         var plan = job.Plan;
         if (plan.Route == ClipExportRoute.FrameAccurate)
         {

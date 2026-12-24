@@ -52,8 +52,39 @@ internal sealed unsafe class RemuxExportService
         stream.Metadata.TryGetValue("language", out var language);
         var title = GetTrackTitle(stream.Metadata);
         return new RemuxExportTrack(stream.Index, stream.Codecpar?.CodecName ?? "", raw->codecpar->codec_type,
-            language, title, raw->disposition);
+            language, title, raw->disposition)
+        {
+            CopyContainers = ContainerFormats.Where(container => CanCopyTrack(container, raw)).ToArray()
+        };
     }).ToArray();
+
+    private static string FormatName(string container) => container switch
+    {
+        "mp4" => "mp4", "mkv" => "matroska", "vob" => "vob", "m2ts" => "mpegts",
+        _ => throw new RemuxExportException(RemuxExportError.UnsupportedContainer)
+    };
+
+    private static readonly string[] ContainerFormats = ["mp4", "mkv", "m2ts", "vob"];
+
+    /// <summary>该容器能否不转码保留轨道。</summary>
+    private static bool CanCopyTrack(string container, AVStream* stream)
+    {
+        var type = stream->codecpar->codec_type;
+        var codec = stream->codecpar->codec_id;
+        if (type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT)
+            return container == "mkv";
+        if (codec == AVCodecID.AV_CODEC_ID_NONE || type == AVMediaType.AVMEDIA_TYPE_SUBTITLE && !SupportsSubtitle(container, codec))
+            return false;
+        var format = FF.av_guess_format(FormatName(container), null!, null!);
+        return format != null && FF.avformat_query_codec(format, codec, 0) > 0 || SupportsNativeDiscTrack(container, codec);
+    }
+
+    // MKV 的 PGS 会补齐起点显示状态；其他位图格式仍需独立处理其显示集合。
+    private static bool SupportsSubtitle(string container, AVCodecID codec) =>
+        codec is AVCodecID.AV_CODEC_ID_MOV_TEXT or AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA or
+            AVCodecID.AV_CODEC_ID_SUBRIP or AVCodecID.AV_CODEC_ID_TEXT or AVCodecID.AV_CODEC_ID_WEBVTT ||
+        container is "mkv" or "vob" or "m2ts" &&
+        codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE;
 
     private static ExportModifiers Export(RemuxExportRequest request, IProgress<RemuxExportProgress>? progress,
         CancellationToken token, ExportTsCheckSession? checkSession = null, JoinerTranscodeService? normalizer = null)
@@ -86,11 +117,7 @@ internal sealed unsafe class RemuxExportService
             var first = prepared[0];
             // 独立 VOB 使用 MPEG-2 PS 复用器；不写需要配套 IFO 的 DVD-Video 导航包。
             FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null,
-                first.Segment.Settings.Container switch
-                {
-                    "mp4" => "mp4", "mkv" => "matroska", "vob" => "vob", "m2ts" => "mpegts",
-                    _ => throw new RemuxExportException(RemuxExportError.UnsupportedContainer)
-                }, temporary));
+                FormatName(first.Segment.Settings.Container), temporary));
             if (output == null)
                 throw new OutOfMemoryException();
             output->interrupt_callback = new AVIOInterruptCB { callback = interrupt };
@@ -441,12 +468,8 @@ internal sealed unsafe class RemuxExportService
                     starts[i] = start.Dts;
                     ends[i] = finish.Dts == long.MaxValue ? long.MaxValue : Ticks(finish.Time, stream->time_base);
                 }
-                // MKV 的 PGS 会补齐起点显示状态；其他位图格式仍需独立处理其显示集合。
                 if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
-                    stream->codecpar->codec_id is not (AVCodecID.AV_CODEC_ID_MOV_TEXT or AVCodecID.AV_CODEC_ID_ASS or
-                        AVCodecID.AV_CODEC_ID_SSA or AVCodecID.AV_CODEC_ID_SUBRIP or AVCodecID.AV_CODEC_ID_TEXT or AVCodecID.AV_CODEC_ID_WEBVTT) &&
-                    !(segment.Settings.Container is "mkv" or "vob" or "m2ts" &&
-                      stream->codecpar->codec_id is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE))
+                    !SupportsSubtitle(segment.Settings.Container, stream->codecpar->codec_id))
                     throw new RemuxExportException(RemuxExportError.UnsupportedTrack, $"#{stream->index}: {stream->codecpar->codec_id}");
             }
             ReopenAfterDvdEof();

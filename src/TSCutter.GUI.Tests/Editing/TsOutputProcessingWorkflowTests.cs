@@ -310,7 +310,7 @@ public sealed class TsOutputProcessingWorkflowTests
             var dialog = new RemuxExportOptionsViewModel();
             var input = new DiscInput(kind, "disc", 1, 1, TimeSpan.FromMinutes(1), []);
             dialog.Initialize(new RemuxExportSettings { Container = kind == DiscKind.Dvd ? "vob" : "m2ts", Disc = input },
-                Tracks(), false, notice);
+                Tracks(), kind == DiscKind.Dvd ? "vob" : "m2ts", true, notice);
             return dialog;
         }
 
@@ -332,7 +332,7 @@ public sealed class TsOutputProcessingWorkflowTests
             Dispatcher.UIThread.RunJobs();
             var hint = view.GetVisualDescendants().OfType<TextBlock>().Single(block => block.IsEffectivelyVisible &&
                 block.Text == LocalizationManager.Instance.String_TsTracks_ProcessingAvailable);
-            Assert.StartsWith("如有需要", hint.Text);
+            Assert.Contains("设置", hint.Text);
             var tip = Assert.IsType<TextBlock>(ToolTip.GetTip(hint));
             Assert.Equal(320, tip.MaxWidth);
         }

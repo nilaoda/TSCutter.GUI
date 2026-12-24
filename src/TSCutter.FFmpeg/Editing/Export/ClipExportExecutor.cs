@@ -21,6 +21,8 @@ internal static class ClipExportExecutor
         CancellationToken token, ExportTsCheckSession? check = null, TsProgramTableRecovery? tables = null,
         AudioRebuildSideFiles? sideFiles = null)
     {
+        if (plan.RemuxContainer is not null)
+            return await RemuxAsync(plan, progress, token, check, tables, sideFiles).ConfigureAwait(false);
         var service = ExportModifiers.None;
         var output = await AudioRebuildExport.RunAsync(plan.SourcePath, plan.OutputPath, plan.AudioRebuild,
             plan.ExcludedPids, plan.OutputProcessing, check, async session =>
@@ -30,15 +32,51 @@ internal static class ClipExportExecutor
         return service | output;
     }
 
+    /// <summary>剪出的 TS 经内存管道直接封装，同时交给检测会话；独立音轨文件由本方法或 <paramref name="sideFiles"/> 的宿主发布。</summary>
+    private static async Task<ExportModifiers> RemuxAsync(ClipExportPlan plan, ClipExportProgress progress,
+        CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, AudioRebuildSideFiles? sideFiles)
+    {
+        if (plan.AudioRebuild is { } rebuild)
+            ClipCutPlanning.CheckPcmContainer(rebuild, plan.RemuxContainer!, TsPacketLayout.Detect(plan.SourcePath, token).Extension);
+        var side = sideFiles ?? new AudioRebuildSideFiles(plan.OutputPath);
+        // 检测只看实际输出的轨道，此时先从剪辑流中删去排除的轨道；不检测时由封装器按 PID 排除。
+        var strip = check is not null && plan.ExcludedPids.Count > 0;
+        try
+        {
+            var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
+                (stream, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip),
+                ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (sideFiles is null)
+                side.Publish(token);
+            return written | (mux.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
+        }
+        catch
+        {
+            if (sideFiles is null)
+                side.Discard();
+            throw;
+        }
+    }
+
+    /// <summary>重新写出同一剪辑以寻找 AV3A 配置；不重建音轨，也不写出独立音轨文件。</summary>
+    internal static Func<Stream, CancellationToken, Task> ConfigurationWriter(ClipExportPlan plan, TsProgramTableRecovery? tables)
+    {
+        var cut = plan with { AudioRebuild = null };
+        return (stream, token) => WriteAsync(cut, new ClipExportProgress(), token, null, tables, stream);
+    }
+
+    /// <param name="stripExcluded">写出的流中不含排除的轨道；为 false 时可能仍含它们，由封装器排除。</param>
     public static async Task<ExportModifiers> WriteTransportAsync(ClipExportPlan plan, Stream transport,
-        AudioRebuildSideFiles sideFiles, ClipExportProgress progress, CancellationToken token)
+        AudioRebuildSideFiles sideFiles, ClipExportProgress progress, CancellationToken token, TsProgramTableRecovery? tables,
+        bool stripExcluded = false)
     {
         if (!plan.CanWriteTransport)
             throw new InvalidOperationException("This export does not produce a transport stream.");
         // 仅选择轨道时由下游封装器按源 PID 排除；重建音轨时在重组流内排除。
-        if (plan.AudioRebuild is not { HasWork: true })
+        if (plan.AudioRebuild is not { HasWork: true } && !(stripExcluded && plan.ExcludedPids.Count > 0))
         {
-            var service = await WriteAsync(plan, progress, token, null, null, transport).ConfigureAwait(false);
+            var service = await WriteAsync(plan, progress, token, null, tables, transport).ConfigureAwait(false);
             return service | (plan.Route == ClipExportRoute.FrameAccurate && plan.ExcludedPids.Count > 0
                 ? ExportModifiers.TracksSelected : ExportModifiers.None);
         }
@@ -47,7 +85,7 @@ internal static class ClipExportExecutor
         var output = await AudioRebuildExport.RunToStreamAsync(plan.SourcePath, plan.AudioRebuild, plan.ExcludedPids,
             sideFiles, transport, async stream =>
             {
-                modifiers = await WriteAsync(plan, progress, token, null, null, stream).ConfigureAwait(false);
+                modifiers = await WriteAsync(plan, progress, token, null, tables, stream).ConfigureAwait(false);
             }).ConfigureAwait(false);
         return modifiers | output;
     }
