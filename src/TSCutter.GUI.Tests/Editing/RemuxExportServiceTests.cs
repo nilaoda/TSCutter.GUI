@@ -4,6 +4,7 @@ using Xunit;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
+using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels.Editing;
 
@@ -56,6 +57,74 @@ public sealed class RemuxExportServiceTests
         AVStream first = new() { codecpar = &codec };
         AVStream other = new() { codecpar = &codec, sample_aspect_ratio = new AVRational { num = 4, den = 3 } };
         Assert.StartsWith("sample aspect ratio", RemuxExportService.StreamMismatch(&first, &other, compareMetadata: false));
+    }
+
+    [NativeMediaTheory]
+    [InlineData(true, 6, 0UL, 6, 0x60FUL, true)]
+    [InlineData(true, 6, 0x60FUL, 6, 0UL, true)]
+    [InlineData(true, 6, 0x3FUL, 6, 0x60FUL, false)]
+    [InlineData(true, 2, 0UL, 6, 0x60FUL, false)]
+    [InlineData(false, 6, 0UL, 6, 0x60FUL, false)]
+    public unsafe void UnknownChannelLayoutIsCompatibleOnlyWithinTheSameTrack(bool sameTrack, int firstChannels, ulong firstMask,
+        int otherChannels, ulong otherMask, bool compatible)
+    {
+        // 掩码为 0 表示只知道声道数、布局未知。
+        AVCodecParameters Parameters(int channels, ulong mask) => new()
+        {
+            codec_type = AVMediaType.AVMEDIA_TYPE_AUDIO, codec_id = AVCodecID.AV_CODEC_ID_AC3, sample_rate = 48000,
+            ch_layout = new AVChannelLayout
+            {
+                order = mask == 0 ? AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC : AVChannelOrder.AV_CHANNEL_ORDER_NATIVE,
+                nb_channels = channels, u = new AVChannelLayout_u { mask = mask }
+            }
+        };
+        var firstParameters = Parameters(firstChannels, firstMask);
+        var otherParameters = Parameters(otherChannels, otherMask);
+        AVStream first = new() { codecpar = &firstParameters };
+        AVStream other = new() { codecpar = &otherParameters };
+        Assert.Equal(compatible, RemuxExportService.StreamMismatch(&first, &other, compareMetadata: false, sameTrack) is null);
+    }
+
+    [NativeMediaTheory]
+    [InlineData(AVCodecID.AV_CODEC_ID_AC3, 2, 0x3UL)]
+    [InlineData(AVCodecID.AV_CODEC_ID_AC3, 3, 0UL)]
+    [InlineData(AVCodecID.AV_CODEC_ID_PCM_S16LE, 6, 0x3FUL)]
+    public unsafe void DefaultChannelLayoutIsNotGuessedForSelfDescribingAudio(AVCodecID codec, int channels, ulong expectedMask)
+    {
+        AVCodecParameters parameters = new()
+        {
+            codec_type = AVMediaType.AVMEDIA_TYPE_AUDIO, codec_id = codec,
+            ch_layout = new AVChannelLayout { order = AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC, nb_channels = channels }
+        };
+        RemuxCodecTag.FillChannelLayout(&parameters);
+        Assert.Equal(channels, parameters.ch_layout.nb_channels);
+        Assert.Equal(expectedMask, parameters.ch_layout.order == AVChannelOrder.AV_CHANNEL_ORDER_NATIVE ? parameters.ch_layout.u.mask : 0);
+    }
+
+    [RemuxExportFact]
+    public async Task MergeAcceptsAudioThatStartsLate()
+    {
+        const int delay = 14;
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var audio = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        foreach (var codec in new[] { AVCodecID.AV_CODEC_ID_MP2, AVCodecID.AV_CODEC_ID_AC3 })
+        {
+            // 第一段在音轨开始之前，第二段在音轨开始之后；两段读到的声道信息详细程度不同，仍是同一条音轨。
+            using var source = new TemporaryOutput("mkv");
+            var track = audio.Streams.First(stream => stream.CodecId == codec);
+            await muxer.ExportAsync(new(source.Path, "mkv",
+                [new(video, video.Streams[0], "", "", 0, false, false), new(audio, track, "", "", delay * 1000, false, false)]));
+            Assert.InRange(FirstPacketSeconds(source.Path)[1], delay - 0.1, delay + 0.1);
+            using var target = new TemporaryOutput("mkv");
+            await new RemuxExportService().ExportAsync(new(target.Path,
+                [new(source.Path, 0, 4, Settings("mkv", 0, 1)), new(source.Path, 20, 34, Settings("mkv", 0, 1))]));
+            var written = HashPackets(target.Path, 0, 100, streamIndex: 1);
+            Assert.InRange(FirstPacketSeconds(target.Path)[1], 4, 4.2);
+            var original = HashPackets(source.Path, 20, 34, streamIndex: 1);
+            Assert.InRange(written.Length, original.Length, original.Length + 5);
+            Assert.Equal(original, written.Take(original.Length));
+        }
     }
 
     [Theory]

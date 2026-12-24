@@ -957,14 +957,15 @@ internal sealed unsafe class RemuxExportService
             if (normalizer?.Transcodes(i) == true)
                 continue;
             AVStream* a = first.Input.Streams[first.Streams[i]], b = other.Input.Streams[other.Streams[i]];
-            if (StreamMismatch(a, b, compareMetadata) is { } mismatch)
+            var sameTrack = first.Streams[i] == other.Streams[i] && first.Segment.SourcePath == other.Segment.SourcePath;
+            if (StreamMismatch(a, b, compareMetadata, sameTrack) is { } mismatch)
                 throw new RemuxExportException(RemuxExportError.IncompatibleStreams,
                     $"#{first.Streams[i]} / #{other.Streams[i]}: {mismatch}");
         }
     }
 
-    internal static string? StreamMismatch(AVStream* first, AVStream* other, bool compareMetadata = true) =>
-        GetStreamMismatch(first, other, compareMetadata) is { } mismatch ? DescribeMismatch(mismatch) : null;
+    internal static string? StreamMismatch(AVStream* first, AVStream* other, bool compareMetadata = true, bool sameTrack = false) =>
+        GetStreamMismatch(first, other, compareMetadata, sameTrack) is { } mismatch ? DescribeMismatch(mismatch) : null;
 
     internal static string DescribeMismatch(RemuxStreamMismatch mismatch) => mismatch switch
     {
@@ -982,7 +983,9 @@ internal sealed unsafe class RemuxExportService
         _ => throw new ArgumentOutOfRangeException(nameof(mismatch))
     };
 
-    internal static RemuxStreamMismatch? GetStreamMismatch(AVStream* first, AVStream* other, bool compareMetadata = true)
+    /// <param name="sameTrack">两者是否为同一文件中的同一条轨道。</param>
+    internal static RemuxStreamMismatch? GetStreamMismatch(AVStream* first, AVStream* other, bool compareMetadata = true,
+        bool sameTrack = false)
     {
         var x = first->codecpar;
         var y = other->codecpar;
@@ -997,7 +1000,7 @@ internal sealed unsafe class RemuxExportService
             if ((long)a.num * b.den != (long)b.num * a.den)
                 return new RemuxStreamMismatch.SampleAspect(a.num, a.den, b.num, b.den);
         }
-        if (x->sample_rate != y->sample_rate || FF.av_channel_layout_compare(&x->ch_layout, &y->ch_layout) != 0)
+        if (x->sample_rate != y->sample_rate || !SameChannels(x, y, sameTrack))
             return new RemuxStreamMismatch.AudioFormat(x->sample_rate, x->ch_layout.nb_channels, y->sample_rate, y->ch_layout.nb_channels);
         if (x->format != y->format || x->profile != y->profile || x->level != y->level ||
             x->block_align != y->block_align || x->frame_size != y->frame_size ||
@@ -1023,6 +1026,16 @@ internal sealed unsafe class RemuxExportService
         }
         return null;
     }
+
+    /// <summary>
+    /// 容器只记声道数时，声道布局要读到音频包才能得知。音轨较晚才开始时，位置靠前的片段读不到音频，布局仍为未知；
+    /// 同一条轨道的未知布局不视为不同，声道数仍须一致。不同文件的布局可能确实不同，未知时不能当作相同。
+    /// </summary>
+    private static bool SameChannels(AVCodecParameters* first, AVCodecParameters* other, bool sameTrack) =>
+        FF.av_channel_layout_compare(&first->ch_layout, &other->ch_layout) == 0 ||
+        sameTrack && first->ch_layout.nb_channels == other->ch_layout.nb_channels &&
+        (first->ch_layout.order == AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC ||
+         other->ch_layout.order == AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC);
 
     private static AVRational EffectiveSampleAspect(AVStream* stream)
     {
