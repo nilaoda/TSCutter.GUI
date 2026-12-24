@@ -431,7 +431,7 @@ internal static partial class McpTools
     private static string SupportText(FrameAccurateSupport support) => support switch
     {
         FrameAccurateSupport.Codec => "the video codec is not supported",
-        FrameAccurateSupport.Interlaced => "interlaced video is not supported",
+        FrameAccurateSupport.Interlaced => "this type of interlaced video is not supported",
         FrameAccurateSupport.PixelFormat => "the pixel format is not supported",
         FrameAccurateSupport.Encoder => "no matching encoder is available",
         FrameAccurateSupport.Container => "the output container cannot hold these tracks",

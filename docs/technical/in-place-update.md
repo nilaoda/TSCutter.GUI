@@ -43,6 +43,9 @@ skipped / 4 failed on Windows (host and VM) and 1031 passed / 237 skipped /
 environment-only (localized decimal separator and missing FFmpeg runtime DLLs),
 not related to this feature.
 
+The sections below are the original design, written before the implementation. "Current"
+there means the state at that time, and names and line numbers may have changed since.
+
 ## 1. Current behavior
 
 The update feature today is deliberately small: it detects a newer version and

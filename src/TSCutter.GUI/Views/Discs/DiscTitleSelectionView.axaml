@@ -26,14 +26,11 @@
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
-        <StackPanel Grid.Row="3" Spacing="8">
-            <TextBlock Text="{DynamicResource String.Disc.ProjectNotice}" TextWrapping="Wrap" Opacity="0.7" />
-            <Border Classes="dialog-footer">
-                <StackPanel Classes="dialog-actions">
-                    <Button Classes="dialog-action" Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" IsDefault="True" />
-                    <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
-                </StackPanel>
-            </Border>
-        </StackPanel>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Classes="dialog-action" Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" IsDefault="True" />
+                <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>
