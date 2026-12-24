@@ -1033,8 +1033,9 @@ public sealed class RemuxExportServiceTests
         using var target = new TemporaryOutput("mp4");
         await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path,
             [new(source, 0, null, settings)]));
-        Assert.Equal(HashPackets(source, settings.TimelineOriginSeconds, double.MaxValue, audio.Index),
-            HashPackets(target.Path, 0, double.MaxValue, 1));
+        // 素材可能以开放 GOP 开头：首个关键帧之前显示的前导画面缺少参考帧，画面与声音都从关键帧开始。
+        var start = Assert.Single(VideoKeyframeTimes(source, 1));
+        Assert.Equal(HashPackets(source, start, double.MaxValue, audio.Index), HashPackets(target.Path, 0, double.MaxValue, 1));
         AssertAv3aParameters(source, audio.Index, target.Path);
         AssertMonotonicDts(target.Path);
         using var mkv = new TemporaryOutput("mkv");
