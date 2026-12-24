@@ -25,6 +25,33 @@ public sealed class VideoBitstreamTests
         Assert.Equal(expected, data);
     }
 
+    /// <summary>只去掉首个切片前带 x264 标识的说明，其他 SEI、参数集和切片保持不变；没有说明时不改动数据。</summary>
+    [Fact]
+    public void RemovesOnlyTheX264Info()
+    {
+        byte[] id = [0xDC, 0x45, 0xE9, 0xBD, 0xE6, 0xD9, 0x48, 0xB7, 0x96, 0x2C, 0xD8, 0x20, 0xD9, 0x23, 0xEE, 0xEF];
+        byte[] info = [0x06, 0x05, 0xFF, 0x2D, .. id, .. Enumerable.Repeat((byte)'x', 284), 0x80];
+        byte[] otherText = [0x06, 0x05, 0x12, .. id.Reverse(), 0x41, 0x42, 0x80];
+        byte[] recovery = [0x06, 0x06, 0x01, 0xC4, 0x80];
+        foreach (var (input, expected) in new[]
+                 {
+                     (AnnexB(info, Nals[2]), AnnexB(Nals[2])),
+                     (AnnexB(Nals[0], Nals[1], recovery, info, otherText, Nals[2]), AnnexB(Nals[0], Nals[1], recovery, otherText, Nals[2])),
+                     (AnnexB(recovery, otherText, Nals[2]), AnnexB(recovery, otherText, Nals[2])),
+                     ([], [])
+                 })
+        {
+            var data = input.ToArray();
+            Assert.Equal(expected, data[..VideoBitstream.RemoveX264Info(data)]);
+        }
+        // 截断的说明不会越界，也不会被当成完整说明去掉。
+        for (var length = 1; length < 20; length++)
+        {
+            var data = AnnexB(info[..length]);
+            Assert.Equal(data.Length, VideoBitstream.RemoveX264Info(data.ToArray()));
+        }
+    }
+
     [Fact]
     public void InvalidLengthThrowsWithoutModifyingData()
     {

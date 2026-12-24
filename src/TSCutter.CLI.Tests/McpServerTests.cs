@@ -839,7 +839,7 @@ public sealed class McpServerTests : IDisposable
     }
 
     /// <summary>
-    /// 写出的剪辑点与工程经 export 工具导出，都与 cut --range 剪同一范围的输出相同（逐帧剪辑时只有编码参数说明不同）；
+    /// 写出的剪辑点与工程经 export 工具导出，都与 cut --range 剪同一范围的输出逐字节相同；
     /// 导出结果列出输出文件与保留的范围，片段待核对的告警随结果返回。
     /// </summary>
     [FFmpegMediaFact]
@@ -872,17 +872,7 @@ public sealed class McpServerTests : IDisposable
                 if (extension == ".tscut")
                     Assert.Contains("selected clips have boundaries that were placed by time and not yet checked", report);
 
-                var cut = File.ReadAllBytes(output);
-                Assert.Equal(range.Length, cut.Length);
-                // 逐帧剪辑重新编码时，x264 写入码流的参数说明中 VBV 缓冲大小按片段时长估算：--range 以不保留的下一帧为终点，
-                // 剪辑点以保留的最后一帧为终点，估算值略有不同。除这些参数说明所在的包外，其余字节相同。
-                for (var offset = 0; offset < range.Length; offset += 188)
-                {
-                    var expected = range.AsSpan(offset, 188);
-                    var actual = cut.AsSpan(offset, 188);
-                    Assert.True(expected.SequenceEqual(actual) || frameAccurate && expected.IndexOf("vbv_bufsize="u8) >= 0 &&
-                        actual.IndexOf("vbv_bufsize="u8) >= 0, $"{extension}, frame-accurate: {frameAccurate}, packet {offset / 188}");
-                }
+                Assert.True(range.AsSpan().SequenceEqual(File.ReadAllBytes(output)), $"{extension}, frame-accurate: {frameAccurate}");
             }
         }
     }

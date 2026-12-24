@@ -17,6 +17,10 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_grow_packet(AVPacket* packet, int growBy);
 
+    [LibraryImport("tscutter.avcodec", EntryPoint = "av_shrink_packet")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void av_shrink_packet(AVPacket* packet, int size);
+
     [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_find_encoder_by_name", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial AVCodec* avcodec_find_encoder_by_name(string name);

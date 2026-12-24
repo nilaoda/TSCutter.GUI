@@ -585,6 +585,17 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         _ => null
     };
 
+    /// <summary>
+    /// 去掉 x264 随首个画面写入的编码参数说明，否则媒体信息工具会把重编码段的参数当成整条视频的编码参数。
+    /// 复制区中源视频自带的说明不受影响。
+    /// </summary>
+    internal static void RemoveEncoderInfo(AVPacket* packet)
+    {
+        var size = VideoBitstream.RemoveX264Info(new Span<byte>(packet->data, packet->size));
+        if (size != packet->size)
+            FF.av_shrink_packet(packet, size);
+    }
+
     /// <summary>送入解码帧；帧的显示时间戳保持源时间基。</summary>
     public void Send(AVFrame* frame, EncodedPacketHandler write, bool forceKey = false)
     {
@@ -630,6 +641,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
                 throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, FFmpegException.FromErrorCode(result).Message);
             try
             {
+                if (context->codec_id == AVCodecID.AV_CODEC_ID_H264)
+                    RemoveEncoderInfo(packet);
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
                 write(packet);

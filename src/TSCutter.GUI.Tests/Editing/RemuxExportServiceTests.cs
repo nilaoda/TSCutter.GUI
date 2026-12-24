@@ -806,6 +806,7 @@ public sealed class RemuxExportServiceTests
         Assert.Equal(3, frames.Count);
         Assert.Equal(0, frames[0].Time, 3);
         Assert.Equal(0.08, frames[^1].Time, 3);
+        Assert.Equal(0, FrameAccurateExportTests.EncoderSettingsCount(target.Path));
     }
 
     [RemuxExportFact]
