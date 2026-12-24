@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
 using Xunit;
+using TSCutter.Core.Media;
+using TSCutter.FFmpeg.Editing.AudioRebuild;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
@@ -228,6 +231,69 @@ public sealed class RemuxExportServiceTests
                 continue;
             Assert.InRange(FirstPacketSeconds(target.Path)[1], 13.9, 14.1);
             Assert.Equal(expected, HashPackets(target.Path, 0, 200, streamIndex: 1).Length);
+        }
+    }
+
+    /// <summary>
+    /// 剪辑时把三条立体声合并为 5.1 再换封装：其他音轨或合并的来源到探测范围之后才有数据时都能导出，
+    /// 独立 FLAC 只写出一份。
+    /// </summary>
+    [NativeMediaTheory(group: "remux")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RebuiltAudioIsRemuxedWhenTracksStartLate(bool rebuiltStartsLate)
+    {
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var stereo = await muxer.ProbeAsync(Fixture("channel-merge.ts"));
+        var other = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        var directory = Directory.CreateTempSubdirectory("tscutter-rebuild-").FullName;
+        try
+        {
+            var (stereoOffset, otherOffset) = rebuiltStartsLate ? (14_000, 0) : (0, 14_000);
+            var source = Path.Combine(directory, "source.ts");
+            await muxer.ExportAsync(new(source, "ts",
+            [
+                new(video, video.Streams[0], "", "", 0, false, false),
+                .. stereo.Streams.Where(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_MP2)
+                    .Select(stream => new MediaMuxTrack(stereo, stream, "", "", stereoOffset, false, false)),
+                new(other, other.Streams.First(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_AAC), "", "", otherOffset, false, false)
+            ]));
+            // MPEG 音频在读到帧之前不能确定是哪一层，这里按“不是 AAC 的音轨”选取。
+            var pids = (await muxer.ProbeAsync(source)).Streams
+                .Where(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO && stream.CodecId != AVCodecID.AV_CODEC_ID_AAC)
+                .Select(stream => stream.Pid!.Value).ToArray();
+            Assert.Equal(3, pids.Length);
+            var rebuild = AudioRebuildPlan.Create([],
+            [
+                new ChannelMergeSettings
+                {
+                    ProgramId = 1, Merge = true, Sources = [.. pids.Select(pid => new ChannelMergeSource { Pid = pid })],
+                    Outputs = [new AudioOutput { Codec = AudioOutputCodec.Ac3 }, new AudioOutput { Codec = AudioOutputCodec.Flac }]
+                }
+            ]);
+
+            var target = Path.Combine(directory, "out.mkv");
+            var sideFiles = new AudioRebuildSideFiles(target);
+            await ClipExportTask.TsSingle("cut", source, target, 0, -1, null, 0, null, rebuild, null, remuxContainer: "mkv")
+                .Run(sideFiles, null, CancellationToken.None);
+            sideFiles.Publish();
+
+            Assert.Equal(["out.51.flac", "out.mkv", "source.ts"],
+                Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            using var output = InterruptibleInputFormatContext.Open(target, static () => false);
+            output.LoadStreamInfo();
+            Assert.Equal([AVCodecID.AV_CODEC_ID_H264, AVCodecID.AV_CODEC_ID_AC3, AVCodecID.AV_CODEC_ID_AAC],
+                output.Streams.Select(stream => stream.Codecpar!.CodecId));
+            var starts = FirstPacketSeconds(target);
+            Assert.InRange(starts[1], stereoOffset / 1000d - 0.1, stereoOffset / 1000d + 0.2);
+            Assert.InRange(starts[2], otherOffset / 1000d - 0.1, otherOffset / 1000d + 0.2);
+            // 约 20 秒的 AC-3，每帧 32 毫秒。
+            Assert.InRange(HashPackets(target, 0, 200, streamIndex: 1).Length, 610, 630);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 

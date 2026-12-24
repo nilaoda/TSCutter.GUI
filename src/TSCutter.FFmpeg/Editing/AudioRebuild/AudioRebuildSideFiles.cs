@@ -15,6 +15,9 @@ internal sealed class AudioRebuildSideFiles(string outputPath, bool hostTracksOw
 
     public string OutputPath { get; } = outputPath;
 
+    /// <summary>不写出独立文件：重新生成同一剪辑来查找轨道参数时使用，其余输出不变。</summary>
+    public bool Discards { get; init; }
+
     public string CreateTemporary(string final, string sourcePath)
     {
         var access = MediaFileAccessHost.Current;

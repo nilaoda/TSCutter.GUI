@@ -46,7 +46,7 @@ internal static class ClipExportExecutor
             var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
                 (stream, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip),
                 ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check,
-                plan.AudioRebuild is { HasWork: true }, token).ConfigureAwait(false);
+                plan.AudioRebuild?.ReplacedPids, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (sideFiles is null)
                 side.Publish(token);
@@ -60,12 +60,10 @@ internal static class ClipExportExecutor
         }
     }
 
-    /// <summary>重新写出同一剪辑以寻找 AV3A 配置；不重建音轨，也不写出独立音轨文件。</summary>
-    internal static Func<Stream, CancellationToken, Task> ConfigurationWriter(ClipExportPlan plan, TsProgramTableRecovery? tables)
-    {
-        var cut = plan with { AudioRebuild = null };
-        return (stream, token) => WriteAsync(cut, new ClipExportProgress(), token, null, tables, stream);
-    }
+    /// <summary>重新写出同一剪辑以查找轨道参数；照样重建音轨，使各轨道与正在封装的一致，但不写出独立音轨文件。</summary>
+    internal static Func<Stream, CancellationToken, Task> ConfigurationWriter(ClipExportPlan plan, TsProgramTableRecovery? tables) =>
+        (stream, token) => WriteTransportAsync(plan, stream, new AudioRebuildSideFiles(plan.OutputPath) { Discards = true },
+            new ClipExportProgress(), token, tables);
 
     /// <param name="stripExcluded">写出的流中不含排除的轨道；为 false 时可能仍含它们，由封装器排除。</param>
     public static async Task<ExportModifiers> WriteTransportAsync(ClipExportPlan plan, Stream transport,

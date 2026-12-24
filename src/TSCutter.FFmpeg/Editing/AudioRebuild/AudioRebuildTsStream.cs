@@ -823,7 +823,8 @@ internal sealed class AudioRebuildTsRewriter
             foreach (var (output, source, flacSuffix) in spec.Outputs)
             {
                 string? flacPath = null;
-                if (output.Codec == AudioOutputCodec.Flac)
+                var separate = output.Codec == AudioOutputCodec.Flac;
+                if (separate && !setup.SideFiles.Discards)
                 {
                     var name = $"{baseName}{flacSuffix}.flac";
                     for (var n = 2; !flacNames.Add(name); n++)
@@ -832,7 +833,7 @@ internal sealed class AudioRebuildTsRewriter
                 }
                 var index = chains.Count;
                 chains.Add(new AudioOutputChain(output, index, source, flacPath));
-                if (flacPath is not null)
+                if (separate)
                     continue;
                 int pid;
                 if (reuseOriginalPid)

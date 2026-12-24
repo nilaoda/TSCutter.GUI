@@ -37,6 +37,8 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     private readonly int channels;
     private readonly ulong mask;
     private readonly FlacSideFileWriter? flac;
+    /// <summary>独立 FLAC 没有给出路径：不写文件，送入的数据直接忽略。</summary>
+    private readonly bool discards;
     private SwrContext* swr;
     private ulong swrMask;
     private int swrChannels;
@@ -62,8 +64,9 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         fifo = new List<float>[channels];
         for (var i = 0; i < channels; i++)
             fifo[i] = [];
-        if (output.Codec == AudioOutputCodec.Flac)
-            flac = new FlacSideFileWriter(flacPath ?? throw new ArgumentNullException(nameof(flacPath)), channels, mask);
+        discards = output.Codec == AudioOutputCodec.Flac && flacPath is null;
+        if (flacPath is not null)
+            flac = new FlacSideFileWriter(flacPath, channels, mask);
     }
 
     public AudioOutput Output => output;
@@ -91,6 +94,8 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     /// </summary>
     public void Push(Frame? source, int silentSamples, long pts90k, bool restart, Action<EncodedAudioUnit> emit)
     {
+        if (discards)
+            return;
         if (flac is not null)
         {
             PushFlac(source, silentSamples, pts90k);

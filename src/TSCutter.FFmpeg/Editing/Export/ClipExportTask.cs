@@ -125,7 +125,7 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
             var (result, written) = await ClipTransportRemuxer.RunAsync(inner.SourcePath, outputPath, container,
                 (transport, writeToken) => inner.WriteTransport!(transport, sideFiles, progress, writeToken),
                 inner.Plan is { } plan ? ClipExportExecutor.ConfigurationWriter(plan, inner.Job!.Tables) : null, inner.ExcludedPids, null,
-                inner.Plan?.AudioRebuild is { HasWork: true }, token)
+                inner.Plan?.AudioRebuild?.ReplacedPids, token)
                 .ConfigureAwait(false);
             return written | (result.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
         })

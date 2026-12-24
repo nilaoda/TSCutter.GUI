@@ -32,17 +32,18 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     /// <summary>
     /// 把顺序写出的剪辑 TS 封装为 <paramref name="container"/>。<paramref name="excludedPids"/> 是不输出的源 TS PID：
     /// 剪辑写出器保留源 PID，这些轨道不参与参数探测、配置恢复与容器检查，输出与先删去它们再封装相同。
+    /// <paramref name="replacedPids"/> 是被重建的音轨取代的源 PID，内容与源文件不同，不从源文件补全参数。
     /// </summary>
     internal Task<MediaMuxResult> ExportTransportAsync(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids = null,
-        Func<Stream>? reopenClip = null, bool rebuildsAudio = false) =>
+        Func<Stream>? reopenClip = null, IReadOnlyList<int>? replacedPids = null) =>
         Task.Run(() => ExportTransport(sourcePath, outputPath, container, transport, progress, token, excludedPids, reopenClip,
-                rebuildsAudio),
+                replacedPids),
             token);
 
     private MediaMuxResult ExportTransport(string sourcePath, string outputPath, string container, Stream transport,
         IProgress<MediaMuxProgress>? progress, CancellationToken token, IReadOnlyCollection<int>? excludedPids,
-        Func<Stream>? reopenClip, bool rebuildsAudio)
+        Func<Stream>? reopenClip, IReadOnlyList<int>? replacedPids)
     {
         excludedPids ??= [];
         var stamp = new FileInfo(sourcePath);
@@ -70,15 +71,15 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         var identified = LateAudioParameters.IdentifyFromSamples(input, kept.Select(stream => stream.Index), sourcePath, token);
         // 探测范围之后才有数据的音轨从另一份剪辑流取得参数；整个剪辑中都没有数据的音轨不输出。
         var emptyPids = new HashSet<int>();
-        if (reopenClip is null || rebuildsAudio)
+        if (reopenClip is null)
             LateAudioParameters.CompleteFromSamples(input, identified, sourcePath, token);
         else
         {
             var empty = LateAudioParameters.Complete(input, kept.Select(stream => stream.Index), reopenClip, token);
             emptyPids.UnionWith(kept.Where(stream => empty.Contains(stream.Index)).Select(stream => stream.Id));
             // 音轨在剪辑边界处可能只有不完整的一帧，参数从来源的其他位置取得。
-            LateAudioParameters.CompleteFromSamples(input, kept.Select(stream => stream.Index).Where(index => !empty.Contains(index)),
-                sourcePath, token);
+            LateAudioParameters.CompleteFromSamples(input, kept.Where(stream => !empty.Contains(stream.Index) &&
+                    replacedPids?.Contains(stream.Id) != true).Select(stream => stream.Index), sourcePath, token);
         }
         var source = DescribeSource(sourcePath, size, modified, input);
         var tracks = MediaMuxDefaults.WholeFile(source, emptyPids.Count == 0 ? excludedPids : [.. excludedPids, .. emptyPids]);
