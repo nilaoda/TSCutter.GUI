@@ -1554,9 +1554,9 @@
                                        ToolTip.Tip="{Binding PlaybackAudioStatusText}" />
                             <!-- 摘要放在保存按钮上方；窄窗口截断文字，不挤占播放操作。 -->
                             <Grid Grid.Row="0" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="6"
-                                  MaxWidth="240" Margin="34,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  Margin="34,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center"
                                   IsVisible="{Binding !IsPreviewingResult}">
-                                <TextBlock Text="{Binding SelectedClipsSummaryStr}" FontSize="11"
+                                <TextBlock Name="ClipSummaryText" Text="{Binding SelectedClipsSummaryStr}" FontSize="11"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            ToolTip.Tip="{Binding SelectedClipsSummaryStr}"
                                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
