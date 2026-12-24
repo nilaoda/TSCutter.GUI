@@ -343,6 +343,34 @@ public sealed class CutCommandTests : IDisposable
         }
     }
 
+    // AAC 每个 PES 的帧数不同，任意接缝处的音频都不能与上一段重叠，否则 MP4 无法写出。
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("--remove", "2:4")]
+    [InlineData("--remove", "2.5:4.2")]
+    [InlineData("--remove", "1:3", "5:7")]
+    [InlineData("", "0:2", "4:6", "8:10")]
+    [InlineData("", "1:4", "6:9")]
+    public async Task JoinedAudioNeverOverlaps(string mode, params string[] ranges)
+    {
+        string[] arguments = [.. ranges.SelectMany(range => new[] { "--range", range }), .. mode.Length > 0 ? new[] { mode } : []];
+        foreach (var name in new[] { "joined.mp4", "joined.ts" })
+        {
+            var result = await RunAsync(["cut", Fixture("h264.ts"), "-o", Out(name), .. arguments]);
+            Assert.True(result.ExitCode == 0, result.Error);
+            using var input = FormatContext.OpenInputUrl(Out(name));
+            input.LoadStreamInfo();
+            var audio = input.GetAudioStream();
+            var frame = 1024d / audio.Codecpar!.SampleRate;
+            double? previous = null;
+            foreach (var packet in input.ReadPackets().Where(packet => packet.StreamIndex == audio.Index))
+            {
+                var time = packet.Pts * audio.TimeBase.num / (double)audio.TimeBase.den;
+                Assert.True(previous is null || time - previous > frame * 0.9, $"{name}: {previous} {time}");
+                previous = time;
+            }
+        }
+    }
+
     [NativeMediaFact("frameaccurate")]
     public async Task AudioLanguagesThatCannotApplyAreRefusedBeforeWriting()
     {

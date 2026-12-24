@@ -87,18 +87,14 @@ public sealed partial class TsClipMergeAudioFrames
     {
         frame = default;
         const int fixedHeaderLength = 7;
-        if (data.Length < fixedHeaderLength || data[0] != 0xFF || (data[1] & 0xF6) != 0xF0)
+        if (!TryAdtsHeader(data, out var length, out var samples, out var sampleRate))
             return false;
-        ReadOnlySpan<int> sampleRates = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000,
-            22_050, 16_000, 12_000, 11_025, 8_000, 7_350];
-        var rateIndex = (data[2] >> 2) & 15;
         var channelConfiguration = ((data[2] & 1) << 2) | (data[3] >> 6);
         // 声道配置为 0 时可能沿用此前的 PCE，仅凭 ADTS 头无法确认剪切后能否独立解码。
-        if (rateIndex >= sampleRates.Length || (requireChannelConfiguration && channelConfiguration == 0))
+        if (requireChannelConfiguration && channelConfiguration == 0)
             return false;
 
-        var length = ((data[3] & 3) << 11) | (data[4] << 3) | (data[5] >> 5);
-        var blocks = (data[6] & 3) + 1;
+        var blocks = samples / 1024;
         var hasCrc = (data[1] & 1) == 0;
         // 启用 CRC 时，头部含后续各数据块的位置和一个 CRC。若有多个数据块，每块末尾还各有两字节 CRC。
         var headerLength = fixedHeaderLength + (hasCrc ? 2 * blocks : 0);
@@ -118,8 +114,25 @@ public sealed partial class TsClipMergeAudioFrames
                 previousPosition = position;
             }
         }
-        frame = new(length, sampleRates[rateIndex], blocks * 1024);
+        frame = new(length, sampleRate, samples);
         return true;
+    }
+
+    /// <summary>只读 ADTS 帧头，不要求帧完整；帧长包含帧头。</summary>
+    private static bool TryAdtsHeader(ReadOnlySpan<byte> data, out int length, out int samples, out int sampleRate)
+    {
+        length = samples = sampleRate = 0;
+        if (data.Length < 7 || data[0] != 0xFF || (data[1] & 0xF6) != 0xF0)
+            return false;
+        ReadOnlySpan<int> sampleRates = [96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000,
+            22_050, 16_000, 12_000, 11_025, 8_000, 7_350];
+        var rateIndex = (data[2] >> 2) & 15;
+        if (rateIndex >= sampleRates.Length)
+            return false;
+        length = ((data[3] & 3) << 11) | (data[4] << 3) | (data[5] >> 5);
+        samples = ((data[6] & 3) + 1) * 1024;
+        sampleRate = sampleRates[rateIndex];
+        return length > 7;
     }
 
     private static bool TryReadJoinMp2Frame(ReadOnlySpan<byte> data, out TsJoinAudioFrame frame)
