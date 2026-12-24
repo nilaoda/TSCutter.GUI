@@ -99,6 +99,8 @@ Examples:
   <data name="String.Check.Severity.Warning" xml:space="preserve"><value>Warning</value></data>
   <data name="String.Check.Severity.Error" xml:space="preserve"><value>Error</value></data>
   <data name="String.Check.EventLine" xml:space="preserve"><value>  {0} {1} time={6} PID={2} packet={3} offset={4}{5}</value></data>
+  <data name="String.Check.EventSeconds" xml:space="preserve"><value>{0} ({1} s)</value></data>
+  <data name="String.Check.OmittedEvents" xml:space="preserve"><value>  {0} more not listed</value></data>
   <data name="String.Check.Event.SyncLoss" xml:space="preserve"><value>TS sync loss</value></data>
   <data name="String.Check.Event.TrailingBytes" xml:space="preserve"><value>Incomplete trailing packet</value></data>
   <data name="String.Check.Event.TransportError" xml:space="preserve"><value>Transport error indicator</value></data>

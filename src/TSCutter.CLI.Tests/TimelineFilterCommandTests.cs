@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TSCutter.Core.IO;
 using Xunit;
 using static TSCutter.CLI.Tests.FilterTestPackets;
@@ -178,6 +179,73 @@ public sealed class TimelineFilterCommandTests : IDisposable
             streams.Add(((section[offset + 1] & 0x1F) << 8) | section[offset + 2]);
         Assert.Equal([0x0555, 0x0556], streams);
         AssertOnlyFiles("source.ts", "out.ts");
+    }
+
+    /// <summary>check 列出全部条目和每次时钟跳变的时长，结论写在列表之后。其他事件没有时长。</summary>
+    [Fact]
+    public async Task CheckListsEveryEntryWithTheSizeOfClockSteps()
+    {
+        RepairCommandTests.WriteStream(Source, 20, _ => true);
+        using (var stream = new FileStream(Source, FileMode.Append, FileAccess.Write))
+        {
+            var padding = MediaPacket(0x1FFF, 0);
+            for (var index = 0; index < 26; index++)
+            {
+                for (var count = 0; count < 300; count++)
+                    stream.Write(padding);
+                // 前 25 次间隔 20 秒，最后一次倒退 300 秒；末尾跳过一个连续计数。
+                stream.Write(ClockPacket(index == 25 ? 26 : index, 90_000_000 + (index == 25 ? 24 * 1_800_000L - 27_000_000 : index * 1_800_000L)));
+            }
+        }
+
+        var report = (await RunAsync(ExitCodes.CheckFoundErrors, CancellationToken.None, "check", Source)).Output.Report();
+        var rows = report.Rows("events").ToArray();
+        Assert.True(rows.Length > 25);
+        var jumps = rows.Where(row => row.GetProperty("type").GetString() == "pcrjump").ToArray();
+        Assert.True(jumps.Length >= 24);
+        Assert.All(jumps.Skip(1), row => Assert.Equal(20, row.GetProperty("seconds").GetDouble(), 3));
+        Assert.Equal(0, report.Number("omitted_events"));
+
+        var text = (await RunAsync(ExitCodes.CheckFoundErrors, CancellationToken.None, "check", Source, "--format", "text")).Output;
+        Assert.Contains("PCR jump (20.000 s) time=", text);
+        Assert.Equal(rows.Length, text.Split('\n').Count(line => line.Contains(" PID=")));
+        Assert.True(text.IndexOf("Verdict", StringComparison.Ordinal) > text.LastIndexOf(" PID=", StringComparison.Ordinal));
+        Assert.DoesNotContain("more not listed", text);
+
+        RepairCommandTests.WriteStream(Target, 20, _ => true);
+        using (var stream = new FileStream(Target, FileMode.Append, FileAccess.Write))
+        {
+            stream.Write(ClockPacket(0, 90_000_000));
+            stream.Write(ClockPacket(5, 63_000_000));
+        }
+        report = (await RunAsync(ExitCodes.CheckFoundErrors, CancellationToken.None, "check", Target)).Output.Report();
+        Assert.Equal(0, report.Number("omitted_events"));
+        Assert.Equal(300, report.Rows("events").Single(row => row.GetProperty("type").GetString() == "pcrbackward")
+            .GetProperty("seconds").GetDouble(), 3);
+        Assert.Contains(report.Rows("events"), row => row.GetProperty("type").GetString() == "continuitygap" &&
+                                                      row.GetProperty("seconds").ValueKind == JsonValueKind.Null);
+    }
+
+    /// <summary>损坏极多的文件只保存前 20,000 条，check 说明其余还有多少条。</summary>
+    [Fact]
+    public async Task CheckReportsEntriesBeyondTheStorageLimit()
+    {
+        const int packets = 20_100;
+        using (var stream = new FileStream(Source, FileMode.Create, FileAccess.Write))
+            for (var index = 0; index < packets; index++)
+            {
+                // 每个 PID 相隔 300 个包才再出现一次，超过合并范围，各占一条。
+                var packet = MediaPacket(0x100 + index % 300, index / 300);
+                packet[1] |= 0x80;
+                stream.Write(packet);
+            }
+
+        var report = (await RunAsync(ExitCodes.CheckFoundErrors, CancellationToken.None, "check", Source)).Output.Report();
+        Assert.Equal(20_000, report.Rows("events").Count());
+        var omitted = report.Number("omitted_events");
+        Assert.True(omitted >= packets - 20_000);
+        var text = (await RunAsync(ExitCodes.CheckFoundErrors, CancellationToken.None, "check", Source, "--format", "text")).Output;
+        Assert.Contains($"{omitted} more not listed", text);
     }
 
     /// <summary>丢包处时钟向前跳 20 秒且没有回来：不算可修复的问题，在 JSON 和文本报告中单独列出位置与时长。</summary>
