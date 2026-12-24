@@ -218,7 +218,6 @@ public sealed class ProjectRecoveryWorkflowTests
                 Assert.True(await LoadVideoAsync(first));
                 await first.AddClipCommand.ExecuteAsync(null);
                 await RemoveModeWorkflowTests.Settle();
-                first.SelectAllClipsCommand.Execute(null);
                 await first.AddToJoinerCommand.ExecuteAsync(null);
                 Assert.True(first.HasUnsavedProjectChanges);
 

@@ -119,8 +119,8 @@ internal static partial class McpTools
             "by_name" => TimelineExportMode.ByName,
             var other => throw new McpToolException($"mode must be merge, separate or by_name, not {other}.")
         };
-        if (clips.Length > 0 && !ProjectExportPlanner.TryParseClipNumbers(clips[0], out _))
-            throw new McpToolException($"clips must be numbers from 1 separated by commas, or ranges such as 2-5, not {clips[0]}.");
+        if (clips.Length > 0 && !ProjectExportPlanner.IsValidClipChoice(clips[0]))
+            throw new McpToolException($"clips must be numbers from 1 separated by commas, or ranges such as 2-5, or \"all\", not {clips[0]}.");
         var project = string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase);
         if (!project && (clips.Length > 0 || names.Count > 0 || mode != TimelineExportMode.Merge))
             throw new McpToolException("clips, names and mode only apply to a project (.tscut).");
@@ -189,8 +189,11 @@ internal static partial class McpTools
                     : [new TimelineOutput(output, ProjectExportPlanner.SelectTimelineClips(loaded, selection))];
                 var review = outputs.Sum(timeline => timeline.Clips.Count(clip => clip.NeedsBoundaryReview));
                 if (review > 0)
-                    notes.Add($"{review} selected clips have boundaries that were placed by time and not yet checked in the desktop app; " +
+                    notes.Add($"{review} exported clips have boundaries that were placed by time and not yet checked in the desktop app; " +
                               "they are exported as saved.");
+                // 未指定片段时只导出勾选的片段，说明漏下了几个，免得调用方以为导出了全部。
+                if (clips.Length == 0 && names.Count == 0 && loaded.Clips.Count(clip => !clip.IsSelected) is var left and > 0)
+                    notes.Add((left == 1 ? "1 clip is" : $"{left} clips are") + " not selected for export in the project and left out; pass clips \"all\" to export every clip.");
                 groups = outputs.Select(timeline => timeline.Clips.Select(clip => loaded.Clips.IndexOf(clip) + 1).ToArray()).ToArray();
                 protectedPaths = ProjectExportPlanner.ProtectedPaths(file, loaded);
                 plans = await ProjectExportPlanner.PlanTimelineAsync(loaded, outputs, options, token).ConfigureAwait(false);
@@ -510,9 +513,9 @@ internal static partial class McpTools
         {
             ClipExportPlanError.NoTimeline => "The project has no timeline clips; it only has queued exports, which export does not run.",
             ClipExportPlanError.NoClips => "The project timeline has no clips.",
-            ClipExportPlanError.NoSelection => "No clip is selected on the project timeline; choose clips with clips or names.",
+            ClipExportPlanError.NoSelection => "No clip is selected for export on the project timeline; choose clips with clips (\"all\" for every clip) or names.",
             ClipExportPlanError.InvalidClipNumbers =>
-                $"clips must be numbers from 1 separated by commas, or ranges such as 2-5, not {arguments[0]}.",
+                $"clips must be numbers from 1 separated by commas, or ranges such as 2-5, or \"all\", not {arguments[0]}.",
             ClipExportPlanError.ClipNotFound => $"There is no clip {arguments[0]}; the project has {arguments[1]} clips.",
             ClipExportPlanError.ClipNameNotFound => ((string)arguments[1]).Length > 0
                 ? $"No clip is named \"{arguments[0]}\". Clip names in the project: {arguments[1]}"

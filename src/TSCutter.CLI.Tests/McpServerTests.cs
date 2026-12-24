@@ -870,11 +870,38 @@ public sealed class McpServerTests : IDisposable
                 Assert.Equal(output, (string?)json["output"]);
                 Assert.Equal(new FileInfo(output).Length, (long?)json["output_bytes"]);
                 if (extension == ".tscut")
-                    Assert.Contains("selected clips have boundaries that were placed by time and not yet checked", report);
+                    Assert.Contains("exported clips have boundaries that were placed by time and not yet checked", report);
 
                 Assert.True(range.AsSpan().SequenceEqual(File.ReadAllBytes(output)), $"{extension}, frame-accurate: {frameAccurate}");
             }
         }
+    }
+
+    /// <summary>一段录像里的两集：各片段按集命名，未勾选的片段留在工程中但不导出，按名称一次写出每集一个文件。</summary>
+    [FFmpegMediaFact]
+    public async Task EpisodesAreExportedByNameWithoutTheUnselectedClips()
+    {
+        LoadFFmpeg();
+        var project = Path.Combine(_directory, "evening.tscut");
+        var written = await CallAsync("write_project", new
+        {
+            path = FFmpegMediaFactAttribute.Sample, output = project, precision = "keyframe",
+            clips = new object[]
+            {
+                new { start = 0, end = 2, name = "Episode 1" }, new { start = 3, end = 5, name = "Episode 1" },
+                new { start = 5.5, end = 6.5, name = "Trailer", selected = false }, new { start = 7, end = 9, name = "Episode 2" }
+            }
+        });
+        Assert.True(written.IsError != true, Text(written));
+        Assert.Contains("Selected clips: 3", Text(await CallAsync("read_project", new { file = project })));
+
+        var folder = Directory.CreateDirectory(Path.Combine(_directory, "episodes")).FullName;
+        var exported = await CallAsync("export", new { file = project, output = folder, mode = "by_name" });
+        Assert.StartsWith($"Exported 2 file(s) to {folder}.", Text(exported));
+        Assert.Contains("1 clip is not selected for export", Text(exported));
+        Assert.Equal(["Episode 1.ts", "Episode 2.ts"], Directory.EnumerateFiles(folder).Select(Path.GetFileName).Order());
+        exported = await CallAsync("export", new { file = project, output = folder, mode = "by_name", clips = "all", overwrite = true });
+        Assert.StartsWith($"Exported 3 file(s) to {folder}.", Text(exported));
     }
 
     /// <summary>
@@ -946,7 +973,9 @@ public sealed class McpServerTests : IDisposable
                 clips = new[] { new { start_pts = "90000" } } }, "clips[0].start_pts must be an integer pts"),
             ("write_project", new { path = sample, output = Path.Combine(_directory, "g.tscut"),
                 clips = new[] { new { start = 1.0, note = "x" } } },
-                "clips[0] has an unknown field \"note\"; the fields of a clip are start, start_pts, end, end_pts, name, notes."),
+                "clips[0] has an unknown field \"note\"; the fields of a clip are start, start_pts, end, end_pts, name, notes, selected."),
+            ("write_clip_points", new { path = sample, output = Path.Combine(_directory, "h.tscutpoints"),
+                clips = new[] { new { start = 1.0, selected = false } } }, "clips[0] has an unknown field \"selected\""),
             ("media_info", new { path = Path.Combine(_directory, "missing.ts") }, "File not found"),
             ("write_clip_points", new { path = sample, output, clips = new[] { new { start = 1 } } }, "already exists"),
             ("write_clip_points", new { path = sample, output = "clips.tscutpoints", clips = new[] { new { start = 1 } } },

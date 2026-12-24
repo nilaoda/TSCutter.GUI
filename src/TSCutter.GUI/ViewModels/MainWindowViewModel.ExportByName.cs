@@ -19,7 +19,7 @@ public partial class MainWindowViewModel
     private bool CanExportByName => CanExportAll;
 
     /// <summary>
-    /// 按名称导出全部片段：同名片段按起点顺序合并成一个以名称命名的文件，未命名的片段与分别导出相同，各写一个文件。
+    /// 按名称导出参与导出的片段：同名片段按起点顺序合并成一个以名称命名的文件，未命名的片段与分别导出相同，各写一个文件。
     /// 文件按每组最早的起点排序，写到与分别导出相同的输出目录。
     /// </summary>
     [RelayCommand(CanExecute = nameof(CanExportByName))]
@@ -28,7 +28,8 @@ public partial class MainWindowViewModel
         if (_videoInstance is not { } video)
             return;
         var strings = LocalizationManager.Instance;
-        var clips = Clips.ToArray();
+        var clips = Clips.Where(clip => clip.IsSelected).ToArray();
+        if (clips.Length == 0) return;
         var groups = ClipOutputNaming.GroupByName(clips, clip => clip.Name, clip => clip.StartTime)
             .Select(group => group.OrderBy(clip => clip.StartPosition).ToArray()).ToList();
         if (groups.FirstOrDefault(group => group.Length > 1 && !group.All(CanMergeClip)) is { } invalid)
@@ -62,7 +63,8 @@ public partial class MainWindowViewModel
         var dialogViewModel = _dialogService.CreateViewModel<OutputWindowViewModel>();
         dialogViewModel.SetBatchTasks(tasks);
         bool SourcesUnchanged() => ReferenceEquals(_videoInstance, video) && _exportSettingsRevision == exportRevision &&
-                                   Clips.SequenceEqual(clips) && clips.Select(ClipBoundary).SequenceEqual(boundaries);
+                                   Clips.Where(clip => clip.IsSelected).SequenceEqual(clips) &&
+                                   clips.Select(ClipBoundary).SequenceEqual(boundaries);
         if (!await ConfirmGradualRefreshExportAsync()) return;
         if (!await PrepareProgramTableExportAsync(dialogViewModel, selectionUnchanged: SourcesUnchanged)) return;
         if (!await PrepareTimestampNormalizationAsync(dialogViewModel, SourcesUnchanged)) return;

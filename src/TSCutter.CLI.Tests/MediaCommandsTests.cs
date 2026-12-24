@@ -108,7 +108,8 @@ public sealed class MediaCommandsTests : IDisposable
                 Clips = [.. new[] { 1.0, 4.0 }.Select(start => new ProjectClip
                 {
                     Name = $"part {start}", StartTime = start, EndTime = start + 2, StartPts = Pts(start), EndPts = Pts(start + 2),
-                    StartPosition = 0, EndPosition = 1, FrameAccurate = mode == ClipCutMode.FrameAccurate
+                    StartPosition = 0, EndPosition = 1, FrameAccurate = mode == ClipCutMode.FrameAccurate,
+                    IsSelected = true
                 })]
             };
             var path = Path.Combine(_directory, "project.tscut");
@@ -126,8 +127,6 @@ public sealed class MediaCommandsTests : IDisposable
 
             // 没有保存导出设置的工程（MCP 写出的）按扩展名输出全部轨道，放不下的轨道只在写 TS 时排除；分别导出保持来源格式。
             project.RemuxSettings = null;
-            foreach (var clip in project.Clips)
-                clip.IsSelected = true;
             await File.WriteAllTextAsync(path, CutterProjectFile.Serialize(project));
             var joined = Path.Combine(_directory, $"{mode}.ts");
             Assert.Contains("cannot hold these source tracks", (await RunAsync(0, "export", path, "-o", joined)).Error);

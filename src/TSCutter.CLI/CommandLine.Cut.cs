@@ -176,11 +176,11 @@ internal sealed partial class CLICommands
         var exportClips = new Option<string[]>("--clip")
         {
             Description = text.String_Export_ClipOption,
-            HelpName = "N[-M][,...]",
+            HelpName = "N[-M][,...]|all",
             Arity = ArgumentArity.ZeroOrMore
         };
         export.Options.Add(exportClips);
-        _checks.Add(exportClips, (value => ProjectExportPlanner.TryParseClipNumbers(value, out _) ? null : text.String_Export_InvalidClip(value),
+        _checks.Add(exportClips, (value => ProjectExportPlanner.IsValidClipChoice(value) ? null : text.String_Export_InvalidClip(value),
             false, true));
         var exportNames = new Option<string[]>("--name")
         {

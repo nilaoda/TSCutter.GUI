@@ -435,19 +435,20 @@ tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
 tscutter project night.tscut
 tscutter export night.tscut -o 第3集.ts --name 第3集
 tscutter export night.tscut --by-name --output-dir episodes
+tscutter export night.tscut --by-name --clip all --output-dir episodes
 tscutter export editing.tscut --separate --clip 1-4 --output-dir clips
 tscutter export editing.tscut --queue
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`-o` 把时间线上选中的片段写成一个文件，与桌面端合并导出相同：按素材中的位置排列，重叠或相接的片段只写一次。它采用工程的保留或删除模式、剪辑方式，以及保存的设置：节目、预览轨、只输出该节目、重封装设置、音频延迟（仅在启用时）和排除的 PID。工程中保存的杜比 E 解码和声道合并使用同一套共用代码。工程无法生成的输出扩展名是参数错误。TS 工程在桌面端把导出格式换成 MP4 或 MKV 时，按该格式导出会自动排除它无法保留的轨道并列出，与桌面端相同；用 `-o` 改为另一种格式时仍要求保留全部轨道，放不下时报错。
+`-o` 把时间线上勾选的片段写成一个文件，与桌面端合并导出相同：按素材中的位置排列，重叠或相接的片段只写一次。它采用工程的保留或删除模式、剪辑方式，以及保存的设置：节目、预览轨、只输出该节目、重封装设置、音频延迟（仅在启用时）和排除的 PID。工程中保存的杜比 E 解码和声道合并使用同一套共用代码。工程无法生成的输出扩展名是参数错误。TS 工程在桌面端把导出格式换成 MP4 或 MKV 时，按该格式导出会自动排除它无法保留的轨道并列出，与桌面端相同；用 `-o` 改为另一种格式时仍要求保留全部轨道，放不下时报错。
 
-`tscutter project` 只查看工程、不导出，与只给工程的 `export` 相同：显示来源、模式、剪辑精度、合并条目和队列，以及时间线上每个片段的序号、名称、起止时间、备注、是否选中和边界是否待核对。
+`tscutter project` 只查看工程、不导出，与只给工程的 `export` 相同：显示来源、模式、剪辑精度、合并条目和队列，以及时间线上每个片段的序号、名称、起止时间、备注、是否勾选和边界是否待核对。
 
-`-o` 默认使用工程中选中的片段，`--separate` 和 `--by-name` 默认使用全部片段，与桌面端的合并导出和“分别导出”相同。`--clip` 按 `project` 列出的序号选择片段（`3`、`1,3` 或 `2-5`），`--name` 选择所有同名的片段；两者都可重复指定，符合任意一个条件的片段都会导出。它们取代工程保存的选择，所以工程中没选中的片段也可以导出。删除模式下它们选择哪些删除区间生效。
+`-o`、`--separate` 和 `--by-name` 默认都使用工程中勾选的片段，与桌面端相同。`--clip` 按 `project` 列出的序号选择片段（`3`、`1,3` 或 `2-5`），`--clip all` 选择全部片段，`--name` 选择所有同名的片段；两者都可重复指定，符合任意一个条件的片段都会导出。它们取代工程保存的选择，所以工程中没勾选的片段也可以导出。旧版本保存的工程中选中的片段不超过一个时，全部视为勾选，与桌面端打开时相同。删除模式下它们选择哪些删除区间生效。
 
 以下两个选项把多个文件写到 `--output-dir` 指定的文件夹，只用于保留片段的工程：
-- `--separate` 每个片段写一个文件，文件名与桌面端“分别导出”相同：来源文件名加片段的起止时间。
+- `--separate` 每个片段写一个文件，文件名与桌面端每个片段导出一个文件时相同：来源文件名加片段的起止时间。
 - `--by-name` 把同名的片段合并为一个以名称命名的文件。录像中每一集的片段起相同的名称（如“第3集”）时，就是每集导出一个文件。没有名称的片段各写一个文件，命名与 `--separate` 相同。各文件按每组第一个片段在素材中的位置依次写出。
 
 格式随工程：TS 或 M2TS 来源使用桌面端导出设置中选择的格式，没有更改时与来源相同；重封装工程用保存的容器；没有保存容器的其他工程保持来源的格式，例如 MOV 来源写成 `.mov`，来源的轨道只有 MP4 或 MKV 放得下时改用 MP4 或 MKV。同一次导出中重名的文件加 `_2`、`_3` 等后缀。与 `--queue` 相同，写出任何文件前检查全部目标，已存在的文件须加 `--overwrite`，某个文件失败时已写出的文件保留。摘要列出每个文件，JSON 报告还给出每个文件中的片段。
@@ -519,7 +520,7 @@ claude mcp add tscutter -- tscutter mcp
 | `black_frames` | 逐帧解码一段时间（最长 30 分钟），列出连续的黑场，以及每段之前最后一帧和之后第一帧有内容的画面，作为候选边界；不返回图片 |
 | `audio_waveform` | 一条音轨在一段时间内（最长 10 分钟）的电平，画成按分贝刻度的 JPEG 波形图，文字中列出安静片段和没有音频数据的片段 |
 | `write_clip_points` | 把要保留的片段写成剪辑点文件（`.tscutpoints`） |
-| `write_project` | 把要保留的片段写成工程（`.tscut`），导出设置取默认值 |
+| `write_project` | 把要保留的片段写成工程（`.tscut`），导出设置取默认值；`selected` 为 `false` 的片段留在工程中但不参与导出 |
 | `read_project` | 列出工程的来源、模式、剪辑精度、队列和时间线片段，与 `project` 相同 |
 | `export` | 按剪辑点文件或工程导出，与 `cut --points`、`export` 相同：导出一个视频文件，工程也可以每个片段或每个名称各导出一个文件 |
 | `list_files` | 列出一个文件夹中的子文件夹和文件，以及大小和修改时间 |
@@ -538,7 +539,7 @@ claude mcp add tscutter -- tscutter mcp
 
 `read_project` 返回与 `tscutter project` 相同的文字，大模型导出前可以先查看已有工程中有哪些片段。录像中有多集时，服务说明请大模型在 `write_project` 中给同一集的所有片段起相同的名称。
 
-`export` 工具的参数是剪辑点文件或工程，以及输出路径（扩展名决定格式）。工程还可以用 `clips` 和 `names` 选择片段，与 `--clip`、`--name` 相同；`mode` 为 `separate` 或 `by_name` 时每个片段或每个名称各写一个文件到输出路径指定的文件夹，与 `--separate`、`--by-name` 相同。一次调用帧精确导出很多文件时，耗时可能超过一些客户端等待工具调用的时间，可以用 `clips` 或 `names` 分成几次调用。`missing_tables` 决定输出 TS 或 M2TS 而片段起点附近缺少完整节目表时怎么处理，取值和默认值与 `--missing-tables` 相同；结果中说明采用了哪种处理。除此之外没有其他选项：剪辑点文件按 `cut --points` 的默认设置导出，工程按其中保存的设置导出，因此轨道、音频延迟等导出设置可以在桌面端设好后随工程保存。片段尚未核对等告警随结果返回，后面附一段简短的 JSON 摘要：输出文件及其字节数、模式、精度和保留的区间；写出多个文件时列出每个文件、字节数和对应的片段序号。客户端请求进度时，`contact_sheet`、`frames_around`、`black_frames` 以及 `write_clip_points`、`write_project` 的边界核对图报告画面解码的百分比，`export` 报告每个文件的写出百分比。取消调用会停止导出并删除写了一半的文件。不覆盖已有文件，除非调用时要求覆盖。
+`export` 工具的参数是剪辑点文件或工程，以及输出路径（扩展名决定格式）。工程还可以用 `clips` 和 `names` 选择片段，与 `--clip`、`--name` 相同（`clips` 为 `all` 时选择全部片段）；都不指定时导出勾选的片段，并在结果中说明漏下了几个。`mode` 为 `separate` 或 `by_name` 时每个片段或每个名称各写一个文件到输出路径指定的文件夹，与 `--separate`、`--by-name` 相同。一次调用帧精确导出很多文件时，耗时可能超过一些客户端等待工具调用的时间，可以用 `clips` 或 `names` 分成几次调用。`missing_tables` 决定输出 TS 或 M2TS 而片段起点附近缺少完整节目表时怎么处理，取值和默认值与 `--missing-tables` 相同；结果中说明采用了哪种处理。除此之外没有其他选项：剪辑点文件按 `cut --points` 的默认设置导出，工程按其中保存的设置导出，因此轨道、音频延迟等导出设置可以在桌面端设好后随工程保存。片段尚未核对等告警随结果返回，后面附一段简短的 JSON 摘要：输出文件及其字节数、模式、精度和保留的区间；写出多个文件时列出每个文件、字节数和对应的片段序号。客户端请求进度时，`contact_sheet`、`frames_around`、`black_frames` 以及 `write_clip_points`、`write_project` 的边界核对图报告画面解码的百分比，`export` 报告每个文件的写出百分比。取消调用会停止导出并删除写了一半的文件。不覆盖已有文件，除非调用时要求覆盖。
 
 ## JSON 输出
 
@@ -922,10 +923,10 @@ claude mcp add tscutter -- tscutter mcp
 | --- | --- | --- |
 | `project` | `str` | 工程绝对路径，见工程查看和成功导出结果 |
 | `source`, `source_available` | `str?`, `bool?` | 工程保存的时间轴来源及其可用性 |
-| `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | 工程保存的列表模式、剪辑精度、总片段数和选中片段数 |
+| `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | 工程保存的列表模式、剪辑精度、总片段数和勾选的片段数 |
 | `timeline_clips` | `obj[]?` | 查看工程时的时间线片段；没有时间线时为 null |
 | `timeline_clips[].clip`, `.name`, `.notes`, `.start`, `.end` | `int`, `str`, `str`, `num`, `num?` | 从 1 起的序号、名称、备注，以及以秒计的起止时间；片段到文件结尾时终点为 null |
-| `timeline_clips[].selected`, `.needs_review` | `bool`, `bool` | 是否在工程中选中，以及边界是否尚未在桌面端核对 |
+| `timeline_clips[].selected`, `.needs_review` | `bool`, `bool` | 是否在工程中勾选，以及边界是否尚未在桌面端核对 |
 | `queue` | `obj[]` | 查看工程时的保存队列 |
 | `queue[].queue_item`, `.output`, `.source`, `.source_available`, `.frame_accurate` | `int`, `str`, `str`, `bool`, `bool` | 从 1 起的序号、输出、来源、来源是否可用和帧精确标记 |
 | `items` | `obj[]` | `--queue`、`--separate` 或 `--by-name` 的执行结果，含某个文件失败时的结果 |

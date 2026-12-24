@@ -81,18 +81,18 @@ public sealed class RemoveModeWorkflowTests
                     }
                 }
                 Assert.Equal(marks.Length / 2, vm.Clips.Count);
-                foreach (var clip in vm.Clips)
-                    clip.IsSelected = true;
+                // 逐个添加的片段都参与导出，不需要全选。
+                Assert.All(vm.Clips, clip => Assert.True(clip.IsSelected));
 
                 vm.IsRemoveMode = true;
                 await Settle();
                 Assert.Same(vm.ExportRemovingSelectedRangesCommand, vm.ClipOutputCommand);
                 Assert.True(vm.ExportRemovingSelectedRangesCommand.CanExecute(null));
-                Assert.False(vm.SaveVideoClickCommand.CanExecute(null));
+                Assert.False(vm.CanExportOnlyClip);
                 Assert.False(vm.AddToQueueCommand.CanExecute(null));
                 Assert.False(vm.ExportAllCommand.CanExecute(null));
                 Assert.False(vm.MergeSelectedClipsCommand.CanExecute(null));
-                Assert.All(vm.SelectedClipRanges, range => Assert.True(range.Removed));
+                Assert.All(vm.ClipRanges, range => Assert.True(range.Removed));
                 Assert.All(vm.KeyFrameStripRanges, range => Assert.True(range.Removed));
                 Assert.All(vm.Clips, clip => Assert.True(clip.IsRemoval));
                 // 开关状态写入设置，下次启动沿用。

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia.Controls;
@@ -497,7 +498,7 @@ public partial class MainWindow : ClassicWindow
             .FirstOrDefault(border => border.Classes.Contains("clip-card"));
         if (card?.DataContext is not PickedClip clip)
             return;
-        // 修饰键点击只改变选择，避免缩略图按钮随后跳转并覆盖多选结果。
+        // 修饰键点击只改变勾选，避免缩略图按钮随后跳转。
         ViewModel.SelectClip(clip, e.KeyModifiers);
         e.Handled = true;
     }
@@ -507,7 +508,7 @@ public partial class MainWindow : ClassicWindow
         if (sender is not Border { DataContext: PickedClip clip } card ||
             !e.GetCurrentPoint(card).Properties.IsLeftButtonPressed)
             return;
-        // 复选框和缩略图按钮各自处理点击，避免一次操作同时切换两次选择状态。
+        // 复选框和缩略图按钮各自处理点击：点复选框不改变当前编辑的片段。
         if (e.Source is Avalonia.Visual source &&
             (source is Button || source.GetVisualAncestors().OfType<Button>().Any()))
             return;
@@ -521,6 +522,14 @@ public partial class MainWindow : ClassicWindow
             ViewModel.SelectClip(clip, KeyModifiers.Control);
             e.Handled = true;
         }
+    }
+
+    private void ClipCardMenu_OnOpening(object? sender, CancelEventArgs e) => e.Cancel = !ViewModel.CanExportOnlyClip;
+
+    private void ExportOnlyClip_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: PickedClip clip })
+            ViewModel.ExportOnlyClipCommand.Execute(clip);
     }
 
     private void QueueRemove_OnPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -580,6 +589,8 @@ public partial class MainWindow : ClassicWindow
     private void PreviewVolumeSlot_OnSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         // 模板直接使用 Width 布置轨道，必须先限制实际传入值，避免滑块被放到可见区域之外。
+        // 放不下最短的音量条时只留静音按钮，避免与导出按钮重叠。
+        PreviewVolumeSlider.IsVisible = e.NewSize.Width >= PreviewVolumeSlider.MinWidth;
         PreviewVolumeSlider.Width = Math.Clamp(e.NewSize.Width, PreviewVolumeSlider.MinWidth, PreviewVolumeSlider.MaxWidth);
     }
 

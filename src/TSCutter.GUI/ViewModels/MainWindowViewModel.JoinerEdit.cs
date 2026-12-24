@@ -237,8 +237,6 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(JoinerEditHeading));
         OnPropertyChanged(nameof(JoinerEditSource));
         OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(SaveClipCommand));
-        OnPropertyChanged(nameof(SaveClipMenuText));
         SaveProjectCommand.NotifyCanExecuteChanged();
         SaveProjectAsCommand.NotifyCanExecuteChanged();
         NotifyHistoryChanged();

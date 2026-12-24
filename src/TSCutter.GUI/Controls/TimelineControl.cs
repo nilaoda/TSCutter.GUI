@@ -288,7 +288,7 @@ public sealed class TimelineControl : Control
         if (Ranges is not { Count: > 0 } || VisibleDuration <= 0)
             return;
 
-        foreach (var range in Ranges.OrderBy(item => item.IsActive))
+        foreach (var range in Ranges.OrderBy(item => item.IsIncluded).ThenBy(item => item.IsActive))
         {
             var start = Math.Max(range.Start, VisibleStart);
             var end = Math.Min(range.End, VisibleEnd);
@@ -298,7 +298,10 @@ public sealed class TimelineControl : Control
             var right = TimeToMainX(end, bounds);
             using var opacity = context.PushOpacity(range.IsActive ? 0.95 : 0.52);
             var fill = RangeBrush(range, brush);
-            context.FillRectangle(fill, new Rect(left, bounds.Bottom - 7, Math.Max(1, right - left), 5));
+            // 不参与导出的片段只画细线，仍能看到位置，但不会误以为会导出。
+            context.FillRectangle(fill, range.IsIncluded
+                ? new Rect(left, bounds.Bottom - 7, Math.Max(1, right - left), 5)
+                : new Rect(left, bounds.Bottom - 4, Math.Max(1, right - left), 1));
         }
     }
 
@@ -338,7 +341,7 @@ public sealed class TimelineControl : Control
 
         if (IsZoomed && Ranges is { Count: > 0 })
         {
-            foreach (var range in Ranges)
+            foreach (var range in Ranges.Where(range => range.IsIncluded))
             {
                 var start = Math.Clamp(range.Start, Minimum, Maximum);
                 var end = Math.Clamp(range.End, Minimum, Maximum);

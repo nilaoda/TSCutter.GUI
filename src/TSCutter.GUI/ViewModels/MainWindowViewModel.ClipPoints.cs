@@ -254,9 +254,6 @@ public partial class MainWindowViewModel
                 DisposeClipThumbnails();
             Clips.Clear();
         }
-        else
-            foreach (var clip in Clips)
-                clip.IsSelected = false;
         if (CutMode != mode)
             _exportSettingsRevision++;
         ApplyCutMode(mode);

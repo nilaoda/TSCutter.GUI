@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 using TSCutter.Core.Media;
 
 namespace TSCutter.Core.Editing;
 
-public sealed class CutterProject
+public sealed class CutterProject : IJsonOnSerializing, IJsonOnDeserialized
 {
     public int Version { get; set; } = 4;
     public ProjectSource? Source { get; set; }
@@ -28,6 +29,11 @@ public sealed class CutterProject
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TsExportContainer { get; set; }
     public List<ProjectClip> Clips { get; set; } = [];
+    /// <summary>
+    /// 片段的 <see cref="ProjectClip.IsSelected"/> 是否表示参与导出，保存时总为 true。没有这一项的工程中，
+    /// 点击或新增片段会取消其他片段的选中，见 <see cref="IJsonOnDeserialized.OnDeserialized"/>。
+    /// </summary>
+    public bool SelectionMeansExport { get; set; }
     public List<ProjectQueueItem> Queue { get; set; } = [];
     /// <summary>独立于批量导出任务的合并队列；从工程版本 7 开始保存。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -36,6 +42,21 @@ public sealed class CutterProject
     public double CurrentTime { get; set; }
     public double TimelineZoomLevel { get; set; }
     public double TimelineViewStart { get; set; }
+
+    void IJsonOnSerializing.OnSerializing() => SelectionMeansExport = true;
+
+    /// <summary>
+    /// 选中状态不表示参与导出的工程：选中不超过一个时只反映当时在编辑哪一段，改为全部参与导出；
+    /// 选中多个是用户挑选的结果，保持不变。
+    /// </summary>
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if (SelectionMeansExport || Clips is null || Clips.Count(clip => clip is { IsSelected: true }) > 1)
+            return;
+        foreach (var clip in Clips)
+            if (clip is not null)
+                clip.IsSelected = true;
+    }
 }
 
 public sealed class ProjectSource
@@ -62,6 +83,7 @@ public sealed class ProjectClip
     /// <summary>起点、终点关键帧压缩包的签名（DVD 导出按画面定位切点）；没有时为 null。</summary>
     public string? StartSignature { get; set; }
     public string? EndSignature { get; set; }
+    /// <summary>是否参与导出：合并、分别导出、按名称导出或删除时使用。</summary>
     public bool IsSelected { get; set; }
     public bool FrameAccurate { get; set; }
     /// <summary>按时间自动生成的起止尚未核对。</summary>

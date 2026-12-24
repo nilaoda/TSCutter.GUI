@@ -339,7 +339,7 @@
   <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>输入的节目表中没有 PID 为 {0} 的轨道（--exclude-pid）。tscutter probe 列出每条轨道的 TS PID。</value></data>
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是节目 {1} 的轨道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未输出的轨道</value></data>
-  <data name="String.Export.Description" xml:space="preserve"><value>导出桌面端工程（.tscut），不修改工程文件。-o 把时间线上的片段写成一个文件，与桌面端导出同一工程相同：默认是选中的片段，也可以用 --clip 和 --name 选择。--separate 每个片段、--by-name 每个片段名称各写一个文件到 --output-dir（只用于保留片段的工程），未用 --clip 或 --name 选择时使用全部片段。--queue 按保存的顺序执行导出队列，每项使用保存的来源、切点、设置和目标（--output-dir 改写到该文件夹）。时间线按工程保存的剪辑模式导出，队列按每项保存的模式执行；写出任何文件前检查全部文件的帧精确支持与目标。与工程一起移动的素材会在工程文件夹中找到，须与保存的指纹一致。某个文件失败时，已写出的文件保留。
+  <data name="String.Export.Description" xml:space="preserve"><value>导出桌面端工程（.tscut），不修改工程文件。-o 把时间线上的片段写成一个文件，与桌面端导出同一工程相同：默认是勾选的片段，也可以用 --clip 和 --name 选择。--separate 每个片段、--by-name 每个片段名称各写一个文件到 --output-dir（只用于保留片段的工程），使用的片段与 -o 相同。--queue 按保存的顺序执行导出队列，每项使用保存的来源、切点、设置和目标（--output-dir 改写到该文件夹）。时间线按工程保存的剪辑模式导出，队列按每项保存的模式执行；写出任何文件前检查全部文件的帧精确支持与目标。与工程一起移动的素材会在工程文件夹中找到，须与保存的指纹一致。某个文件失败时，已写出的文件保留。
 只给工程时，显示来源、模式、片段数、合并条目数、导出队列和带序号的时间线片段，源媒体不在也可以。--queue 不导出合并条目。
 示例：
   tscutter export highlights.tscut -o highlights.ts
@@ -371,19 +371,19 @@
   <data name="String.Export.SourceMissing" xml:space="preserve"><value>缺少工程的来源文件：{0}。请放在工程文件旁边或原保存位置。</value></data>
   <data name="String.Export.ProjectInvalid" xml:space="preserve"><value>工程文件无效：{0}</value></data>
   <data name="String.Export.NoTimeline" xml:space="preserve"><value>该工程没有时间线。如有导出队列项，请使用 --queue。</value></data>
-  <data name="String.Export.NoSelection" xml:space="preserve"><value>工程时间线上没有选中的片段。</value></data>
-  <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 个选中的片段的起止是按时间自动生成、尚未在桌面端核对的，按保存的位置导出。</value></data>
+  <data name="String.Export.NoSelection" xml:space="preserve"><value>工程时间线上没有勾选的片段；请用 --clip（all 表示全部）或 --name 选择。</value></data>
+  <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 个要导出的片段的起止是按时间自动生成、尚未在桌面端核对的，按保存的位置导出。</value></data>
   <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>输出扩展名“{0}”与该工程不符，请使用 {1}。</value></data>
   <data name="String.Export.Project" xml:space="preserve"><value>工程</value></data>
   <data name="String.Export.Items" xml:space="preserve"><value>项目数</value></data>
   <data name="String.Export.QueueEmpty" xml:space="preserve"><value>工程的导出队列为空。</value></data>
-  <data name="String.Export.ClipOption" xml:space="preserve"><value>按序号选择要导出的片段，序号与只给工程时列出的一致：3、1,3 或 2-5。可重复指定；与 --name 一起用时取两者选中的全部片段。默认：-o 使用选中的片段，--separate 和 --by-name 使用全部片段。</value></data>
+  <data name="String.Export.ClipOption" xml:space="preserve"><value>按序号选择要导出的片段，序号与只给工程时列出的一致：3、1,3 或 2-5，all 表示全部片段。可重复指定；与 --name 一起用时取两者选中的全部片段。默认使用工程中勾选的片段。</value></data>
   <data name="String.Export.NameOption" xml:space="preserve"><value>导出这个名称的片段，同名的片段全部选中。可重复指定。</value></data>
-  <data name="String.Export.SeparateOption" xml:space="preserve"><value>每个片段各写一个文件到 --output-dir，文件名与桌面端“分别导出”相同。</value></data>
+  <data name="String.Export.SeparateOption" xml:space="preserve"><value>每个片段各写一个文件到 --output-dir，文件名与桌面端每个片段导出一个文件时相同。</value></data>
   <data name="String.Export.ByNameOption" xml:space="preserve"><value>同名的片段合并为一个以名称命名的文件，写到 --output-dir；没有名称的片段各写一个文件。</value></data>
   <data name="String.Export.OutputDirRequired" xml:space="preserve"><value>--separate 和 --by-name 需要 --output-dir。</value></data>
   <data name="String.Export.SelectionWithQueue" xml:space="preserve"><value>--clip 和 --name 用于选择时间线上的片段，不能与 --queue 一起使用。</value></data>
-  <data name="String.Export.InvalidClip" xml:space="preserve"><value>片段序号“{0}”无效：序号从 1 起，用逗号分隔，或写成 2-5 这样的范围。</value></data>
+  <data name="String.Export.InvalidClip" xml:space="preserve"><value>片段序号“{0}”无效：序号从 1 起，用逗号分隔，或写成 2-5 这样的范围，全部片段用 all。</value></data>
   <data name="String.Export.ClipNotFound" xml:space="preserve"><value>没有第 {0} 个片段，工程中共有 {1} 个片段。</value></data>
   <data name="String.Export.ClipNameNotFound" xml:space="preserve"><value>没有名为“{0}”的片段。工程中的片段名称：{1}</value></data>
   <data name="String.Export.ClipNameNotFoundNoNames" xml:space="preserve"><value>没有名为“{0}”的片段，工程中的片段都没有名称。</value></data>
@@ -391,7 +391,7 @@
   <data name="String.Export.NoClips" xml:space="preserve"><value>工程时间线上没有片段。</value></data>
   <data name="String.Export.EmptyName" xml:space="preserve"><value>--name 需要片段名称。</value></data>
   <data name="String.Inspect.ClipNotes" xml:space="preserve"><value>      备注：{0}</value></data>
-  <data name="String.Project.Description" xml:space="preserve"><value>查看桌面端工程（.tscut），不修改工程文件：显示来源及其是否可用、保留或删除模式、剪辑精度、合并条目和导出队列，以及时间线上每个片段的序号、名称、起止时间、是否选中、边界是否待核对。序号和名称即 export 的 --clip 和 --name 所用的。源媒体不在也可以查看。
+  <data name="String.Project.Description" xml:space="preserve"><value>查看桌面端工程（.tscut），不修改工程文件：显示来源及其是否可用、保留或删除模式、剪辑精度、合并条目和导出队列，以及时间线上每个片段的序号、名称、起止时间、是否勾选、边界是否待核对。序号和名称即 export 的 --clip 和 --name 所用的。源媒体不在也可以查看。
 示例：
   tscutter project night.tscut
   tscutter project night.tscut --format json</value></data>
@@ -658,14 +658,14 @@
   <data name="String.Inspect.Source" xml:space="preserve"><value>来源</value></data>
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>来源可用</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>片段数</value></data>
-  <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>选中的片段数</value></data>
+  <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>勾选的片段数</value></data>
   <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>合并条目数</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>队列项数</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>队列项 {0}</value></data>
   <data name="String.Inspect.ClipsHeading" xml:space="preserve"><value>时间线片段</value></data>
   <data name="String.Inspect.ClipLine" xml:space="preserve"><value>  {0}. {1}  {2} – {3}{4}</value></data>
   <data name="String.Inspect.ClipUnnamed" xml:space="preserve"><value>（无名称）</value></data>
-  <data name="String.Inspect.ClipSelected" xml:space="preserve"><value>已选中</value></data>
+  <data name="String.Inspect.ClipSelected" xml:space="preserve"><value>已勾选</value></data>
   <data name="String.Inspect.ClipNeedsReview" xml:space="preserve"><value>待核对</value></data>
   <data name="String.Inspect.FrameAccurate" xml:space="preserve"><value>帧精确</value></data>
   <data name="String.Inspect.StreamPids" xml:space="preserve"><value>全部流 PID</value></data>

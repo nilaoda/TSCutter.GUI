@@ -343,8 +343,8 @@ public sealed class JoinerWorkflowTests
                 save.Command.Execute(null);
                 await editing;
                 Assert.Equal(1, tabs.SelectedIndex);
-                Assert.Same(main.SaveVideoClickCommand, save.Command);
-                Assert.Same(main.SaveVideoClickCommand, main.ClipOutputCommand);
+                Assert.Same(main.SaveIncludedClipCommand, main.ClipOutputCommand);
+                Assert.Same(main.ClipOutputCommand, save.Command);
 
                 var updated = Assert.Single(shared);
                 Assert.True(window.IsVisible);
@@ -721,6 +721,7 @@ public sealed class JoinerWorkflowTests
                     EndTime = 2, EndPts = frames[50], EndPosition = 300, EndFramePosition = 250 };
                 vm.Clips.Add(later);
                 vm.Clips.Add(earlier);
+                earlier.IsSelected = false;
                 vm.SelectClip(later);
                 Assert.Equal(LocalizationManager.Instance.String_Joiner_AddOneToQueue, vm.AddToJoinerMenuText);
                 await vm.AddToJoinerCommand.ExecuteAsync(null);

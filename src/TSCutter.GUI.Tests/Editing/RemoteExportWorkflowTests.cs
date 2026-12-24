@@ -272,7 +272,7 @@ public sealed class RemoteExportWorkflowTests
                     };
                     main.Clips.Add(clip);
                     main.SelectedClip = clip;
-                    await main.SaveVideoClickCommand.ExecuteAsync(null);
+                    await main.SaveIncludedClipCommand.ExecuteAsync(null);
                     Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
                     var expected = await TrackPidsAsync(single);
                     Assert.Contains(0x102, await TrackPidsAsync(source));
@@ -359,16 +359,16 @@ public sealed class RemoteExportWorkflowTests
                     main.Clips.Add(unnamed);
                     main.Clips.Add(closing);
 
-                    opening.IsSelected = true;
-                    closing.IsSelected = true;
+                    unnamed.IsSelected = false;
                     await main.MergeSelectedClipsCommand.ExecuteAsync(null);
                     Assert.True(File.Exists(reference));
+                    unnamed.IsSelected = true;
 
                     Assert.True(main.ExportByNameCommand.CanExecute(null));
                     var exporting = main.ExportByNameCommand.ExecuteAsync(null);
                     var confirmation = owner.OwnedWindows.Single(window => window.IsVisible);
                     var text = string.Join("\n", confirmation.GetVisualDescendants().OfType<TextBlock>().Select(block => block.Text));
-                    Assert.Contains("3 clips as 2 files", text);
+                    Assert.Contains("3 checked clips as 2 files", text);
                     confirmation.Close(MessageBoxResult.Yes);
                     await exporting.WaitAsync(TimeSpan.FromSeconds(20));
 

@@ -113,7 +113,8 @@ public partial class MainWindowViewModel
         var sourcePath = snapshot.TsRequest.SourcePath;
         var settings = new SaveFileDialogSettings
         {
-            Title = LocalizationManager.Instance.String_MergeClips_Title,
+            Title = IsRemoveMode ? LocalizationManager.Instance.String_RemoveMode_Export
+                : LocalizationManager.Instance.String_MergeClips_Title,
             SuggestedFileName = Path.GetFileNameWithoutExtension(sourcePath) + suffix + "." + snapshot.Extension,
             Filters =
             [

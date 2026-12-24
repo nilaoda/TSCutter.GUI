@@ -17,10 +17,10 @@ namespace TSCutter.Mcp;
 /// <summary>
 /// 要保留的一段：起止是相对所选视频播放起点的秒数，起点与终点的画面都保留，与桌面端的入点、出点相同；终点为 null 时到文件结尾。
 /// 给出 <paramref name="StartPts"/> 或 <paramref name="EndPts"/>（视频流时间基的显示时间戳）时以它为准，不再用对应的秒数，
-/// 可以精确指定工具列出的某一帧。
+/// 可以精确指定工具列出的某一帧。<paramref name="Selected"/> 为写入工程后是否勾选导出。
 /// </summary>
 internal sealed record ClipPointRequest(double Start, double? End, string Name = "", string Notes = "", long? StartPts = null,
-    long? EndPts = null);
+    long? EndPts = null, bool Selected = true);
 
 /// <summary>
 /// 写出的片段实际的起止（秒与显示时间戳），起点与终点的画面都保留；终点为 null 表示到文件结尾。
@@ -128,7 +128,7 @@ internal static partial class McpTools
             var clip = new ProjectClip
             {
                 Name = request.Name, Notes = request.Notes, StartTime = DesktopTime(index, start.Pts), StartPts = start.Pts,
-                StartPosition = Math.Max(0, start.Position), FrameAccurate = frameAccurate, IsSelected = true,
+                StartPosition = Math.Max(0, start.Position), FrameAccurate = frameAccurate, IsSelected = request.Selected,
                 NeedsBoundaryReview = true, StartThumbnailJpeg = ClipThumbnail(reader, start)
             };
             if (last is { } end2)

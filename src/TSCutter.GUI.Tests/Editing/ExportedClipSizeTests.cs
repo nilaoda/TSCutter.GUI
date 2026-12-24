@@ -96,6 +96,7 @@ public sealed class ExportedClipSizeTests
                 Assert.Equal(expectedSecond, second.EstimatedSizeStr);
                 Assert.Equal(LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(1912),
                     main.SelectedClipEstimatedSizeStr);
+                second.IsSelected = false;
                 main.SelectClip(first);
                 Assert.Equal(expectedFirst, main.SelectedClipEstimatedSizeStr);
                 first.ExportStatus = second.ExportStatus = ClipExportStatus.Done;
@@ -141,7 +142,7 @@ public sealed class ExportedClipSizeTests
             var group = new MergedClipOutput(Guid.NewGuid().ToString("N"), 1, Removed: true);
             var clip = new PickedClip { InFileInfo = new FileInfo(files.Source), StartPosition = 100, EndPosition = 900,
                 EndFramePosition = 700, EndTime = 1, IsSelected = true, MergedOutput = group, OutputFileInfo = new FileInfo(files.Output) };
-            var mp4 = new PickedClip { InFileInfo = new FileInfo(files.Source), RequiresRemux = true, EndTime = 1 };
+            var mp4 = new PickedClip { InFileInfo = new FileInfo(files.Source), RequiresRemux = true, EndTime = 1, IsSelected = false };
             main.Clips.Add(clip);
             main.Clips.Add(mp4);
             main.SelectedClip = clip;
@@ -235,6 +236,14 @@ public sealed class ExportedClipSizeTests
                 Assert.Null(clip.OutputFileInfo);
                 Assert.Equal(remux ? before : LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(2048),
                     vm.SelectedClipEstimatedSizeStr);
+                // 合计大小取自勾选的片段，编辑另一个没有勾选的片段时也要刷新。
+                using var other = new PickedClip { InFileInfo = new FileInfo(source), RequiresRemux = remux, IsSelected = false };
+                vm.Clips.Add(other);
+                vm.SelectClip(other);
+                selectionChanged.Clear();
+                clip.OutputFileInfo = new FileInfo(output);
+                Assert.Contains(nameof(MainWindowViewModel.SelectedClipEstimatedSizeStr), selectionChanged);
+                Assert.Equal(expected, vm.SelectedClipEstimatedSizeStr);
                 vm.Close();
             }, CancellationToken.None);
         }
