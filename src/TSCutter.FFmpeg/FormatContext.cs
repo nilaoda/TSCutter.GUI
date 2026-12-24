@@ -234,6 +234,8 @@ public readonly unsafe struct MediaStream
 public readonly unsafe struct MediaProgram(AVProgram* raw)
 {
     public int Id => raw->id;
+    /// <summary>PMT 声明的 PCR PID；不是 TS 时没有意义。</summary>
+    public int PcrPid => raw->pcr_pid;
     public bool ContainsStream(int index)
     {
         for (var i = 0; i < raw->nb_stream_indexes; i++)

@@ -94,6 +94,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     /// </summary>
     internal double FirstKeyFrameSeconds { get; private set; }
     internal Avalonia.PixelSize CodedVideoSize => new(inVideoStream.Codecpar!.Width, inVideoStream.Codecpar.Height);
+    /// <summary>预览节目在 PMT 中声明的 PCR PID；不是 TS 或没有节目信息时为 null。</summary>
+    public int? ProgramPcrPid { get; private set; }
     public int ProgramCount { get; private set; }
     internal long TsSyncOffset { get; private set; } = -1;
     internal TsPacketLayout PacketLayout { get; private set; }
@@ -304,6 +306,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         inVideoStream = PreviewStreamUtil.ResolveVideo(inFc, streamSelection);
         StreamSelection = PreviewStreamUtil.GetSelection(inFc, inVideoStream, streamSelection);
         PreviewSubtitleTracks = PreviewStreamUtil.CreateSubtitleOptions(inFc, StreamSelection);
+        ProgramPcrPid = isMpegTs ? inFc.Programs.Where(program => program.Id == StreamSelection.ProgramId)
+            .Select(program => (int?)program.PcrPid).FirstOrDefault() : null;
         if (CanBinaryClip)
         {
             DolbyETracks = DolbyEProbe.Probe(inFc, videoPath, TsSyncOffset, cancellationToken);

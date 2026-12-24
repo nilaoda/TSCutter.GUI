@@ -2244,6 +2244,9 @@
     <x:String x:Key="String.WebUi.Menu">Remote Editing…</x:String>
     <x:String x:Key="String.WebUi.Title">Remote Editing</x:String>
     <x:String x:Key="String.WebUi.Description">Access the editor through a browser. Videos are edited and exported on this computer.</x:String>
+    <x:String x:Key="String.DurationNotice.Text">The duration shows {0}, which may be wrong; the content suggests about {1}. A clock jump during recording can cause this.</x:String>
+    <x:String x:Key="String.DurationNotice.Dismiss">Dismiss</x:String>
+    <x:String x:Key="String.DurationNotice.DismissToolTip">Closes this notice. The file is checked again the next time it is opened.</x:String>
     <x:String x:Key="String.WebUi.Running">Remote editing is running. Editing in this window is paused.</x:String>
     <x:String x:Key="String.WebUi.Manage">Manage</x:String>
     <x:String x:Key="String.WebUi.ExitAndStop">Quit and stop</x:String>

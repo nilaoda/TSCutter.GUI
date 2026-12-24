@@ -181,7 +181,8 @@ public partial class MainWindow : ClassicWindow
             _suspendedEditorShortcuts = null;
         }
 
-        AppMenu.IsEnabled = EditorControls.IsEnabled = EditorStatusBar.IsEnabled = FullScreenSurface.IsEnabled = !running;
+        AppMenu.IsEnabled = EditorControls.IsEnabled = EditorStatusBar.IsEnabled = FullScreenSurface.IsEnabled =
+            DurationNoticeBar.IsEnabled = !running;
         DragDrop.SetAllowDrop(this, !running);
         WebUiRunningNotice.IsVisible = running;
         ToggleVideoFullScreenCommand.NotifyCanExecuteChanged();

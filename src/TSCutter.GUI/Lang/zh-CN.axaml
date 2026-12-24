@@ -2244,6 +2244,9 @@
     <x:String x:Key="String.WebUi.Menu">远程剪辑…</x:String>
     <x:String x:Key="String.WebUi.Title">远程剪辑</x:String>
     <x:String x:Key="String.WebUi.Description">通过浏览器访问，在此电脑上剪辑和导出视频。</x:String>
+    <x:String x:Key="String.DurationNotice.Text">时长显示为 {0}，可能不对，按内容估算约 {1}。录制中途时钟跳变会造成这种情况。</x:String>
+    <x:String x:Key="String.DurationNotice.Dismiss">忽略</x:String>
+    <x:String x:Key="String.DurationNotice.DismissToolTip">关闭这条提示，下次打开这个文件时仍会检查。</x:String>
     <x:String x:Key="String.WebUi.Running">远程剪辑运行中，本窗口暂停编辑</x:String>
     <x:String x:Key="String.WebUi.Manage">管理</x:String>
     <x:String x:Key="String.WebUi.ExitAndStop">退出并停止</x:String>
