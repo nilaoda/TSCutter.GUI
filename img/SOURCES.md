@@ -1,24 +1,14 @@
 # Preview footage / 预览素材
 
-The editor, remove-mode and smart-cut export screenshots use footage from **Earth Views from the ISS – No Music**, published by NASA on December 21, 2020.
+The video in the editor, remove-mode and smart-cut export screenshots is a synthetic clip of moving color gradients with a generated tone and three chapters, made with FFmpeg's `gradients` and `aevalsrc` sources. It contains no third-party footage.
 
-主界面、删除模式和智能剪辑导出截图中的视频画面来自 NASA 于 2020 年 12 月 21 日发布的《Earth Views from the ISS – No Music》。
-
-- Credit / 署名：NASA
-- NASA ID：`NHQ_2020_1221_Earth Views`
-- [NASA media entry / 素材页面](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views)
-- [Original video / 原始视频](https://images-assets.nasa.gov/video/NHQ_2020_1221_Earth%20Views/NHQ_2020_1221_Earth%20Views~orig.mp4)
-- [NASA images and media usage guidelines / 图片与媒体使用说明](https://www.nasa.gov/nasa-brand-center/images-and-media/)
-
-NASA states that its own imagery is generally not subject to copyright in the United States and may be used for informational purposes, including web pages, with NASA acknowledged as the source. The selected media entry does not identify a third-party copyright holder. NASA's name and imagery do not imply endorsement of TSCutter.GUI.
-
-NASA 说明，其自身影像通常在美国不受版权保护，可署名用于网页等信息展示。所选素材条目未标注第三方版权持有人。使用 NASA 名称及影像不表示 NASA 对 TSCutter.GUI 的认可或推荐。
+主界面、删除模式和智能剪辑导出截图中的视频，是用 FFmpeg 的 `gradients` 和 `aevalsrc` 源生成的渐变色动画，带有合成音调和三个章节，不含任何第三方影像。
 
 ## Screenshots / 截图
 
-The screenshots render the application's current UI at 200% scale, with the Windows 11 light and dark themes in English and Simplified Chinese. The editor was operated through its normal load, navigation and marking commands; export progress was captured during a real smart-cut export. The sample uses a temporary excerpt from approximately 00:04:30–00:05:15 of the NASA video, with example clip labels. The path displayed in the status bar is anonymized. No source video or capture project is stored in the repository.
+The screenshots render the application's current UI at 200% scale, with the Windows 11 light and dark themes in English and Simplified Chinese. The editor was operated through its normal load, navigation and marking commands; export progress was captured during a real smart-cut export. Clip names are examples. The source video is not stored in the repository.
 
-截图按 200% 比例渲染当前应用界面，使用 Windows 11 浅色／深色主题，分别提供英文和简体中文版本。主界面通过正常的加载、定位和标记命令操作；导出进度取自实际运行的智能剪辑导出。示例使用 NASA 原视频约 00:04:30–00:05:15 的临时片段，片段标注为演示内容，状态栏路径已匿名化。仓库不保存源视频和截图临时项目。
+截图按 200% 比例渲染当前应用界面，使用 Windows 11 浅色／深色主题，分别提供英文和简体中文版本。主界面通过正常的加载、定位和标记命令操作；导出进度取自实际运行的智能剪辑导出。片段名称为演示内容。仓库不保存源视频。
 
 | Files / 文件 | Content / 内容 |
 | --- | --- |

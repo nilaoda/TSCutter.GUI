@@ -99,7 +99,7 @@ Choose from Windows Classic, XP, 7, 8, 10 and 11 themes, with separate light and
 - [Theme gallery](docs/THEMES.md).
 - [Documentation index](docs/README.md) — design documents, building, testing and tools.
 
-Screenshot footage: NASA, [Earth Views from the ISS – No Music](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views). [Source and usage notes](img/SOURCES.md).
+The footage in the screenshots is generated with FFmpeg. [How the screenshots are made](img/SOURCES.md).
 
 ## Thanks and license
 
