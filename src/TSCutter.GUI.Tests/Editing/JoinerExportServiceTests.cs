@@ -231,6 +231,36 @@ public sealed class JoinerExportServiceTests
         Assert.False(File.Exists(output));
     }
 
+    /// <summary>MPEG-2 软下拉 TS 拼接：切点附近重新编码的画面与复制区都保留重复标记和场序，混编来源的隔行画面也不变。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task NativeTransportJoinKeepsMpeg2SoftPulldown()
+    {
+        const int firstStart = 41, firstEnd = 122, secondStart = 67, secondEnd = 190;
+        var first = Fixture("mpeg2-pulldown.ts");
+        var second = Fixture("mpeg2-pulldown-mixed.ts");
+        var output = Temporary("ts");
+        using var firstIndex = MediaClipIndex.Open(first);
+        using var secondIndex = MediaClipIndex.Open(second);
+        JoinerEntry[] entries =
+        [
+            new(first, [Range(firstIndex, FrameAccurateExportTests.Decode(first, out _), firstStart, firstEnd)]),
+            new(second, [Range(secondIndex, FrameAccurateExportTests.Decode(second, out _), secondStart, secondEnd)])
+        ];
+        try
+        {
+            var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.FrameAccurate, "ts");
+            await JoinerExportService.ExportAsync(output, entries, JoinerPrecision.FrameAccurate, allowTranscode: true,
+                approvedInspection: inspection);
+            const int firstCount = firstEnd - firstStart + 1, secondCount = secondEnd - secondStart + 1;
+            Assert.Equal(Enumerable.Range(firstStart, firstCount).Concat(Enumerable.Range(secondStart, secondCount)),
+                FrameAccurateExportTests.DecodeNumbers(output));
+            Assert.Equal(FrameAccurateExportTests.Repeats(first).GetRange(firstStart, firstCount)
+                    .Concat(FrameAccurateExportTests.Repeats(second).GetRange(secondStart, secondCount)).Select(frame => frame.Flags),
+                FrameAccurateExportTests.Repeats(output).Select(frame => frame.Flags));
+        }
+        finally { File.Delete(output); }
+    }
+
     [NativeMediaFact("frameaccurate")]
     public async Task NativeTransportJoinsExactBoundariesAndCopySpans()
     {

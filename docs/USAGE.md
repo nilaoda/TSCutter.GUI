@@ -255,7 +255,7 @@ Turn on the **Smart cut** switch on the right side of the toolbar to place clip 
 - **Export progress**: The export window shows a plan bar with re-encoded (orange) and copied (green) parts, the current phase, and the share that needs no re-encoding.
 - **Saving and merging**: Save single clips, use the batch export queue, or merge several clips from one file.
 
-The switch is disabled for unsupported sources, and hovering over it explains why (for example 4:4:4 or soft pulldown). Each re-encoded part is limited to 60 seconds; if no joinable keyframe can be found, the export stops with a clear error before writing. Re-encoded pictures differ slightly from the original. The runtime bundled with official releases includes the required encoders. Implementation notes are in [the smart cut design document](technical/smart-cut.md) (Chinese).
+The switch is disabled for unsupported sources, and hovering over it explains why (for example 4:4:4). Each re-encoded part is limited to 60 seconds; if no joinable keyframe can be found, the export stops with a clear error before writing. Re-encoded pictures differ slightly from the original. The runtime bundled with official releases includes the required encoders. Implementation notes are in [the smart cut design document](technical/smart-cut.md) (Chinese).
 
 ## MP4 / MKV remux editing and merging
 

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
@@ -1027,6 +1028,140 @@ public sealed class FrameAccurateExportTests
             AssertTimestamps(merged, audioTolerance: 1152 / 48000.0);
         }
         finally { File.Delete(merged); }
+    }
+
+    /// <summary>
+    /// MPEG-2 软下拉：重新编码的画面保留源画面的重复标记、场序与逐行标志，显示时间和时长与源一致，复制区逐字节不变。
+    /// 覆盖隔行序列中的重复场、逐行序列中的重复帧，以及重编码段跨过电影与隔行视频交界的混编素材。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("mpeg2-pulldown.ts", 40, 160)]
+    [InlineData("mpeg2-pulldown.ts", 41, 162)]
+    [InlineData("mpeg2-pulldown.ts", 29, 34)]
+    [InlineData("mpeg2-pulldown.ts", 59, 59)]
+    [InlineData("mpeg2-pulldown.mkv", 40, 239)]
+    [InlineData("mpeg2-pulldown.mp4", 43, 161)]
+    [InlineData("mpeg2-pulldown.mp4", 41, 120)]
+    [InlineData("mpeg2-pulldown.mp4", 41, 123)]
+    [InlineData("mpeg2-pulldown-frames.ts", 40, 160)]
+    [InlineData("mpeg2-pulldown-frames.ts", 41, 163)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 97, 191)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 97, 104)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 40, 101)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 187, 250)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 110, 150)]
+    public async Task KeepsMpeg2SoftPulldown(string name, int start, int end)
+    {
+        var source = Fixture(name);
+        var frames = DecodeFrames(source);
+        var output = Temporary(name);
+        try
+        {
+            var service = new FrameAccurateExportService();
+            await service.ExportAsync(new FrameAccurateExportRequest(output,
+                [new FrameAccurateExportSegment(source, frames[start], frames[end], Settings(source))]));
+            var report = Assert.Single(service.Reports);
+            Assert.Equal(Enumerable.Range(start, end - start + 1), DecodeNumbers(output));
+            var expected = Repeats(source).GetRange(start, end - start + 1);
+            var actual = Repeats(output);
+            Assert.Equal(expected.Select(frame => frame.Flags), actual.Select(frame => frame.Flags));
+            // MKV 的时间精度为 1 毫秒。
+            for (var i = 0; i < expected.Count; i++)
+                Assert.Equal(expected[i].Seconds - expected[0].Seconds, actual[i].Seconds - actual[0].Seconds,
+                    name.EndsWith("mkv", StringComparison.Ordinal) ? 0.0011 : 0.00003);
+            if (report.CopyStartPts is { } copyStart)
+                AssertSlicesCopied(source, output, copyStart, report.CopyEndPts);
+            if (name.EndsWith("ts", StringComparison.Ordinal))
+                AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+            Assert.Equal(DeclaredMpeg2FrameRates(source), DeclaredMpeg2FrameRates(output));
+            if (name.EndsWith("mp4", StringComparison.Ordinal))
+                Assert.Equal(Repeats(source)[end + 1].Seconds - expected[0].Seconds, Mp4VideoDuration(output), 0.0011);
+        }
+        finally { File.Delete(output); }
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task MergesMpeg2SoftPulldownSegments()
+    {
+        var source = Fixture("mpeg2-pulldown.ts");
+        var frames = DecodeFrames(source);
+        var output = Temporary("mpeg2-pulldown.ts");
+        try
+        {
+            var settings = Settings(source);
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+            [
+                new FrameAccurateExportSegment(source, frames[31], frames[90], settings),
+                new FrameAccurateExportSegment(source, frames[130], frames[201], settings.Snapshot())
+            ]));
+            Assert.Equal(Enumerable.Range(31, 60).Concat(Enumerable.Range(130, 72)), DecodeNumbers(output));
+            var flags = Repeats(source).Select(frame => frame.Flags).ToList();
+            Assert.Equal(flags.GetRange(31, 60).Concat(flags.GetRange(130, 72)), Repeats(output).Select(frame => frame.Flags));
+            AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+        }
+        finally { File.Delete(output); }
+    }
+
+    /// <summary>按显示顺序读出各画面的时间（秒）与重复次数、逐行、首场标志。</summary>
+    internal static unsafe List<(double Seconds, (int Repeat, bool Interlaced, bool TopFirst) Flags)> Repeats(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
+        decoder.FillParameters(new CodecParameters(stream->codecpar));
+        FFmpegException.Check(FF.avcodec_open2(decoder, FF.avcodec_find_decoder(stream->codecpar->codec_id), null));
+        var result = new List<(double, (int, bool, bool))>();
+        using var frame = new Frame();
+        void Receive()
+        {
+            while (FF.avcodec_receive_frame(decoder, frame) >= 0)
+            {
+                AVFrame* raw = frame;
+                result.Add((raw->pts * (double)stream->time_base.num / stream->time_base.den,
+                    (raw->repeat_pict, (raw->flags & (1 << 3)) != 0, (raw->flags & (1 << 4)) != 0)));
+                frame.Unref();
+            }
+        }
+        foreach (var packet in input.ReadPackets())
+        {
+            if (packet.StreamIndex != stream->index)
+                continue;
+            FFmpegException.Check(FF.avcodec_send_packet(decoder, packet));
+            Receive();
+        }
+        FF.avcodec_send_packet(decoder, null);
+        Receive();
+        return result;
+    }
+
+    /// <summary>MP4 视频轨（首条轨道）编辑列表给出的显示总长（秒），精度为 1 毫秒。</summary>
+    internal static double Mp4VideoDuration(string path)
+    {
+        var data = File.ReadAllBytes(path).AsSpan();
+        var movie = data[data.LastIndexOf("moov"u8)..];
+        var scale = BinaryPrimitives.ReadUInt32BigEndian(movie[(movie.IndexOf("mvhd"u8) + 16)..]);
+        var edits = movie[(movie.IndexOf("elst"u8) + 8)..];
+        long total = 0;
+        for (var i = 0; i < BinaryPrimitives.ReadInt32BigEndian(edits); i++)
+            total += BinaryPrimitives.ReadUInt32BigEndian(edits[(4 + 12 * i)..]);
+        return total / (double)scale;
+    }
+
+    /// <summary>码流中全部序列头声明的帧率。</summary>
+    private static unsafe HashSet<(int, int)?> DeclaredMpeg2FrameRates(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        var video = input.GetVideoStream().Index;
+        var result = new HashSet<(int, int)?>();
+        foreach (var packet in input.ReadPackets())
+        {
+            AVPacket* raw = packet;
+            if (packet.StreamIndex == video && VideoBitstream.ReadMpeg2Sequence(new ReadOnlySpan<byte>(raw->data, raw->size)) is { } units)
+                result.Add(units.FrameRate);
+        }
+        return result;
     }
 
     /// <summary>

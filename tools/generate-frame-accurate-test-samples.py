@@ -140,6 +140,12 @@ def main():
     ffmpeg(*inputs(25, 4, "1280x720"), "-vf", f"format=yuv422p,{FRAME_NUMBER}", "-c:v", "mpeg2video",
            "-b:v", "12M", "-maxrate", "18M", "-bufsize", "7340k", "-g", 12, "-bf", 2, "-sc_threshold", 1000000000,
            "-c:a", "mp2", "-b:a", "192k", root / "mpeg2-422-hl.ts")
+    # MPEG-2 软下拉：24000/1001 的逐行画面带重复标记，按 29.97 或 59.94 显示；另有中间插入一段隔行视频的混编素材。
+    mpeg2_pulldown(ffmpeg, root, "mpeg2-pulldown.ts", [("film", 240)])
+    for container in ("mkv", "mp4"):
+        ffmpeg("-i", root / "mpeg2-pulldown.ts", "-map", 0, "-c", "copy", root / f"mpeg2-pulldown.{container}")
+    mpeg2_pulldown(ffmpeg, root, "mpeg2-pulldown-frames.ts", [("frames", 240)])
+    mpeg2_pulldown(ffmpeg, root, "mpeg2-pulldown-mixed.ts", [("film", 99), ("video", 90), ("film", 95)])
     # High 4:4:4 Predictive 档次：用于验证不支持的格式在写文件前被拒绝。
     ffmpeg(*inputs(25, 3), *encode("-g", 25, "-pix_fmt", "yuv444p"), root / "h264-444.mp4")
     # High 4:2:2 档次（与常见广播交换素材一致）：8 位逐行 MP4（闭合 GOP）；
@@ -633,6 +639,73 @@ def mpeg2_refresh_numbered(ffmpeg, root):
     raw.unlink()
 
 
+def mpeg2_pulldown(ffmpeg, root, name, parts):
+    """MPEG-2 软下拉 TS：编码器不写重复标记，先编码逐行裸流，再改写头部标记并按显示时长计算时间戳。
+
+    film 为隔行序列中的逐行画面，每 4 帧按 3、2、3、2 场显示（场序随之翻转）；frames 为逐行序列，
+    每两帧按 3、2 帧显示；video 标为上场优先的隔行画面。全片一次编码，各段的交界落在 GOP 中间；
+    首个 GOP 之后都是开放 GOP。
+    """
+    # 每个画面的类别、显示时长（场）、top_field_first 与 repeat_first_field，按显示次序排列。
+    flags = {"film": [(3, 1, 1), (2, 0, 0), (3, 0, 1), (2, 1, 0)], "frames": [(6, 1, 1), (4, 0, 1)], "video": [(2, 1, 0)]}
+    shown = [(kind, *flags[kind][i % len(flags[kind])]) for kind, count in parts for i in range(count)]
+    raw = root / (name + ".m2v")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=352x288:rate=24000/1001", "-frames:v", len(shown),
+           "-vf", f"format=yuv420p,{FRAME_NUMBER}", "-c:v", "mpeg2video", "-b:v", "4M", "-maxrate", "6M",
+           "-bufsize", "1835k", "-g", 12, "-bf", 2, "-sc_threshold", 1000000000, "-f", "mpeg2video", raw)
+    data = bytearray(raw.read_bytes())
+    raw.unlink()
+    if data.endswith(b"\x00\x00\x01\xb7"):
+        del data[-4:]
+    progressive_sequence = parts[0][0] == "frames"
+    # 画面从自己的序列头或 GOP 头开始；temporal_reference 是 GOP 内的显示次序。
+    starts, pictures, gop, unit = [], [], 0, None
+    index = data.find(b"\x00\x00\x01")
+    while index >= 0:
+        code = data[index + 3]
+        if code in (0xB3, 0xB8, 0x00) and unit is None:
+            unit = index
+        if code == 0xB3:
+            # 帧率代码：4 为 29.97，7 为 59.94。
+            data[index + 7] = data[index + 7] & 0xF0 | (7 if progressive_sequence else 4)
+        elif code == 0xB8:
+            gop = len(pictures)
+        elif code == 0x00:
+            display = gop + (data[index + 4] << 2 | data[index + 5] >> 6)
+            starts.append(unit)
+            pictures.append((display, data[index + 5] >> 3 & 7 == 3))
+            unit = None
+        elif code == 0xB5 and data[index + 4] >> 4 == 1 and not progressive_sequence:
+            data[index + 5] &= ~0x08
+        elif code == 0xB5 and data[index + 4] >> 4 == 8:
+            kind, _, top, repeat = shown[display]
+            data[index + 7] = data[index + 7] & ~0x82 | top << 7 | repeat << 1
+            if kind == "video":
+                # chroma_420_type 与 progressive_frame 相同，都为 0。
+                data[index + 7] &= ~0x01
+                data[index + 8] &= ~0x80
+        index = data.find(b"\x00\x00\x01", index + 3)
+    # 一场为 1501.5 个时钟周期。
+    clock, fields = [], 0
+    for _, length, _, _ in shown:
+        clock.append(900000 + (fields * 3003 + 1) // 2)
+        fields += length
+    writer = TsWriter(0x02)
+    previous = 900000 - 3003
+    for (display, bidirectional), start, end in zip(pictures, starts, starts[1:] + [len(data)]):
+        # B 帧解码后立即显示；I、P 帧在上一个 I、P 帧显示时解码。
+        dts = clock[display] if bidirectional else previous
+        if not bidirectional:
+            previous = clock[display]
+        writer.tables()
+        writer.pes(bytes(data[start:end]), clock[display], dts)
+    video = root / (name + ".video.ts")
+    video.write_bytes(writer.data)
+    ffmpeg("-i", video, "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={fields * 1001 / 60000:.3f}",
+           "-map", 0, "-map", 1, "-c:v", "copy", "-c:a", "mp2", "-b:a", "192k", "-output_ts_offset", 50, root / name)
+    video.unlink()
+
+
 def field_pair_pes(ffmpeg, root):
     """场编码（PAFF，上场优先）的 H.264 TS：编码半高画面，再把每两个画面改写为一帧的顶场和底场。
 
@@ -725,12 +798,13 @@ def paff_slice(nal, log2_max_frame_num, frame_num, bottom):
 
 
 class TsWriter:
-    """最小的单节目 TS：PAT、PMT（PID 0x1000）与带 PCR 的 H.264 视频（PID 0x100）。"""
+    """最小的单节目 TS：PAT、PMT（PID 0x1000）与带 PCR 的视频（PID 0x100，默认 H.264）。"""
     VIDEO, PMT = 0x100, 0x1000
 
-    def __init__(self):
+    def __init__(self, stream_type=0x1B):
         self.data = bytearray()
         self.continuity = {}
+        self.stream_type = stream_type
 
     @staticmethod
     def crc32(data):
@@ -747,12 +821,15 @@ class TsWriter:
     def tables(self):
         self.section(0, [0x00, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0 | self.PMT >> 8, self.PMT & 0xFF])
         self.section(self.PMT, [0x02, 0xB0, 18, 0, 1, 0xC1, 0, 0, 0xE0 | self.VIDEO >> 8, self.VIDEO & 0xFF, 0xF0, 0,
-                                0x1B, 0xE0 | self.VIDEO >> 8, self.VIDEO & 0xFF, 0xF0, 0])
+                                self.stream_type, 0xE0 | self.VIDEO >> 8, self.VIDEO & 0xFF, 0xF0, 0])
 
-    def pes(self, payload, pts):
-        header = bytes([0, 0, 1, 0xE0, 0, 0, 0x84, 0x80, 5, 0x21 | (pts >> 29) & 0x0E, pts >> 22 & 0xFF,
-                        (pts >> 14) & 0xFE | 1, pts >> 7 & 0xFF, (pts << 1) & 0xFE | 1])
-        self.packets(self.VIDEO, header + payload, pcr=(pts - 4500) * 300)
+    def pes(self, payload, pts, dts=None):
+        def timestamp(prefix, value):
+            return bytes([prefix | (value >> 29) & 0x0E, value >> 22 & 0xFF, (value >> 14) & 0xFE | 1,
+                          value >> 7 & 0xFF, (value << 1) & 0xFE | 1])
+        fields = timestamp(0x21, pts) if dts is None or dts == pts else timestamp(0x31, pts) + timestamp(0x11, dts)
+        header = bytes([0, 0, 1, 0xE0, 0, 0, 0x84, 0xC0 if len(fields) > 5 else 0x80, len(fields)])
+        self.packets(self.VIDEO, header + fields + payload, pcr=((pts if dts is None else dts) - 4500) * 300)
 
     def packets(self, pid, payload, pcr=None):
         start = True
