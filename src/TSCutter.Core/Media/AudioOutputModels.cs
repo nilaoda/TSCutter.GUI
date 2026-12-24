@@ -69,6 +69,14 @@ public sealed class AudioRebuildPlan
     [JsonIgnore]
     public bool HasMerges => Merges.Exists(merge => merge.HasWork);
 
+    /// <summary>被新音轨取代的来源 PID。新音轨可能沿用其中的 PID，输出里这些 PID 的内容与源文件不同。</summary>
+    [JsonIgnore]
+    public IReadOnlyList<int> ReplacedPids =>
+    [
+        .. Tracks.Where(track => track.HasWork && !track.KeepOriginal).Select(track => track.Pid),
+        .. Merges.Where(merge => merge.HasWork && !merge.KeepOriginal).SelectMany(merge => merge.SourcePids)
+    ];
+
     public AudioRebuildPlan Snapshot() => new()
     {
         Tracks = Tracks.Select(track => track.Snapshot()).ToList(),
