@@ -209,6 +209,28 @@ public sealed class CLITerminalTests
     }
 
     [Fact]
+    public void ProgressNoteReplacesTheRemainingTimeAndIsWrittenAtOnce()
+    {
+        var (progress, output, clock) = Lines(ProgressMode.Plain);
+        progress.Report("export", "Exporting", 40);
+        clock.Now = 2_000;
+        progress.Report("export", "Exporting", 40, "reading");
+        clock.Now = 2_100;
+        progress.Report("export", "Exporting", 40, "reading");
+        progress.Report("export", "Exporting", 40);
+        progress.End();
+        Assert.Equal(["Exporting  40.0%  00:00", "Exporting  40.0%  00:02  reading",
+            "Exporting  40.0%  00:02  " + English.String_Progress_Remaining("00:03")],
+            output.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+
+        var (json, lines, jsonClock) = Lines(ProgressMode.Json);
+        json.Report("export", "Exporting", 40);
+        jsonClock.Now = 100;
+        json.Report("export", "Exporting", 40, "reading");
+        Assert.Single(lines.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
     public void PlainProgressWritesCompletionOnceAndSkipsRepeatsAtTheEnd()
     {
         var (progress, output, clock) = Lines(ProgressMode.Plain);

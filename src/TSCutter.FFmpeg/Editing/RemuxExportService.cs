@@ -19,9 +19,12 @@ internal sealed unsafe class RemuxExportService
 {
     private static readonly AVRational Microseconds = new() { num = 1, den = FF.AV_TIME_BASE };
 
+    /// <summary>片段开始前读取更早的字幕较慢时的提示，见 <see cref="SubtitleLookbackNotice"/>。</summary>
+    public IProgress<bool>? SubtitleLookback { get; init; }
+
     public Task<ExportModifiers> ExportAsync(RemuxExportRequest request, IProgress<RemuxExportProgress>? progress = null,
         CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null) =>
-        Task.Run(() => Export(request, progress, cancellationToken, checkSession), cancellationToken);
+        Task.Run(() => Export(request, progress, cancellationToken, checkSession, lookback: SubtitleLookback), cancellationToken);
 
     internal Task<ExportModifiers> ExportNormalizedAsync(RemuxExportRequest request, JoinerTranscodeService normalizer,
         IProgress<RemuxExportProgress>? progress, CancellationToken token) =>
@@ -140,7 +143,8 @@ internal sealed unsafe class RemuxExportService
         codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
 
     private static ExportModifiers Export(RemuxExportRequest request, IProgress<RemuxExportProgress>? progress,
-        CancellationToken token, ExportTsCheckSession? checkSession = null, JoinerTranscodeService? normalizer = null)
+        CancellationToken token, ExportTsCheckSession? checkSession = null, JoinerTranscodeService? normalizer = null,
+        IProgress<bool>? lookback = null)
     {
         Validate(request);
         token.ThrowIfCancellationRequested();
@@ -276,8 +280,13 @@ internal sealed unsafe class RemuxExportService
                 token.ThrowIfCancellationRequested();
                 EnsureUnchanged(item);
                 normalizer?.BeginSegment(item.Segment, item.Input, item.Start, item.End, offset);
+                // 写出起点之后的数据包时读取已经结束；跨越起点的字幕可能很早就写出，时间为 0，不算。
+                using var notice = SubtitleLookbackNotice.Begin(item.Streams.Any(index =>
+                    item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE) ? lookback : null);
                 var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, muxer, token, (time, size) =>
                 {
+                    if (time > 0)
+                        notice?.Dispose();
                     bytes += size;
                     if (timer.Elapsed - lastReport < TimeSpan.FromMilliseconds(100))
                         return;

@@ -264,6 +264,7 @@
     <x:String x:Key="String.BatchResult.Skipped">磁盘已写满，未执行</x:String>
     <x:String x:Key="String.BatchResult.ViewRecord">查看记录</x:String>
     <x:String x:Key="String.Output.Title">输出</x:String>
+    <x:String x:Key="String.Output.ReadingSubtitles">正在读取之前的字幕…</x:String>
     <x:String x:Key="String.Output.Remaining">剩余时间：</x:String>
     <x:String x:Key="String.Output.QueueProgress">队列进度：</x:String>
     <x:String x:Key="String.Output.CancelRemaining">取消剩余</x:String>

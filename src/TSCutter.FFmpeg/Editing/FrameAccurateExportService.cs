@@ -47,6 +47,9 @@ internal sealed unsafe partial class FrameAccurateExportService
     private readonly List<FrameAccurateSegmentReport> reports = [];
     internal IReadOnlyList<FrameAccurateSegmentReport> Reports => reports;
 
+    /// <summary>片段开始前回看字幕较慢时的提示，见 <see cref="SubtitleLookbackNotice"/>。</summary>
+    public IProgress<bool>? SubtitleLookback { get; init; }
+
     /// <param name="transport">
     /// 只用于 TS/M2TS 输出：顺序写入这个流（例如直接送往封装器），不创建也不发布 <see cref="FrameAccurateExportRequest.OutputPath"/>；
     /// 流由调用方关闭。为 null 时写出到输出文件。
@@ -2285,7 +2288,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// 重建当时显示的完整显示集合（不解码图形）。回看范围内没有完整状态（没有找到这段字幕的起点）时，
     /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。
     /// </summary>
-    private static Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadPgsStart(SpliceContext context,
+    private Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadPgsStart(SpliceContext context,
         IEnumerable<int> streams, long startPts, CancellationToken token)
     {
         var input = context.Input;
@@ -2296,6 +2299,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         var result = new Dictionary<int, (PgsSubtitleState, byte[])>();
         if (indices.Length == 0)
             return result;
+        using var notice = SubtitleLookbackNotice.Begin(SubtitleLookback);
         var states = indices.ToDictionary(index => index, _ => new PgsSubtitleState());
         var origin = video->start_time == FF.AV_NOPTS_VALUE ? 0 : video->start_time;
         var from = startPts - context.Ticks(SubtitleReadDefaults.LookbackSeconds);

@@ -52,6 +52,7 @@
                                FontWeight="Bold" />
                     <TextBlock Grid.Column="1"
                                Text="{Binding SpeedStr}"
+                               Margin="8,0" TextTrimming="CharacterEllipsis"
                                HorizontalAlignment="Center" />
                     <StackPanel Grid.Column="2" Orientation="Horizontal">
                         <TextBlock Text="{DynamicResource String.Output.Remaining}" />
