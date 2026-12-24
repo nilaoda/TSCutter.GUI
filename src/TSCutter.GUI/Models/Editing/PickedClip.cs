@@ -139,9 +139,11 @@ public partial class PickedClip : ObservableObject, IDisposable
         (check.CheckState == TsExportCheckState.Failed ||
          check is { CheckState: TsExportCheckState.Completed, Verdict: TsCheckVerdict.Error });
 
+    /// <summary>是否参与导出（删除模式下是否删除），由卡片上的复选框切换；新片段默认参与。</summary>
     [ObservableProperty]
-    private bool _isSelected;
+    private bool _isSelected = true;
 
+    /// <summary>是否为当前编辑的片段。</summary>
     [ObservableProperty]
     private bool _isActive;
 

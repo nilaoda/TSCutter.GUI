@@ -153,7 +153,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 : Math.Max(e.OldStartingIndex, e.NewStartingIndex);
             for (var index = Math.Max(0, startIndex); index < Clips.Count; index++)
                 Clips[index].DisplayNumber = index + 1;
-            OnPropertyChanged(nameof(SelectedClipRanges));
+            OnPropertyChanged(nameof(ClipRanges));
+            NotifyClipOutputTextChanged();
         };
         // 沿用上次的删除模式选择；打开工程时再按工程记录的模式恢复。
         ClipMode = configService.CurrentConfig.ClipListMode;
@@ -191,8 +192,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         OnPropertyChanged(nameof(StatusInfoText));
         OnPropertyChanged(nameof(ToolsOnlyMessage));
         OnPropertyChanged(nameof(FilteredClipSizeStr));
-        OnPropertyChanged(nameof(ClipOutputText));
-        OnPropertyChanged(nameof(ClipOutputToolTip));
+        NotifyClipOutputTextChanged();
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
         OnPropertyChanged(nameof(SelectedClipsSummaryStr));
         OnPropertyChanged(nameof(RemoveModeToolTip));
@@ -201,7 +201,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         OnPropertyChanged(nameof(JoinerQueueText));
         OnPropertyChanged(nameof(JoinerEditText));
         OnPropertyChanged(nameof(JoinerEditHeading));
-        OnPropertyChanged(nameof(SaveClipMenuText));
         OnPropertyChanged(nameof(AddToJoinerMenuText));
     }
 
@@ -224,37 +223,17 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     [ObservableProperty]
     public partial ObservableCollection<PickedClip> Clips { get; set; } = new();
 
-    // SelectedClip 表示用于编辑起止点的活动项；IsSelected 表示参与多选合并的集合。
+    // SelectedClip 是当前编辑起止点的片段；IsSelected 表示参与导出，两者互不影响。
     private PickedClip? _clipSelectionAnchor;
     public int SelectedClipCount => Clips.Count(clip => clip.IsSelected);
 
-    // 普通剪辑的保存快捷键只保存当前片段；编辑合并队列条目时，保存命令应用草稿中的全部范围。
-    public IRelayCommand SaveClipCommand => IsEditingJoinerEntry ? ApplyJoinerEditCommand : SaveVideoClickCommand;
-    public string SaveClipMenuText => IsEditingJoinerEntry ? LocalizationManager.Instance.String_Joiner_ApplyEdit
-        : LocalizationManager.Instance.String_Menu_SaveClip;
-
-    // 编辑合并队列条目时，输出按钮用于应用草稿；普通剪辑时，按选中数量切换单段保存和合并导出。
-    // 删除模式下只有一种输出：删除选中的范围，其余部分合并为一个文件。
-    public IRelayCommand ClipOutputCommand => IsEditingJoinerEntry ? ApplyJoinerEditCommand
-        : IsRemoveMode ? ExportRemovingSelectedRangesCommand
-        : SelectedClipCount > 1 ? MergeSelectedClipsCommand
-        : SaveVideoClickCommand;
-    public string ClipOutputText => IsEditingJoinerEntry ? LocalizationManager.Instance.String_Joiner_ApplyEdit
-        : IsRemoveMode ? LocalizationManager.Instance.String_RemoveMode_Export
-        : SelectedClipCount > 1 ? LocalizationManager.Instance.String_MergeClips_Button
-        : LocalizationManager.Instance.String_SaveClip;
-    public string ClipOutputToolTip => IsEditingJoinerEntry ? LocalizationManager.Instance.String_Joiner_ApplyEditTip
-        : IsRemoveMode
-        ? string.Format(LocalizationManager.Instance.String_RemoveMode_ExportTip, SelectedClipCount)
-        : SelectedClipCount > 1
-        ? string.Format(LocalizationManager.Instance.String_MergeClips_ButtonTip, SelectedClipCount)
-        : LocalizationManager.Instance.String_SaveClipTip;
-    public IReadOnlyList<ClipTimelineRange> SelectedClipRanges => Clips
-        .Where(clip => clip.IsSelected)
+    /// <summary>时间轴上的片段范围；不参与导出的片段也列出，画成细线。</summary>
+    public IReadOnlyList<ClipTimelineRange> ClipRanges => Clips
         .Select(clip => new ClipTimelineRange(
             clip.StartTime,
             clip.EndTime < 0 ? DurationMax : clip.EndTime,
-            ReferenceEquals(clip, SelectedClip), clip.DisplayName, clip.Notes, clip.Color, Removed: IsRemoveMode))
+            ReferenceEquals(clip, SelectedClip), clip.DisplayName, clip.Notes, clip.Color, Removed: IsRemoveMode,
+            IsIncluded: clip.IsSelected || IsEditingJoinerEntry))
         .ToArray();
 
     public string SelectedClipEstimatedSizeStr => IsEditingJoinerEntry ? string.Empty
@@ -269,8 +248,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 : LocalizationManager.Instance.String_SizePrefix + (RawSizeIsUpperBound
                     ? string.Format(LocalizationManager.Instance.String_SizeUpperBound, CommonUtil.FormatFileSize(GetSelectedClipAggregate().Bytes))
                     : CommonUtil.FormatFileSize(GetSelectedClipAggregate().Bytes))
-        : SelectedClip is { } clip
-            ? IsProgramExportFiltered || IsRemuxExport ? clip.ExportSizeStr : clip.EstimatedSizeStr ?? string.Empty
+        : Clips.FirstOrDefault(clip => clip.IsSelected) is { } single
+            ? IsProgramExportFiltered || IsRemuxExport ? single.ExportSizeStr : single.EstimatedSizeStr ?? string.Empty
             : string.Empty;
 
     /// <summary>
@@ -337,10 +316,11 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(
         nameof(AddClipCommand), nameof(RemoveClipCommand), nameof(MarkClipStartCommand),
-        nameof(MarkClipEndCommand), nameof(SaveVideoClickCommand), nameof(CloseVideoClickCommand),
+        nameof(MarkClipEndCommand), nameof(CloseVideoClickCommand),
         nameof(SaveFrameClickCommand), nameof(ShowMediaInfoClickCommand), nameof(ExportAllCommand),
-        nameof(ExportByNameCommand), nameof(AddToQueueCommand)
+        nameof(ExportByNameCommand), nameof(AddToQueueCommand), nameof(ExportCurrentClipCommand)
     )]
+    [NotifyPropertyChangedFor(nameof(ExportCurrentClipMenuText))]
     public partial PickedClip? SelectedClip { get; set; }
 
     partial void OnSelectedClipChanged(PickedClip? value)
@@ -350,56 +330,45 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
     }
 
-    partial void OnSelectedClipChanged(PickedClip? oldValue, PickedClip? newValue)
+    private PickedClip[] _sizeSources = [];
+
+    // 合计大小取自勾选的片段，它们不一定是当前编辑的片段。
+    private void WatchIncludedClipSizes()
     {
-        if (oldValue is not null) oldValue.PropertyChanged -= OnSelectedClipSizeChanged;
-        if (newValue is not null) newValue.PropertyChanged += OnSelectedClipSizeChanged;
+        foreach (var clip in _sizeSources)
+            clip.PropertyChanged -= OnIncludedClipSizeChanged;
+        _sizeSources = Clips.Where(clip => clip.IsSelected).ToArray();
+        foreach (var clip in _sizeSources)
+            clip.PropertyChanged += OnIncludedClipSizeChanged;
     }
 
-    private void OnSelectedClipSizeChanged(object? sender, PropertyChangedEventArgs args)
+    private void OnIncludedClipSizeChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (args.PropertyName == nameof(PickedClip.EstimatedSizeStr))
             OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
     }
 
+    /// <summary>
+    /// 点击片段：设为当前编辑的片段，不改变哪些片段参与导出。按住 Ctrl（或 ⌘）切换该片段是否参与导出；
+    /// 按住 Shift 把上次点击的片段到该片段之间全部设为与前者相同。
+    /// </summary>
     public void SelectClip(PickedClip clip, KeyModifiers modifiers = KeyModifiers.None)
     {
-        var toggle = modifiers.HasFlag(KeyModifiers.Control) ||
-                     modifiers.HasFlag(KeyModifiers.Meta);
-        if (modifiers.HasFlag(KeyModifiers.Shift) && _clipSelectionAnchor is not null)
+        // 合并队列条目的草稿总是使用全部片段。
+        if (IsEditingJoinerEntry)
+            modifiers = KeyModifiers.None;
+        if (modifiers.HasFlag(KeyModifiers.Shift) && _clipSelectionAnchor is { } anchor &&
+            Clips.IndexOf(anchor) is var from and >= 0 && Clips.IndexOf(clip) is var to and >= 0)
         {
-            var anchorIndex = Clips.IndexOf(_clipSelectionAnchor);
-            var targetIndex = Clips.IndexOf(clip);
-            if (anchorIndex >= 0 && targetIndex >= 0)
-            {
-                if (!toggle)
-                    foreach (var item in Clips)
-                        item.IsSelected = false;
-                var start = Math.Min(anchorIndex, targetIndex);
-                var end = Math.Max(anchorIndex, targetIndex);
-                for (var index = start; index <= end; index++)
-                    Clips[index].IsSelected = true;
-                SelectedClip = clip;
-            }
-        }
-        else if (toggle)
-        {
-            clip.IsSelected = !clip.IsSelected;
-            if (clip.IsSelected)
-            {
-                SelectedClip = clip;
-                _clipSelectionAnchor = clip;
-            }
-            else if (ReferenceEquals(SelectedClip, clip))
-            {
-                SelectedClip = Clips.LastOrDefault(item => item.IsSelected);
-            }
+            for (var index = Math.Min(from, to); index <= Math.Max(from, to); index++)
+                Clips[index].IsSelected = anchor.IsSelected;
         }
         else
         {
-            foreach (var item in Clips)
-                item.IsSelected = ReferenceEquals(item, clip);
-            SelectedClip = clip;
+            if (modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Meta))
+                clip.IsSelected = !clip.IsSelected;
+            else
+                SelectedClip = clip;
             _clipSelectionAnchor = clip;
         }
 
@@ -408,6 +377,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
 
     private void NotifyClipSelectionChanged()
     {
+        WatchIncludedClipSizes();
         ImportClipPointsCommand.NotifyCanExecuteChanged();
         ExportClipPointsCommand.NotifyCanExecuteChanged();
         PlaySelectedClipCommand.NotifyCanExecuteChanged();
@@ -415,30 +385,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         OnPropertyChanged(nameof(AddToJoinerMenuText));
         AddToJoinerCommand.NotifyCanExecuteChanged();
         ApplyJoinerEditCommand.NotifyCanExecuteChanged();
-        OnPropertyChanged(nameof(ClipOutputCommand));
-        OnPropertyChanged(nameof(ClipOutputText));
-        OnPropertyChanged(nameof(ClipOutputToolTip));
-        OnPropertyChanged(nameof(SelectedClipRanges));
+        OnPropertyChanged(nameof(ClipRanges));
         OnPropertyChanged(nameof(KeyFrameStripRanges));
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
         OnPropertyChanged(nameof(SelectedClipsSummaryStr));
-        SelectAllClipsCommand.NotifyCanExecuteChanged();
-        MergeSelectedClipsCommand.NotifyCanExecuteChanged();
-        ExportRemovingSelectedRangesCommand.NotifyCanExecuteChanged();
+        NotifyClipOutputChanged();
     }
-
-    [RelayCommand(CanExecute = nameof(CanSelectAllClips))]
-    private void SelectAllClips()
-    {
-        foreach (var clip in Clips)
-            clip.IsSelected = true;
-
-        SelectedClip ??= Clips.FirstOrDefault();
-        _clipSelectionAnchor = SelectedClip;
-        NotifyClipSelectionChanged();
-    }
-
-    private bool CanSelectAllClips => Clips.Any(clip => !clip.IsSelected);
 
     private (int Count, long Bytes, double DurationSeconds) GetSelectedClipAggregate()
     {
@@ -645,7 +597,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         removed.Dispose();
         if (ReferenceEquals(_clipSelectionAnchor, removed))
             _clipSelectionAnchor = null;
-        SelectedClip = Clips.LastOrDefault(item => item.IsSelected);
+        // 不自动选中其他片段：没有当前片段时标记终点会新建一段，而不是改动用户没有点选的片段。
+        SelectedClip = null;
         NotifyClipSelectionChanged();
     }
 
@@ -1017,6 +970,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 {
                     clip = new PickedClip(state.ClipId)
                     {
+                        // 勾选不计入撤销记录：仍在列表中的片段保持现在的勾选，只有重新建立的片段取记录中的值。
+                        IsSelected = state.IsSelected,
                         InFileInfo = new FileInfo(state.FilePath), RequiresRemux = IsRemuxExport,
                         UsesFrameAccurateExport = UsesFrameAccurateCut,
                         CanEstimateFrameAccurateSize = CanEstimateFrameAccurateSize
@@ -1032,11 +987,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             foreach (var clip in restored)
                 Clips.Add(clip);
 
-            foreach (var clip in Clips)
-                clip.IsActive = false;
             SelectedClip = snapshot.SelectedClipId is { } selectedId
                 ? Clips.FirstOrDefault(clip => clip.ClipID == selectedId)
                 : null;
+            // 当前片段没有变化时不会触发属性通知，这里统一更新卡片的高亮。
+            foreach (var clip in Clips)
+                clip.IsActive = ReferenceEquals(clip, SelectedClip);
             _clipSelectionAnchor = snapshot.SelectionAnchorId is { } anchorId
                 ? Clips.FirstOrDefault(clip => clip.ClipID == anchorId)
                 : null;
@@ -1074,7 +1030,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         clip.StartSignature = state.StartSignature;
         clip.EndSignature = state.EndSignature;
         clip.NeedsBoundaryReview = state.NeedsBoundaryReview;
-        clip.IsSelected = state.IsSelected;
         clip.MergedOutput = state.MergedOutput;
         clip.OutputFileInfo = state.OutputFilePath is null ? null : new FileInfo(state.OutputFilePath);
         clip.ExportStatus = state.ExportStatus;
@@ -1351,11 +1306,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         _dialogService.Show(null, dialogViewModel);
     }
 
-    // 删除模式的片段是要删除的范围，不能单独保存或加入队列。
+    // 删除模式的片段是要删除的范围，不能加入队列。
     private bool CanOutputSelectedClip => !IsEditingJoinerEntry && CanEditSelectedClip && !IsRemoveMode;
-
-    [RelayCommand(CanExecute = nameof(CanOutputSelectedClip))]
-    private async Task SaveVideoClickAsync() => await SaveVideoAsync();
 
     [RelayCommand(CanExecute = nameof(CanMergeSelectedClips))]
     private async Task MergeSelectedClipsAsync()
@@ -3392,16 +3344,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         MarkClipEndCommand.NotifyCanExecuteChanged();
         MarkClipStartShortcutCommand.NotifyCanExecuteChanged();
         MarkClipEndShortcutCommand.NotifyCanExecuteChanged();
-        SaveVideoClickCommand.NotifyCanExecuteChanged();
         AddToQueueCommand.NotifyCanExecuteChanged();
-        MergeSelectedClipsCommand.NotifyCanExecuteChanged();
-        ExportAllCommand.NotifyCanExecuteChanged();
-        ExportByNameCommand.NotifyCanExecuteChanged();
         SaveProjectCommand.NotifyCanExecuteChanged();
         SaveProjectAsCommand.NotifyCanExecuteChanged();
         NotifyCutModeChanged();
-        // 打开、关闭视频或加载状态变化后，删除模式的导出可用性需要重新取值。
-        ExportRemovingSelectedRangesCommand.NotifyCanExecuteChanged();
+        // 打开、关闭视频或加载状态变化后，各导出命令的可用性需要重新取值。
+        NotifyClipOutputChanged();
     }
 
     private void DisposeClipThumbnails()
@@ -3411,12 +3359,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     }
 
     private bool HasSelectedClip => SelectedClip is not null;
-    private bool CanExportAll => !IsEditingJoinerEntry && !IsRemoveMode && CanEditVideo && Clips.Count > 0;
+    private bool CanExportAll => !IsEditingJoinerEntry && !IsRemoveMode && CanEditVideo && SelectedClipCount > 0;
     public bool IsVideoInitialized => _videoInstance is { Inited: true };
     
-    private async Task SaveVideoAsync()
+    /// <summary>把 <paramref name="clip"/> 单独保存为一个文件，不论它是否参与导出。</summary>
+    private async Task SaveVideoAsync(PickedClip clip)
     {
-        var clip = SelectedClip!;
         var video = _videoInstance;
         var exportRevision = _exportSettingsRevision;
         var extension = ClipExtension;
@@ -3442,7 +3390,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         dialogViewModel.EndSeconds = clip.EndPosition < 0 ? null : clip.EndTime;
         dialogViewModel.StartSignature = UsesFrameAccurateCut && dialogViewModel.StartPts != clip.StartPts ? null : clip.StartSignature;
         dialogViewModel.EndSignature = clip.EndPosition < 0 ? null : clip.EndSignature;
-        bool ClipUnchanged() => _exportSettingsRevision == exportRevision && ReferenceEquals(_videoInstance, video) && ReferenceEquals(SelectedClip, clip) &&
+        bool ClipUnchanged() => _exportSettingsRevision == exportRevision && ReferenceEquals(_videoInstance, video) && Clips.Contains(clip) &&
             clip.StartPosition == dialogViewModel.StartPosition && clip.EndPosition == dialogViewModel.EndPosition &&
             clip.StartTime == dialogViewModel.StartSeconds &&
             (clip.EndPosition < 0 ? (double?)null : clip.EndTime) == dialogViewModel.EndSeconds;
@@ -3479,6 +3427,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             clip.OutputFileInfo = new FileInfo(dialogViewModel.OutputPath);
             clip.ExportStatus = ClipExportStatus.Done;
             clip.ExportCheck = BuildClipExportCheck(dialogViewModel.OutputPath, dialogViewModel.Outcomes);
+            OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
         }
         await ShowExportResultAsync(dialogViewModel, dialogViewModel.OutputPath,
             FormatExportDuration((dialogViewModel.EndSeconds ?? DurationMax) - dialogViewModel.StartSeconds));
@@ -3487,11 +3436,12 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     [RelayCommand(CanExecute = nameof(CanExportAll))]
     private async Task ExportAllAsync()
     {
-        var outputDirectory = MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(Clips[0].InFileInfo.FullName)!;
-        var confirmMsg = string.Format(LocalizationManager.Instance.String_ExportAllConfirm, Clips.Count, outputDirectory);
+        var clips = Clips.Where(clip => clip.IsSelected).ToArray();
+        if (clips.Length == 0) return;
+        var outputDirectory = MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(clips[0].InFileInfo.FullName)!;
+        var confirmMsg = string.Format(LocalizationManager.Instance.String_ExportAllConfirm, clips.Length, outputDirectory);
         if (!await ShowConfirmAsync(confirmMsg)) return;
 
-        var clips = Clips.ToArray();
         var video = _videoInstance;
         var exportRevision = _exportSettingsRevision;
         var tasks = new List<BatchTask>();
@@ -3503,7 +3453,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         var dialogViewModel = _dialogService.CreateViewModel<OutputWindowViewModel>();
         dialogViewModel.SetBatchTasks(tasks);
         bool SourcesUnchanged() => ReferenceEquals(_videoInstance, video) && _exportSettingsRevision == exportRevision &&
-            Clips.SequenceEqual(clips) && clips.Select((clip, index) =>
+            Clips.Where(clip => clip.IsSelected).SequenceEqual(clips) && clips.Select((clip, index) =>
                 clip.StartPosition == tasks[index].StartPosition && clip.EndPosition == tasks[index].EndPosition &&
                 clip.StartTime == tasks[index].StartSeconds &&
                 (clip.EndPosition < 0 ? (double?)null : clip.EndTime) == tasks[index].EndSeconds).All(matches => matches);
@@ -3523,19 +3473,19 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             return;
         }
         var failedSet = dialogViewModel.FailedTaskIndices.ToHashSet();
-        for (int i = 0; i < Clips.Count; i++)
+        for (int i = 0; i < clips.Length; i++)
         {
             if (completedSet.Contains(i))
             {
-                MarkClipOutput(Clips[i], tasks[i].DestinationPath, dialogViewModel.Outcomes);
+                MarkClipOutput(clips[i], tasks[i].DestinationPath, dialogViewModel.Outcomes);
             }
             else if (failedSet.Contains(i))
             {
-                Clips[i].ExportStatus = ClipExportStatus.Failed;
+                clips[i].ExportStatus = ClipExportStatus.Failed;
             }
-            else if (Clips[i].ExportStatus == ClipExportStatus.Exporting)
+            else if (clips[i].ExportStatus == ClipExportStatus.Exporting)
             {
-                Clips[i].ExportStatus = ClipExportStatus.Cancelled;
+                clips[i].ExportStatus = ClipExportStatus.Cancelled;
             }
         }
         await ShowBatchExportResultAsync(dialogViewModel);

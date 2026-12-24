@@ -317,7 +317,7 @@ public sealed class TsExportWarningTests
             try
             {
                 await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, null)!;
+                    .Invoke(main, [clip])!;
                 string[] expected = mode switch
                 {
                     "cancel" => ["warning"],
@@ -502,7 +502,7 @@ public sealed class TsExportWarningTests
                     };
                     main.Clips.Add(clip);
                     main.SelectedClip = clip;
-                    await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(main, null)!;
+                    await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(main, [main.SelectedClip])!;
                     Assert.Equal(mode switch
                     {
                         "timestamp-cancel" => new[] { "timestamp" },

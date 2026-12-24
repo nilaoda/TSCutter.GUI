@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Reflection;
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -71,10 +73,12 @@ public sealed class ClipSelectionTests
                 vm.SelectClip(clips[2]);
                 Flush();
                 var timeline = window.GetVisualDescendants().OfType<TSCutter.GUI.Controls.TimelineControl>().Single();
-                Assert.Equal("#3 · 片段 3", Assert.Single(timeline.Ranges!).Name);
+                // 时间轴列出全部片段，当前编辑的片段单独标出。
+                Assert.Equal(3, timeline.Ranges!.Count);
+                Assert.Equal("#3 · 片段 3", Assert.Single(timeline.Ranges!, range => range.IsActive).Name);
                 vm.Clips.Move(2, 0);
                 Flush();
-                Assert.Equal("#1 · 片段 3", Assert.Single(timeline.Ranges!).Name);
+                Assert.Equal("#1 · 片段 3", Assert.Single(timeline.Ranges!, range => range.IsActive).Name);
                 vm.Clips.Move(0, 2);
                 foreach (var theme in new[]
                          {
@@ -88,8 +92,9 @@ public sealed class ClipSelectionTests
                          })
                 {
                     Avalonia.Application.Current!.RequestedThemeVariant = theme;
+                    clips[0].IsSelected = clips[2].IsSelected = true;
+                    clips[1].IsSelected = false;
                     vm.SelectClip(clips[0]);
-                    vm.SelectClip(clips[2], KeyModifiers.Control);
                     Flush();
                     var cards = window.GetVisualDescendants().OfType<Border>()
                         .Where(border => border.Classes.Contains("clip-card")).ToArray();
@@ -107,44 +112,51 @@ public sealed class ClipSelectionTests
                     if (theme == ClassicTheme.Standard || theme == CustomTheme.Windows11Dark)
                     {
                         // 传统和现代控件各验证一次事件路由，其他主题只检查布局。
+                        // 取消全部勾选后仍在编辑原来的片段，只是没有可导出的内容。
                         Click(checks[0]);
                         Click(checks[2]);
                         Assert.Equal(0, vm.SelectedClipCount);
-                        Assert.Null(vm.SelectedClip);
-                        Assert.All(clips, clip => Assert.False(clip.IsActive));
+                        Assert.Same(clips[0], vm.SelectedClip);
                         Assert.Empty(vm.SelectedClipsSummaryStr);
                         Assert.Empty(vm.SelectedClipEstimatedSizeStr);
-                        Click(names[0]);
                         Click(checks[2]);
-                        Assert.Same(vm.MergeSelectedClipsCommand, vm.ClipOutputCommand);
-                        // 点击已经勾选的卡片也要退出多选，只保留当前编辑项。
-                        Click(names[0]);
                         Assert.Same(clips[0], vm.SelectedClip);
-                        Assert.Equal([true, false, false], checks.Select(check => check.IsChecked == true));
-                        Assert.Same(vm.SaveVideoClickCommand, vm.ClipOutputCommand);
-                        Click(names[2], RawInputModifiers.Control);
+                        Assert.Same(vm.SaveIncludedClipCommand, vm.ClipOutputCommand);
+                        Assert.Contains(clips[2].DisplayName, vm.ClipOutputToolTip);
+                        // 点击卡片只切换当前编辑的片段，不改变勾选。
+                        Click(names[1]);
+                        Assert.Same(clips[1], vm.SelectedClip);
+                        Assert.Equal([false, false, true], checks.Select(check => check.IsChecked == true));
+                        Click(names[0], RawInputModifiers.Control);
+                        Assert.Same(clips[1], vm.SelectedClip);
                         Assert.Equal([true, false, true], checks.Select(check => check.IsChecked == true));
-                        Click(names[1], RawInputModifiers.Control | RawInputModifiers.Shift);
+                        Assert.Same(vm.MergeSelectedClipsCommand, vm.ClipOutputCommand);
+                        // Shift 把上次点击的片段到这里都设为相同的勾选状态。
+                        Click(names[2], RawInputModifiers.Shift);
                         Assert.All(checks, check => Assert.True(check.IsChecked));
                         Click(names[0], RawInputModifiers.Meta);
                         Assert.Equal([false, true, true], checks.Select(check => check.IsChecked == true));
-                        Click(names[0]);
-                        Click(checks[2], RawInputModifiers.Shift);
-                        Assert.All(checks, check => Assert.True(check.IsChecked));
-                        Click(names[1], RawInputModifiers.Shift);
-                        Assert.Equal([true, true, false], checks.Select(check => check.IsChecked == true));
-                        // 缩略图里的修饰键点击不能触发跳转命令，将多选重置为单选。
+                        Click(checks[1], RawInputModifiers.Shift);
+                        Assert.Equal([false, false, true], checks.Select(check => check.IsChecked == true));
+                        // 缩略图里的修饰键点击不能触发跳转命令。
                         var thumbnail = cards[2].GetVisualDescendants().OfType<Button>()
                             .Single(button => ReferenceEquals(button.Command, vm.JumpToStartTimeCommand) && !button.Classes.Contains("hyperlink"));
                         Click(thumbnail, RawInputModifiers.Control);
-                        Assert.All(checks, check => Assert.True(check.IsChecked));
-                        Click(thumbnail, RawInputModifiers.Control);
-                        Assert.Equal([true, true, false], checks.Select(check => check.IsChecked == true));
+                        Assert.All(checks, check => Assert.False(check.IsChecked));
+                        Assert.Same(clips[1], vm.SelectedClip);
                         Assert.Equal(sizes, cards.Select(card => card.Bounds.Size));
                     }
-                    vm.SelectAllClipsCommand.Execute(null);
-                    Flush();
+                    Button Footer(ICommand command) => window.GetVisualDescendants().OfType<Button>()
+                        .Single(button => ReferenceEquals(button.Command, command));
+                    var current = vm.SelectedClip;
+                    Click(Footer(vm.SelectAllClipsCommand));
                     Assert.All(checks, check => Assert.True(check.IsChecked));
+                    Assert.False(vm.SelectAllClipsCommand.CanExecute(null));
+                    Click(Footer(vm.SelectNoClipsCommand));
+                    Assert.All(checks, check => Assert.False(check.IsChecked));
+                    Assert.False(vm.SelectNoClipsCommand.CanExecute(null));
+                    Click(Footer(vm.SelectAllClipsCommand));
+                    Assert.Same(current, vm.SelectedClip);
                     clips[0].ExportStatus = ClipExportStatus.Done;
                     clips[0].OutputFileInfo = new FileInfo("output.ts");
                     Flush();
@@ -174,8 +186,99 @@ public sealed class ClipSelectionTests
         }, CancellationToken.None);
     }
 
+    /// <summary>导出按钮按勾选数量与导出方式写明结果，方式写入设置；删除模式与只勾选一个时没有可选方式。</summary>
+    [Fact]
+    public async Task OutputButtonStatesWhatItExportsAndRemembersTheMode()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage("zh-CN");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var configuration = new MemoryConfiguration();
+            var vm = new MainWindowViewModel(new DialogService(DispatchProxy.Create<IDialogManager, UnusedDialogs>()), configuration);
+            for (var index = 0; index < 3; index++)
+                vm.Clips.Add(new PickedClip { InFileInfo = new FileInfo("source.ts"), StartTime = index, EndTime = index + 1 });
+            try
+            {
+                Assert.Equal("合并导出 3 段", vm.ClipOutputText);
+                Assert.Same(vm.MergeSelectedClipsCommand, vm.ClipOutputCommand);
+                Assert.True(vm.CanChooseOutputMode && vm.IsMergeOutput);
+
+                vm.IsSeparateOutput = true;
+                Assert.Equal("分别导出 3 段", vm.ClipOutputText);
+                Assert.Same(vm.ExportAllCommand, vm.ClipOutputCommand);
+                // 单选菜单先取消旧项时不改变方式。
+                vm.IsSeparateOutput = false;
+                Assert.Equal(ClipOutputMode.Separate, vm.OutputMode);
+
+                vm.IsByNameOutput = true;
+                Assert.Equal("按名称导出 3 段", vm.ClipOutputText);
+                Assert.Same(vm.ExportByNameCommand, vm.ClipOutputCommand);
+                Assert.False(vm.IsMergeOutput || vm.IsSeparateOutput);
+                Assert.Equal(ClipOutputMode.ByName, configuration.CurrentConfig.ClipOutputMode);
+
+                vm.SelectClip(vm.Clips[0], KeyModifiers.Control);
+                vm.SelectClip(vm.Clips[1], KeyModifiers.Control);
+                // 只勾选一个时写明编号，它不是正在编辑的片段。
+                vm.SelectClip(vm.Clips[0]);
+                Assert.Equal("保存片段 #3", vm.ClipOutputText);
+                Assert.Equal("保存片段 #3(_S)...", vm.ClipOutputMenuText);
+                Assert.Equal("只导出当前片段 #1(_C)...", vm.ExportCurrentClipMenuText);
+
+                // 片段移动后编号改变，文字随之刷新。
+                var renumbered = new List<string?>();
+                void OnRenumbered(object? sender, PropertyChangedEventArgs e) => renumbered.Add(e.PropertyName);
+                vm.PropertyChanged += OnRenumbered;
+                vm.Clips.Move(2, 0);
+                vm.PropertyChanged -= OnRenumbered;
+                Assert.Equal("保存片段 #1", vm.ClipOutputText);
+                Assert.Equal("只导出当前片段 #2(_C)...", vm.ExportCurrentClipMenuText);
+                Assert.Contains(nameof(vm.ClipOutputText), renumbered);
+                Assert.Contains(nameof(vm.ClipOutputMenuText), renumbered);
+                Assert.Contains(nameof(vm.ExportCurrentClipMenuText), renumbered);
+                vm.Clips.Move(0, 2);
+                Assert.Same(vm.SaveIncludedClipCommand, vm.ClipOutputCommand);
+                Assert.False(vm.CanChooseOutputMode);
+
+                var changed = new List<string?>();
+                vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+                vm.IsRemoveMode = true;
+                Assert.Contains(nameof(vm.ClipOutputMenuText), changed);
+                Assert.Contains(nameof(vm.ClipOutputText), changed);
+                Assert.Equal("删除片段 #3 并导出", vm.ClipOutputText);
+                Assert.Equal("删除片段 #3 并导出(_S)...", vm.ClipOutputMenuText);
+                Assert.Same(vm.ExportRemovingSelectedRangesCommand, vm.ClipOutputCommand);
+                vm.SelectAllClipsCommand.Execute(null);
+                Assert.Equal("删除 3 段并导出", vm.ClipOutputText);
+                Assert.False(vm.CanChooseOutputMode);
+                vm.SelectNoClipsCommand.Execute(null);
+                Assert.Equal("导出删除后的视频", vm.ClipOutputText);
+
+                changed.Clear();
+                locale.SwitchLanguage("en-US");
+                Assert.Contains(nameof(vm.ClipOutputText), changed);
+                Assert.Contains(nameof(vm.ClipOutputMenuText), changed);
+                Assert.Contains(nameof(vm.ClipOutputToolTip), changed);
+                Assert.Contains(nameof(vm.ExportCurrentClipMenuText), changed);
+
+                // 列表中只有一个片段时不需要编号。
+                locale.SwitchLanguage("zh-CN");
+                vm.IsRemoveMode = false;
+                vm.Clips.RemoveAt(2);
+                vm.Clips.RemoveAt(1);
+                vm.SelectAllClipsCommand.Execute(null);
+                Assert.Equal("保存片段", vm.ClipOutputText);
+            }
+            finally { vm.Close(); }
+        }, CancellationToken.None);
+    }
+
     [NativeMediaFact("keyframes")]
-    public async Task ClearingSelectionDisablesClipActionsAndSelectingAgainRestoresThem()
+    public async Task UncheckingKeepsEditingAndOnlyDisablesTheOutput()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch<bool>(async () =>
@@ -194,7 +297,9 @@ public sealed class ClipSelectionTests
                 vm.AddClipCommand.Execute(null);
                 vm.AddClipCommand.Execute(null);
                 var clips = vm.Clips.ToArray();
-                vm.SelectAllClipsCommand.Execute(null);
+                // 新增片段不取消已有片段的勾选。
+                Assert.All(clips, clip => Assert.True(clip.IsSelected));
+                Assert.Same(clips[1], vm.SelectedClip);
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
@@ -205,23 +310,77 @@ public sealed class ClipSelectionTests
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 Assert.False(clips[0].IsSelected);
                 Assert.False(vm.IsPlaybackActive);
-                vm.SelectAllClipsCommand.Execute(null);
-                var commands = new[] { vm.RemoveClipCommand, vm.SaveVideoClickCommand, vm.AddToQueueCommand,
-                    vm.MarkClipStartCommand, vm.MarkClipEndCommand };
-                Assert.All(commands, command => Assert.True(command.CanExecute(null)));
-                var notifications = 0;
-                vm.RemoveClipCommand.CanExecuteChanged += (_, _) => notifications++;
-                foreach (var clip in clips) vm.SelectClip(clip, KeyModifiers.Control);
-                Assert.Null(vm.SelectedClip);
+                vm.SelectClip(clips[1], KeyModifiers.Control);
                 Assert.Equal(0, vm.SelectedClipCount);
-                Assert.All(commands, command => Assert.False(command.CanExecute(null)));
-                Assert.False(vm.MergeSelectedClipsCommand.CanExecute(null));
-                Assert.True(notifications > 0);
+                Assert.Same(clips[1], vm.SelectedClip);
+                Assert.All(new[] { vm.RemoveClipCommand, vm.AddToQueueCommand,
+                    vm.MarkClipStartCommand, vm.MarkClipEndCommand }, command => Assert.True(command.CanExecute(null)));
+                Assert.All(new[] { vm.ClipOutputCommand, vm.MergeSelectedClipsCommand, vm.ExportAllCommand, vm.ExportByNameCommand },
+                    command => Assert.False(command.CanExecute(null)));
                 Assert.Empty(vm.SelectedClipsSummaryStr);
-                Assert.Empty(vm.SelectedClipEstimatedSizeStr);
                 vm.SelectClip(clips[0], KeyModifiers.Control);
-                Assert.Same(clips[0], vm.SelectedClip);
-                Assert.All(commands, command => Assert.True(command.CanExecute(null)));
+                Assert.Same(vm.SaveIncludedClipCommand, vm.ClipOutputCommand);
+                Assert.True(vm.ClipOutputCommand.CanExecute(null));
+                Assert.True(vm.ExportAllCommand.CanExecute(null));
+
+                // Ctrl+S 与导出按钮始终执行同一个命令。
+                var save = window.KeyBindings.Single(binding => binding.Gesture?.Key == Key.S);
+                foreach (var select in new[] { vm.SelectAllClipsCommand, vm.SelectNoClipsCommand })
+                {
+                    select.Execute(null);
+                    Assert.Same(vm.ClipOutputCommand, save.Command);
+                    vm.OutputMode = ClipOutputMode.Separate;
+                    Assert.Same(vm.ClipOutputCommand, save.Command);
+                    vm.OutputMode = ClipOutputMode.Merge;
+                }
+                vm.SelectClip(clips[0], KeyModifiers.Control);
+
+                // 右键菜单对应被点的卡片，不改变当前片段与勾选；删除模式下不显示。
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var card = window.GetVisualDescendants().OfType<Border>()
+                    .Single(border => border.Classes.Contains("clip-card") && ReferenceEquals(border.DataContext, clips[0]));
+                var point = card.TranslatePoint(new Point(card.Bounds.Width / 2, 4), window)!.Value;
+                void RightClick()
+                {
+                    window.MouseDown(point, MouseButton.Right);
+                    window.MouseUp(point, MouseButton.Right);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                RightClick();
+                Assert.True(card.ContextMenu!.IsOpen);
+                Assert.Same(clips[0], Assert.Single(card.ContextMenu.Items.OfType<MenuItem>()).DataContext);
+                Assert.Same(clips[1], vm.SelectedClip);
+                Assert.Equal([true, false], clips.Select(clip => clip.IsSelected));
+                card.ContextMenu.Close();
+
+                // 卡片上的保存图标对应该卡片，不论是否勾选；快捷键和菜单对应当前编辑的片段。
+                var export = window.GetVisualDescendants().OfType<Button>()
+                    .Where(button => ReferenceEquals(button.Command, vm.ExportOnlyClipCommand)).ToArray();
+                Assert.Equal(clips, export.Select(button => button.CommandParameter));
+                Assert.All(export, button => Assert.True(button.IsEffectivelyVisible && button.IsEffectivelyEnabled));
+                // 状态文字再长也不挤走保存图标。
+                double IconRight() => export[0].TranslatePoint(new Point(export[0].Bounds.Width, 0), window)!.Value.X;
+                var iconRight = IconRight();
+                clips[0].ExportStatus = ClipExportStatus.Done;
+                foreach (var status in window.GetVisualDescendants().OfType<Button>()
+                             .Where(button => ReferenceEquals(button.Command, vm.OpenExportResultCommand)))
+                    status.Content = new string('X', 100);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.Equal(iconRight, IconRight());
+                var current = window.KeyBindings.Single(binding => binding.Gesture?.Key == Key.E);
+                Assert.Same(vm.ExportCurrentClipCommand, current.Command);
+                Assert.True(vm.ExportCurrentClipCommand.CanExecute(null));
+                vm.SelectedClip = null;
+                Assert.False(vm.ExportCurrentClipCommand.CanExecute(null));
+                vm.SelectClip(clips[1]);
+                vm.IsRemoveMode = true;
+                Assert.False(vm.ExportCurrentClipCommand.CanExecute(null));
+                Dispatcher.UIThread.RunJobs();
+                Assert.All(export, button => Assert.False(button.IsEffectivelyVisible));
+                RightClick();
+                Assert.False(card.ContextMenu.IsOpen);
             }
             finally { vm.Close(); window.Close(); }
             return true;

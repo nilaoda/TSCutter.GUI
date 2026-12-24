@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ModelContextProtocol.Protocol;
 using TSCutter.Core.Editing;
 using TSCutter.FFmpeg.Editing.Export;
@@ -11,7 +12,7 @@ namespace TSCutter.CLI.Tests;
 
 /// <summary>
 /// 查看工程与按序号、名称选择片段导出：project 列出时间线上每个片段；export 的 --clip、--name 取代保存的选择，
-/// --separate 每个片段、--by-name 每个名称各写一个文件，未选择时使用全部片段，出错时一个文件都不写；MCP 的 read_project 与 export 共用同一套规则。
+/// --clip all 选择全部片段，--separate 每个片段、--by-name 每个名称各写一个文件，未选择时使用工程中勾选的片段，出错时一个文件都不写；MCP 的 read_project 与 export 共用同一套规则。
 /// 素材为生成的单视频轨 TS，每帧一个包，关键帧剪辑不需要 FFmpeg。
 /// </summary>
 [Collection(nameof(ConsoleCollection))]
@@ -130,7 +131,7 @@ public sealed class ExportClipSelectionTests : IDisposable
     {
         var project = WriteProject();
         var folder = OutputFolder;
-        var items = (await RunAsync(ExitCodes.Success, "export", project, "--by-name", "--output-dir", folder))
+        var items = (await RunAsync(ExitCodes.Success, "export", project, "--by-name", "--clip", "all", "--output-dir", folder))
             .Output.Report().Rows("items").ToArray();
 
         var unnamed = ClipOutputNaming.Generate(ClipOutputNaming.DefaultTemplate, Source, "", 4, 30 / 25.0, 39 / 25.0, "ts");
@@ -176,6 +177,39 @@ public sealed class ExportClipSelectionTests : IDisposable
         Assert.Equal(Frames(1, 3, 4), FramesIn(chosen));
     }
 
+    /// <summary>三种写出方式未选择片段时都只使用工程中勾选的片段，--clip all 使用全部片段。</summary>
+    [Theory]
+    [InlineData("--separate")]
+    [InlineData("--by-name")]
+    public async Task FilesUseTheCheckedClipsUnlessAllAreChosen(string mode)
+    {
+        var project = WriteProject();
+        var folder = OutputFolder;
+        var items = (await RunAsync(ExitCodes.Success, "export", project, mode, "--output-dir", folder))
+            .Output.Report().Rows("items").ToArray();
+        Assert.Equal(Frames(2), FramesIn(Assert.Single(items).Text("output")));
+
+        var all = Path.Combine(_directory, "all.ts");
+        await RunAsync(ExitCodes.Success, "export", project, "-o", all, "--clip", "ALL");
+        Assert.Equal(Frames(1, 2, 3, 4), FramesIn(all));
+    }
+
+    /// <summary>没有注明勾选含义的旧工程：只选中一个时改为全部参与导出，选中多个时保持不变。</summary>
+    [Fact]
+    public void OlderProjectsWithOneSelectedClipExportEveryClip()
+    {
+        var saved = File.ReadAllText(WriteProject());
+        Assert.Contains("\"SelectionMeansExport\": true", saved);
+        Assert.Equal([false, true, false, false], Selected(saved));
+
+        var older = saved.Replace("\"SelectionMeansExport\": true", "\"SelectionMeansExport\": false");
+        Assert.All(Selected(older), Assert.True);
+        older = new Regex("\"IsSelected\": false").Replace(older, "\"IsSelected\": true", 1);
+        Assert.Equal([true, true, false, false], Selected(older));
+
+        static bool[] Selected(string json) => [.. CutterProjectFile.Deserialize(json, out _).Clips.Select(clip => clip.IsSelected)];
+    }
+
     [Theory]
     [InlineData(ExitCodes.InvalidArguments, "There is no clip 5; the project has 4 clips.", "-o", "{out}", "--clip", "2,5")]
     [InlineData(ExitCodes.InvalidArguments, "No clip is named \"Ep9\". Clip names in the project: Ep2, Ep1", "-o", "{out}",
@@ -208,9 +242,9 @@ public sealed class ExportClipSelectionTests : IDisposable
         // 任何一个目标已存在时一个文件都不写；--overwrite 时全部写出。
         var project = WriteProject();
         File.WriteAllText(Path.Combine(folder, "Ep2.ts"), "existing");
-        await RunAsync(ExitCodes.FileError, "export", project, "--by-name", "--output-dir", folder);
+        await RunAsync(ExitCodes.FileError, "export", project, "--by-name", "--clip", "all", "--output-dir", folder);
         Assert.Equal(["Ep2.ts"], Directory.EnumerateFiles(folder).Select(Path.GetFileName));
-        await RunAsync(ExitCodes.Success, "export", project, "--by-name", "--output-dir", folder, "--overwrite");
+        await RunAsync(ExitCodes.Success, "export", project, "--by-name", "--clip", "all", "--output-dir", folder, "--overwrite");
         Assert.Equal(3, Directory.EnumerateFiles(folder).Count());
         Assert.Equal(Frames(1, 3), FramesIn(Path.Combine(folder, "Ep2.ts")));
     }
@@ -272,6 +306,15 @@ public sealed class ExportClipSelectionTests : IDisposable
         var merged = await CallAsync("export", new { file = project, output = single, clips = "2-3" });
         Assert.True(merged.IsError != true, Text(merged));
         Assert.Equal(Frames(2, 3), FramesIn(single));
+
+        // 未指定片段时只写出勾选的片段，并说明漏下几个；all 写出全部。
+        var part = Directory.CreateDirectory(Path.Combine(_directory, "part")).FullName;
+        var left = await CallAsync("export", new { file = project, output = part, mode = "by_name" });
+        Assert.Contains("3 clips are not selected for export", Text(left));
+        Assert.Equal(["Ep1.ts"], Directory.EnumerateFiles(part).Select(Path.GetFileName));
+        var every = await CallAsync("export", new { file = project, output = part, mode = "by_name", clips = "all", overwrite = true });
+        Assert.StartsWith($"Exported 3 file(s) to {part}.", Text(every));
+        Assert.DoesNotContain("not selected for export", Text(every));
 
         (object Arguments, string Message)[] cases =
         [

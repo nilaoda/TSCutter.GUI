@@ -549,7 +549,7 @@ public sealed class PreviewOptionsTests
                 Assert.False(vm.AddClipCommand.CanExecute(null));
                 Assert.False(vm.MarkClipStartCommand.CanExecute(null));
                 Assert.False(vm.MarkClipEndCommand.CanExecute(null));
-                Assert.False(vm.SaveVideoClickCommand.CanExecute(null));
+                Assert.False(vm.ClipOutputCommand.CanExecute(null));
                 Assert.False(vm.ExportAllCommand.CanExecute(null));
                 Assert.False(vm.MergeSelectedClipsCommand.CanExecute(null));
                 Assert.False(vm.RemuxExportOptionsCommand.CanExecute(null));
@@ -600,7 +600,7 @@ public sealed class PreviewOptionsTests
                     apply.Invoke(vm, [VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(6))]);
                     await vm.MarkClipEndCommand.ExecuteAsync(null);
                     Assert.True(clip.EndTime > clip.StartTime);
-                    Assert.True(vm.SaveVideoClickCommand.CanExecute(null));
+                    Assert.True(vm.ClipOutputCommand.CanExecute(null));
                     Assert.True(vm.ExportAllCommand.CanExecute(null));
                     Assert.True(vm.AddToQueueCommand.CanExecute(null));
                     Assert.True(vm.RemuxExportOptionsCommand.CanExecute(null));
@@ -610,7 +610,6 @@ public sealed class PreviewOptionsTests
                     Assert.Same(input, settings.Snapshot().Disc);
                     apply.Invoke(vm, [VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(12))]);
                     vm.AddClipCommand.Execute(null);
-                    vm.SelectAllClipsCommand.Execute(null);
                     Assert.True(vm.MergeSelectedClipsCommand.CanExecute(null));
                     // 换到无法读取的光盘后，保留的普通文件队列仍应允许保存工程。
                     vm.ExportQueue.Add(new TSCutter.GUI.Models.Editing.ExportQueueItem

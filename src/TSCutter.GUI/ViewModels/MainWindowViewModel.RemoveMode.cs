@@ -50,10 +50,7 @@ public partial class MainWindowViewModel
             clip.IsRemoval = value == ClipListMode.Remove;
         OnPropertyChanged(nameof(IsRemoveMode));
         OnPropertyChanged(nameof(RemoveModeToolTip));
-        OnPropertyChanged(nameof(ClipOutputCommand));
-        OnPropertyChanged(nameof(ClipOutputText));
-        OnPropertyChanged(nameof(ClipOutputToolTip));
-        OnPropertyChanged(nameof(SelectedClipRanges));
+        OnPropertyChanged(nameof(ClipRanges));
         OnPropertyChanged(nameof(KeyFrameStripRanges));
         OnPropertyChanged(nameof(SelectedClipsSummaryStr));
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
@@ -63,13 +60,9 @@ public partial class MainWindowViewModel
 
     private void NotifyRemoveModeCommands()
     {
-        ExportRemovingSelectedRangesCommand.NotifyCanExecuteChanged();
-        SaveVideoClickCommand.NotifyCanExecuteChanged();
         AddToQueueCommand.NotifyCanExecuteChanged();
         AddToJoinerCommand.NotifyCanExecuteChanged();
-        ExportAllCommand.NotifyCanExecuteChanged();
-        ExportByNameCommand.NotifyCanExecuteChanged();
-        MergeSelectedClipsCommand.NotifyCanExecuteChanged();
+        NotifyClipOutputChanged();
     }
 
     /// <summary>

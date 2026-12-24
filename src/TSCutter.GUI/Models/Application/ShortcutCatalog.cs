@@ -76,7 +76,8 @@ public static class ShortcutCatalog
             new(text.String_Shortcuts_Group_File,
             [
                 new(text.String_Shortcuts_OpenVideo, "Ctrl+O", "⌘O"),
-                new(text.String_Shortcuts_SaveClip, "Ctrl+S", "⌘S")
+                new(text.String_Shortcuts_ClipOutput, "Ctrl+S", "⌘S"),
+                new(text.String_Shortcuts_ExportCurrentClip, "Ctrl+E", "⌘E")
             ]),
             new(text.String_Shortcuts_Group_Edit,
             [

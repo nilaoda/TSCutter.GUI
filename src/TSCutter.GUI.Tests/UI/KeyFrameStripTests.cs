@@ -486,7 +486,6 @@ public sealed class KeyFrameStripTests
                     EndTime = endFrame.Timestamp.TotalSeconds, EndPts = endFrame.Pts, EndPosition = 376
                 };
                 vm.Clips.Add(clip);
-                Assert.False(clip.IsSelected);
                 Assert.Single(vm.KeyFrameStripRanges);
                 vm.SelectClip(clip);
                 Assert.True(Assert.Single(strip.Ranges!).Contains(endFrame.Pts, endFrame.Timestamp.TotalSeconds));

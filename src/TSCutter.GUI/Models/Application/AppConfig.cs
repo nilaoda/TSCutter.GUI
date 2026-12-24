@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TSCutter.GUI.Models.Preview;
+using TSCutter.GUI.Models.Editing;
 
 namespace TSCutter.GUI.Models.Application;
 
@@ -91,6 +92,8 @@ public class AppConfig : ObservableObject
     public ClipCutMode ClipCutMode { get; set; }
     // 上次选择的片段模式（保留或删除）；默认保留。
     public ClipListMode ClipListMode { get; set; }
+    // 勾选多个片段时导出按钮的方式（合并、分别或按名称）；默认合并。
+    public ClipOutputMode ClipOutputMode { get; set; }
     // 单个导出完成后显示结果窗口（耗时、大小、路径与检测结论）；队列等批量导出不显示。导出失败时总是显示。
     public bool ShowExportResult { get; set; } = true;
     // 在任务栏按钮（Windows）或 Dock 图标（macOS）上显示导出等长时间操作的进度；默认开启。

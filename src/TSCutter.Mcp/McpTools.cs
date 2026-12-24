@@ -138,19 +138,19 @@ internal static partial class McpTools
             readOnly: false),
         McpTool("write_project", "Write TSCutter project",
             "TSCutter: writes the clips to keep as a TSCutter project (.tscut) that the desktop app opens with File > Open Project, with default export settings. Every clip is marked for review. Returns the actual boundaries and a boundary check image: one row per boundary with two frames on each side, kept frames in green and cut frames in red.",
-            ClipsSchema("Absolute path of the .tscut file to write."),
+            ClipsSchema("Absolute path of the .tscut file to write.", project: true),
             readOnly: false),
         McpTool("read_project", "Read TSCutter project",
-            "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision and export queue, and every timeline clip with its number, name, start and end, notes, whether it is selected and whether its boundaries still need checking. export takes these numbers and names.",
+            "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision and export queue, and every timeline clip with its number, name, start and end, notes, whether it is selected for export and whether its boundaries still need checking. export takes these numbers and names.",
             """{"type":"object","properties":{"file":{"type":"string","description":"Absolute path of the project (.tscut)."}},"required":["file"]}""",
             readOnly: true),
         McpTool("export", "Export with TSCutter",
-            "TSCutter: exports clips of a clip point file or project with the same rules as exporting in the TSCutter desktop app. By default the selected clips are joined in timeline order into one video file; for a project, clips and names choose other clips, and mode writes one file per clip or per clip name. Clips written by this server are marked for review: export only when the user asks, normally after checking them in TSCutter. Returns the written files and the kept ranges.",
+            "TSCutter: exports clips of a clip point file or project with the same rules as exporting in the TSCutter desktop app. By default the clips selected for export are joined in timeline order into one video file; for a project, clips and names choose other clips (clips \"all\" takes every clip), and mode writes one file per clip or per clip name: for a recording with several episodes, name every part of an episode the same and use by_name to get one file per episode in one call. Clips written by this server are marked for review: export only when the user asks, normally after checking them in TSCutter. Returns the written files and the kept ranges.",
             """
             {"type":"object","properties":{
               "file":{"type":"string","description":"Absolute path of a clip point file (.tscutpoints) or project (.tscut)."},
               "output":{"type":"string","description":"Absolute path of the video file to write; the extension sets the format: .mkv or .mp4; for a TS or M2TS source also .ts or .m2ts, the same as the source; for other sources also .ts (tracks TS cannot hold are left out), .mov, .m4v or .webm. With mode separate or by_name, the absolute path of an existing folder instead, and the format follows the project."},
-              "clips":{"type":"string","description":"Project only: clips to export by the numbers read_project lists, e.g. \"3\", \"1,3\" or \"2-5\". Together with names, clips matching either are exported. Default: the selected clips with mode merge, every clip with separate and by_name."},
+              "clips":{"type":"string","description":"Project only: clips to export by the numbers read_project lists, e.g. \"3\", \"1,3\" or \"2-5\". Together with names, clips matching either are exported. \"all\" exports every clip, also the ones not selected in the project. Default: the clips selected for export in the project, whatever the mode."},
               "names":{"type":"array","items":{"type":"string"},"description":"Project only: export the clips with these names; a name selects every clip that has it."},
               "mode":{"type":"string","enum":["merge","separate","by_name"],"description":"Project only. merge (default): one file. separate: one file per clip. by_name: one file per clip name, joining the clips with the same name (e.g. the parts of one episode) and named after it; each clip without a name gets its own file. separate and by_name only apply to projects that keep their clips."},
               "missing_tables":{"type":"string","enum":["auto","keep","supplement","current-program","stop"],"description":"What to do when TS or M2TS output has no complete program tables (PAT/PMT) near the start of a clip, as TSCutter asks before exporting. Clips whose tables are complete are written unchanged whatever this is. auto (default): what TSCutter's default choice does: add the tables found near the cut to the start of the output, or else export only the video's program with rebuilt tables, or else write the source packets unchanged; the result says which was done. keep: write the source packets unchanged and say so in the result. supplement: add the tables found near the cut to the start of the output. current-program: export only the video's program with rebuilt tables, dropping the other programs. stop: write nothing. If supplement or current-program is not possible for a file, nothing is written. Values other than auto and keep need TS or M2TS output."},
@@ -164,8 +164,8 @@ internal static partial class McpTools
             readOnly: true)
     ];
 
-    /// <summary>write_clip_points 与 write_project 共用的参数，只有输出文件的说明不同。</summary>
-    private static string ClipsSchema(string outputDescription) => $$$"""
+    /// <summary>write_clip_points 与 write_project 共用的参数，只有输出文件的说明不同，片段是否勾选只用于工程。</summary>
+    private static string ClipsSchema(string outputDescription, bool project = false) => $$$"""
         {"type":"object","properties":{
           "path":{"type":"string","description":"Absolute path of the source video file."},
           "output":{"type":"string","description":"{{{outputDescription}}}"},
@@ -175,12 +175,15 @@ internal static partial class McpTools
             "end":{"type":["number","string"],"description":"Last frame to keep, in seconds or HH:MM:SS.mmm: the last frame at or before this time. With keyframe precision the clip ends at the keyframe at or before it. Give either end or end_pts; omit both to keep until the end of the file."},
             "end_pts":{"type":"integer","description":"pts of the last frame to keep, as listed by contact_sheet or frames_around. With keyframe precision the clip ends at the keyframe at or before it."},
             "name":{"type":"string","description":"Clip name, e.g. the episode title. In a project, export with mode by_name joins the clips with the same name into one file."},
-            "notes":{"type":"string","description":"Why the boundaries were chosen."}},
+            "notes":{"type":"string","description":"Why the boundaries were chosen."}{{{(project ? SelectedSchema : "")}}}},
             "additionalProperties":false}},
           "precision":{"type":"string","enum":["frame","keyframe"],"description":"Cut precision. Default: frame when supported, otherwise keyframe."},
           "overwrite":{"type":"boolean","description":"Replace an existing file. Default false."}},
          "required":["path","output","clips"]}
         """;
+
+    private const string SelectedSchema =
+        ""","selected":{"type":"boolean","description":"Whether the clip is selected for export in the project. Default true. Use false for clips to keep in the project but leave out, e.g. uncertain ones."}""";
 
     /// <summary>MCP 服务的选项：列出工具，每次工具调用在 <paramref name="worker"/> 启动的子进程中执行。</summary>
     /// <param name="version">报告给客户端的服务版本。</param>
@@ -461,7 +464,7 @@ internal static partial class McpTools
         var path = args.ExistingFile("path");
         var output = args.OutputPath("output");
         var overwrite = args.Boolean("overwrite", false);
-        var requests = args.Clips("clips");
+        var requests = args.Clips("clips", project);
         var precision = args.String("precision");
         if (precision is not (null or "frame" or "keyframe"))
             throw new McpToolException("precision must be \"frame\" or \"keyframe\".");
@@ -794,12 +797,13 @@ internal static partial class McpTools
 
         public long? Pts(string name) => Get(name) is { } value ? ParsePts(name, value) : null;
 
-        public IReadOnlyList<ClipPointRequest> Clips(string name)
+        public IReadOnlyList<ClipPointRequest> Clips(string name, bool project)
         {
             if (Get(name) is not { ValueKind: JsonValueKind.Array } array || array.GetArrayLength() == 0)
                 throw new McpToolException($"{name} must be a non-empty array.");
             if (array.GetArrayLength() > CutterProjectFile.MaximumItems)
                 throw new McpToolException($"{name} can have at most {CutterProjectFile.MaximumItems} clips.");
+            var fields = project ? [.. ClipFields, "selected"] : ClipFields;
             return array.EnumerateArray().Select((clip, i) =>
             {
                 if (clip.ValueKind != JsonValueKind.Object)
@@ -807,8 +811,8 @@ internal static partial class McpTools
                 var owner = $"{name}[{i}]";
                 // 拼错的字段名（如 note）不能静默忽略，否则备注或边界会悄悄丢失。
                 foreach (var property in clip.EnumerateObject())
-                    if (!ClipFields.Contains(property.Name))
-                        throw new McpToolException($"{owner} has an unknown field \"{property.Name}\"; the fields of a clip are {string.Join(", ", ClipFields)}.");
+                    if (!fields.Contains(property.Name))
+                        throw new McpToolException($"{owner} has an unknown field \"{property.Name}\"; the fields of a clip are {string.Join(", ", fields)}.");
                 var start = Optional(clip, "start", owner, ParseTime);
                 var startPts = Optional(clip, "start_pts", owner, ParsePts);
                 var end = Optional(clip, "end", owner, ParseTime);
@@ -819,11 +823,19 @@ internal static partial class McpTools
                     throw new McpToolException($"{owner}: give either end or end_pts, not both.");
                 if (start is null && startPts is null)
                     throw new McpToolException($"{owner}.start or {owner}.start_pts is required.");
-                return new ClipPointRequest(start ?? 0, end, Text(clip, "name", owner), Text(clip, "notes", owner), startPts, endPts);
+                return new ClipPointRequest(start ?? 0, end, Text(clip, "name", owner), Text(clip, "notes", owner), startPts, endPts,
+                    Optional(clip, "selected", owner, ParseBoolean) ?? true);
             }).ToArray();
         }
 
         private static readonly string[] ClipFields = ["start", "start_pts", "end", "end_pts", "name", "notes"];
+
+        private static bool ParseBoolean(string name, JsonElement value) => value.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new McpToolException($"{name} must be true or false.")
+        };
 
         private static T? Optional<T>(JsonElement clip, string property, string owner, Func<string, JsonElement, T> parse)
             where T : struct =>

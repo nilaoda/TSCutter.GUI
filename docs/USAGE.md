@@ -5,11 +5,21 @@
 ## Main editor
 
 1. Open a TS, M2TS, MP4 or MKV file, or drag it into the main window.
-2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press **+** to add a clip and **I** / **O** to mark its start and end; when the current frame is at or after the end of the selected clip, **I** starts a new clip, so pressing **I** and **O** in turn cuts several clips.
-3. Save the current clip, add it to the export queue, or select multiple clips and merge them.
+2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press **+** to add a clip and **I** / **O** to mark its start and end; when the current frame is at or after the end of the current clip, **I** starts a new clip, so pressing **I** and **O** in turn cuts several clips.
+3. Click the export button at the bottom right to export the checked clips, or add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
-The Export menu gathers saving the current clip, the export queue, merging and export settings. Export Separately below the clip list (or Export → Export Separately…) writes each clip to its own file. Export → Export by Name… merges clips that share a name into one file named after them, in source order, and writes each unnamed clip to its own file as Export Separately does. To export a full evening's recording one episode per file, give each episode's clips the same name (such as “Episode 3”) and export once. Both write to the same output folder and add a number when a file with the same name already exists.
+The Export menu gathers exporting the checked clips, the export queue, the Joiner and export settings.
+
+The check box on each clip card decides whether the clip is exported; new clips are checked. Clicking a card only makes it the current clip, the one whose start and end you edit, and does not change the check boxes. **Select All** and **Select None** below the list check or uncheck every clip. Ctrl-click (⌘-click on macOS) a card to toggle its box, and Shift-click to give every clip from the last clicked card to this one the same state. Unchecked clips are dimmed in the list and drawn as a thin line on the timeline.
+
+The export button at the bottom right exports every checked clip and shows how many there are. When several clips are checked, the arrow beside it chooses how, and the choice is remembered:
+
+- **Merge into one file** joins the clips in source order.
+- **One file per clip** writes each clip to its own file.
+- **By name** merges clips that share a name into one file named after them, in source order, and writes each unnamed clip to its own file. To export a full evening's recording one episode per file, give each episode's clips the same name (such as “Episode 3”) and export once.
+
+The last two write to the same output folder and add a number when a file with the same name already exists. The Export menu has all three as well. When only one clip is checked, the button shows its number, such as **Save Clip #2**. To export a single clip without changing the check boxes, click the save icon at the bottom right of its card, or right-click the card and choose **Export Only This Clip…**; you can also click the card and press **Ctrl+E** (**⌘E** on macOS). The first item of the Export menu and **Ctrl+S** (**⌘S** on macOS) do the same as the export button. Projects saved by an older version with no more than one clip selected open with every clip checked.
 
 Recently opened videos, discs and projects can be reopened from File → Open Recent, which keeps up to 10 items; press a number key to pick one of the first nine. An item is recorded only after it opens successfully, and saving a project also records it; opening a project records the project itself. Reopening a disc preselects the title chosen last time. Files that cannot be found are marked, and opening one asks whether to remove it; nothing is removed automatically, so files on a disconnected drive stay listed. Recording can be turned off (which also clears the list) or the list cleared on the General page of Tools → Settings. With no file open, the black preview area shows where to drop files and the open shortcut.
 
@@ -41,7 +51,7 @@ The extra TS output options in Settings → Export are off by default. **Start a
 
 **Remove pure stuffing packets** applies to ordinary 188-byte TS. It can be used independently of Remove null packets. It drops whole packets that contain only adaptation-field padding on non-null PIDs, while preserving payload, PCR and other adaptation-field information. Removing packets can reduce file size and change the bitrate. The export-time TS check uses the bytes actually written.
 
-After saving a clip, merging clips or exporting in remove mode, a result window shows the output location, size, elapsed time and average speed, the clip content, the Smart cut re-encoding share and the TS check result, with buttons to open the file, show it in its folder or copy a summary. Failed exports show the error in the same window; cancelled exports show nothing and remove the unfinished file. After choosing “Don't show again” or turning the option off in Settings, successful exports no longer open the window, while failures still do. After the export queue, Export Separately or Export by Name, a summary window instead shows how many files succeeded, failed or were not run, the total size and time, and one line per file with its size, time, export type and TS check result, or the reason it failed. Failures and files with TS check problems are listed first; select one and choose View Record, or double-click it, to open it in Export records. The same setting applies: a batch where everything succeeded no longer opens the summary, while a batch with failures still does.
+After saving a clip, merging clips or exporting in remove mode, a result window shows the output location, size, elapsed time and average speed, the clip content, the Smart cut re-encoding share and the TS check result, with buttons to open the file, show it in its folder or copy a summary. Failed exports show the error in the same window; cancelled exports show nothing and remove the unfinished file. After choosing “Don't show again” or turning the option off in Settings, successful exports no longer open the window, while failures still do. After the export queue, or exporting one file per clip or by name, a summary window instead shows how many files succeeded, failed or were not run, the total size and time, and one line per file with its size, time, export type and TS check result, or the reason it failed. Failures and files with TS check problems are listed first; select one and choose View Record, or double-click it, to open it in Export records. The same setting applies: a batch where everything succeeded no longer opens the summary, while a batch with failures still does.
 
 ## Cut point transfer
 
@@ -163,7 +173,7 @@ As with `tscutter mcp`, the tools can read and write any file your account can a
 
 1. Turn on **Remove** in the toolbar, to the left of **Smart cut**. The setting is remembered across launches.
 2. Mark ranges to remove as you would mark clips: the start is the first removed frame and the end is the frame where playback resumes, which is kept. A range without an end is removed up to the end of the file.
-3. Select the ranges to remove and click **Export without ranges**; the rest is joined into one file.
+3. Click the export button, which shows how many ranges it removes; the rest is joined into one file. Uncheck a range to keep that part of the video.
 
 Ranges to remove are shown in red on the timeline, the frame strip and the clip cards (the resume frame stays unmarked). Clip cards show the removed size (N/A for sources that are remuxed), and the summary shows the number of ranges, the remaining duration and the estimated size, replaced by the actual output size after export.
 
@@ -181,7 +191,7 @@ The switch state is remembered and saved with projects, and queued exports keep 
 
 ## Playback
 
-Click the play button or press **Space** to play from the displayed frame; press again to pause. Right-click the play button and choose **Play selected clip** to play just that clip and pause at its end. Seeking through the timeline or thumbnails resumes playback if it was running, and stays paused otherwise. DVD and Blu-ray titles can also be played.
+Click the play button or press **Space** to play from the displayed frame; press again to pause. Right-click the play button and choose **Play Current Clip** to play just that clip and pause at its end. Seeking through the timeline or thumbnails resumes playback if it was running, and stays paused otherwise. DVD and Blu-ray titles can also be played.
 
 Choose an audio track above the preview. The first decodable track is selected by default. Unsupported tracks, such as AV3A, remain visible but disabled; video plays silently if no track can be decoded. Dolby E tracks are listed per program group and can be played directly. The volume button and slider affect preview audio only, not exports.
 
@@ -262,7 +272,7 @@ The switch is disabled for unsupported sources, and hovering over it explains wh
 The following describes keyframe-mode exports. Smart cut re-encodes video near cut points as described above.
 
 - Choose the output container and retained tracks in **Export settings**. Track order, language, titles, and default/forced flags follow the source.
-- Export individual clips or batches, or merge selected ranges from one source. Overlapping selected clips are combined once.
+- Export individual clips or batches, or merge checked clips from one source. Overlapping clips are combined once.
 - Video cuts use keyframes and include the marked end frame; audio cuts use compressed packet boundaries. Compatible text subtitles, including MP4 mov_text and MKV ASS, and chapters are trimmed and retimed. MKV also supports PGS bitmap subtitles, restoring the picture active at each cut and clearing it at the end. MKV attachments and MP4 cover art can be retained.
 - Copy compressed audio/video and codec configuration, preserving container-supported color, HDR static data, and Dolby Vision configuration. Dynamic metadata in the bitstream travels with the packets.
 - Open-GOP sources: leading pictures after the end keyframe, which display before it, are kept with it. Leading pictures after the start keyframe lack their references and are dropped; a clip can start at that keyframe only when no later picture references them (MPEG-2, HEVC RASL/RADL and non-reference H.264 B-frames). Otherwise the export is rejected and the error lists keyframes within 20 seconds that can be used as the start, if any; you can also use smart cut instead.

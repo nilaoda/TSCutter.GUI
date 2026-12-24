@@ -28,9 +28,8 @@ internal enum TimelineExportMode
 }
 
 /// <summary>
-/// 从时间线中选择的片段与写出方式。<see cref="Clips"/> 是从 1 起的序号或序号范围（如 "1,3-5"），
-/// <see cref="Names"/> 是片段名称，选中两者之一匹配的片段。两者都为空时，合并为一个文件使用工程中选中的片段，
-/// 写成多个文件使用全部片段，与桌面端的合并导出和分别导出相同。
+/// 从时间线中选择的片段与写出方式。<see cref="Clips"/> 是从 1 起的序号或序号范围（如 "1,3-5"），或表示全部片段的 "all"；
+/// <see cref="Names"/> 是片段名称，选中两者之一匹配的片段。两者都为空时使用工程中勾选的片段，与桌面端导出相同。
 /// </summary>
 internal sealed record ExportClipSelection(IReadOnlyList<string> Clips, IReadOnlyList<string> Names, TimelineExportMode Mode)
 {
@@ -80,6 +79,14 @@ internal static class ProjectExportPlanner
     public static IReadOnlyList<string> ProtectedPaths(string projectPath, CutterProject project) =>
         [projectPath, .. CutterProjectFile.EnumerateSources(project).Select(source => source.Path)];
 
+    /// <summary>代替序号，选择全部片段，包括工程中没有勾选的片段。</summary>
+    public const string AllClips = "all";
+
+    private static bool IsAllClips(string value) => string.Equals(value.Trim(), AllClips, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>选择片段的写法是否有效：<see cref="AllClips"/>，或 <see cref="TryParseClipNumbers"/> 接受的序号。</summary>
+    public static bool IsValidClipChoice(string value) => IsAllClips(value) || TryParseClipNumbers(value, out _);
+
     /// <summary>解析片段序号：逗号分隔的序号或 "起-止" 范围，序号从 1 起，范围的终点不小于起点。</summary>
     public static bool TryParseClipNumbers(string value, out List<(int First, int Last)> ranges)
     {
@@ -102,19 +109,17 @@ internal static class ProjectExportPlanner
     public static string ClipName(ProjectClip clip) => clip.Name?.Trim() ?? "";
 
     /// <summary>
-    /// 按序号与名称选出时间线上的片段，保持工程中的顺序；都未指定时，合并导出使用工程中选中的片段，写成多个文件使用全部片段。
+    /// 按序号与名称选出时间线上的片段，保持工程中的顺序；都未指定时使用工程中勾选的片段。
     /// 名称去掉首尾空白后逐字比较，一个名称选中所有同名的片段。
     /// </summary>
     public static ProjectClip[] SelectTimelineClips(CutterProject project, ExportClipSelection? selection)
     {
         if (project.Source is null)
             throw new ClipExportPlanException(ClipExportPlanError.NoTimeline);
+        if (project.Clips.Count == 0)
+            throw new ClipExportPlanException(ClipExportPlanError.NoClips);
         if (selection is null || selection.Clips.Count == 0 && selection.Names.Count == 0)
         {
-            if (selection?.Mode is TimelineExportMode.Separate or TimelineExportMode.ByName)
-                return project.Clips.Count > 0
-                    ? [.. project.Clips]
-                    : throw new ClipExportPlanException(ClipExportPlanError.NoClips);
             var selected = project.Clips.Where(clip => clip.IsSelected).ToArray();
             return selected.Length > 0
                 ? selected
@@ -124,6 +129,11 @@ internal static class ProjectExportPlanner
         var chosen = new bool[project.Clips.Count];
         foreach (var value in selection.Clips)
         {
+            if (IsAllClips(value))
+            {
+                Array.Fill(chosen, true);
+                continue;
+            }
             if (!TryParseClipNumbers(value, out var ranges))
                 throw new ClipExportPlanException(ClipExportPlanError.InvalidClipNumbers, value);
             foreach (var (first, last) in ranges)

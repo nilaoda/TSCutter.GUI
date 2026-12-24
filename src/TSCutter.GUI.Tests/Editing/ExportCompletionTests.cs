@@ -75,10 +75,11 @@ public sealed class ExportCompletionTests
                 var restored = CutterProjectService.Deserialize(CutterProjectService.Serialize(project));
                 Assert.Equal(restored.Clips[0].MergedOutput, restored.Clips[1].MergedOutput);
                 Assert.Equal(2, restored.Clips[0].MergedOutput!.ClipCount);
+                second.IsSelected = false;
                 vm.SelectClip(first);
                 Assert.Equal(LocalizationManager.Instance.String_Clips_Merged, vm.SelectedClipEstimatedSizeStr);
                 stub.OutputPath = single;
-                await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(vm, null)!;
+                await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(vm, [first])!;
                 Assert.Null(first.MergedOutput);
                 Assert.Equal(2, stub.Results.Count);
                 Assert.Equal(string.Format(LocalizationManager.Instance.String_ExportResult_Duration, CommonUtil.FormatSeconds(2)),

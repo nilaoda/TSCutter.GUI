@@ -77,7 +77,7 @@ Cut TS/M2TS, remux MP4/MOV and MKV/WebM, and preview other video formats support
 
 1. Open a video or drag it into the window.
 2. Navigate to the desired frames and mark a clip's start and end. Enable **Smart cut** for frame-level boundaries, or **Remove** to mark unwanted ranges.
-3. Save a clip, merge selected clips, or export the video without the selected ranges.
+3. Click the export button to export every checked clip, merged or as separate files, or the video without the marked ranges.
 4. Save a `.tscut` project to continue later.
 
 Official packages include the required [FFmpeg runtime](https://github.com/nilaoda/FFmpegSharedLibraries); no separate FFmpeg installation is needed.
