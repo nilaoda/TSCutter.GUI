@@ -21,10 +21,11 @@ internal sealed record ProjectSummaryQueueItem(int Number, string Output, string
 /// 工程的内容摘要：源文件及是否可用、保留或删除模式、剪辑方式、时间线上的片段、合并条目数与导出队列。
 /// 只读取工程文件，不打开来源；来源在原位置或工程文件夹中有同名文件时算作可用。没有时间线的工程 <see cref="SourcePath"/> 为 null。
 /// 来源是 DVD 或蓝光时 <see cref="Disc"/> 为所选标题。
+/// <see cref="AudioDelayMs"/> 是保存的音频延迟，<see cref="AudioDelayEnabled"/> 为真时导出时间线才应用它。
 /// </summary>
 internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bool SourceAvailable, bool Remove,
     bool FrameAccurate, IReadOnlyList<ProjectSummaryClip> Clips, int JoinerEntries, IReadOnlyList<ProjectSummaryQueueItem> Queue,
-    ProjectDisc? Disc)
+    ProjectDisc? Disc, int AudioDelayMs, bool AudioDelayEnabled)
 {
     /// <summary>光盘类型与标题：DVD 为标题号，蓝光为播放列表文件名。</summary>
     public static string DescribeDisc(ProjectDisc disc) => disc.Kind == DiscKind.Dvd
@@ -56,6 +57,7 @@ internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bo
             Available(item.Source), item.FrameAccurate is not null, item.Source.Disc)).ToArray();
         return new ProjectSummary(projectPath, project.Source?.Path, project.Source is { } source && Available(source),
             project.ClipMode == ClipListMode.Remove, project.CutMode == ClipCutMode.FrameAccurate, clips,
-            project.Joiner?.Entries.Count ?? 0, queue, project.Source?.Disc);
+            project.Joiner?.Entries.Count ?? 0, queue, project.Source?.Disc,
+            AudioDelay.Clamp(project.AudioDelayMs), project.AudioDelayEnabled);
     }
 }

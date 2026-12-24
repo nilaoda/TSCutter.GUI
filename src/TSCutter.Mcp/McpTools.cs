@@ -71,6 +71,7 @@ internal static partial class McpTools
         - Times are seconds on the video timeline (0 is the first frame), or HH:MM:SS.mmm. Tools list every frame with its seconds and its pts (presentation timestamp, an integer in the video stream's time base). To select exactly a listed frame, pass its pts back (frames_around pts, or start_pts/end_pts of a clip) instead of a time.
         - A clip keeps both its start frame and its end frame, like the in and out marks in TSCutter. With frame precision, a start time selects the first frame at or after it and an end time the last frame at or before it; a time copied from a tile label selects that tile's frame.
         - For a recording with several episodes or programmes, give every clip of one episode the same name in write_project (e.g. "Episode 3"); export with mode by_name then writes one file per episode.
+        - When the user says the sound is out of sync, pass audio_delay_ms to export, or to write_project to keep it in the project; audio_delay_enabled turns the delay on or off without changing its value. A positive value plays the sound later, so use it when the sound comes too early. These tools cannot measure sync: use the amount the user gives, or export a short clip for the user to judge.
         - With keyframe precision, cuts can only happen at keyframes: start and end move back to the keyframe at or before the given time or pts, and both keyframes are kept. Use frames_around with keyframes_only and choose a keyframe; do not try to locate exact frames.
         """;
 
@@ -137,11 +138,11 @@ internal static partial class McpTools
             ClipsSchema("Absolute path of the .tscutpoints file to write."),
             readOnly: false),
         McpTool("write_project", "Write TSCutter project",
-            "TSCutter: writes the clips to keep as a TSCutter project (.tscut) that the desktop app opens with File > Open Project, with default export settings. Every clip is marked for review. Returns the actual boundaries and a boundary check image: one row per boundary with two frames on each side, kept frames in green and cut frames in red.",
+            "TSCutter: writes the clips to keep as a TSCutter project (.tscut) that the desktop app opens with File > Open Project, with default export settings and an optional audio delay. Every clip is marked for review. Returns the actual boundaries and a boundary check image: one row per boundary with two frames on each side, kept frames in green and cut frames in red.",
             ClipsSchema("Absolute path of the .tscut file to write.", project: true),
             readOnly: false),
         McpTool("read_project", "Read TSCutter project",
-            "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision and export queue, and every timeline clip with its number, name, start and end, notes, whether it is selected for export and whether its boundaries still need checking. export takes these numbers and names.",
+            "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision, saved audio delay and export queue, and every timeline clip with its number, name, start and end, notes, whether it is selected for export and whether its boundaries still need checking. export takes these numbers and names.",
             """{"type":"object","properties":{"file":{"type":"string","description":"Absolute path of the project (.tscut)."}},"required":["file"]}""",
             readOnly: true),
         McpTool("export", "Export with TSCutter",
@@ -154,6 +155,8 @@ internal static partial class McpTools
               "names":{"type":"array","items":{"type":"string"},"description":"Project only: export the clips with these names; a name selects every clip that has it."},
               "mode":{"type":"string","enum":["merge","separate","by_name"],"description":"Project only. merge (default): one file. separate: one file per clip. by_name: one file per clip name, joining the clips with the same name (e.g. the parts of one episode) and named after it; each clip without a name gets its own file. separate and by_name only apply to projects that keep their clips."},
               "missing_tables":{"type":"string","enum":["auto","keep","supplement","current-program","stop"],"description":"What to do when TS or M2TS output has no complete program tables (PAT/PMT) near the start of a clip, as TSCutter asks before exporting. Clips whose tables are complete are written unchanged whatever this is. auto (default): what TSCutter's default choice does: add the tables found near the cut to the start of the output, or else export only the video's program with rebuilt tables, or else write the source packets unchanged; the result says which was done. keep: write the source packets unchanged and say so in the result. supplement: add the tables found near the cut to the start of the output. current-program: export only the video's program with rebuilt tables, dropping the other programs. stop: write nothing. If supplement or current-program is not possible for a file, nothing is written. Values other than auto and keep need TS or M2TS output."},
+              "audio_delay_ms":{"type":"integer","minimum":-5000,"maximum":5000,"description":"Audio delay in milliseconds: a positive value plays the sound later, a negative one earlier; the picture is unchanged. It applies to all audio tracks of the video's program. Default: the value saved in the project."},
+              "audio_delay_enabled":{"type":"boolean","description":"Whether to apply an audio delay in this export. false exports without it, even when the project has one enabled; true applies audio_delay_ms, or the value saved in the project. Default: true when audio_delay_ms is given, otherwise as saved in the project; a clip point file has no saved delay."},
               "overwrite":{"type":"boolean","description":"Replace existing files. Default false."}},
              "required":["file","output"]}
             """,
@@ -177,9 +180,16 @@ internal static partial class McpTools
             "name":{"type":"string","description":"Clip name, e.g. the episode title. In a project, export with mode by_name joins the clips with the same name into one file."},
             "notes":{"type":"string","description":"Why the boundaries were chosen."}{{{(project ? SelectedSchema : "")}}}},
             "additionalProperties":false}},
-          "precision":{"type":"string","enum":["frame","keyframe"],"description":"Cut precision. Default: frame when supported, otherwise keyframe."},
+          "precision":{"type":"string","enum":["frame","keyframe"],"description":"Cut precision. Default: frame when supported, otherwise keyframe."},{{{(project ? DelaySchema : "")}}}
           "overwrite":{"type":"boolean","description":"Replace an existing file. Default false."}},
          "required":["path","output","clips"]}
+        """;
+
+    private const string DelaySchema =
+        """
+
+          "audio_delay_ms":{"type":"integer","minimum":-5000,"maximum":5000,"description":"Audio delay in milliseconds: a positive value plays the sound later, a negative one earlier; the picture is unchanged. It applies to all audio tracks of the video's program. Saved in the project like the delay box of the desktop app. Default 0."},
+          "audio_delay_enabled":{"type":"boolean","description":"Whether the saved audio delay is applied, like the Delay check box of the desktop app: when false, the value stays in the project but playback and export ignore it. Default: true when audio_delay_ms is given, otherwise false."},
         """;
 
     private const string SelectedSchema =
@@ -465,6 +475,14 @@ internal static partial class McpTools
         var output = args.OutputPath("output");
         var overwrite = args.Boolean("overwrite", false);
         var requests = args.Clips("clips", project);
+        var givenDelay = args.OptionalInteger("audio_delay_ms", -AudioDelay.MaxMilliseconds, AudioDelay.MaxMilliseconds);
+        var delay = givenDelay ?? 0;
+        var switchedOn = args.OptionalBoolean("audio_delay_enabled");
+        var delayEnabled = switchedOn ?? givenDelay is not null;
+        if (!project && (delay != 0 || switchedOn == true))
+            throw new McpToolException("A clip point file cannot store an audio delay; pass audio_delay_ms to write_project or export.");
+        if (switchedOn == true && givenDelay is null)
+            throw new McpToolException("audio_delay_ms is required with audio_delay_enabled true.");
         var precision = args.String("precision");
         if (precision is not (null or "frame" or "keyframe"))
             throw new McpToolException("precision must be \"frame\" or \"keyframe\".");
@@ -479,7 +497,7 @@ internal static partial class McpTools
 
         var (file, results) = await BuildClipPointsAsync(path, requests, frameAccurate, index, token).ConfigureAwait(false);
         if (project)
-            await WriteProjectAsync(file, output, overwrite, token).ConfigureAwait(false);
+            await WriteProjectAsync(file, output, overwrite, token, delay, delayEnabled).ConfigureAwait(false);
         else
             await WriteClipPointsAsync(file, output, overwrite, token).ConfigureAwait(false);
         var report = new StringBuilder();
@@ -487,6 +505,8 @@ internal static partial class McpTools
             $"Wrote {results.Count} clip(s) to {output} with {(frameAccurate ? "frame" : "keyframe")} precision. ");
         report.AppendLine("Every clip is marked for review: ask the user to check the boundaries in TSCutter " +
                           $"({(project ? "File > Open Project" : "File > Import cut points")}) before exporting.");
+        if (delay != 0)
+            report.AppendLine(CultureInfo.InvariantCulture, $"Audio delay saved in the project: {delay} ms ({(delayEnabled ? "enabled" : "not enabled")}).");
         report.AppendLine("Actual boundaries (the start and end frames are both kept):");
         for (var i = 0; i < results.Count; i++)
         {

@@ -86,8 +86,8 @@ internal static partial class Commands
             CLIConsole.Warning(text.String_Export_BoundaryReview(review));
 
         ffmpeg ??= new FFmpegLoader(text, ffmpegRoot);
-        var plans = await ProjectExportPlanner.PlanTimelineAsync(project, outputs,
-            ExportOptions(text, processing, missingTables, ffmpeg, batch, token), token);
+        var options = ExportOptions(text, processing, missingTables, ffmpeg, batch, token);
+        var plans = await ProjectExportPlanner.PlanTimelineAsync(project, outputs, options, token);
         var tasks = plans.Select(plan => plan.Task).ToArray();
         var protectedPaths = ProjectExportPlanner.ProtectedPaths(projectPath, project);
         if (!batch)
@@ -99,7 +99,13 @@ internal static partial class Commands
                 json["project"] = projectPath;
             else
                 WriteTextField(text.String_Export_Project, projectPath);
-            WriteCutSummary(text, plans[0], outputs[0].Path, json, flacFiles);
+            // 延迟作用于预览视频所在的节目；MP4、MKV 等来源没有节目。
+            var delayMs = options.AppliedAudioDelay(project.AudioDelayMs, project.AudioDelayEnabled);
+            WriteCutSummary(text, plans[0], outputs[0].Path, json, flacFiles, CutOutputOptions.None with
+            {
+                AudioDelayMs = delayMs,
+                AudioDelayProgramId = project.RemuxSettings is null ? project.PreviewSelection?.ProgramId : null
+            });
             return ExitCodes.Success;
         }
 

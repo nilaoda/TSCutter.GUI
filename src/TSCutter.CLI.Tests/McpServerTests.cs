@@ -877,6 +877,81 @@ public sealed class McpServerTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// audio_delay_ms：导出时指定或存入工程，都与 cut --audio-delay-ms 剪同一范围的输出逐字节相同；导出时指定的值优先于工程中保存的。
+    /// audio_delay_enabled 与桌面端的勾选框相同，关闭时数值仍留在工程中；只给数值时视为启用。
+    /// </summary>
+    [FFmpegMediaFact]
+    public async Task AudioDelayIsAppliedOnExportOrSavedInTheProject()
+    {
+        LoadFFmpeg();
+        var sample = FFmpegMediaFactAttribute.Sample;
+        var clips = new[] { new { start = 1.5, end = 4.2 } };
+        foreach (var (precision, extension) in new[] { ("keyframe", ".ts"), ("frame", ".ts"), ("keyframe", ".mp4") })
+        {
+            var name = precision + extension[1..];
+            async Task<byte[]> CutAsync(int delay)
+            {
+                var path = Path.Combine(_directory, $"cut-{name}{delay}{extension}");
+                Assert.Equal(ExitCodes.Success, await RunAsync(["cut", sample, "--range", "1.5:4.2", "-o", path,
+                    .. precision == "frame" ? new[] { "--frame-accurate" } : [],
+                    .. delay != 0 ? new[] { "--audio-delay-ms", delay.ToString(CultureInfo.InvariantCulture) } : []]));
+                return File.ReadAllBytes(path);
+            }
+            var (plain, later, earlier) = (await CutAsync(0), await CutAsync(120), await CutAsync(-80));
+            Assert.False(plain.AsSpan().SequenceEqual(later));
+
+            var points = Path.Combine(_directory, name + ".tscutpoints");
+            var project = Path.Combine(_directory, name + ".tscut");
+            Assert.True((await CallAsync("write_clip_points", new { path = sample, output = points, precision, clips })).IsError != true);
+            var written = await CallAsync("write_project", new { path = sample, output = project, precision, clips, audio_delay_ms = 120 });
+            Assert.Contains("Audio delay saved in the project: 120 ms (enabled).", Text(written));
+            Assert.Matches(@"Audio delay \(ms\): 120\s+Audio delay enabled: Yes", Text(await CallAsync("read_project", new { file = project })));
+            var disabled = Path.Combine(_directory, name + "-off.tscut");
+            written = await CallAsync("write_project", new
+            {
+                path = sample, output = disabled, precision, clips, audio_delay_ms = 120, audio_delay_enabled = false
+            });
+            Assert.Contains("Audio delay saved in the project: 120 ms (not enabled).", Text(written));
+            Assert.Matches(@"Audio delay \(ms\): 120\s+Audio delay enabled: No", Text(await CallAsync("read_project", new { file = disabled })));
+
+            // CLI 按工程导出时，报告列出实际应用的延迟；没有启用时为空。
+            foreach (var (file, seconds) in new[] { (project, (double?)0.12), (disabled, null) })
+            {
+                var output = Path.Combine(_directory, "cli-" + name + extension);
+                var report = await ReportAsync("export", file, "-o", output, "--overwrite");
+                Assert.Equal(seconds, (double?)report["audio_delay_seconds"]);
+                Assert.Equal(seconds is null, report["audio_delay_program"] is null);
+                Assert.True((seconds is null ? plain : later).AsSpan().SequenceEqual(File.ReadAllBytes(output)));
+            }
+
+            await AssertExportAsync(points, null, null, plain, null);
+            await AssertExportAsync(points, 120, null, later, 120);
+            await AssertExportAsync(points, 120, false, plain, null);
+            await AssertExportAsync(project, null, null, later, 120);
+            await AssertExportAsync(project, null, true, later, 120);
+            await AssertExportAsync(project, -80, null, earlier, -80, replaced: true);
+            await AssertExportAsync(project, null, false, plain, null, replaced: true);
+            await AssertExportAsync(disabled, null, null, plain, null);
+            await AssertExportAsync(disabled, null, true, later, 120);
+            await AssertExportAsync(disabled, -80, true, earlier, -80);
+            Assert.Contains("a clip point file has no saved audio delay", Text(await CallAsync("export",
+                new { file = points, output = Path.Combine(_directory, "none" + extension), audio_delay_enabled = true })));
+
+            async Task AssertExportAsync(string file, int? delay, bool? enabled, byte[] expected, int? reported, bool replaced = false)
+            {
+                var output = Path.Combine(_directory, "export-" + name + extension);
+                var exported = await CallAsync("export", new { file, output, overwrite = true, audio_delay_ms = delay, audio_delay_enabled = enabled });
+                var report = Text(exported);
+                Assert.True(exported.IsError != true, report);
+                Assert.Equal(reported, (int?)JsonNode.Parse(report[report.IndexOf('{')..])!["audio_delay_ms"]);
+                Assert.Equal(replaced,
+                    report.Contains("The audio delay saved in the project (120 ms) was not used"));
+                Assert.True(expected.AsSpan().SequenceEqual(File.ReadAllBytes(output)), $"{Path.GetFileName(file)}, delay {delay}, enabled {enabled}");
+            }
+        }
+    }
+
     /// <summary>一段录像里的两集：各片段按集命名，未勾选的片段留在工程中但不导出，按名称一次写出每集一个文件。</summary>
     [FFmpegMediaFact]
     public async Task EpisodesAreExportedByNameWithoutTheUnselectedClips()
@@ -995,6 +1070,16 @@ public sealed class McpServerTests : IDisposable
             ("export", new { file = Path.Combine(_directory, "missing.tscut"), output = Path.Combine(_directory, "out.ts") },
                 "File not found"),
             ("export", new { file = output, output = "out.ts" }, "output must be an absolute path."),
+            ("export", new { file = output, output = Path.Combine(_directory, "out.ts"), audio_delay_ms = 5001 },
+                "audio_delay_ms must be an integer from -5000 to 5000."),
+            ("write_clip_points", new { path = sample, output = Path.Combine(_directory, "i.tscutpoints"),
+                clips = new[] { new { start = 1.0 } }, audio_delay_ms = 100 }, "A clip point file cannot store an audio delay"),
+            ("write_clip_points", new { path = sample, output = Path.Combine(_directory, "j.tscutpoints"),
+                clips = new[] { new { start = 1.0 } }, audio_delay_enabled = true }, "A clip point file cannot store an audio delay"),
+            ("write_project", new { path = sample, output = Path.Combine(_directory, "k.tscut"),
+                clips = new[] { new { start = 1.0 } }, audio_delay_enabled = true }, "audio_delay_ms is required with audio_delay_enabled true."),
+            ("export", new { file = output, output = Path.Combine(_directory, "out.ts"), audio_delay_enabled = 1 },
+                "audio_delay_enabled must be true or false."),
             ("audio_waveform", new { path = sample, track = 2 }, "track must be from 1 to 1; media_info lists the audio tracks."),
             ("audio_waveform", new { path = sample, start = 5, end = 4 }, "or empty"),
             ("audio_waveform", new { path = sample, quiet_db = -10 }, "quiet_db must be an integer from -90 to -20."),
@@ -1041,10 +1126,19 @@ public sealed class McpServerTests : IDisposable
         Assert.Null(FFmpegNativeBootstrapper.Failure);
     }
 
-    private static async Task<int> RunAsync(params string[] args)
+    private static async Task<JsonNode> ReportAsync(params string[] args)
+    {
+        var output = new StringWriter();
+        Assert.Equal(ExitCodes.Success, await RunAsync([.. args, "--format", "json"], output));
+        return JsonNode.Parse(output.ToString())!;
+    }
+
+    private static Task<int> RunAsync(params string[] args) => RunAsync(args, new StringWriter());
+
+    private static async Task<int> RunAsync(string[] args, TextWriter output)
     {
         var (previousOutput, previousError) = (Console.Out, Console.Error);
-        Console.SetOut(new StringWriter());
+        Console.SetOut(output);
         Console.SetError(new StringWriter());
         try
         {

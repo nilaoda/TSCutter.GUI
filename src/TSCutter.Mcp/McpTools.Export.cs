@@ -52,6 +52,11 @@ internal static partial class McpTools
             Field("Source available", Available(summary.SourcePath, summary.SourceAvailable, summary.Disc));
             Field("Mode", summary.Remove ? "remove ranges" : "keep ranges");
             Field("Precision", summary.FrameAccurate ? "frame-accurate" : "keyframe");
+            if (summary.AudioDelayMs != 0)
+            {
+                Field("Audio delay (ms)", summary.AudioDelayMs.ToString(CultureInfo.InvariantCulture));
+                Field("Audio delay enabled", YesNo(summary.AudioDelayEnabled));
+            }
             Field("Clips", summary.Clips.Count.ToString(CultureInfo.InvariantCulture));
             Field("Selected clips", summary.SelectedClips.ToString(CultureInfo.InvariantCulture));
         }
@@ -106,8 +111,9 @@ internal static partial class McpTools
     }
 
     /// <summary>
-    /// 按剪辑点文件或工程导出，导出设置都取工程保存的值：剪辑点文件写成一个文件；工程可以按序号或名称选择片段，
-    /// 也可以每个片段或每个名称各写一个文件到 output 指定的文件夹。规划与执行和桌面端导出相同；
+    /// 按剪辑点文件或工程导出，导出设置取工程保存的值，音频延迟可以用 audio_delay_ms 和 audio_delay_enabled 另外指定：
+    /// 剪辑点文件写成一个文件；工程可以按序号或名称选择片段，也可以每个片段或每个名称各写一个文件到 output 指定的文件夹。
+    /// 规划与执行和桌面端导出相同；
     /// 剪辑起点附近缺少节目表时按 missing_tables 处理，与桌面端导出前的选择相同，默认按提示的默认按钮处理并在结果中说明。进度按文件报告。
     /// </summary>
     private static async Task<CallToolResult> McpExportAsync(McpArguments args, CancellationToken token)
@@ -141,6 +147,8 @@ internal static partial class McpTools
             var other => throw new McpToolException(
                 $"missing_tables must be auto, keep, supplement, current-program or stop, not {other}.")
         };
+        var delay = args.OptionalInteger("audio_delay_ms", -AudioDelay.MaxMilliseconds, AudioDelay.MaxMilliseconds);
+        var delayEnabled = args.OptionalBoolean("audio_delay_enabled");
         var files = mode != TimelineExportMode.Merge;
         if (files)
             RequireFolderInScope(args.Scope, output, "output");
@@ -171,6 +179,7 @@ internal static partial class McpTools
         var notes = new List<string>();
         var options = new ProjectExportOptions
         {
+            AudioDelayMs = delay, AudioDelayEnabled = delayEnabled,
             TimestampsNormalized = path =>
                 notes.Add($"{Path.GetFileName(path)}: the source timestamps jump, so this export normalizes them."),
             UnsupportedTracksExcluded = (container, tracks) =>
@@ -179,6 +188,10 @@ internal static partial class McpTools
             RequireTsOutput = tables is not (MissingTables.Auto or MissingTables.Keep),
             Prepare = (task, currentProgram) => ApplyMissingTablesAsync(task, currentProgram, tables, files, notes, token)
         };
+        // 要求应用延迟却没有数值时报错，不能写出没有延迟的文件而让调用方以为已经调整。
+        if (points is not null && delayEnabled == true && delay is null)
+            throw new McpToolException("audio_delay_ms is required with audio_delay_enabled true: a clip point file has no saved audio delay.");
+        var appliedDelay = options.AppliedAudioDelay();
         IReadOnlyList<ClipExportTask> tasks;
         IReadOnlyList<CutPlan> plans;
         IReadOnlyList<int[]> groups = [];
@@ -190,6 +203,12 @@ internal static partial class McpTools
             else
             {
                 var loaded = LoadProject(file, notes, args.Scope);
+                if (delayEnabled == true && delay is null && loaded.AudioDelayMs == 0)
+                    throw new McpToolException("audio_delay_ms is required with audio_delay_enabled true: the project has no saved audio delay.");
+                appliedDelay = options.AppliedAudioDelay(loaded.AudioDelayMs, loaded.AudioDelayEnabled);
+                if (loaded.AudioDelayEnabled && AudioDelay.Clamp(loaded.AudioDelayMs) is var savedDelay and not 0 && savedDelay != appliedDelay)
+                    notes.Add($"The audio delay saved in the project ({savedDelay} ms) was not used: this export has " +
+                              (appliedDelay == 0 ? "no audio delay." : $"a delay of {appliedDelay} ms."));
                 var selection = new ExportClipSelection(clips, names, mode);
                 var outputs = files
                     ? ProjectExportPlanner.TimelineFileOutputs(loaded, output, selection, null, token)
@@ -280,6 +299,8 @@ internal static partial class McpTools
                 json["clips"] = new JsonArray([.. groups[0].Select(number => (JsonNode)number)]);
             json["kept"] = Spans(plan.Kept);
         }
+        if (appliedDelay != 0)
+            json["audio_delay_ms"] = appliedDelay;
         var published = flac.Where(list => list is not null).SelectMany(list => list).ToArray();
         if (published.Length > 0)
             json["output_flac"] = new JsonArray([.. published.Select(path => (JsonNode)path)]);

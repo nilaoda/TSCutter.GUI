@@ -63,7 +63,8 @@ internal static class ClipPointExportPlanner
     }
 
     /// <summary>
-    /// 按剪辑点文件导出到 <paramref name="outputPath"/>，导出设置取工程的默认值（不排除轨道、不延迟音频、不重建音轨）。
+    /// 按剪辑点文件导出到 <paramref name="outputPath"/>，导出设置取工程的默认值（不排除轨道、不重建音轨，
+    /// 未指定音频延迟时不延迟）。音频延迟作用于所剪视频所在的节目。
     /// 来源是剪辑点中保存的路径，须通过指纹核对；TS 来源导出为 MKV/MP4 时先剪成 TS 再封装。
     /// <paramref name="options"/> 中的 TS 输出处理、FFmpeg 加载、时间戳归一化与写出前的准备与工程导出相同。
     /// </summary>
@@ -99,7 +100,12 @@ internal static class ClipPointExportPlanner
                 }
             }
 
-            var settings = ClipOutputSettings.None with { Processing = options.Processing };
+            var delayMs = options.AppliedAudioDelay();
+            var settings = ClipOutputSettings.None with
+            {
+                Processing = options.Processing, AudioDelayMs = delayMs,
+                AudioDelayProgramId = delayMs == 0 ? null : index?.ProgramId ?? points.PreviewSelection?.ProgramId
+            };
             var plan = await PlanAsync(Path.GetFileName(outputPath), inputPath, cutOutput, cutContainer, sourceTs, points, index,
                 null, null, settings, null, options.TimestampsNormalized is { } normalized ? () => normalized(outputPath) : null,
                 token, options.UnsupportedTracksExcluded).ConfigureAwait(false);

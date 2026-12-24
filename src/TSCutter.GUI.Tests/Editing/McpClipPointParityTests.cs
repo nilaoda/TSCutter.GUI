@@ -108,15 +108,29 @@ public sealed class McpClipPointParityTests
                     Assert.Equal((savedClip.Name, savedClip.Notes, savedClip.NeedsBoundaryReview),
                         (projectClip.Name, projectClip.Notes, projectClip.NeedsBoundaryReview));
                     var written = Path.Combine(directory.FullName, "mcp.tscut");
-                    await McpTools.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None);
-                    await vm.Project.OpenPathAsync(written);
-                    var opened = Assert.Single(vm.Clips);
-                    Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
-                        (opened.StartPts, opened.EndPts, opened.StartPosition, opened.EndPosition, opened.EndFramePosition));
-                    Assert.True(opened.NeedsBoundaryReview);
-                    Assert.Equal(("Episode", "Checked"), (opened.Name, opened.Notes));
-                    Assert.Equal(frameAccurate, vm.ExportSettings.CutMode.IsFrameAccurateMode);
-                    Assert.NotNull(opened.StartThumbnail);
+                    // 保存的音频延迟恢复到数值框与勾选框；没有启用时数值仍保留，只是不生效。
+                    // 无头环境中不能确认替换当前内容，因此在另一个空的主窗口中打开。
+                    await McpTools.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None, 120, frameAccurate);
+                    var second = new MainWindowViewModel(new DialogService(manager, viewModelFactory: type => Activator.CreateInstance(type)!), config);
+                    try
+                    {
+                        Assert.True(await second.Project.OpenCoreAsync(written, null));
+                        Assert.Equal((120, frameAccurate, frameAccurate ? 120 : 0), (second.ExportSettings.AudioDelay.Milliseconds,
+                            second.ExportSettings.AudioDelay.IsEnabled, second.ExportSettings.AudioDelay.EffectiveMs));
+                        var opened = Assert.Single(second.Clips);
+                        Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
+                            (opened.StartPts, opened.EndPts, opened.StartPosition, opened.EndPosition, opened.EndFramePosition));
+                        Assert.True(opened.NeedsBoundaryReview);
+                        Assert.Equal(("Episode", "Checked"), (opened.Name, opened.Notes));
+                        Assert.Equal(frameAccurate, second.ExportSettings.CutMode.IsFrameAccurateMode);
+                        Assert.NotNull(opened.StartThumbnail);
+                    }
+                    finally
+                    {
+                        second.Close();
+                        await second.Strip.KeyFrames.IdleTask;
+                        await second.Preview.DisposalTask;
+                    }
                 }
                 finally
                 {
