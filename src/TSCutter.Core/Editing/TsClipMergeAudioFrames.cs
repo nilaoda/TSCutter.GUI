@@ -10,6 +10,7 @@ using TSCutter.Core.TransportStream.Packets;
 namespace TSCutter.Core.Editing;
 
 // AC-3/E-AC-3 帧可跨 PES。仅调整接缝附近的 PES，片段内部仍复制原包并保留原有传输错误。
+// MPEG 音频与 AAC 不改动数据，只按片尾 PES 实际包含的帧数取得音频终点。
 public sealed partial class TsClipMergeAudioFrames
 {
     private readonly Dictionary<long, byte[]> heads = [];
@@ -31,9 +32,12 @@ public sealed partial class TsClipMergeAudioFrames
             return result;
         var first = await ReadPesAsync(source, start, audioPids, layout, long.MaxValue, token).ConfigureAwait(false);
         var dolbyPids = new List<int>();
+        var framedPids = new List<int>();
         foreach (var pid in audioPids.Distinct())
         {
             var records = first[pid];
+            if (records.Count > 0)
+                framedPids.Add(pid);
             if (records.Count < 2 || records[0].Start >= end || records.Any(record => !record.Reliable))
                 continue;
             var body = JoinBodies(records);
@@ -62,7 +66,10 @@ public sealed partial class TsClipMergeAudioFrames
                 result.lastHeadPosition = Math.Max(result.lastHeadPosition, replacement.Key);
             }
             dolbyPids.Add(pid);
+            framedPids.Remove(pid);
         }
+        if (framedPids.Count > 0)
+            await ReadFramedEndsAsync(source, start, end, framedPids, layout, result.EndPts, token).ConfigureAwait(false);
         if (dolbyPids.Count == 0)
             return result;
         // 向后扩大局部窗口，直到每轨取得片尾完整 PES 及后继上下文；上限与视频边界探测一致。
@@ -384,14 +391,14 @@ public sealed partial class TsClipMergeAudioFrames
 
     private static async Task<Dictionary<int, List<Pes>>> ReadPesAsync(Stream source, long start,
         IReadOnlyList<int> pids, TsPacketLayout layout, long tailEnd, CancellationToken token,
-        long? joinScanEnd = null, bool firstPesOnly = false)
+        long? joinScanEnd = null, bool firstPesOnly = false, long scanLimit = TsClipMerger.MaximumScanBytes)
     {
         var records = pids.Distinct().ToDictionary(pid => pid, _ => new List<Pes>());
         var current = new Dictionary<int, Pes>();
         var damaged = new HashSet<int>();
         var buffer = ArrayPool<byte>.Shared.Rent(layout.PacketSize * 512);
         var joinProbe = joinScanEnd.HasValue;
-        var maxScanBytes = joinProbe ? TsClipMerger.ProgramTableProbeBytes : TsClipMerger.MaximumScanBytes;
+        var maxScanBytes = joinProbe ? TsClipMerger.ProgramTableProbeBytes : scanLimit;
         var end = start + Math.Min(Math.Min(source.Length, joinScanEnd ?? long.MaxValue) - start, maxScanBytes);
         try
         {

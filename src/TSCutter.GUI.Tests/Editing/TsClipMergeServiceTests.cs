@@ -698,6 +698,124 @@ public sealed class TsClipMergeServiceTests
             $"{item.Type}: {string.Join(',', item.MessageArguments)}")));
     }
 
+    /// <summary>各 PES 的帧数不同时，下一段的音频仍接在上一段最后一帧之后；帧可以跨 PES，片尾的 PES 也可以很晚才结束。</summary>
+    [Theory]
+    [InlineData("adts", false, 0L, true)]
+    [InlineData("adts", false, 0L)]
+    [InlineData("adts", true, 0L)]
+    [InlineData("adts", false, TimestampWrap - 20_000)]
+    [InlineData("mpeg", false, 0L)]
+    [InlineData("mpeg", true, 0L)]
+    [InlineData("latm", false, 0L)]
+    [InlineData("latm", true, 0L)]
+    public async Task AudioFollowsTheLastFrameWhenPesHoldDifferentFrameCounts(string format, bool crossing, long basePts,
+        bool lateEnd = false)
+    {
+        const int audioPid = 257;
+        // 48 kHz AAC、24 kHz MPEG-2 第 II 层与 LATM，载荷中没有同步字。
+        var (frame, duration, streamType) = format switch
+        {
+            "adts" => (Frame(16, 0xFF, 0xF1, 0x4C, 0x80, 0x02, 0x1F, 0xFC), 1_920, TsStreamTypes.Aac),
+            "mpeg" => (Frame(48, 0xFF, 0xF5, 0x14, 0xC0), 4_320, TsStreamTypes.Mpeg2Audio),
+            _ => (Frame(16, 0x56, 0xE0, 0x0D), 1_920, TsStreamTypes.AacLatm)
+        };
+        int[] counts = [3, 2, 3, 2, 3, 2, 3, 3, 2, 3, 2, 3];
+        var packets = new List<byte[]>
+        {
+            TableProbeData.Section(0, TableProbeData.Pat()),
+            TableProbeData.Section(0x1000, TsPsiSectionBuilder.BuildPmt(1, 0, MediaPid, [],
+            [new(MediaPid, new TsStreamDefinition { StreamType = TsStreamTypes.H264 }),
+             new(audioPid, new TsStreamDefinition { StreamType = streamType })]))
+        };
+        var audio = Enumerable.Repeat(frame, counts.Sum() + 1).SelectMany(bytes => bytes).ToArray();
+        var pesEnds = new List<int>();
+        var videoStarts = new List<long>();
+        var position = 0;
+        long videoPts = 0;
+        for (var index = 0; index < counts.Length; index++)
+        {
+            // 跨 PES 时每个 PES 都在帧中间结束，奇偶交替，余下的数据有时不够一个帧头。
+            var next = pesEnds.Count == 0 ? counts[0] * frame.Length : (counts.Take(index + 1).Sum()) * frame.Length;
+            next += crossing ? index % 2 == 0 ? 5 : 11 : 0;
+            var pts = basePts + (position + frame.Length - 1) / frame.Length * (long)duration;
+            videoStarts.Add(videoPts);
+            for (; basePts + videoPts <= pts; videoPts += 1_800)
+                packets.Add(CreatePacket((int)(videoPts / 1_800), basePts + videoPts));
+            var packet = AudioPacket(index + (lateEnd && index > 4 ? 1 : 0), pts, audio.AsSpan(position, next - position));
+            position = next;
+            if (lateEnd && index == 4)
+            {
+                // 只有一帧在片尾之前，其余在大量空包之后。
+                var split = 188 - 2 * frame.Length;
+                packets.Add(Payload(index, true, packet.AsSpan(TsPacketParser.Parse(packet).PayloadOffset, split - TsPacketParser.Parse(packet).PayloadOffset)));
+                pesEnds.Add(packets.Count);
+                packets.AddRange(Enumerable.Repeat(new byte[] { 0x47, 0x1F, 0xFF, 0x10 }.Concat(new byte[184]).ToArray(), 700));
+                packets.Add(Payload(index + 1, false, packet.AsSpan(split)));
+                continue;
+            }
+            packets.Add(packet);
+            pesEnds.Add(packets.Count);
+        }
+        using var files = new TableProbeData.Files(packets.SelectMany(packet => packet).ToArray());
+        // 第一段止于三帧的 PES，它前面的 PES 只有两帧；第二段从音频之前最近的一个视频包开始。
+        await new TsClipMergeService().MergeAsync(new TsClipMergeRequest
+        {
+            SourcePath = files.Source, OutputPath = files.Output, VideoPid = MediaPid, AudioPids = [audioPid],
+            Ranges =
+            [
+                new(0, pesEnds[4] * 188L, 0, videoStarts[5] / 90_000d),
+                new((pesEnds[7] - 2) * 188L, pesEnds[^1] * 188L, (videoStarts[8] - 1_800) / 90_000d, videoPts / 90_000d)
+            ]
+        });
+        var starts = new List<(long Pts, int Frames)>();
+        foreach (var packet in (await File.ReadAllBytesAsync(files.Output)).Chunk(188))
+        {
+            var info = TsPacketParser.Parse(packet);
+            if (info.Pid != audioPid)
+                continue;
+            var body = packet.AsSpan(info.PayloadOffset + (info.PayloadStart ? 14 : 0));
+            var frames = 0;
+            for (var offset = 0; offset < body.Length; offset++)
+                if (body[offset] == frame[0])
+                    frames++;
+            if (info.PayloadStart)
+                starts.Add((ReadPts(packet), frames));
+            else
+                starts[^1] = (starts[^1].Pts, starts[^1].Frames + frames);
+        }
+        Assert.Equal(10, starts.Count);
+        for (var index = 1; index < starts.Count; index++)
+        {
+            var interval = ModuloTimestamp(starts[index].Pts - starts[index - 1].Pts);
+            Assert.InRange(interval, starts[index - 1].Frames * duration, (starts[index - 1].Frames + 1) * duration);
+        }
+
+        static byte[] Frame(int length, params byte[] header) => [.. header, .. Enumerable.Repeat((byte)0x11, length - header.Length)];
+
+        static byte[] AudioPacket(int continuity, long pts, ReadOnlySpan<byte> body)
+        {
+            var pes = new byte[14 + body.Length];
+            byte[] header = [0, 0, 1, 0xC0, 0, (byte)(pes.Length - 6), 0x80, 0x80, 5];
+            header.CopyTo(pes, 0);
+            WriteTimestamp(pes.AsSpan(9, 5), pts);
+            body.CopyTo(pes.AsSpan(14));
+            return Payload(continuity, true, pes);
+        }
+
+        static byte[] Payload(int continuity, bool start, ReadOnlySpan<byte> data)
+        {
+            var packet = Enumerable.Repeat((byte)0xFF, 188).ToArray();
+            packet[0] = 0x47;
+            packet[1] = (byte)(start ? 0x41 : 1);
+            packet[2] = 1;
+            packet[3] = (byte)(0x30 | (continuity & 15));
+            packet[4] = (byte)(183 - data.Length);
+            packet[5] = 0;
+            data.CopyTo(packet.AsSpan(188 - data.Length));
+            return packet;
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
