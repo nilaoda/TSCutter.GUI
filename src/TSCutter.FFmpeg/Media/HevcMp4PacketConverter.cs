@@ -29,7 +29,8 @@ internal sealed unsafe class HevcMp4PacketConverter : IVideoPacketConverter
         SetExtradata(parameters, configuration);
     }
 
-    private static void SetExtradata(AVCodecParameters* parameters, ReadOnlySpan<byte> data)
+    /// <summary>替换编码参数中的附加数据。</summary>
+    internal static void SetExtradata(AVCodecParameters* parameters, ReadOnlySpan<byte> data)
     {
         var replacement = (byte*)FF.av_mallocz(checked((ulong)data.Length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE));
         if (replacement == null)

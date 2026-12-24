@@ -122,15 +122,18 @@ internal sealed unsafe class RemuxExportService
 
     /// <summary>
     /// MP4、MKV 等来源的轨道能否写入 TS。文字字幕、封面与附件没有对应的 TS 流类型，PGS 与蓝光 PCM 的流类型只用于 M2TS；
-    /// VC-1 在 MKV 中可能省略帧起始码；AAC 的 LD、ELD 与 USAC 等档次不能用 ADTS 表示。
+    /// VC-1 在 MKV 中省略帧起始码，也没有显示时间戳；AAC 的 LD、ELD 与 USAC 等档次不能用 ADTS 表示。
     /// </summary>
     private static bool SupportsTsTrack(AVStream* stream)
     {
-        return (stream->disposition & 1024) == 0 && TransportStreamMuxer.Supports(stream->codecpar);
+        return (stream->disposition & 1024) == 0 && stream->codecpar->codec_id != AVCodecID.AV_CODEC_ID_VC1 &&
+               TransportStreamMuxer.Supports(stream->codecpar);
     }
 
+    private static bool IsDvbSubtitle(AVCodecID codec) => codec is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT;
+
     // MKV 的 PGS 会补齐起点显示状态；其他位图格式仍需独立处理其显示集合。
-    private static bool SupportsSubtitle(string container, AVCodecID codec) => container != "ts" &&
+    private static bool SupportsSubtitle(string container, AVCodecID codec) => container == "ts" ? IsDvbSubtitle(codec) :
         (codec is AVCodecID.AV_CODEC_ID_MOV_TEXT or AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA or
             AVCodecID.AV_CODEC_ID_SUBRIP or AVCodecID.AV_CODEC_ID_TEXT or AVCodecID.AV_CODEC_ID_WEBVTT ||
         container is "mkv" or "vob" or "m2ts" &&
@@ -933,11 +936,15 @@ internal sealed unsafe class RemuxExportService
         }
     }
 
-    private static void RemoveDurationTags(AVDictionary** metadata)
+    /// <summary>去掉来源容器记录的时长、码率等统计；它们会覆盖输出的实际值。</summary>
+    internal static void RemoveDurationTags(AVDictionary** metadata)
     {
-        foreach (var key in new[] { "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES", "_STATISTICS_WRITING_APP",
+        foreach (var key in new[] { "DURATION", "NUMBER_OF_FRAMES", "NUMBER_OF_BYTES", "BPS", "_STATISTICS_WRITING_APP",
                      "_STATISTICS_WRITING_DATE_UTC", "_STATISTICS_TAGS" })
+        {
             FFmpegException.Check(FF.av_dict_set(metadata, key, null!, 0));
+            FFmpegException.Check(FF.av_dict_set(metadata, key + "-eng", null!, 0));
+        }
     }
 
     private static void CheckCompatibility(PreparedSegment first, PreparedSegment other, bool compareMetadata,
@@ -1087,7 +1094,8 @@ internal sealed unsafe class RemuxExportService
         var activeSegment = timeline?.FindByRelativeTime((long)Math.Round(item.Start * 90_000));
         var hasTextSubtitles = item.Streams.Any(index =>
             item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
-            item.Input.Streams[index].Codecpar?.CodecId != AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE);
+            item.Input.Streams[index].Codecpar is { } subtitle && subtitle.CodecId != AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE &&
+            !IsDvbSubtitle(subtitle.CodecId));
         // MOV 默认按各轨道索引分别向前定位，能保留跨起点的 mov_text 字幕。
         // Matroska 文字字幕快速模式按公共回看范围读取；关闭后从头读取以保留长字幕。
         // 起点仍在回看范围内时从头读取，避免定位到首个视频关键帧后漏掉开头字幕。
@@ -1315,6 +1323,13 @@ internal sealed unsafe class RemuxExportService
                     raw->pts = Ticks(clipped.Start, stream->time_base);
                     raw->dts = raw->pts;
                     raw->duration = Ticks(clipped.Duration, stream->time_base);
+                }
+                else if (IsDvbSubtitle(stream->codecpar->codec_id))
+                {
+                    // 与 TS 剪辑相同，原样复制选择范围内的显示集合；消隐由后续集合或页面超时决定。
+                    if (pts < item.Start)
+                        continue;
+                    raw->dts = raw->pts;
                 }
                 else if (pgs.TryGetValue(raw->stream_index, out var state))
                 {
@@ -1724,6 +1739,6 @@ internal sealed unsafe class RemuxExportService
             throw new RemuxExportException(RemuxExportError.SourceChanged, item.Segment.SourcePath);
     }
 
-    private static double Seconds(long value, AVRational timeBase) => value * (double)timeBase.num / timeBase.den;
+    private static double Seconds(long value, AVRational timeBase) => MediaTime.Seconds(value, timeBase);
     private static long Ticks(double seconds, AVRational timeBase) => checked((long)Math.Round(seconds * timeBase.den / timeBase.num));
 }

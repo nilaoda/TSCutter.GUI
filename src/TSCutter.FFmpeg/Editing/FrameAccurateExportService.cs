@@ -2141,7 +2141,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             };
             // MP4、MKV 等来源写入 TS 时，按封装导出的规则检查轨道有没有对应的 TS 流类型。
             if (settings.Container == "ts" && settings.Disc is null && input.InputFormat?.Name != "mpegts")
-                supported = type != AVMediaType.AVMEDIA_TYPE_SUBTITLE && RemuxExportService.CanCopyTrack("ts", source);
+                supported = supported && RemuxExportService.CanCopyTrack("ts", source);
             // mpegts 复用器不提供编码查询，由写文件头时校验。
             if (!supported || type != AVMediaType.AVMEDIA_TYPE_ATTACHMENT && settings.Container is not ("ts" or "m2ts") &&
                 FF.avformat_query_codec(output->oformat, source->codecpar->codec_id, 0) <= 0 &&
@@ -2194,7 +2194,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                     VideoBitstream.ReadParameterSets(new ReadOnlySpan<byte>(parameters->extradata, parameters->extradata_size),
                         true, [], configurationSei: parameterSets);
                 }
-                ReplaceExtradata(stream->codecpar, VideoBitstream.ToAnnexB([], 0, context.Hevc, parameterSets));
+                HevcMp4PacketConverter.SetExtradata(stream->codecpar, VideoBitstream.ToAnnexB([], 0, context.Hevc, parameterSets));
                 // 杜比视界为 dvh1（参数集同样只在样本描述中），其余 HEVC 为 hvc1。
                 if (context.Hevc && RemuxContainers.IsMp4Family(settings.Container))
                     stream->codecpar->codec_tag = RemuxCodecTag.Select("mp4", stream->codecpar);
@@ -2214,17 +2214,6 @@ internal sealed unsafe partial class FrameAccurateExportService
             .Distinct();
         var reason = string.Join("; ", reasons);
         return reason.Length == 0 ? "Writing the output header failed:" : $"Writing the output header failed ({reason}):";
-    }
-
-    private static void ReplaceExtradata(AVCodecParameters* parameters, byte[] data)
-    {
-        var buffer = (byte*)FF.av_mallocz(checked((ulong)data.Length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE));
-        if (buffer == null)
-            throw new OutOfMemoryException();
-        data.CopyTo(new Span<byte>(buffer, data.Length));
-        FF.av_free(parameters->extradata);
-        parameters->extradata = buffer;
-        parameters->extradata_size = data.Length;
     }
 
     private static void WriteAttachedPictures(AVFormatContext* output, FormatContext input, FrameAccurateExportSettings settings,
@@ -2813,14 +2802,7 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     private static readonly AVRational Ms = new() { num = 1, den = 1000 };
 
-    private static long Rescale(long value, AVRational from, AVRational to)
-    {
-        // 精确有理数换算，四舍五入；避免分数帧率累计误差。
-        var numerator = (Int128)value * from.num * to.den;
-        var denominator = (Int128)from.den * to.num;
-        var half = denominator / 2;
-        return (long)(numerator >= 0 ? (numerator + half) / denominator : -((-numerator + half) / denominator));
-    }
+    private static long Rescale(long value, AVRational from, AVRational to) => MediaTime.Rescale(value, from, to);
 
     private static int CompareTime(long a, AVRational ta, long b, AVRational tb) =>
         ((Int128)a * ta.num * tb.den).CompareTo((Int128)b * tb.num * ta.den);

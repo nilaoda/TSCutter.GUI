@@ -38,7 +38,7 @@ internal sealed unsafe class TsVideoPacketConverter : IVideoPacketConverter
         var converter = new TsVideoPacketConverter(parameters->codec_id);
         converter.ReadConfiguration(new ReadOnlySpan<byte>(parameters->extradata, parameters->extradata_size));
         if (converter.nal)
-            SetExtradata(parameters, VideoBitstream.ToAnnexB([], 0, converter.hevc, converter.parameterSets));
+            HevcMp4PacketConverter.SetExtradata(parameters, VideoBitstream.ToAnnexB([], 0, converter.hevc, converter.parameterSets));
         return converter;
     }
 
@@ -95,17 +95,6 @@ internal sealed unsafe class TsVideoPacketConverter : IVideoPacketConverter
         FFmpegException.Check(FF.av_new_packet(packet, size));
         FFmpegException.Check(FF.av_packet_copy_props(packet, source));
         return new Span<byte>(packet->data, size);
-    }
-
-    private static void SetExtradata(AVCodecParameters* parameters, ReadOnlySpan<byte> data)
-    {
-        var replacement = (byte*)FF.av_mallocz(checked((ulong)data.Length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE));
-        if (replacement == null)
-            throw new OutOfMemoryException();
-        data.CopyTo(new Span<byte>(replacement, data.Length));
-        FF.av_free(parameters->extradata);
-        parameters->extradata = replacement;
-        parameters->extradata_size = data.Length;
     }
 
     public void Dispose() => converted.Dispose();
