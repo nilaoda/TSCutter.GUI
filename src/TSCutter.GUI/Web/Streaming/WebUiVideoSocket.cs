@@ -26,7 +26,7 @@ internal sealed unsafe class WebUiVideoSocket(bool initialJpeg = true) : IDispos
     private const int KeyPacket = 1;
     private const int IoBufferSize = 32 * 1024;
     private static readonly AVRational FrameTime = new() { num = 1, den = 90_000 };
-    private readonly object streamSync = new();
+    private readonly Lock streamSync = new();
     private WebUiVideoTransport transport = new(null, initialJpeg, false);
     private WebUiVideoFallback? notifyFallback;
     private GCHandle sink;

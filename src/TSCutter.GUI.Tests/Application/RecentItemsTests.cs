@@ -136,9 +136,9 @@ public sealed class RecentItemsTests
             try
             {
                 // 没有打开文件时在预览区显示打开提示。
-                await vm.RefreshRecentItemsAsync();
+                await vm.RecentItems.RefreshAsync();
                 Assert.True(vm.ShowRecentStartPage);
-                Assert.Empty(vm.RecentItems);
+                Assert.Empty(vm.RecentItems.Items);
 
                 await (Task)open.Invoke(vm, [ts])!;
                 Assert.True(vm.IsVideoInitialized);
@@ -146,8 +146,8 @@ public sealed class RecentItemsTests
                 Assert.Equal(RecentItemKind.Video, recorded.Kind);
                 Assert.True(RecentItemList.SamePath(ts, recorded.Path));
 
-                await vm.RefreshRecentItemsAsync();
-                var row = Assert.Single(vm.RecentItems);
+                await vm.RecentItems.RefreshAsync();
+                var row = Assert.Single(vm.RecentItems.Items);
                 Assert.False(row.IsMissing);
                 Assert.NotEmpty(row.Detail);
                 // 菜单项带数字访问键，文件名里的下划线已转义。

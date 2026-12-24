@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Discs;
@@ -11,7 +12,7 @@ namespace TSCutter.FFmpeg.Discs;
 /// </summary>
 internal static class DiscCapabilities
 {
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static bool? dvdVideoDemuxer;
 
     public static bool HasBluraySupport

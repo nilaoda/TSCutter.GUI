@@ -9,10 +9,10 @@ using Classic.CommonControls.Dialogs;
 using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
+using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels;
@@ -22,7 +22,7 @@ public partial class MainWindowViewModel
     private bool clipPointTransferActive;
     private CancellationTokenSource? clipPointCancellation;
     private bool CanImportClipPoints => CanEditVideo && !IsEditingJoinerEntry && _discInput is null &&
-        !IsDecoding && !_isResolvingClipEnd && !clipPointTransferActive;
+        !Preview.IsDecoding && !_isResolvingClipEnd && !clipPointTransferActive;
     private bool CanExportClipPoints => CanImportClipPoints && Clips.Count > 0;
 
     private void SetClipPointTransferActive(bool active)
@@ -30,7 +30,6 @@ public partial class MainWindowViewModel
         clipPointTransferActive = active;
         NotifyVideoCapabilityChanged();
         NotifyHistoryChanged();
-        OnPropertyChanged(nameof(CanToggleFrameAccurate));
     }
 
     [RelayCommand(CanExecute = nameof(CanExportClipPoints))]
@@ -38,8 +37,8 @@ public partial class MainWindowViewModel
     {
         if (!CanExportClipPoints)
             return;
-        await PausePlaybackForNavigationAsync();
-        var video = _videoInstance!;
+        await Playback.PauseForNavigationAsync();
+        var video = Preview.Video!;
         var strings = LocalizationManager.Instance;
         var selected = await _dialogService.ShowSaveFileAtExportFolderAsync(this, new SaveFileDialogSettings
         {
@@ -48,25 +47,25 @@ public partial class MainWindowViewModel
             DefaultExtension = ClipPointService.Extension,
             Filters = [new(strings.String_ClipPoints_Files, [ClipPointService.Extension])]
         }, Path.GetDirectoryName(VideoPath));
-        if (selected?.Path is null || !CanExportClipPoints || !ReferenceEquals(video, _videoInstance))
+        if (selected?.Path is null || !CanExportClipPoints || !ReferenceEquals(video, Preview.Video))
             return;
         var file = new ClipPointFile
         {
             Source = new ProjectSource { Path = VideoPath }, PreviewSelection = video.StreamSelection,
-            Duration = DurationMax, FirstFramePts = video.FirstFramePts,
+            Duration = Preview.DurationMax, FirstFramePts = video.FirstFramePts,
             TimeBaseNumerator = video.TimeBaseNumerator, TimeBaseDenominator = video.TimeBaseDenominator,
-            TimeBasedSource = video.CanRemuxClip || UsesFrameAccurateCut,
-            CutMode = UsesFrameAccurateCut ? ClipCutMode.FrameAccurate : ClipCutMode.KeyFrame,
-            ClipMode = ClipMode, Clips = CaptureProject(includeThumbnails: false).Clips.Select(ClipPointService.Copy).ToList()
+            TimeBasedSource = video.CanRemuxClip || CutMode.UsesFrameAccurate,
+            CutMode = CutMode.UsesFrameAccurate ? ClipCutMode.FrameAccurate : ClipCutMode.KeyFrame,
+            ClipMode = ClipMode, Clips = Project.Capture(includeNavigation: false).Clips.Select(ClipPointService.Copy).ToList()
         };
         // 缩略图先在界面线程复制，后台序列化期间编辑器可释放原位图。
-        var thumbnails = Clips.SelectMany(clip => new[] { CopyProjectThumbnail(clip.StartThumbnail), CopyProjectThumbnail(clip.EndThumbnail) }).ToArray();
+        var thumbnails = Clips.SelectMany(clip => new[] { ProjectThumbnail.Copy(clip.StartThumbnail), ProjectThumbnail.Copy(clip.EndThumbnail) }).ToArray();
         using var cancellation = new CancellationTokenSource();
         clipPointCancellation = cancellation;
         SetClipPointTransferActive(true);
         try
         {
-            await RunExportPreparationAsync(async (_, token) =>
+            await ExportPreparation.RunAsync(async (_, token) =>
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation.Token);
                 await Task.Run(() =>
@@ -74,8 +73,8 @@ public partial class MainWindowViewModel
                     for (var index = 0; index < file.Clips.Count; index++)
                     {
                         linked.Token.ThrowIfCancellationRequested();
-                        file.Clips[index].StartThumbnailJpeg = EncodeProjectThumbnail(thumbnails[index * 2]);
-                        file.Clips[index].EndThumbnailJpeg = EncodeProjectThumbnail(thumbnails[index * 2 + 1]);
+                        file.Clips[index].StartThumbnailJpeg = ProjectThumbnail.Encode(thumbnails[index * 2]);
+                        file.Clips[index].EndThumbnailJpeg = ProjectThumbnail.Encode(thumbnails[index * 2 + 1]);
                     }
                     var source = new CutterProject { Source = file.Source, Clips = file.Clips };
                     CutterProjectService.PopulateSources(source);
@@ -83,7 +82,7 @@ public partial class MainWindowViewModel
                 }, linked.Token);
                 await ClipPointService.SaveAsync(selected.Path.LocalPath, file, linked.Token);
                 return true;
-            }, () => ReferenceEquals(video, _videoInstance), strings.String_ClipPoints_Export);
+            }, () => ReferenceEquals(video, Preview.Video), strings.String_ClipPoints_Export);
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -91,8 +90,8 @@ public partial class MainWindowViewModel
             Console.WriteLine($"Clip point export failed: {error}");
             var message = error is IOException && MediaFileAccess.Current.IsOutputConflict(selected.Path.LocalPath)
                 ? error.Message : strings.String_ClipPoints_ExportFailed;
-            if (ReferenceEquals(video, _videoInstance))
-                await ShowMessageAsync(message, strings.String_Error, MessageBoxIcon.Error);
+            if (ReferenceEquals(video, Preview.Video))
+                await MainWindowMessages.ShowAsync(message, strings.String_Error, MessageBoxIcon.Error);
         }
         finally
         {
@@ -108,15 +107,15 @@ public partial class MainWindowViewModel
     {
         if (!CanImportClipPoints)
             return;
-        await PausePlaybackForNavigationAsync();
-        var video = _videoInstance!;
+        await Playback.PauseForNavigationAsync();
+        var video = Preview.Video!;
         var strings = LocalizationManager.Instance;
         var paths = await _dialogService.ShowOpenFilesAtImportFolderAsync(this, new OpenFileDialogSettings
         {
             Title = strings.String_ClipPoints_Title,
             Filters = [new(strings.String_ClipPoints_Files, [ClipPointService.Extension])]
         });
-        if (paths.Count == 0 || !CanImportClipPoints || !ReferenceEquals(video, _videoInstance))
+        if (paths.Count == 0 || !CanImportClipPoints || !ReferenceEquals(video, Preview.Video))
             return;
         try
         {
@@ -125,15 +124,15 @@ public partial class MainWindowViewModel
             var selection = video.StreamSelection;
             var matches = await Task.Run(() => ClipPointService.Matches(file, targetPath, selection,
                 video.FirstFramePts, video.TimeBaseNumerator, video.TimeBaseDenominator));
-            if (!CanImportClipPoints || !ReferenceEquals(video, _videoInstance))
+            if (!CanImportClipPoints || !ReferenceEquals(video, Preview.Video))
                 return;
             // 保存的智能剪辑模式当前不可用时不能精确恢复，仍可按当前模式按时间转移。
-            var exactUnavailable = matches && file.CutMode == ClipCutMode.FrameAccurate && !CanSelectFrameAccurate;
+            var exactUnavailable = matches && file.CutMode == ClipCutMode.FrameAccurate && !CutMode.CanSelectFrameAccurate;
             using var dialog = _dialogService.CreateViewModel<ClipPointImportViewModel>();
-            dialog.Initialize(file, DurationMax, _displayedFrameTime, matches && !exactUnavailable,
-                UsesFrameAccurateCut ? ClipCutMode.FrameAccurate : ClipCutMode.KeyFrame, ClipMode, Clips.Count, exactUnavailable);
+            dialog.Initialize(file, Preview.DurationMax, Preview.Frame.Time, matches && !exactUnavailable,
+                CutMode.UsesFrameAccurate ? ClipCutMode.FrameAccurate : ClipCutMode.KeyFrame, ClipMode, Clips.Count, exactUnavailable);
             await _dialogService.ShowDialogAsync(this, dialog);
-            if (dialog.DialogResult != true || !CanImportClipPoints || !ReferenceEquals(video, _videoInstance))
+            if (dialog.DialogResult != true || !CanImportClipPoints || !ReferenceEquals(video, Preview.Video))
                 return;
             using var cancellation = new CancellationTokenSource();
             clipPointCancellation = cancellation;
@@ -141,9 +140,9 @@ public partial class MainWindowViewModel
             try
             {
                 var before = Clips.Select(ClipStateSnapshot.Create).ToArray();
-                var revision = _exportSettingsRevision;
+                var revision = ExportSettings.Revision;
                 var ranges = dialog.Ranges.Where(range => range.InRange).ToArray();
-                var mapped = await RunExportPreparationAsync(async (progress, token) =>
+                var mapped = await ExportPreparation.RunAsync(async (progress, token) =>
                 {
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation.Token);
                     if (dialog.Exact)
@@ -157,14 +156,14 @@ public partial class MainWindowViewModel
                     return await ClipPointService.RelocateAsync(targetPath, selection, ranges, dialog.ImportCutMode,
                         new Progress<int>(completed => progress.Report(new ExportPreparationProgress(completed, ranges.Length, Path.GetFileName(targetPath)))),
                         linked.Token);
-                }, () => ReferenceEquals(video, _videoInstance), strings.String_ClipPoints_Locating);
+                }, () => ReferenceEquals(video, Preview.Video), strings.String_ClipPoints_Locating);
                 cancellation.Token.ThrowIfCancellationRequested();
                 // 缩略图在后台解码，大量片段时界面线程只需加入列表。
                 var thumbnails = await Task.Run(() => DecodeImportedThumbnails(mapped), cancellation.Token);
                 try
                 {
                     cancellation.Token.ThrowIfCancellationRequested();
-                    if (!ReferenceEquals(video, _videoInstance) || revision != _exportSettingsRevision ||
+                    if (!ReferenceEquals(video, Preview.Video) || revision != ExportSettings.Revision ||
                         !before.SequenceEqual(Clips.Select(ClipStateSnapshot.Create)))
                         throw new InvalidOperationException("The workspace changed during import.");
                     ApplyImportedClipPoints(mapped, dialog.Replace, dialog.ImportCutMode, file.ClipMode, thumbnails);
@@ -185,8 +184,8 @@ public partial class MainWindowViewModel
         catch (Exception error)
         {
             Console.WriteLine($"Clip point import failed: {error}");
-            if (ReferenceEquals(video, _videoInstance))
-                await ShowMessageAsync(strings.String_ClipPoints_ImportFailed, strings.String_Error, MessageBoxIcon.Error);
+            if (ReferenceEquals(video, Preview.Video))
+                await MainWindowMessages.ShowAsync(strings.String_ClipPoints_ImportFailed, strings.String_Error, MessageBoxIcon.Error);
         }
     }
 
@@ -194,7 +193,7 @@ public partial class MainWindowViewModel
     {
         var thumbnails = new (Bitmap? Start, Bitmap? End)[points.Count];
         for (var index = 0; index < points.Count; index++)
-            thumbnails[index] = (DecodeProjectThumbnail(points[index].StartThumbnailJpeg), DecodeProjectThumbnail(points[index].EndThumbnailJpeg));
+            thumbnails[index] = (ProjectThumbnail.Decode(points[index].StartThumbnailJpeg), ProjectThumbnail.Decode(points[index].EndThumbnailJpeg));
         return thumbnails;
     }
 
@@ -222,9 +221,9 @@ public partial class MainWindowViewModel
                 var point = points[index];
                 var clip = new PickedClip
                 {
-                    InFileInfo = new FileInfo(VideoPath), RequiresRemux = IsRemuxExport,
+                    InFileInfo = new FileInfo(VideoPath), RequiresRemux = Format.IsRemux,
                     RequiresFrameAccurate = point.FrameAccurate, UsesFrameAccurateExport = mode == ClipCutMode.FrameAccurate,
-                    CanEstimateFrameAccurateSize = CanEstimateFrameAccurateSize,
+                    CanEstimateFrameAccurateSize = CutMode.CanEstimateSize,
                     Name = point.Name, Notes = point.Notes, Color = point.Color,
                     StartTime = point.StartTime, EndTime = point.EndTime, StartPts = point.StartPts, EndPts = point.EndPts,
                     StartPosition = point.StartPosition, EndPosition = point.EndPosition, EndFramePosition = point.EndFramePosition,
@@ -254,9 +253,9 @@ public partial class MainWindowViewModel
                 DisposeClipThumbnails();
             Clips.Clear();
         }
-        if (CutMode != mode)
-            _exportSettingsRevision++;
-        ApplyCutMode(mode);
+        if (CutMode.Mode != mode)
+            ExportSettings.AdvanceRevision();
+        CutMode.Apply(mode);
         ClipMode = listMode;
         foreach (var clip in imported)
             Clips.Add(clip);

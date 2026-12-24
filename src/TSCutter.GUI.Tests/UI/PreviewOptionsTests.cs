@@ -131,20 +131,19 @@ public sealed class PreviewOptionsTests
             var vm = new MainWindowViewModel(dialogs, config);
             try
             {
-                Assert.True(vm.EnableSdrToneMapping);
-                vm.EnableSdrToneMapping = false;
+                Assert.True(vm.Preview.EnableSdrToneMapping);
+                vm.Preview.EnableSdrToneMapping = false;
                 Assert.True(config.CurrentConfig.EnableSdrToneMapping);
                 Assert.Equal(0, config.SaveCount);
-                Assert.False(vm.ToggleHardwareDecodingCommand.CanExecute(null));
+                Assert.False(vm.Preview.ToggleHardwareDecodingCommand.CanExecute(null));
                 var settings = new SettingsWindowViewModel(config, locale) { EnableSdrToneMapping = false };
                 settings.ApplyCommand.Execute(null);
                 Assert.False(config.CurrentConfig.EnableSdrToneMapping);
                 Assert.Equal(1, config.SaveCount);
-                vm.EnableSdrToneMapping = true;
+                vm.Preview.EnableSdrToneMapping = true;
                 Assert.False(config.CurrentConfig.EnableSdrToneMapping);
-                typeof(MainWindowViewModel).GetMethod("ResetPreviewDefaults", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(vm, null);
-                Assert.False(vm.EnableSdrToneMapping);
+                vm.Preview.ResetOptions();
+                Assert.False(vm.Preview.EnableSdrToneMapping);
                 Assert.Equal(1, config.SaveCount);
 
                 var window = new MainWindow { DataContext = vm };
@@ -259,8 +258,8 @@ public sealed class PreviewOptionsTests
                     settingsWindow.Close();
                 }
                 Assert.True(vm.ShowImageNavigator);
-                Assert.True(vm.ShowKeyFrameStrip);
-                Assert.True(vm.ShowAudioWaveform);
+                Assert.True(vm.Strip.ShowKeyFrames);
+                Assert.True(vm.Strip.ShowWaveform);
                 Assert.Equal(0, config.SaveCount);
 
                 settings.ApplyCommand.Execute(null);
@@ -269,7 +268,7 @@ public sealed class PreviewOptionsTests
                 Assert.False(waveform.IsChecked);
                 Assert.False(waveform.IsEnabled);
                 Assert.False(viewer.ShowNavigator);
-                Assert.False(vm.ShowKeyFrameStrip);
+                Assert.False(vm.Strip.ShowKeyFrames);
                 Assert.Equal(1, config.SaveCount);
                 // 原生菜单的勾选操作也必须回写绑定，并且每次只保存一次。
                 using var projection = new MacOSMenuBar.MenuProjection(menu);
@@ -278,13 +277,13 @@ public sealed class PreviewOptionsTests
                              .Where(item => item.ToggleType == NativeMenuItemToggleType.CheckBox))
                     item.Command!.Execute(null);
                 Assert.True(vm.ShowImageNavigator);
-                Assert.True(vm.ShowKeyFrameStrip);
+                Assert.True(vm.Strip.ShowKeyFrames);
                 Assert.True(viewer.ShowNavigator);
-                Assert.True(vm.ShowAudioWaveform);
+                Assert.True(vm.Strip.ShowWaveform);
                 Assert.True(waveform.IsChecked);
                 Assert.True(waveform.IsEnabled);
                 // 章节/节目带默认开启，经原生菜单切换后关闭。
-                Assert.False(vm.ShowTimelineSegments);
+                Assert.False(vm.Segments.IsEnabled);
                 Assert.Equal(5, config.SaveCount);
                 settings = new SettingsWindowViewModel(config, locale);
                 Assert.True(settings.ShowImageNavigator);
@@ -321,27 +320,26 @@ public sealed class PreviewOptionsTests
                 new DialogService(DispatchProxy.Create<IDialogManager, UnusedDialogs>()), new MemoryConfiguration());
             var video = new VideoInstance("unused.mp4");
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            typeof(MainWindowViewModel).GetField("_videoInstance", flags)!.SetValue(vm, video);
+            vm.Preview.Video = video;
             var window = new MainWindow { DataContext = vm };
             try
             {
                 window.Show();
                 var button = window.FindControl<Button>("HardwareDecodingToggle")!;
-                void Refresh() => typeof(MainWindowViewModel).GetMethod("UpdateDecodeMode", flags)!.Invoke(vm, null);
+                void Refresh() => vm.Preview.UpdateDecodeMode();
                 Refresh();
-                Assert.False(vm.ToggleHardwareDecodingCommand.CanExecute(null));
+                Assert.False(vm.Preview.ToggleHardwareDecodingCommand.CanExecute(null));
                 Assert.False(button.IsEffectivelyEnabled);
                 // 主动使用软解不会清除设备与当前编码的可用状态。
                 typeof(VideoInstance).GetProperty(nameof(VideoInstance.IsHardwareDecodingAvailable))!.SetValue(video, true);
                 Refresh();
-                Assert.False(vm.IsHardwareDecoding);
-                Assert.Equal(AppConfig.IsHardwareDecodingSupported, vm.ToggleHardwareDecodingCommand.CanExecute(null));
+                Assert.False(vm.Preview.IsHardwareDecoding);
+                Assert.Equal(AppConfig.IsHardwareDecodingSupported, vm.Preview.ToggleHardwareDecodingCommand.CanExecute(null));
                 Assert.Equal(AppConfig.IsHardwareDecodingSupported, button.IsEffectivelyEnabled);
                 // 回退后即使 S/W 文案未变化，也须重新通知按钮不可点击。
                 video.MarkHardwareDecodingUnavailable();
                 Refresh();
-                Assert.False(vm.ToggleHardwareDecodingCommand.CanExecute(null));
+                Assert.False(vm.Preview.ToggleHardwareDecodingCommand.CanExecute(null));
                 Assert.False(button.IsEffectivelyEnabled);
             }
             finally { window.Close(); vm.Close(); }
@@ -365,23 +363,21 @@ public sealed class PreviewOptionsTests
             var video = new VideoInstance("unused.mp4");
             // 不加载原生库，只模拟一个已初始化且仍有操作在途的解码器。
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
-            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            typeof(MainWindowViewModel).GetField("_videoInstance", flags)!.SetValue(vm, video);
+            vm.Preview.Video = video;
             using var bitmap = new WriteableBitmap(new PixelSize(4, 4), new Vector(96, 96),
                 Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Opaque);
             var lease = new CountingLease(bitmap);
-            typeof(MainWindowViewModel).GetMethod("SetDecodedBitmap", flags)!.Invoke(vm, [bitmap, lease]);
+            vm.Preview.SetDecodedBitmap(bitmap, lease);
             var pending = new TaskCompletionSource();
-            var operation = (Task)typeof(MainWindowViewModel).GetMethod("RunDecodeOperationAsync", flags)!
-                .Invoke(vm, [(Func<Task>)(() => pending.Task)])!;
-            typeof(MainWindowViewModel).GetField("toneMappingRefreshTask", flags)!.SetValue(vm, operation);
-            typeof(MainWindowViewModel).GetField("toneMappingRefreshRunning", flags)!.SetValue(vm, true);
-            var navigation = vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(2));
+            var operation = vm.Preview.RunDecodeAsync(() => pending.Task);
+            vm.Preview.ToneMappingRefresh = operation;
+            vm.Preview.IsRefreshingToneMapping = true;
+            var navigation = vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(2));
             try
             {
                 Assert.False(navigation.IsCompleted);
                 vm.Close();
-                Assert.Null(vm.DecodedBitmap);
+                Assert.Null(vm.Preview.DecodedBitmap);
                 Assert.Equal(1, lease.ReturnCount);
                 Assert.True(video.Inited);
             }
@@ -393,7 +389,7 @@ public sealed class PreviewOptionsTests
             if (failDecode) await Assert.ThrowsAsync<InvalidOperationException>(() => operation);
             else await operation;
             await navigation;
-            await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", flags)!.GetValue(vm)!;
+            await vm.Preview.DisposalTask;
             Assert.False(video.Inited);
             return true;
         }, CancellationToken.None);
@@ -412,23 +408,22 @@ public sealed class PreviewOptionsTests
                 new DialogService(DispatchProxy.Create<IDialogManager, UnusedDialogs>()), new MemoryConfiguration());
             var video = new VideoInstance("unused.mp4");
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
-            typeof(MainWindowViewModel).GetField("_videoInstance", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(vm, video);
+            vm.Preview.Video = video;
             var window = new MainWindow { DataContext = vm };
             try
             {
                 window.Show();
                 window.UpdateLayout();
                 var preview = window.FindControl<Control>("ImageViewer")!;
-                Assert.NotNull(vm.PlaybackTargetSizeProvider);
+                Assert.NotNull(vm.Playback.TargetSizeProvider);
                 Assert.Equal(new PixelSize(
                     Math.Max(1, (int)Math.Ceiling(preview.Bounds.Width * window.RenderScaling)),
                     Math.Max(1, (int)Math.Ceiling(preview.Bounds.Height * window.RenderScaling))),
-                    vm.PlaybackTargetSizeProvider());
+                    vm.Playback.TargetSizeProvider());
                 var mapping = window.FindControl<Button>("ToneMappingToggle")!;
                 var mappingItem = Assert.IsAssignableFrom<Control>(mapping.Parent);
                 Assert.False(mappingItem.IsVisible);
-                Assert.False(vm.ToggleSdrToneMappingCommand.CanExecute(null));
+                Assert.False(vm.Preview.ToggleSdrToneMappingCommand.CanExecute(null));
                 foreach (var range in new[] { VideoDynamicRange.Hdr, VideoDynamicRange.Hlg,
                              VideoDynamicRange.DolbyVision, VideoDynamicRange.Standard })
                 {
@@ -436,21 +431,21 @@ public sealed class PreviewOptionsTests
                     Dispatcher.UIThread.RunJobs();
                     var isHdr = range != VideoDynamicRange.Standard;
                     Assert.Equal(isHdr, mappingItem.IsVisible);
-                    Assert.Equal(isHdr, vm.ToggleSdrToneMappingCommand.CanExecute(null));
+                    Assert.Equal(isHdr, vm.Preview.ToggleSdrToneMappingCommand.CanExecute(null));
                     Assert.Equal(isHdr, mapping.IsEffectivelyEnabled);
                 }
 
                 PublishFrame(vm, VideoDynamicRange.Hdr);
-                vm.DecodingOpCount++;
+                vm.Preview.DecodingOpCount++;
                 Assert.True(mappingItem.IsVisible);
-                Assert.False(vm.ToggleSdrToneMappingCommand.CanExecute(null));
+                Assert.False(vm.Preview.ToggleSdrToneMappingCommand.CanExecute(null));
                 // 关闭映射仍保留入口，解码忙碌时也不隐藏。
-                vm.EnableSdrToneMapping = false;
+                vm.Preview.EnableSdrToneMapping = false;
                 Assert.True(mappingItem.IsVisible);
                 vm.Close();
                 Assert.False(mappingItem.IsVisible);
-                Assert.False(vm.ToggleSdrToneMappingCommand.CanExecute(null));
-                vm.DecodingOpCount--;
+                Assert.False(vm.Preview.ToggleSdrToneMappingCommand.CanExecute(null));
+                vm.Preview.DecodingOpCount--;
             }
             finally { window.Close(); vm.Close(); }
         }, CancellationToken.None);
@@ -473,41 +468,41 @@ public sealed class PreviewOptionsTests
             {
                 var load = typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!;
                 Assert.True(await (Task<bool>)load.Invoke(vm, new object?[] { null })!);
-                Assert.True(vm.HasHdrPreview);
+                Assert.True(vm.Preview.HasHdr);
                 // 跳过片头黑场，比较可见画面在映射切换前后的结果。
-                await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(Math.Min(10, vm.DurationMax / 2)));
-                long CurrentPts() => (long)typeof(MainWindowViewModel).GetField("_displayedFramePts", flags)!.GetValue(vm)!;
+                await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(Math.Min(10, vm.Preview.DurationMax / 2)));
+                long CurrentPts() => vm.Preview.Frame.Pts;
                 var pts = CurrentPts();
-                var original = Snapshot(vm.DecodedBitmap!);
-                vm.ToggleSdrToneMappingCommand.Execute(null);
-                await (Task)typeof(MainWindowViewModel).GetField("toneMappingRefreshTask", flags)!.GetValue(vm)!;
+                var original = Snapshot(vm.Preview.DecodedBitmap!);
+                vm.Preview.ToggleSdrToneMappingCommand.Execute(null);
+                await vm.Preview.ToneMappingRefresh;
                 Assert.Equal(pts, CurrentPts());
-                Assert.False(original.SequenceEqual(Snapshot(vm.DecodedBitmap!)));
-                vm.ToggleSdrToneMappingCommand.Execute(null);
-                await (Task)typeof(MainWindowViewModel).GetField("toneMappingRefreshTask", flags)!.GetValue(vm)!;
+                Assert.False(original.SequenceEqual(Snapshot(vm.Preview.DecodedBitmap!)));
+                vm.Preview.ToggleSdrToneMappingCommand.Execute(null);
+                await vm.Preview.ToneMappingRefresh;
                 Assert.Equal(pts, CurrentPts());
-                Assert.Equal(original, Snapshot(vm.DecodedBitmap!));
-                if (vm.ToggleHardwareDecodingCommand.CanExecute(null))
+                Assert.Equal(original, Snapshot(vm.Preview.DecodedBitmap!));
+                if (vm.Preview.ToggleHardwareDecodingCommand.CanExecute(null))
                 {
-                    await vm.ToggleHardwareDecodingCommand.ExecuteAsync(null);
-                    Assert.True(vm.ToggleHardwareDecodingCommand.CanExecute(null));
-                    await vm.ToggleHardwareDecodingCommand.ExecuteAsync(null);
+                    await vm.Preview.ToggleHardwareDecodingCommand.ExecuteAsync(null);
+                    Assert.True(vm.Preview.ToggleHardwareDecodingCommand.CanExecute(null));
+                    await vm.Preview.ToggleHardwareDecodingCommand.ExecuteAsync(null);
                 }
                 Assert.Equal(pts, CurrentPts());
                 Assert.True(vm.IsVideoInitialized);
                 // 映射与拖动可同时提交，最终定位必须完成，旧映射结果不能把画面拉回。
-                var targetTime = Math.Min(20, vm.DurationMax * 0.75);
-                vm.ToggleSdrToneMappingCommand.Execute(null);
-                vm.BeginScrubPreview();
-                vm.RequestScrubPreview(targetTime, new PixelSize(320, 180));
-                await vm.CompleteScrubPreviewAsync();
-                await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(targetTime));
-                await (Task)typeof(MainWindowViewModel).GetField("toneMappingRefreshTask", flags)!.GetValue(vm)!;
-                Assert.InRange(vm.CurrentTime, targetTime - 3, targetTime + 3);
-                vm.ToggleSdrToneMappingCommand.Execute(null);
+                var targetTime = Math.Min(20, vm.Preview.DurationMax * 0.75);
+                vm.Preview.ToggleSdrToneMappingCommand.Execute(null);
+                vm.Preview.Scrub.Begin();
+                vm.Preview.Scrub.Request(targetTime, new PixelSize(320, 180));
+                await vm.Preview.Scrub.CompleteAsync();
+                await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(targetTime));
+                await vm.Preview.ToneMappingRefresh;
+                Assert.InRange(vm.Preview.CurrentTime, targetTime - 3, targetTime + 3);
+                vm.Preview.ToggleSdrToneMappingCommand.Execute(null);
                 vm.Close();
-                await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", flags)!.GetValue(vm)!;
-                Assert.Null(vm.DecodedBitmap);
+                await vm.Preview.DisposalTask;
+                Assert.Null(vm.Preview.DecodedBitmap);
                 Assert.False(vm.IsVideoInitialized);
             }
             finally { vm.Close(); }
@@ -549,10 +544,10 @@ public sealed class PreviewOptionsTests
                 Assert.False(vm.AddClipCommand.CanExecute(null));
                 Assert.False(vm.MarkClipStartCommand.CanExecute(null));
                 Assert.False(vm.MarkClipEndCommand.CanExecute(null));
-                Assert.False(vm.ClipOutputCommand.CanExecute(null));
-                Assert.False(vm.ExportAllCommand.CanExecute(null));
-                Assert.False(vm.MergeSelectedClipsCommand.CanExecute(null));
-                Assert.False(vm.RemuxExportOptionsCommand.CanExecute(null));
+                Assert.False(vm.ClipExport.Command.CanExecute(null));
+                Assert.False(vm.ClipExport.ExportSeparatelyCommand.CanExecute(null));
+                Assert.False(vm.ClipExport.MergeCommand.CanExecute(null));
+                Assert.False(vm.ExportSettings.Format.ConfigureCommand.CanExecute(null));
                 Assert.False(vm.SaveFrameClickCommand.CanExecute(null));
                 Assert.Contains(LocalizationManager.Instance.String_NoVideoStream, vm.ToolsOnlyMessage);
                 Assert.Contains(LocalizationManager.Instance.String_ToolsOnly_MediaHint, vm.ToolsOnlyMessage);
@@ -586,33 +581,32 @@ public sealed class PreviewOptionsTests
                 {
                     video.InitVideo();
                     vm.VideoPath = input.SourcePath;
-                    vm.DurationMax = video.GetVideoDurationInSeconds();
-                    typeof(MainWindowViewModel).GetField("_videoInstance", flags)!.SetValue(vm, video);
+                    vm.Preview.DurationMax = video.GetVideoDurationInSeconds();
+                    vm.Preview.Video = video;
                     typeof(MainWindowViewModel).GetField("_discInput", flags)!.SetValue(vm, input);
-                    var apply = typeof(MainWindowViewModel).GetMethod("ApplyDecodeResult", flags)!;
-                    apply.Invoke(vm, [VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(3))]);
-                    Assert.True(vm.CanTogglePlayback);
-                    Assert.True(vm.TogglePlaybackCommand.CanExecute(null));
+                    vm.Preview.ShowFrame(VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(3)));
+                    Assert.True(vm.Playback.CanToggle);
+                    Assert.True(vm.Playback.ToggleCommand.CanExecute(null));
                     Assert.True(vm.AddClipCommand.CanExecute(null));
                     vm.AddClipCommand.Execute(null);
                     var clip = Assert.Single(vm.Clips);
                     Assert.True(clip.RequiresRemux);
-                    apply.Invoke(vm, [VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(6))]);
+                    vm.Preview.ShowFrame(VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(6)));
                     await vm.MarkClipEndCommand.ExecuteAsync(null);
                     Assert.True(clip.EndTime > clip.StartTime);
-                    Assert.True(vm.ClipOutputCommand.CanExecute(null));
-                    Assert.True(vm.ExportAllCommand.CanExecute(null));
-                    Assert.True(vm.AddToQueueCommand.CanExecute(null));
-                    Assert.True(vm.RemuxExportOptionsCommand.CanExecute(null));
-                    Assert.False(vm.SaveProjectCommand.CanExecute(null));
+                    Assert.True(vm.ClipExport.Command.CanExecute(null));
+                    Assert.True(vm.ClipExport.ExportSeparatelyCommand.CanExecute(null));
+                    Assert.True(vm.ExportQueue.AddCommand.CanExecute(null));
+                    Assert.True(vm.ExportSettings.Format.ConfigureCommand.CanExecute(null));
+                    Assert.False(vm.Project.SaveCommand.CanExecute(null));
                     var settings = video.CreateExportSettings();
                     Assert.Equal("vob", settings.Container);
                     Assert.Same(input, settings.Snapshot().Disc);
-                    apply.Invoke(vm, [VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(12))]);
+                    vm.Preview.ShowFrame(VideoInstance.DecodeAtTimeSync(video, TimeSpan.FromSeconds(12)));
                     vm.AddClipCommand.Execute(null);
-                    Assert.True(vm.MergeSelectedClipsCommand.CanExecute(null));
+                    Assert.True(vm.ClipExport.MergeCommand.CanExecute(null));
                     // 换到无法读取的光盘后，保留的普通文件队列仍应允许保存工程。
-                    vm.ExportQueue.Add(new TSCutter.GUI.Models.Editing.ExportQueueItem
+                    vm.ExportQueue.Items.Add(new TSCutter.GUI.Models.Editing.ExportQueueItem
                     {
                         SourceFilePath = "queued.mp4", OutputFilePath = "queued-cut.mp4"
                     });
@@ -624,16 +618,16 @@ public sealed class PreviewOptionsTests
                     Assert.False(await (Task<bool>)load.Invoke(vm, [null])!);
                     Assert.Null(typeof(MainWindowViewModel).GetField("_discInput", flags)!.GetValue(vm));
                     Assert.Null(typeof(MainWindowViewModel).GetField("_discTitleInfo", flags)!.GetValue(vm));
-                    Assert.True(vm.SaveProjectCommand.CanExecute(null));
+                    Assert.True(vm.Project.SaveCommand.CanExecute(null));
                     var discTask = new TSCutter.GUI.Models.Editing.ExportQueueItem
                     {
                         SourceFilePath = input.SourcePath,
                         FrameAccurate = new() { Container = "vob", VideoIndex = 0, StreamIndices = [0], Disc = input }
                     };
-                    vm.ExportQueue.Add(discTask);
-                    Assert.False(vm.SaveProjectCommand.CanExecute(null));
-                    vm.ExportQueue.Remove(discTask);
-                    Assert.True(vm.SaveProjectCommand.CanExecute(null));
+                    vm.ExportQueue.Items.Add(discTask);
+                    Assert.False(vm.Project.SaveCommand.CanExecute(null));
+                    vm.ExportQueue.Items.Remove(discTask);
+                    Assert.True(vm.Project.SaveCommand.CanExecute(null));
                     var output = new TSCutter.GUI.ViewModels.Editing.OutputWindowViewModel();
                     var protectedPath = Path.Combine(input.SourcePath, "VIDEO_TS", "VTS_01_1.VOB");
                     output.SetBatchTasks([
@@ -660,8 +654,7 @@ public sealed class PreviewOptionsTests
     }
 
     private static void PublishFrame(MainWindowViewModel vm, VideoDynamicRange range) =>
-        typeof(MainWindowViewModel).GetMethod("ApplyDecodeResult", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(vm, [new DecodeResult { VideoDynamicRange = range }]);
+        vm.Preview.ShowFrame(new DecodeResult { VideoDynamicRange = range });
 
     private sealed class CountingLease(Bitmap bitmap) : IBitmapFrameLease
     {

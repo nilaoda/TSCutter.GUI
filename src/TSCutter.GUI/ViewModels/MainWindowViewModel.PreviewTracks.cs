@@ -8,13 +8,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Messaging;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.ViewModels.Preview;
 
 namespace TSCutter.GUI.ViewModels;
 
 public partial class MainWindowViewModel
 {
     private bool _updatingPreviewSelection;
-    private PreviewStreamSelection? _activePreviewSelection;
     private CancellationTokenSource? _previewSelectionCancellation;
 
     [ObservableProperty]
@@ -33,31 +33,31 @@ public partial class MainWindowViewModel
     private bool _exportCurrentProgramOnly;
 
     public bool ShowPreviewTrackSelector => PreviewPrograms.Count > 1 || PreviewVideoTracks.Count > 1 ||
-                                            _videoInstance?.ProgramCount > 1 || HasPreviewSubtitles || HasPreviewAudioTracks;
+                                            Preview.Video?.ProgramCount > 1 || Subtitles.HasTracks || Playback.HasAudioTracks;
     // 只有一个可选项时不显示选择框：单节目不显示节目，节目内只有一条视频轨时不显示视频（状态栏已有视频信息）。
     public bool ShowPreviewProgramSelector => PreviewPrograms.Count > 1;
     public bool ShowPreviewVideoSelector => PreviewVideoTracks.Count > 1;
     public bool CanSelectPreviewProgram => CanSwitchPreviewTrack && PreviewPrograms.Count > 1;
     public bool CanSelectPreviewVideo => CanSwitchPreviewTrack && PreviewVideoTracks.Count > 1;
     // 整次拖动期间保持禁用，避免每次预览解码结束时短暂重新启用。
-    public bool CanSwitchPreviewTrack => HasCurrentFile && !IsEditingJoinerEntry && !_isLoadingVideo && !timelineScrubActive
-                                         && !IsDecoding && !_isResolvingClipEnd;
+    public bool CanSwitchPreviewTrack => HasCurrentFile && !IsEditingJoinerEntry && !Preview.IsLoading && !Playback.IsTimelineScrubActive
+                                         && !Preview.IsDecoding && !_isResolvingClipEnd;
     public bool CanChooseProgramExport => CanEditVideo && !IsEditingJoinerEntry && ShowProgramExportChoice;
-    public bool ShowProgramExportChoice => _videoInstance is { CanBinaryClip: true, ProgramCount: > 1 } &&
-                                          _activePreviewSelection?.ProgramId is not null;
+    public bool ShowProgramExportChoice => Preview.Video is { CanBinaryClip: true, ProgramCount: > 1 } &&
+                                          Preview.StreamSelection?.ProgramId is not null;
     public bool IsProgramExportFiltered => ExportCurrentProgramOnly && ShowProgramExportChoice;
     // 只导出当前节目或删去了轨道时，输出大小要导出后才能确定。
-    public bool ShowRawClipSizeEstimate => !IsProgramExportFiltered && !HasTsTrackSelection;
+    public bool ShowRawClipSizeEstimate => !IsProgramExportFiltered && !Format.HasTrackSelection;
     public string FilteredClipSizeStr => LocalizationManager.Instance.String_SizePrefix
         + LocalizationManager.Instance.String_PreviewTrack_SizeAfterExport;
-    private bool CanLoadVideo => !_isLoadingVideo && !clipPointTransferActive;
-    private bool CanUsePreview => IsVideoInitialized && !_isLoadingVideo && !clipPointTransferActive;
+    private bool CanLoadVideo => !Preview.IsLoading && !clipPointTransferActive;
+    private bool CanUsePreview => IsVideoInitialized && !Preview.IsLoading && !clipPointTransferActive;
     private int? SelectedOutputProgramId => ExportCurrentProgramOnly && CanChooseProgramExport
-        ? _activePreviewSelection?.ProgramId : null;
+        ? Preview.StreamSelection?.ProgramId : null;
 
     partial void OnExportCurrentProgramOnlyChanged(bool value)
     {
-        InvalidateClipExports();
+        ExportSettings.Invalidate();
         // 用户切换时记住选择；按工程恢复或关闭视频后还原时不改动这一偏好。
         if (!_applyingProgramExport)
         {
@@ -88,7 +88,7 @@ public partial class MainWindowViewModel
             return;
         if (value is null)
         {
-            SetPreviewTrackChoices(PreviewPrograms, _activePreviewSelection);
+            SetPreviewTrackChoices(PreviewPrograms, Preview.StreamSelection);
             return;
         }
         _updatingPreviewSelection = true;
@@ -104,7 +104,7 @@ public partial class MainWindowViewModel
         if (_updatingPreviewSelection)
             return;
         if (value is null)
-            SetPreviewTrackChoices(PreviewPrograms, _activePreviewSelection);
+            SetPreviewTrackChoices(PreviewPrograms, Preview.StreamSelection);
         else
             _ = SwitchPreviewTrackAsync(value);
     }
@@ -115,7 +115,7 @@ public partial class MainWindowViewModel
         _updatingPreviewSelection = true;
         try
         {
-            _activePreviewSelection = selection;
+            Preview.StreamSelection = selection;
             PreviewPrograms = programs;
             SelectedPreviewProgram = programs.FirstOrDefault(program =>
                 program.Id == selection?.ProgramId &&
@@ -139,35 +139,32 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanSwitchPreviewTrack));
         OnPropertyChanged(nameof(CanSelectPreviewProgram));
         OnPropertyChanged(nameof(CanSelectPreviewVideo));
-        OnPropertyChanged(nameof(CanSelectPreviewSubtitle));
-        OnPropertyChanged(nameof(CanSelectPreviewAudio));
+        Subtitles.NotifyCanSelectChanged();
+        Playback.NotifyCanSelectAudioChanged();
         OnPropertyChanged(nameof(CanChooseProgramExport));
         OnPropertyChanged(nameof(ShowProgramExportChoice));
         OnPropertyChanged(nameof(IsProgramExportFiltered));
         OnPropertyChanged(nameof(ShowRawClipSizeEstimate));
         OnPropertyChanged(nameof(FilteredClipSizeStr));
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
-        // 导出范围随“仅导出当前节目”与所选节目变化，轨道摘要随之更新。
-        OnPropertyChanged(nameof(HasTsTrackSelection));
-        OnPropertyChanged(nameof(HasCustomTsExport));
-        OnPropertyChanged(nameof(TsTrackSummary));
+        Format.RefreshScope();
         LoadVideoClickCommand.NotifyCanExecuteChanged();
         OpenDiscFolderCommand.NotifyCanExecuteChanged();
-        OpenProjectCommand.NotifyCanExecuteChanged();
+        Project.RefreshCommands();
     }
 
     private async Task SwitchPreviewTrackAsync(PreviewVideoTrackOption? choice)
     {
-        if (choice is null || choice.Selection == _activePreviewSelection)
+        if (choice is null || choice.Selection == Preview.StreamSelection)
             return;
         if (!CanSwitchPreviewTrack)
         {
-            SetPreviewTrackChoices(PreviewPrograms, _activePreviewSelection);
+            SetPreviewTrackChoices(PreviewPrograms, Preview.StreamSelection);
             return;
         }
 
-        _isLoadingVideo = true;
-        DecodingOpCount++;
+        Preview.IsLoading = true;
+        Preview.DecodingOpCount++;
         NotifyVideoCapabilityChanged();
         using var cancellation = new CancellationTokenSource();
         _previewSelectionCancellation = cancellation;
@@ -175,45 +172,38 @@ public partial class MainWindowViewModel
         DecodeResult? frame = null;
         try
         {
-            if (Clips.Count > 0 && !await ShowConfirmAsync(
+            if (Clips.Count > 0 && !await MainWindowMessages.ConfirmAsync(
                     LocalizationManager.Instance.String_PreviewTrack_ClearClipsConfirm))
                 return;
             cancellation.Token.ThrowIfCancellationRequested();
-            StopPlaybackSession();
+            Playback.Stop();
             CancelClipEndScan();
-            await CompleteScrubPreviewAsync();
-            candidate = new VideoInstance(VideoPath,
-                preferHardwareDecodingForPreview, choice.Selection,
-                () => EnableSdrToneMapping, retainPreviewFrame: true, probeHardwareDecoding: true,
-                discInput: _videoInstance?.Disc)
-            {
-                HardwareDecodingDevice = _configService.CurrentConfig.HardwareDecodingDevice,
-                IsMainPreview = true
-            };
+            await Preview.Scrub.CompleteAsync();
+            candidate = Preview.CreateVideo(VideoPath, choice.Selection, Preview.Video?.Disc);
             await candidate.InitVideoAsync(cancellation.Token);
             var duration = candidate.GetVideoDurationInSeconds();
-            if (CurrentTime > 0 && duration > 0)
-                await candidate.SeekToTimeAsync(TimeSpan.FromSeconds(Math.Min(CurrentTime, duration)), cancellation.Token);
+            if (Preview.CurrentTime > 0 && duration > 0)
+                await candidate.SeekToTimeAsync(TimeSpan.FromSeconds(Math.Min(Preview.CurrentTime, duration)), cancellation.Token);
             frame = await candidate.DecodeNextFrameAsync(cancellationToken: cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
 
             // 新轨道首帧成功后才释放旧预览、剪辑与历史；失败或取消保留原状态。
-            var previous = _videoInstance;
+            var previous = Preview.Video;
             ClearVars();
-            _videoInstance = candidate;
-            _remuxExportSettings = null;
+            Preview.Video = candidate;
+            Format.SetRemux(null);
             candidate = null;
             previous?.Dispose();
-            VideoInfoText = _videoInstance.GetVideoInfoText();
-            DurationMax = duration;
-            TimelineViewport.Reset(duration, _videoInstance.EstimatedKeyFrameIntervalSeconds);
-            SetPreviewTrackChoices(_videoInstance.PreviewPrograms, _videoInstance.StreamSelection);
-            SetSubtitleTrackChoices(_videoInstance.PreviewSubtitleTracks);
-            SetPlaybackTrackChoices(_videoInstance.PreviewAudioTracks);
-            ApplyDecodeResult(frame);
-            RequestKeyFrameStrip(CurrentTime, immediate: true, currentPts: _displayedFramePts);
+            VideoInfoText = Preview.Video.GetVideoInfoText();
+            Preview.DurationMax = duration;
+            Preview.TimelineViewport.Reset(duration, Preview.Video.EstimatedKeyFrameIntervalSeconds);
+            SetPreviewTrackChoices(Preview.Video.PreviewPrograms, Preview.Video.StreamSelection);
+            Subtitles.SetTracks(Preview.Video.PreviewSubtitleTracks);
+            Playback.SetAudioTracks(Preview.Video.PreviewAudioTracks);
+            Preview.ShowFrame(frame);
+            Strip.Request(Preview.CurrentTime, immediate: true, currentPts: Preview.Frame.Pts);
             frame = null;
-            UpdateDecodeMode();
+            Preview.UpdateDecodeMode();
             WeakReferenceMessenger.Default.Send(new FitMessage());
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
@@ -222,24 +212,19 @@ public partial class MainWindowViewModel
         catch (Exception exception)
         {
             Console.WriteLine($"Failed to switch preview track: {exception}");
-            await ShowMessageAsync(FormatPreviewFailure(exception),
+            await MainWindowMessages.ShowAsync(PreviewFailureText.FormatOpen(exception),
                 LocalizationManager.Instance.String_PreviewTrack_SwitchFailed, MessageBoxIcon.Error);
         }
         finally
         {
             if (frame is not null)
-            {
-                frame.BitmapLease?.Dispose();
-                if (frame.BitmapLease is null)
-                    frame.Bitmap?.Dispose();
-                frame.GpuFrame?.Dispose();
-            }
+                VideoPreviewViewModel.DisposeResult(frame);
             candidate?.Dispose();
             if (ReferenceEquals(_previewSelectionCancellation, cancellation))
                 _previewSelectionCancellation = null;
-            _isLoadingVideo = false;
-            DecodingOpCount = Math.Max(0, DecodingOpCount - 1);
-            SetPreviewTrackChoices(PreviewPrograms, _activePreviewSelection);
+            Preview.IsLoading = false;
+            Preview.DecodingOpCount = Math.Max(0, Preview.DecodingOpCount - 1);
+            SetPreviewTrackChoices(PreviewPrograms, Preview.StreamSelection);
             NotifyVideoCapabilityChanged();
         }
     }

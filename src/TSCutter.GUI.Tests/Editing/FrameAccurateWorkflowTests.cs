@@ -19,6 +19,7 @@ using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Themes;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
+using TSCutter.GUI.ViewModels.Editing.Export;
 using TSCutter.GUI.Views;
 using Xunit;
 
@@ -67,19 +68,19 @@ public sealed class FrameAccurateWorkflowTests
                 await Settle();
                 Assert.False(toggle.IsChecked);
                 // 关闭时只说明关键帧剪辑与开启后的效果，不附开启状态的规则。
-                Assert.Equal(LocalizationManager.Instance.String_CutMode_FrameAccurateOff, vm.FrameAccurateToolTip);
+                Assert.Equal(LocalizationManager.Instance.String_CutMode_FrameAccurateOff, vm.ExportSettings.CutMode.ToolTip);
                 await Click(window, toggle);
-                Assert.True(vm.IsFrameAccurateMode);
+                Assert.True(vm.ExportSettings.CutMode.IsFrameAccurateMode);
                 Assert.True(toggle.IsChecked);
                 Assert.Equal(LocalizationManager.Instance.String_CutMode_FrameAccurateOn + Environment.NewLine
-                    + LocalizationManager.Instance.String_CutMode_FrameAccurateTip, vm.FrameAccurateToolTip);
+                    + LocalizationManager.Instance.String_CutMode_FrameAccurateTip, vm.ExportSettings.CutMode.ToolTip);
                 await Click(window, toggle);
-                Assert.False(vm.IsFrameAccurateMode);
+                Assert.False(vm.ExportSettings.CutMode.IsFrameAccurateMode);
                 Assert.False(toggle.IsChecked);
                 var warning = window.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "FrameAccurateWarning");
                 Assert.False(warning.IsVisible);
                 await Click(window, toggle);
-                Assert.True(vm.IsFrameAccurateMode);
+                Assert.True(vm.ExportSettings.CutMode.IsFrameAccurateMode);
 
                 // 不支持的素材：按钮禁用并弹起，点击无效，偏好仍为开启；警告图标说明原因与改用的方式。
                 vm.VideoPath = source;
@@ -89,7 +90,7 @@ public sealed class FrameAccurateWorkflowTests
                 Assert.False(toggle.IsEffectivelyEnabled);
                 Assert.True(ToolTip.GetShowOnDisabled(toggle));
                 Assert.False(toggle.IsChecked);
-                Assert.Contains(LocalizationManager.Instance.String_CutMode_Reason_Codec, vm.FrameAccurateToolTip);
+                Assert.Contains(LocalizationManager.Instance.String_CutMode_Reason_Codec, vm.ExportSettings.CutMode.ToolTip);
                 Assert.True(warning.IsEffectivelyVisible);
                 var tip = Assert.IsType<string>(ToolTip.GetTip(warning));
                 Assert.Contains(LocalizationManager.Instance.String_CutMode_Reason_Codec, tip);
@@ -98,13 +99,12 @@ public sealed class FrameAccurateWorkflowTests
                 var toggleOrigin = toggle.TranslatePoint(default, window)!.Value;
                 Assert.InRange(toggleOrigin.X - (origin.X + warning.Bounds.Width), -0.5, 8);
                 await Click(window, toggle);
-                Assert.False(vm.IsFrameAccurateMode);
+                Assert.False(vm.ExportSettings.CutMode.IsFrameAccurateMode);
                 Assert.False(toggle.IsChecked);
                 Assert.Equal(ClipCutMode.FrameAccurate, configuration.CurrentConfig.ClipCutMode);
 
                 // 偏好改为关闭（如从设置或工程恢复）：按钮仍禁用，但不再显示警告图标。
-                await (Task)typeof(MainWindowViewModel).GetMethod("ChangeCutModeAsync", Private)!
-                    .Invoke(vm, [ClipCutMode.KeyFrame])!;
+                await vm.ExportSettings.CutMode.ChangeAsync(ClipCutMode.KeyFrame);
                 await Settle();
                 Assert.False(warning.IsVisible);
                 Assert.False(toggle.IsEffectivelyEnabled);
@@ -135,7 +135,6 @@ public sealed class FrameAccurateWorkflowTests
             Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
             const BindingFlags privateMembers = BindingFlags.Instance | BindingFlags.NonPublic;
             var closeVideo = typeof(MainWindowViewModel).GetMethod("CloseVideoClickAsync", privateMembers)!;
-            var restoreProject = typeof(MainWindowViewModel).GetMethod("RestoreProjectAsync", privateMembers)!;
             foreach (var (preference, projectMode) in new[]
                      {
                          (ClipCutMode.KeyFrame, ClipCutMode.FrameAccurate),
@@ -153,23 +152,24 @@ public sealed class FrameAccurateWorkflowTests
                 try
                 {
                     vm.VideoPath = "current.ts";
-                    await (Task)restoreProject.Invoke(vm, [new CutterProject
+                    await vm.RestoreProjectAsync(new CutterProject
                     {
                         CutMode = projectMode, ClipMode = removePreference ? ClipListMode.Keep : ClipListMode.Remove,
                         ExportCurrentProgramOnly = !programPreference
-                    }])!;
-                    Assert.Equal(projectMode == ClipCutMode.FrameAccurate, vm.IsFrameAccurateMode);
+                    });
+                    Assert.Equal(projectMode == ClipCutMode.FrameAccurate, vm.ExportSettings.CutMode.IsFrameAccurateMode);
                     Assert.Equal(!removePreference, vm.IsRemoveMode);
                     Assert.Equal(!programPreference, vm.ExportCurrentProgramOnly);
                     AssertPreferencesKept();
                     var changes = new List<string>();
                     vm.PropertyChanged += (_, args) => changes.Add(args.PropertyName ?? "");
+                    vm.ExportSettings.CutMode.PropertyChanged += (_, args) => changes.Add(args.PropertyName ?? "");
                     await (Task)closeVideo.Invoke(vm, null)!;
-                    Assert.Equal(preference == ClipCutMode.FrameAccurate, vm.IsFrameAccurateMode);
+                    Assert.Equal(preference == ClipCutMode.FrameAccurate, vm.ExportSettings.CutMode.IsFrameAccurateMode);
                     Assert.Equal(removePreference, vm.IsRemoveMode);
                     Assert.Equal(programPreference, vm.ExportCurrentProgramOnly);
                     AssertPreferencesKept();
-                    Assert.Contains(nameof(MainWindowViewModel.IsFrameAccurateMode), changes);
+                    Assert.Contains(nameof(CutModeViewModel.IsFrameAccurateMode), changes);
                     Assert.Contains(nameof(MainWindowViewModel.IsRemoveMode), changes);
                     Assert.Contains(nameof(MainWindowViewModel.ExportCurrentProgramOnly), changes);
                     // 用户自己切换时仍记住选择。
@@ -229,8 +229,7 @@ public sealed class FrameAccurateWorkflowTests
                     .Invoke(author, [null])!);
                 await author.AddClipCommand.ExecuteAsync(null);
                 await Settle();
-                var project = (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!
-                    .Invoke(author, [false])!;
+                var project = author.Project.Capture(includeNavigation: false);
                 Assert.Equal(projectMode, project.CutMode);
                 CutterProjectService.PopulateSources(project);
                 await CutterProjectService.SaveAsync(projectPath, project);
@@ -245,8 +244,7 @@ public sealed class FrameAccurateWorkflowTests
 
                 var first = Start();
                 AssertOptions(first, enabled);
-                await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", Private)!
-                    .Invoke(first.ViewModel, [projectPath])!;
+                await first.ViewModel.Project.OpenPathAsync(projectPath);
                 await Settle();
                 AssertOptions(first, !enabled);
 
@@ -262,8 +260,7 @@ public sealed class FrameAccurateWorkflowTests
                 Assert.Equal(enabled, toggleWhileLoading);
                 await Settle();
                 AssertOptions(first, enabled);
-                await (Task)typeof(MainWindowViewModel).GetMethod("RestoreProjectAsync", Private)!
-                    .Invoke(first.ViewModel, [await CutterProjectService.LoadAsync(projectPath)])!;
+                await first.ViewModel.RestoreProjectAsync(await CutterProjectService.LoadAsync(projectPath));
                 await Settle();
                 AssertOptions(first, !enabled);
                 first.Window.Close();
@@ -288,7 +285,7 @@ public sealed class FrameAccurateWorkflowTests
                     var configuration = new ConfigurationService(localization, configPath);
                     configuration.Load();
                     var vm = CreateViewModel(configuration);
-                    vm.RecoveryStore = new ProjectRecoveryStore(Path.Combine(directory.FullName, "Recovery"),
+                    vm.Project.Recovery.Store = new ProjectRecoveryStore(Path.Combine(directory.FullName, "Recovery"),
                         new AppInstanceIdentity(5100, 638_100_000_000_000_000), _ => false);
                     var window = new MainWindow { DataContext = vm, Width = 1280, Height = 800 };
                     window.Show();
@@ -335,7 +332,7 @@ public sealed class FrameAccurateWorkflowTests
                 vm.VideoPath = source;
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
                     .Invoke(vm, [null])!);
-                vm.ShowKeyFrameStrip = true;
+                vm.Strip.ShowKeyFrames = true;
                 await Settle();
                 var strip = window.GetVisualDescendants().OfType<TSCutter.GUI.Controls.KeyFrameStripControl>().Single();
                 var center = strip.TranslatePoint(new Point(strip.Bounds.Width / 2, strip.Bounds.Height / 2), window)!.Value;
@@ -348,7 +345,7 @@ public sealed class FrameAccurateWorkflowTests
                         await Task.Delay((int)TSCutter.GUI.Controls.KeyFrameStripControl.WheelIntervalMs * 2);
                     }
                 }
-                Assert.True(vm.IsKeyFrameMode);
+                Assert.True(vm.ExportSettings.CutMode.IsKeyFrameMode);
                 Assert.Equal(frames[0], CurrentPts(vm));
 
                 // 关键帧剪辑：向下一格到下一个关键帧，再滚两格前进两个关键帧，向上一格回到上一个关键帧。
@@ -360,9 +357,9 @@ public sealed class FrameAccurateWorkflowTests
                 await WaitForFrame(vm, frames[60]);
 
                 // 智能剪辑也按关键帧跳转；起点可以是逐帧选中的非关键帧。
-                vm.IsFrameAccurateMode = true;
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = true;
                 await Settle();
-                Assert.True(vm.UsesFrameAccurateCut);
+                Assert.True(vm.ExportSettings.CutMode.UsesFrameAccurate);
                 await StepToAsync(vm, frames, 1.0, 40);
                 await Wheel(-1, -1, -1);
                 await WaitForFrame(vm, frames[120]);
@@ -410,20 +407,20 @@ public sealed class FrameAccurateWorkflowTests
             window.Show();
             try
             {
-                vm.IsFrameAccurateMode = true;
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = true;
                 await Settle();
                 vm.VideoPath = source;
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
                     .Invoke(vm, [null])!);
-                Assert.True(vm.UsesFrameAccurateCut);
+                Assert.True(vm.ExportSettings.CutMode.UsesFrameAccurate);
 
                 async Task PressAsync(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
                 {
                     window.KeyPressQwerty(key, modifiers);
                     window.KeyReleaseQwerty(key, modifiers);
                     for (var attempt = 0; attempt < 500 && (vm.MarkClipStartShortcutCommand.IsRunning
-                             || vm.AddClipCommand.IsRunning || vm.NextFrameCommand.IsRunning
-                             || vm.PreviousFrameCommand.IsRunning); attempt++)
+                             || vm.AddClipCommand.IsRunning || vm.Preview.NextFrameCommand.IsRunning
+                             || vm.Preview.PreviousFrameCommand.IsRunning); attempt++)
                         await Settle();
                     await Settle();
                 }
@@ -552,7 +549,7 @@ public sealed class FrameAccurateWorkflowTests
                 new MemoryConfiguration());
             try
             {
-                vm.IsFrameAccurateMode = true;
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = true;
                 vm.VideoPath = source;
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
                     .Invoke(vm, [null])!);
@@ -564,11 +561,9 @@ public sealed class FrameAccurateWorkflowTests
 
                 // 旧工程：起点存为 0。
                 clip.StartPts = 0;
-                var task = ((FrameAccurateExportSettings Settings, long StartPts, long? EndPts))
-                    typeof(MainWindowViewModel).GetMethod("CreateFrameAccurateTask", Private)!.Invoke(vm, [clip])!;
+                var task = vm.ClipTasks.CreateFrameAccurateTask(clip);
                 Assert.Equal(frames[0], task.StartPts);
-                var segments = (IReadOnlyList<FrameAccurateExportSegment>)typeof(MainWindowViewModel)
-                    .GetMethod("CreateFrameAccurateSegments", Private)!.Invoke(vm, [new[] { clip }])!;
+                var segments = vm.ClipTasks.CreateFrameAccurateSegments([clip]);
                 Assert.Equal(frames[0], Assert.Single(segments).StartPts);
                 var output = Path.Combine(Path.GetTempPath(), $"tscutter-file-start-{Guid.NewGuid():N}{Path.GetExtension(name)}");
                 try
@@ -589,7 +584,7 @@ public sealed class FrameAccurateWorkflowTests
     /// <summary>等待滚轮触发的定位完成并核对当前画面。</summary>
     private static async Task WaitForFrame(MainWindowViewModel vm, long expected)
     {
-        for (var i = 0; i < 300 && (CurrentPts(vm) != expected || vm.IsDecoding); i++)
+        for (var i = 0; i < 300 && (CurrentPts(vm) != expected || vm.Preview.IsDecoding); i++)
             await Settle();
         Assert.Equal(expected, CurrentPts(vm));
     }
@@ -625,23 +620,23 @@ public sealed class FrameAccurateWorkflowTests
                 System.Reflection.DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), configuration);
             try
             {
-                Assert.True(vm.IsKeyFrameMode);
-                vm.IsFrameAccurateMode = true;
+                Assert.True(vm.ExportSettings.CutMode.IsKeyFrameMode);
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = true;
                 await Settle();
                 Assert.Equal(ClipCutMode.FrameAccurate, configuration.CurrentConfig.ClipCutMode);
 
                 vm.VideoPath = source;
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
                     .Invoke(vm, [null])!);
-                Assert.True(vm.UsesFrameAccurateCut);
-                Assert.True(vm.CanSelectFrameAccurate);
+                Assert.True(vm.ExportSettings.CutMode.UsesFrameAccurate);
+                Assert.True(vm.ExportSettings.CutMode.CanSelectFrameAccurate);
 
                 await StepToAsync(vm, frames, 1.0, 40);
                 await vm.MarkClipStartShortcutCommand.ExecuteAsync(null);
                 await StepToAsync(vm, frames, 6.5, 202);
                 // 回退两帧验证“上一帧”同样逐帧精确。
-                await vm.PreviousFrameCommand.ExecuteAsync(null);
-                await vm.PreviousFrameCommand.ExecuteAsync(null);
+                await vm.Preview.PreviousFrameCommand.ExecuteAsync(null);
+                await vm.Preview.PreviousFrameCommand.ExecuteAsync(null);
                 Assert.Equal(frames[200], CurrentPts(vm));
                 await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
                 await Settle();
@@ -653,18 +648,16 @@ public sealed class FrameAccurateWorkflowTests
                 Assert.True(clip.RequiresFrameAccurate);
 
                 // 帧精确片段存在时不能静默切回关键帧模式。
-                vm.IsKeyFrameMode = true;
+                vm.ExportSettings.CutMode.IsKeyFrameMode = true;
                 await Settle();
-                Assert.True(vm.IsFrameAccurateMode);
+                Assert.True(vm.ExportSettings.CutMode.IsFrameAccurateMode);
 
-                var project = (CutterProject)typeof(MainWindowViewModel).GetMethod("CaptureProject", Private)!
-                    .Invoke(vm, [false])!;
+                var project = vm.Project.Capture(includeNavigation: false);
                 Assert.Equal(5, project.Version);
                 Assert.Equal(ClipCutMode.FrameAccurate, project.CutMode);
                 Assert.True(Assert.Single(project.Clips).FrameAccurate);
 
-                var task = ((FrameAccurateExportSettings Settings, long StartPts, long? EndPts))
-                    typeof(MainWindowViewModel).GetMethod("CreateFrameAccurateTask", Private)!.Invoke(vm, [clip])!;
+                var task = vm.ClipTasks.CreateFrameAccurateTask(clip);
                 var output = Path.Combine(Path.GetTempPath(), $"tscutter-frame-accurate-ui-{Guid.NewGuid():N}.ts");
                 try
                 {
@@ -795,12 +788,12 @@ public sealed class FrameAccurateWorkflowTests
                     window.UpdateLayout();
                 }
                 // 宽度变化后导航条按逐帧补齐两侧（相邻帧读取路径），不应留下占位。
-                for (var attempt = 0; attempt < 200 && vm.KeyFrameStrip.Items.Any(item => item.IsPlaceholder); attempt++)
+                for (var attempt = 0; attempt < 200 && vm.Strip.KeyFrames.Items.Any(item => item.IsPlaceholder); attempt++)
                 {
-                    await vm.KeyFrameStrip.IdleTask;
+                    await vm.Strip.KeyFrames.IdleTask;
                     await Settle();
                 }
-                Assert.Equal(vm.KeyFrameStrip.VisibleCount, vm.KeyFrameStrip.Items.Count(item => !item.IsPlaceholder));
+                Assert.Equal(vm.Strip.KeyFrames.VisibleCount, vm.Strip.KeyFrames.Items.Count(item => !item.IsPlaceholder));
                 window.UpdateLayout();
                 if (Environment.GetEnvironmentVariable("TSCUTTER_FRAME_ACCURATE_CAPTURE") is { Length: > 0 } capture)
                 {
@@ -820,10 +813,10 @@ public sealed class FrameAccurateWorkflowTests
                 if (width == 1280)
                 {
                     await Click(window, toggle);
-                    Assert.True(vm.IsFrameAccurateMode);
+                    Assert.True(vm.ExportSettings.CutMode.IsFrameAccurateMode);
                     Assert.True(toggle.IsChecked);
                 }
-                foreach (var command in new[] { vm.PreviousFrameCommand, vm.NextFrameCommand })
+                foreach (var command in new[] { vm.Preview.PreviousFrameCommand, vm.Preview.NextFrameCommand })
                 {
                     var button = window.GetVisualDescendants().OfType<Button>().Single(item => ReferenceEquals(item.Command, command));
                     Assert.True(button.IsEffectivelyVisible && button.IsEffectivelyEnabled, $"{theme.Key} {width}: frame step button");
@@ -840,7 +833,7 @@ public sealed class FrameAccurateWorkflowTests
     /// <summary>帧精确模式的导航条显示连续的每一帧（无跳帧），当前帧高亮，并标出 P/B 等画面类型。</summary>
     private static async Task AssertEveryFrameStrip(MainWindowViewModel vm, IReadOnlyList<long> frames)
     {
-        var strip = vm.KeyFrameStrip;
+        var strip = vm.Strip.KeyFrames;
         for (var attempt = 0; attempt < 200 && (strip.Items.Count == 0 || strip.Items.Any(item => item.IsPlaceholder)); attempt++)
         {
             await strip.IdleTask;
@@ -857,18 +850,18 @@ public sealed class FrameAccurateWorkflowTests
     }
 
     private static long CurrentPts(MainWindowViewModel vm) =>
-        (long)typeof(MainWindowViewModel).GetProperty("CurrentPts", Private)!.GetValue(vm)!;
+        vm.Preview.Frame.Pts;
 
     /// <summary>先按时间定位到附近关键帧，再逐帧前进或后退到目标帧。</summary>
     private static async Task StepToAsync(MainWindowViewModel vm, IReadOnlyList<long> frames, double seconds, int target)
     {
-        await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(seconds));
+        await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(seconds));
         await Settle();
         var index = frames.ToList().IndexOf(CurrentPts(vm));
         Assert.True(index >= 0, "seek did not land on a source frame");
         while (index != target)
         {
-            await (index < target ? vm.NextFrameCommand : vm.PreviousFrameCommand).ExecuteAsync(null);
+            await (index < target ? vm.Preview.NextFrameCommand : vm.Preview.PreviousFrameCommand).ExecuteAsync(null);
             index += index < target ? 1 : -1;
             Assert.Equal(frames[index], CurrentPts(vm));
         }

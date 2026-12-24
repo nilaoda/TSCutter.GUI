@@ -8,14 +8,10 @@ using Splat;
 using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
-using TSCutter.GUI.Services.Editing;
-using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Media;
-using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Editing;
 using Xunit;
@@ -238,7 +234,7 @@ public sealed class TsOutputProcessingWorkflowTests
             try
             {
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!.Invoke(main, [null])!);
-                Assert.True(main.IsTsTrackExport);
+                Assert.True(main.ExportSettings.Format.IsTsTrackExport);
                 PickedClip Clip(long start, long end) => new()
                 {
                     InFileInfo = new FileInfo(source), StartPosition = start, EndPosition = end,
@@ -248,7 +244,7 @@ public sealed class TsOutputProcessingWorkflowTests
                 var second = Clip(1880, 5640);
                 main.Clips.Add(first);
                 main.Clips.Add(second);
-                main.ExportQueue.Add(new ExportQueueItem { IsTsSource = true, EstimatedBytes = 1880 });
+                main.ExportQueue.Items.Add(new ExportQueueItem { IsTsSource = true, EstimatedBytes = 1880 });
                 var strings = LocalizationManager.Instance;
                 string Exact(long bytes) => strings.String_SizePrefix + CommonUtil.FormatFileSize(bytes);
                 string Bound(long bytes) => strings.String_SizePrefix + string.Format(strings.String_SizeUpperBound,
@@ -257,19 +253,19 @@ public sealed class TsOutputProcessingWorkflowTests
                 {
                     // 与关闭设置窗口后相同：按新设置刷新片段与队列。
                     configuration.CurrentConfig.TsRemoveNullPackets = removeNulls;
-                    typeof(MainWindowViewModel).GetMethod("NotifyTsTracksChanged", flags)!.Invoke(main, [false]);
+                    main.ExportSettings.Format.NotifyTracksChanged(selectionChanged: false);
                 }
 
                 Assert.Equal(Exact(1880), first.EstimatedSizeStr);
                 Assert.Equal(Exact(5640), main.SelectedClipEstimatedSizeStr);
-                Assert.Equal(Exact(1880), main.ExportQueue[0].EstimatedSizeStr);
+                Assert.Equal(Exact(1880), main.ExportQueue.Items[0].EstimatedSizeStr);
 
                 Apply(true);
                 Assert.True(main.ShowRawClipSizeEstimate);
                 Assert.Equal(Bound(1880), first.EstimatedSizeStr);
                 Assert.Equal(Bound(3760), second.EstimatedSizeStr);
                 Assert.Equal(Bound(5640), main.SelectedClipEstimatedSizeStr);
-                Assert.Equal(Bound(1880), main.ExportQueue[0].EstimatedSizeStr);
+                Assert.Equal(Bound(1880), main.ExportQueue.Items[0].EstimatedSizeStr);
                 var third = Clip(5640, 7520);
                 main.Clips.Add(third);
                 Assert.Equal(Bound(1880), third.EstimatedSizeStr);
@@ -277,13 +273,13 @@ public sealed class TsOutputProcessingWorkflowTests
                 Apply(false);
                 Assert.Equal(Exact(1880), first.EstimatedSizeStr);
                 Assert.Equal(Exact(7520), main.SelectedClipEstimatedSizeStr);
-                Assert.Equal(Exact(1880), main.ExportQueue[0].EstimatedSizeStr);
+                Assert.Equal(Exact(1880), main.ExportQueue.Items[0].EstimatedSizeStr);
             }
             finally
             {
                 main.Close();
-                await main.KeyFrameStrip.IdleTask;
-                await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", flags)!.GetValue(main)!;
+                await main.Strip.KeyFrames.IdleTask;
+                await main.Preview.DisposalTask;
             }
         });
     }

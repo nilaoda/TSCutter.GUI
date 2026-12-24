@@ -19,7 +19,7 @@ internal sealed class WebUiPairing(bool managed)
     internal const string RevokeCommand = "revoke:";
     private const int MaxAttempts = 8;
     private const int MaxBrowsers = 32;
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private WebUiPairingState state = ReadState(managed) ?? new(CreateCode(), []);
     private int attempts;
     private string? activeDevice;

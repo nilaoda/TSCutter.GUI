@@ -33,9 +33,9 @@ public sealed class PlaybackSession : IAsyncDisposable
     private readonly CancellationTokenSource lifecycle;
     private readonly CancellationTokenRegistration cancelEngine;
     private readonly Action<Action> uiPost;
-    private readonly object stopSync = new();
-    private readonly object targetSizeSync = new();
-    private readonly object publicationSync = new();
+    private readonly Lock stopSync = new();
+    private readonly Lock targetSizeSync = new();
+    private readonly Lock publicationSync = new();
     private Avalonia.PixelSize targetSize;
     private AudioPlaybackPipeline? audioPipeline;
     private Task? initializationTask, decodeTask, presentTask, stopTask;

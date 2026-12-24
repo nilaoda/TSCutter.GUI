@@ -10,7 +10,6 @@ using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.Editing;
@@ -18,7 +17,6 @@ using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Editing;
-using TSCutter.GUI.ViewModels.Preview;
 using TSCutter.GUI.Views.Editing;
 using Xunit;
 
@@ -336,15 +334,15 @@ public sealed class JoinerWorkflowTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(0, tabs.SelectedIndex);
                 Assert.Contains(main.JoinerEditText, editor.Title);
-                Assert.Equal("应用修改", main.ClipOutputText);
-                Assert.Same(main.ApplyJoinerEditCommand, main.ClipOutputCommand);
+                Assert.Equal("应用修改", main.ClipExport.Text);
+                Assert.Same(main.ApplyJoinerEditCommand, main.ClipExport.Command);
                 Assert.Same(main.ApplyJoinerEditCommand, save.Command);
                 Assert.True(save.Command!.CanExecute(null));
                 save.Command.Execute(null);
                 await editing;
                 Assert.Equal(1, tabs.SelectedIndex);
-                Assert.Same(main.SaveIncludedClipCommand, main.ClipOutputCommand);
-                Assert.Same(main.ClipOutputCommand, save.Command);
+                Assert.Same(main.ClipExport.SaveIncludedCommand, main.ClipExport.Command);
+                Assert.Same(main.ClipExport.Command, save.Command);
 
                 var updated = Assert.Single(shared);
                 Assert.True(window.IsVisible);
@@ -360,7 +358,7 @@ public sealed class JoinerWorkflowTests
                 editing = vm.EditRangesCommand.ExecuteAsync(null);
                 Assert.Single(main.Clips).EndPts = 50;
                 // 无头测试环境无法确认更换源文件，必须保留当前草稿。
-                Assert.False(await main.ConfirmProjectReplacementAsync());
+                Assert.False(await main.Project.ConfirmReplacementAsync());
                 Assert.True(main.IsEditingJoinerEntry);
                 Assert.Equal(50, Assert.Single(main.Clips).EndPts);
                 await main.CancelJoinerEditCommand.ExecuteAsync(null);
@@ -622,7 +620,6 @@ public sealed class JoinerWorkflowTests
                 using var resolver = new ModernDependencyResolver();
                 using var scope = resolver.WithResolver();
                 Locator.CurrentMutable.RegisterConstant<ILocalizationService>(new LocalizationService());
-                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
                 var author = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
                 var editor = RemoveModeWorkflowTests.CreateViewModel(new RemoveModeWorkflowTests.MemoryConfiguration());
                 var queue = GetJoinerQueue(author);
@@ -638,20 +635,18 @@ public sealed class JoinerWorkflowTests
                     queue.Add(new JoinerQueueItem(entry with { SourcePath = Path.ChangeExtension(source, ".mkv") }), queue.Precision);
                     queue.Add(new JoinerQueueItem(entry), queue.Precision);
                     queue.PreferredContainer = "MKV";
-                    Assert.True(author.HasUnsavedProjectChanges);
-                    Assert.True(author.SaveProjectCommand.CanExecute(null));
-                    typeof(MainWindowViewModel).GetField("_projectPath", flags)!.SetValue(author, path);
-                    await author.SaveProjectCommand.ExecuteAsync(null);
-                    Assert.False(author.HasUnsavedProjectChanges);
+                    Assert.True(author.Project.HasUnsavedChanges);
+                    Assert.True(author.Project.SaveCommand.CanExecute(null));
+                    author.Project.SetPath(path);
+                    await author.Project.SaveCommand.ExecuteAsync(null);
+                    Assert.False(author.Project.HasUnsavedChanges);
 
-                    var open = typeof(MainWindowViewModel).GetMethod("OpenProjectCoreAsync", flags)!
-                        .CreateDelegate<Func<string?, string?, Task<bool>>>(editor);
                     joiner.InspectionText = "previous report";
                     var restoredStatus = WaitForQueueDurationAsync(editor, queue.Count);
-                    Assert.True(await open(path, null));
+                    Assert.True(await editor.Project.OpenCoreAsync(path, null));
                     var status = await restoredStatus;
                     Assert.EndsWith($"≈ {JoinerQueueItem.FormatDuration(loaded.Sum(item => item.Info!.Duration))}", status);
-                    Assert.False(editor.HasUnsavedProjectChanges);
+                    Assert.False(editor.Project.HasUnsavedChanges);
                     await RemoveModeWorkflowTests.Settle();
                     Assert.Equal(queue.Select(item => item.SourcePath), loaded.Select(item => item.SourcePath));
                     Assert.Same(loaded[0], window.FindControl<ListBox>("EntryList")!.SelectedItem);
@@ -661,26 +656,26 @@ public sealed class JoinerWorkflowTests
                     await joiner.InspectCommand.ExecuteAsync(null);
                     Assert.False(joiner.HasError, joiner.StatusText);
                     Assert.NotEmpty(joiner.InspectionSummary);
-                    Assert.False(editor.HasUnsavedProjectChanges);
+                    Assert.False(editor.Project.HasUnsavedChanges);
                     Assert.False(joiner.UndoCommand.CanExecute(null));
                     joiner.Container = "MP4";
-                    Assert.True(editor.HasUnsavedProjectChanges);
+                    Assert.True(editor.Project.HasUnsavedChanges);
                     joiner.UndoCommand.Execute(null);
                     Assert.Equal("MKV", joiner.Container);
-                    Assert.False(editor.HasUnsavedProjectChanges);
+                    Assert.False(editor.Project.HasUnsavedChanges);
                     loaded.Move(1, 0);
-                    Assert.True(editor.HasUnsavedProjectChanges);
-                    Assert.False(await open(path, null)); // 无头测试环境无法确认覆盖操作，必须保留未保存的队列。
+                    Assert.True(editor.Project.HasUnsavedChanges);
+                    Assert.False(await editor.Project.OpenCoreAsync(path, null)); // 无头测试环境无法确认覆盖操作，必须保留未保存的队列。
                     Assert.Equal(queue[1].SourcePath, loaded[0].SourcePath);
                     loaded.Move(0, 1);
-                    Assert.False(editor.HasUnsavedProjectChanges);
+                    Assert.False(editor.Project.HasUnsavedChanges);
                     loaded[0] = new JoinerQueueItem(entry with { Ranges = [new(new(1, long.MinValue, -1), null)] });
-                    Assert.True(editor.HasUnsavedProjectChanges);
+                    Assert.True(editor.Project.HasUnsavedChanges);
                     loaded.Clear();
-                    Assert.True(editor.SaveProjectCommand.CanExecute(null));
-                    await editor.SaveProjectCommand.ExecuteAsync(null);
+                    Assert.True(editor.Project.SaveCommand.CanExecute(null));
+                    await editor.Project.SaveCommand.ExecuteAsync(null);
                     Assert.Empty((await CutterProjectService.LoadAsync(path)).Joiner!.Entries);
-                    Assert.False(editor.HasUnsavedProjectChanges);
+                    Assert.False(editor.Project.HasUnsavedChanges);
                 }
                 finally
                 {
@@ -714,7 +709,7 @@ public sealed class JoinerWorkflowTests
             {
                 vm.VideoPath = path;
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", privateMembers)!.Invoke(vm, [null])!);
-                typeof(MainWindowViewModel).GetMethod("ApplyCutMode", privateMembers)!.Invoke(vm, [ClipCutMode.FrameAccurate]);
+                vm.ExportSettings.CutMode.Apply(ClipCutMode.FrameAccurate);
                 Assert.False(vm.AddToJoinerCommand.CanExecute(null));
                 var later = new PickedClip { InFileInfo = new FileInfo(path), StartTime = 3, StartPts = frames[75] };
                 var earlier = new PickedClip { InFileInfo = new FileInfo(path), StartTime = 0, StartPts = frames[0],
@@ -727,17 +722,17 @@ public sealed class JoinerWorkflowTests
                 await vm.AddToJoinerCommand.ExecuteAsync(null);
                 Assert.Single(Assert.Single(entries).Entry.Ranges);
                 // 无法弹窗确认时，不应将剪辑模式不同的片段直接加入现有队列。
-                typeof(MainWindowViewModel).GetMethod("ApplyCutMode", privateMembers)!.Invoke(vm, [ClipCutMode.KeyFrame]);
+                vm.ExportSettings.CutMode.Apply(ClipCutMode.KeyFrame);
                 Assert.True(vm.AddToJoinerCommand.CanExecute(null));
                 await vm.AddToJoinerCommand.ExecuteAsync(null);
                 Assert.Single(entries);
-                typeof(MainWindowViewModel).GetMethod("ApplyCutMode", privateMembers)!.Invoke(vm, [ClipCutMode.FrameAccurate]);
+                vm.ExportSettings.CutMode.Apply(ClipCutMode.FrameAccurate);
                 vm.SelectAllClipsCommand.Execute(null);
                 Assert.Equal(string.Format(LocalizationManager.Instance.String_Joiner_AddMultipleToQueue, 2), vm.AddToJoinerMenuText);
                 // 即使不打开合并窗口，状态栏也应显示两个条目的预计总时长。
                 var status = WaitForQueueDurationAsync(vm, 2);
                 await vm.AddToJoinerCommand.ExecuteAsync(null);
-                Assert.Empty(vm.ExportQueue);
+                Assert.Empty(vm.ExportQueue.Items);
                 Assert.Equal(path, vm.VideoPath);
                 Assert.Equal(JoinerPrecision.FrameAccurate, entries.Precision);
                 var text = await status;
@@ -762,10 +757,10 @@ public sealed class JoinerWorkflowTests
                 vm.SelectClip(vm.Clips[0]);
                 Assert.Equal(summary, vm.SelectedClipsSummaryStr);
                 Assert.Empty(vm.SelectedClipEstimatedSizeStr);
-                Assert.Same(vm.ApplyJoinerEditCommand, vm.ClipOutputCommand);
-                Assert.False(vm.SaveProjectCommand.CanExecute(null));
-                Assert.False(vm.AddToQueueCommand.CanExecute(null));
-                await (Task)typeof(MainWindowViewModel).GetMethod("JumpToTimeAsync", privateMembers)!.Invoke(vm, [frames[17]])!;
+                Assert.Same(vm.ApplyJoinerEditCommand, vm.ClipExport.Command);
+                Assert.False(vm.Project.SaveCommand.CanExecute(null));
+                Assert.False(vm.ExportQueue.AddCommand.CanExecute(null));
+                await vm.Preview.JumpToTimeAsync(frames[17]);
                 Assert.True(vm.MarkClipEndCommand.CanExecute(null));
                 await vm.MarkClipEndCommand.ExecuteAsync(null);
                 Assert.Equal(frames[17], vm.SelectedClip!.EndPts);

@@ -12,75 +12,67 @@ using Avalonia.Threading;
 using Classic.CommonControls.Dialogs;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.Utils.Media;
 
-namespace TSCutter.GUI.ViewModels;
+namespace TSCutter.GUI.ViewModels.Editing.Projects;
 
 /// <summary>
 /// 自动保存与崩溃恢复：按设定间隔把未保存的剪辑状态写入本实例的恢复文件，
 /// 正常关闭、保存工程或放弃修改时删除；启动时对已不在运行的实例留下的恢复文件提示恢复。
 /// 光盘来源不写入恢复文件。打开光盘时，若导出队列为空，可单独保存有改动的合并队列。
 /// </summary>
-public partial class MainWindowViewModel
+internal sealed class ProjectRecovery(ProjectViewModel session, IProjectWorkspace workspace, IConfigurationService configService)
 {
-    // 写入与删除都排在同一条后台任务链上依次执行，删除总在之前的写入完成之后进行。
-    private Task _recoveryChain = Task.CompletedTask;
     // 每次删除递增；排队中、尚未落盘的写入发现代数变化后放弃，避免删除后又写回旧内容。
-    private int _recoveryGeneration;
-    private bool _recoveryWritePending;
+    private int generation;
+    private bool isWriting;
     // 上次成功写入时的工程内容（不含缩略图与浏览位置）和工程路径；状态为 null 表示本实例当前没有恢复文件。
-    private string? _lastRecoveryState;
-    private string? _lastRecoveryPath;
+    private string? lastState;
+    private string? lastPath;
     // 启动时提示恢复期间暂停自动保存，避免删掉刚认领的恢复文件。
-    private bool _recoveryPaused;
-    private bool _recoveryStarted;
-    private DispatcherTimer? _recoveryTimer;
-    // 从恢复文件载入、尚未保存：即使没有工程路径也视为有未保存的修改。
-    private bool _recoveredUnsaved;
+    private bool isPaused;
+    private bool isStarted;
+    private DispatcherTimer? timer;
     // 缩略图按位图实例缓存编码结果，每次只编码新截取的缩略图；位图被替换释放后缓存项随之回收。
-    private readonly ConditionalWeakTable<Bitmap, byte[]> _recoveryThumbnails = new();
+    private readonly ConditionalWeakTable<Bitmap, byte[]> encodedThumbnails = new();
 
-    internal ProjectRecoveryStore RecoveryStore { get; set; } = ProjectRecoveryStore.Default;
+    /// <summary>写入与删除都排在同一条后台任务链上依次执行，删除总在之前的写入完成之后进行。</summary>
+    internal Task PendingWork { get; private set; } = Task.CompletedTask;
 
-    private void SetRecoveredUnsaved(bool value)
-    {
-        if (_recoveredUnsaved == value)
-            return;
-        _recoveredUnsaved = value;
-        OnPropertyChanged(nameof(WindowTitle));
-        OnPropertyChanged(nameof(HasUnsavedProjectChanges));
-    }
+    internal ProjectRecoveryStore Store { get; set; } = ProjectRecoveryStore.Default;
 
     /// <summary>启动后开始定时自动保存；设置关闭时不启动。</summary>
-    private void StartProjectRecovery()
+    internal void Start()
     {
-        _recoveryStarted = true;
-        ApplyRecoverySettings();
+        isStarted = true;
+        ApplySettings();
     }
 
-    private void ApplyRecoverySettings()
+    internal void ApplySettings()
     {
-        if (!_recoveryStarted)
+        if (!isStarted)
             return;
-        var config = _configService.CurrentConfig;
+        var config = configService.CurrentConfig;
         if (!config.AutoSaveRecovery)
         {
-            _recoveryTimer?.Stop();
-            DiscardRecovery();
+            timer?.Stop();
+            Discard();
             return;
         }
-        if (_recoveryTimer is null)
+        if (timer is null)
         {
-            _recoveryTimer = new DispatcherTimer(DispatcherPriority.Background);
-            _recoveryTimer.Tick += (_, _) => _ = SaveRecoveryAsync();
+            timer = new DispatcherTimer(DispatcherPriority.Background);
+            timer.Tick += (_, _) => _ = SaveAsync();
         }
         var interval = TimeSpan.FromSeconds(AppConfig.NormalizeAutoSaveInterval(config.AutoSaveIntervalSeconds));
-        if (_recoveryTimer.Interval != interval || !_recoveryTimer.IsEnabled)
+        if (timer.Interval != interval || !timer.IsEnabled)
         {
-            _recoveryTimer.Stop();
-            _recoveryTimer.Interval = interval;
-            _recoveryTimer.Start();
+            timer.Stop();
+            timer.Interval = interval;
+            timer.Start();
         }
     }
 
@@ -89,9 +81,9 @@ public partial class MainWindowViewModel
     /// 已打开的工程只在有未保存修改时写入；视频或导出队列只要有片段或任务就写入。
     /// 界面线程只抓取状态并复制新截取的缩略图，编码、读取源文件指纹与写入在后台进行。
     /// </summary>
-    internal async Task SaveRecoveryAsync()
+    internal async Task SaveAsync()
     {
-        if (_recoveryPaused || _recoveryWritePending || _isLoadingVideo || _joinerEntries.IsEditing && !IsEditingJoinerEntry)
+        if (isPaused || isWriting || workspace.IsLoadingVideo || workspace.JoinerEntries.IsEditing && !workspace.IsEditingJoinerEntry)
             return;
         CutterProject project;
         string state;
@@ -99,33 +91,33 @@ public partial class MainWindowViewModel
         var pending = new List<(int Index, Bitmap Original, Bitmap? Copy)>();
         try
         {
-            IReadOnlyList<PickedClip> clips = _joinerEdit is { } draft ? draft.Clips : Clips;
-            if (HasDiscSources)
+            var clips = workspace.ProjectClips;
+            if (session.HasDiscSources)
             {
                 // 光盘标题和任务不能写入工程。导出队列非空时，不用仅含合并队列的快照覆盖原恢复文件。
-                if (ExportQueue.Count > 0 || !HasUnsavedJoinerChanges || !HasJoinerEntries)
+                if (workspace.ExportQueue.Count > 0 || !session.HasUnsavedJoinerChanges || workspace.JoinerEntries.Count == 0)
                     return;
-                project = new CutterProject { Version = 7, Joiner = _joinerEntries.Capture() };
+                project = new CutterProject { Version = 7, Joiner = workspace.JoinerEntries.Capture() };
                 clips = [];
             }
             else
             {
                 // 换源会解除工程路径关联，但未改动的已保存合并队列仍不需要自动保存。
-                var hasLooseEdits = _projectPath is null && (clips.Count > 0 || ExportQueue.Count > 0);
-                if (!HasProjectContent || !hasLooseEdits && !HasUnsavedProjectChanges)
+                var hasLooseEdits = session.FilePath is null && (clips.Count > 0 || workspace.ExportQueue.Count > 0);
+                if (!session.HasContent || !hasLooseEdits && !session.HasUnsavedChanges)
                 {
-                    if (_lastRecoveryState is not null)
-                        DiscardRecovery();
+                    if (lastState is not null)
+                        Discard();
                     return;
                 }
-                project = CaptureProject(includeThumbnails: true);
+                project = session.Capture(includeNavigation: true);
             }
             // 比较用的内容不含浏览位置，与已保存工程的比较口径一致；只拖动时间轴不会触发写入。
             var navigation = (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart);
             (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart) = (0, 0, 0);
             state = CutterProjectService.Serialize(project);
             (project.CurrentTime, project.TimelineZoomLevel, project.TimelineViewStart) = navigation;
-            if (state == _lastRecoveryState && _projectPath == _lastRecoveryPath)
+            if (state == lastState && session.FilePath == lastPath)
                 return;
 
             thumbnails = new byte[]?[clips.Count * 2];
@@ -143,46 +135,46 @@ public partial class MainWindowViewModel
             return;
         }
 
-        var generation = _recoveryGeneration;
-        var projectPath = _projectPath;
-        var store = RecoveryStore;
-        _recoveryWritePending = true;
-        var write = _recoveryChain.ContinueWith(_ => WriteRecovery(store, generation, projectPath, project,
+        var startedAt = generation;
+        var projectPath = session.FilePath;
+        var store = Store;
+        isWriting = true;
+        var write = PendingWork.ContinueWith(_ => Write(store, startedAt, projectPath, project,
                 thumbnails, pending), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-        _recoveryChain = write;
+        PendingWork = write;
         try
         {
-            if (await write && generation == _recoveryGeneration)
-                (_lastRecoveryState, _lastRecoveryPath) = (state, projectPath);
+            if (await write && startedAt == generation)
+                (lastState, lastPath) = (state, projectPath);
         }
         finally
         {
-            _recoveryWritePending = false;
+            isWriting = false;
         }
 
         void Collect(int index, Bitmap? bitmap)
         {
             if (bitmap is null)
                 return;
-            if (_recoveryThumbnails.TryGetValue(bitmap, out var jpeg))
+            if (encodedThumbnails.TryGetValue(bitmap, out var jpeg))
                 thumbnails[index] = jpeg;
             else
-                pending.Add((index, bitmap, CopyProjectThumbnail(bitmap)));
+                pending.Add((index, bitmap, ProjectThumbnail.Copy(bitmap)));
         }
     }
 
-    private bool WriteRecovery(ProjectRecoveryStore store, int generation, string? projectPath, CutterProject project,
+    private bool Write(ProjectRecoveryStore store, int startedAt, string? projectPath, CutterProject project,
         byte[]?[] thumbnails, List<(int Index, Bitmap Original, Bitmap? Copy)> pending)
     {
         try
         {
-            if (Volatile.Read(ref _recoveryGeneration) != generation)
+            if (Volatile.Read(ref generation) != startedAt)
                 return false;
             foreach (var (index, original, copy) in pending)
             {
-                var jpeg = EncodeProjectThumbnail(copy);
+                var jpeg = ProjectThumbnail.Encode(copy);
                 if (jpeg is not null)
-                    _recoveryThumbnails.AddOrUpdate(original, jpeg);
+                    encodedThumbnails.AddOrUpdate(original, jpeg);
                 thumbnails[index] = jpeg;
             }
             for (var index = 0; index < project.Clips.Count; index++)
@@ -203,7 +195,7 @@ public partial class MainWindowViewModel
                 }
                 content = ProjectRecoveryStore.Serialize(file);
             }
-            if (Volatile.Read(ref _recoveryGeneration) != generation)
+            if (Volatile.Read(ref generation) != startedAt)
                 return false;
             store.Write(content);
             return true;
@@ -221,24 +213,24 @@ public partial class MainWindowViewModel
     }
 
     /// <summary>删除本实例的恢复文件，并作废尚未落盘的写入。</summary>
-    private void DiscardRecovery()
+    internal void Discard()
     {
-        Interlocked.Increment(ref _recoveryGeneration);
-        (_lastRecoveryState, _lastRecoveryPath) = (null, null);
-        var store = RecoveryStore;
-        _recoveryChain = _recoveryChain.ContinueWith(_ => store.DeleteOwn(), CancellationToken.None,
+        Interlocked.Increment(ref generation);
+        (lastState, lastPath) = (null, null);
+        var store = Store;
+        PendingWork = PendingWork.ContinueWith(_ => store.DeleteOwn(), CancellationToken.None,
             TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     /// <summary>正常退出：停止自动保存并等待恢复文件删除完成。</summary>
-    public void DiscardRecoveryOnExit()
+    public void DiscardOnExit()
     {
-        _recoveryTimer?.Stop();
-        _recoveryStarted = false;
-        DiscardRecovery();
+        timer?.Stop();
+        isStarted = false;
+        Discard();
         try
         {
-            _recoveryChain.Wait(TimeSpan.FromSeconds(5));
+            PendingWork.Wait(TimeSpan.FromSeconds(5));
         }
         catch (AggregateException exception)
         {
@@ -250,13 +242,13 @@ public partial class MainWindowViewModel
     /// 启动时逐个提示恢复上次未正常退出时留下的工作；恢复其中一份后不再提示其余的，留到下次启动。
     /// 返回是否已恢复。
     /// </summary>
-    private async Task<bool> OfferProjectRecoveryAsync()
+    internal async Task<bool> OfferAsync()
     {
         if (Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime
             { MainWindow: { } owner })
             return false;
-        var store = RecoveryStore;
-        _recoveryPaused = true;
+        var store = Store;
+        isPaused = true;
         try
         {
             var entries = await Task.Run(() => store.FindOrphans()
@@ -265,7 +257,7 @@ public partial class MainWindowViewModel
             for (var index = 0; index < entries.Count; index++)
             {
                 var (entry, sourceExists) = entries[index];
-                var message = DescribeRecovery(entry, sourceExists);
+                var message = Describe(entry, sourceExists);
                 var title = LocalizationManager.Instance.String_Recovery_Title +
                             (entries.Count > 1 ? $" ({index + 1}/{entries.Count})" : string.Empty);
                 var result = await MessageBox.ShowDialog(owner, message, title,
@@ -280,7 +272,7 @@ public partial class MainWindowViewModel
                 var restored = false;
                 try
                 {
-                    restored = await OpenProjectCoreAsync(entry.ProjectPath, store.OwnFilePath);
+                    restored = await session.OpenCoreAsync(entry.ProjectPath, store.OwnFilePath);
                 }
                 finally
                 {
@@ -299,12 +291,12 @@ public partial class MainWindowViewModel
         }
         finally
         {
-            _recoveryPaused = false;
+            isPaused = false;
         }
     }
 
     // 恢复提示的正文：源文件、工程、片段与任务数量、保存时间。
-    private static string DescribeRecovery(ProjectRecoveryEntry entry, bool sourceExists)
+    private static string Describe(ProjectRecoveryEntry entry, bool sourceExists)
     {
         var strings = LocalizationManager.Instance;
         var sourceText = entry.SourcePath is not { } source ? strings.String_Recovery_NoSource

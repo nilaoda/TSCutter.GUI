@@ -1,16 +1,18 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.ViewModels.Editing;
 
-namespace TSCutter.GUI.ViewModels;
+namespace TSCutter.GUI.ViewModels.Application;
 
 /// <summary>“文件 → 最近打开”中的一项。</summary>
 public sealed class RecentItemRow(RecentItem item, int index, bool exists, long? fileSize)
@@ -52,38 +54,53 @@ public sealed class RecentItemRow(RecentItem item, int index, bool exists, long?
     }
 }
 
-public partial class MainWindowViewModel
+/// <summary>“文件 → 最近打开”：记录打开过的视频、光盘和工程。</summary>
+public sealed partial class RecentItemsViewModel : ObservableObject
 {
-    private int _recentRefreshVersion;
+    private readonly IEditorContext context;
+    private readonly IConfigurationService configService;
+    private int refreshVersion;
 
-    public ObservableCollection<RecentItemRow> RecentItems { get; } = [];
-    public bool HasRecentItems => RecentItems.Count > 0;
-    // 未打开文件时在黑色预览区显示打开提示，打开或加载中隐藏。
-    public bool ShowRecentStartPage => !HasCurrentFile && !_isLoadingVideo;
+    internal RecentItemsViewModel(IEditorContext context, IConfigurationService configService)
+    {
+        this.context = context;
+        this.configService = configService;
+    }
+
+    /// <summary>打开选中的一项；此时已确认文件存在。</summary>
+    internal Func<RecentItem, Task>? OpenRequested { get; set; }
+
+    public ObservableCollection<RecentItemRow> Items { get; } = [];
+    public bool HasItems => Items.Count > 0;
     public string StartShortcutHint => string.Format(LocalizationManager.Instance.String_Recent_StartShortcut,
         OperatingSystem.IsMacOS() ? "⌘O" : "Ctrl+O");
+
+    private bool CanOpen => !context.IsLoadingVideo && !context.IsTransferringClipPoints;
+
+    /// <summary>视频加载状态变化后，更新打开命令。</summary>
+    internal void RefreshCommands() => OpenCommand.NotifyCanExecuteChanged();
 
     /// <summary>
     /// 按配置重新生成列表。检查文件是否存在放在后台线程：离线的网络盘可能要等很久才返回，不能卡住界面。
     /// </summary>
-    internal async Task RefreshRecentItemsAsync()
+    internal async Task RefreshAsync()
     {
-        var version = ++_recentRefreshVersion;
-        var items = _configService.CurrentConfig.RememberRecentItems
-            ? _configService.CurrentConfig.RecentItems.Select(item => item.Clone()).ToList()
+        var version = ++refreshVersion;
+        var items = configService.CurrentConfig.RememberRecentItems
+            ? configService.CurrentConfig.RecentItems.Select(item => item.Clone()).ToList()
             : [];
-        var states = await Task.Run(() => items.Select(ProbeRecentItem).ToList());
-        if (version != _recentRefreshVersion)
+        var states = await Task.Run(() => items.Select(Probe).ToList());
+        if (version != refreshVersion)
             return;
-        RecentItems.Clear();
+        Items.Clear();
         for (var index = 0; index < items.Count; index++)
-            RecentItems.Add(new RecentItemRow(items[index], index, states[index].Exists, states[index].Size));
-        OnPropertyChanged(nameof(HasRecentItems));
+            Items.Add(new RecentItemRow(items[index], index, states[index].Exists, states[index].Size));
+        OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(StartShortcutHint));
-        ClearRecentItemsCommand.NotifyCanExecuteChanged();
+        ClearCommand.NotifyCanExecuteChanged();
     }
 
-    private static (bool Exists, long? Size) ProbeRecentItem(RecentItem item)
+    private static (bool Exists, long? Size) Probe(RecentItem item)
     {
         try
         {
@@ -97,62 +114,52 @@ public partial class MainWindowViewModel
         }
     }
 
-    private void RecordRecentItem(RecentItem item)
+    internal void Record(RecentItem item)
     {
-        var config = _configService.CurrentConfig;
+        var config = configService.CurrentConfig;
         if (!config.RememberRecentItems)
             return;
         item.LastOpenedUtc = DateTime.UtcNow;
         config.RecentItems = RecentItemList.Record(config.RecentItems, item);
-        _configService.Save();
-        _ = RefreshRecentItemsAsync();
+        configService.Save();
+        _ = RefreshAsync();
     }
 
-    private void RecordRecentProject(string projectPath, int clipCount) =>
-        RecordRecentItem(new RecentItem { Kind = RecentItemKind.Project, Path = projectPath, ClipCount = clipCount });
+    internal void RecordProject(string projectPath, int clipCount) =>
+        Record(new RecentItem { Kind = RecentItemKind.Project, Path = projectPath, ClipCount = clipCount });
 
-    private void ForgetRecentItem(string path)
+    private void Forget(string path)
     {
-        var config = _configService.CurrentConfig;
+        var config = configService.CurrentConfig;
         config.RecentItems = RecentItemList.Remove(config.RecentItems, path);
-        _configService.Save();
-        _ = RefreshRecentItemsAsync();
+        configService.Save();
+        _ = RefreshAsync();
     }
 
-    [RelayCommand(CanExecute = nameof(CanLoadVideo))]
-    private async Task OpenRecentItemAsync(RecentItemRow? row)
+    [RelayCommand(CanExecute = nameof(CanOpen))]
+    private async Task OpenAsync(RecentItemRow? row)
     {
-        if (row is null || _isLoadingVideo)
+        if (row is null || context.IsLoadingVideo)
             return;
         var item = row.Item;
-        var exists = await Task.Run(() => ProbeRecentItem(item).Exists);
+        var exists = await Task.Run(() => Probe(item).Exists);
         if (!exists)
         {
-            if (await ShowConfirmAsync(string.Format(LocalizationManager.Instance.String_Recent_MissingConfirm, item.Path)))
-                ForgetRecentItem(item.Path);
+            if (await MainWindowMessages.ConfirmAsync(string.Format(LocalizationManager.Instance.String_Recent_MissingConfirm, item.Path)))
+                Forget(item.Path);
             else
-                _ = RefreshRecentItemsAsync();
+                _ = RefreshAsync();
             return;
         }
-        switch (item.Kind)
-        {
-            case RecentItemKind.Project:
-                await OpenProjectPathAsync(item.Path);
-                break;
-            case RecentItemKind.Disc:
-                await OpenDiscAsync(item.Path, item);
-                break;
-            default:
-                await OpenVideoPathAsync(item.Path);
-                break;
-        }
+        if (OpenRequested is { } open)
+            await open(item);
     }
 
-    [RelayCommand(CanExecute = nameof(HasRecentItems))]
-    private void ClearRecentItems()
+    [RelayCommand(CanExecute = nameof(HasItems))]
+    private void Clear()
     {
-        _configService.CurrentConfig.RecentItems = [];
-        _configService.Save();
-        _ = RefreshRecentItemsAsync();
+        configService.CurrentConfig.RecentItems = [];
+        configService.Save();
+        _ = RefreshAsync();
     }
 }

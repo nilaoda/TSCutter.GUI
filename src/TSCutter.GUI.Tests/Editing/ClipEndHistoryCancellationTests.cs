@@ -33,18 +33,18 @@ public sealed class ClipEndHistoryCancellationTests
             File.WriteAllBytes(path, new byte[1000]);
             var vm = new MainWindowViewModel(null!, new ConfigurationService(locale))
             {
-                VideoPath = path, DurationMax = 60
+                VideoPath = path, Preview = { DurationMax = 60 }
             };
             using var video = new VideoInstance(path);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.CanBinaryClip))!.SetValue(video, true);
-            Set(vm, "_videoInstance", video);
+            vm.Preview.Video = video;
             void PublishFrame(double seconds, long position, long pts) =>
-                typeof(MainWindowViewModel).GetMethod("ApplyDecodeResult", PrivateMembers)!.Invoke(vm,
-                    [new DecodeResult { FrameTimestamp = TimeSpan.FromSeconds(seconds), FramePosition = position, FramePts = pts }]);
+                vm.Preview.ShowFrame(
+                    new DecodeResult { FrameTimestamp = TimeSpan.FromSeconds(seconds), FramePosition = position, FramePts = pts });
             PublishFrame(1, 188, 90_000);
-            vm.CurrentTime = 15; // seek 目标已移动，但新画面尚未发布。
-            vm.DecodingOpCount = 1;
+            vm.Preview.CurrentTime = 15; // seek 目标已移动，但新画面尚未发布。
+            vm.Preview.DecodingOpCount = 1;
             Assert.True(vm.AddClipCommand.CanExecute(null));
             Assert.False(vm.MarkClipStartCommand.CanExecute(null));
             Assert.False(vm.MarkClipEndCommand.CanExecute(null));
@@ -59,18 +59,18 @@ public sealed class ClipEndHistoryCancellationTests
             // 连续 seek 和重叠的预览请求都不应改变按钮的启用状态。
             foreach (var count in new[] { 0, 1, 2, 1, 0, 1 })
             {
-                vm.DecodingOpCount = count;
+                vm.Preview.DecodingOpCount = count;
                 Assert.All(marks, command => Assert.True(command.CanExecute(null)));
                 Assert.True(vm.RemoveClipCommand.CanExecute(null));
             }
             PublishFrame(2, 376, 180_000);
-            vm.CurrentTime = 20;
+            vm.Preview.CurrentTime = 20;
             vm.MarkClipStartCommand.Execute(null);
             Assert.Equal((2d, 376L, 180_000L), (clip.StartTime, clip.StartPosition, clip.StartPts));
 
-            Set(vm, "_isLoadingVideo", true);
+            vm.Preview.IsLoading = true;
             Assert.All(marks, command => Assert.False(command.CanExecute(null)));
-            Set(vm, "_isLoadingVideo", false);
+            vm.Preview.IsLoading = false;
             Set(vm, "_isResolvingClipEnd", true);
             Assert.All(marks, command => Assert.False(command.CanExecute(null)));
             Set(vm, "_isResolvingClipEnd", false);
@@ -109,9 +109,8 @@ public sealed class ClipEndHistoryCancellationTests
             using var video = new VideoInstance(path);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.CanBinaryClip))!.SetValue(video, true);
-            Set(vm, "_videoInstance", video);
-            Set(vm, "_displayedFramePosition", 188L);
-            Set(vm, "_displayedFramePts", 90_000L);
+            vm.Preview.Video = video;
+            vm.Preview.Frame = vm.Preview.Frame with { Position = 188, Pts = 90_000 };
             var clip = new PickedClip
             {
                 InFileInfo = new FileInfo(path), StartTime = 0, EndTime = 1,
@@ -175,11 +174,11 @@ public sealed class ClipEndHistoryCancellationTests
         try
         {
             File.WriteAllBytes(path, new byte[1000]);
-            var vm = new MainWindowViewModel(null!, new ConfigurationService(locale)) { VideoPath = path, DurationMax = 60 };
+            var vm = new MainWindowViewModel(null!, new ConfigurationService(locale)) { VideoPath = path, Preview = { DurationMax = 60 } };
             using var video = new VideoInstance(path);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.CanBinaryClip))!.SetValue(video, true);
-            Set(vm, "_videoInstance", video);
+            vm.Preview.Video = video;
             var clip = new PickedClip
             {
                 InFileInfo = new FileInfo(path), StartTime = 0, EndTime = 1,
@@ -187,20 +186,20 @@ public sealed class ClipEndHistoryCancellationTests
             };
             vm.Clips.Add(clip);
             vm.SelectedClip = clip;
-            Set(vm, "_projectPath", path + ".tscut");
-            typeof(MainWindowViewModel).GetMethod("MarkProjectCheckpoint", PrivateMembers)!.Invoke(vm, null);
-            Assert.False(vm.HasUnsavedProjectChanges);
+            vm.Project.SetPath(path + ".tscut");
+            vm.Project.MarkSaved();
+            Assert.False(vm.Project.HasUnsavedChanges);
 
             vm.UpdateClipDetails(clip, " Opening ", " Keep this shot ", "purple");
             Assert.Equal(("Opening", "Keep this shot", "purple"), (clip.Name, clip.Notes, clip.Color));
             Assert.Equal("purple", Assert.Single(vm.ClipRanges).Color);
-            Assert.True(vm.HasUnsavedProjectChanges);
+            Assert.True(vm.Project.HasUnsavedChanges);
             vm.UndoCommand.Execute(null);
             Assert.Equal(("", "", ""), (clip.Name, clip.Notes, clip.Color));
-            Assert.False(vm.HasUnsavedProjectChanges);
+            Assert.False(vm.Project.HasUnsavedChanges);
             vm.RedoCommand.Execute(null);
             Assert.Equal(("Opening", "Keep this shot", "purple"), (clip.Name, clip.Notes, clip.Color));
-            Assert.True(vm.HasUnsavedProjectChanges);
+            Assert.True(vm.Project.HasUnsavedChanges);
             vm.Close();
         }
         finally { File.Delete(path); }
@@ -221,11 +220,11 @@ public sealed class ClipEndHistoryCancellationTests
         {
             File.WriteAllBytes(path, new byte[1000]);
             var vm = new MainWindowViewModel(null!, new ConfigurationService(locale, persistent: false))
-                { VideoPath = path, DurationMax = 60 };
+                { VideoPath = path, Preview = { DurationMax = 60 } };
             using var video = new VideoInstance(path);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
             typeof(VideoInstance).GetProperty(nameof(VideoInstance.CanBinaryClip))!.SetValue(video, true);
-            Set(vm, "_videoInstance", video);
+            vm.Preview.Video = video;
             var clips = Enumerable.Range(0, 2).Select(index => new PickedClip
             {
                 InFileInfo = new FileInfo(path), StartTime = index, EndTime = index + 1,
@@ -280,8 +279,7 @@ public sealed class ClipEndHistoryCancellationTests
         };
         vm.Clips.Add(first);
         vm.Clips.Add(second);
-        string OutputName(PickedClip clip) => (string)typeof(MainWindowViewModel)
-            .GetMethod("CreateClipOutputName", PrivateMembers)!.Invoke(vm, [clip])!;
+        string OutputName(PickedClip clip) => vm.ClipTasks.CreateOutputName(clip);
         Assert.Equal("001_clip001_00.01.00.000.ts", OutputName(first));
         Assert.Equal("002_Opening_00.00.20.500.ts", OutputName(second));
         Assert.Equal("#1", first.DisplayName);

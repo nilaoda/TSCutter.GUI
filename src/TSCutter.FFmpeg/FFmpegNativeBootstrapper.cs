@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace TSCutter.FFmpeg;
 
@@ -65,7 +66,7 @@ public static class FFmpegNativeBootstrapper
     private static string? runtimeDirectory;
     private static string? configuredRootPath;
     private static bool exclusiveRoot;
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static readonly Dictionary<string, IntPtr> Handles = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, Exception> OptionalLoadErrors = new(StringComparer.Ordinal);
     private static bool initialized;

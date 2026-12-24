@@ -3,7 +3,6 @@ using Avalonia.Headless;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
-using TSCutter.CLI;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
@@ -58,11 +57,11 @@ public sealed class McpClipPointParityTests
                 {
                     vm.VideoPath = source;
                     Assert.True(await LoadVideo(vm));
-                    vm.IsFrameAccurateMode = frameAccurate;
+                    vm.ExportSettings.CutMode.IsFrameAccurateMode = frameAccurate;
                     vm.IsRemoveMode = false;
-                    await vm.SeekToKeyFrameAndDrawFrameAsync(frames[startFrame]);
+                    await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[startFrame]);
                     await vm.MarkClipStartShortcutCommand.ExecuteAsync(null);
-                    await vm.SeekToKeyFrameAndDrawFrameAsync(frames[endFrame]);
+                    await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[endFrame]);
                     await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
                     dialogs.Path = Path.Combine(directory.FullName, "desktop.tscutpoints");
                     await vm.ExportClipPointsCommand.ExecuteAsync(null);
@@ -94,12 +93,12 @@ public sealed class McpClipPointParityTests
                     Assert.True(imported.NeedsBoundaryReview);
                     Assert.Equal("Episode", imported.Name);
                     Assert.Equal("Checked", imported.Notes);
-                    Assert.Equal(frameAccurate, vm.IsFrameAccurateMode);
+                    Assert.Equal(frameAccurate, vm.ExportSettings.CutMode.IsFrameAccurateMode);
                     Assert.NotNull(imported.StartThumbnail);
 
                     // 桌面端把这些片段另存为工程，与按同样剪辑点写出的工程相同；写出的工程在桌面端打开时同样按原边界恢复。
                     dialogs.Path = Path.Combine(directory.FullName, "desktop.tscut");
-                    await vm.SaveProjectAsCommand.ExecuteAsync(null);
+                    await vm.Project.SaveAsCommand.ExecuteAsync(null);
                     var saved = await CutterProjectService.LoadAsync(dialogs.Path);
                     var project = McpTools.ProjectOf(generated);
                     Assert.Equal(ProjectHeader(saved), ProjectHeader(project));
@@ -110,21 +109,20 @@ public sealed class McpClipPointParityTests
                         (projectClip.Name, projectClip.Notes, projectClip.NeedsBoundaryReview));
                     var written = Path.Combine(directory.FullName, "mcp.tscut");
                     await McpTools.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None);
-                    await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .Invoke(vm, [written])!;
+                    await vm.Project.OpenPathAsync(written);
                     var opened = Assert.Single(vm.Clips);
                     Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
                         (opened.StartPts, opened.EndPts, opened.StartPosition, opened.EndPosition, opened.EndFramePosition));
                     Assert.True(opened.NeedsBoundaryReview);
                     Assert.Equal(("Episode", "Checked"), (opened.Name, opened.Notes));
-                    Assert.Equal(frameAccurate, vm.IsFrameAccurateMode);
+                    Assert.Equal(frameAccurate, vm.ExportSettings.CutMode.IsFrameAccurateMode);
                     Assert.NotNull(opened.StartThumbnail);
                 }
                 finally
                 {
                     vm.Close();
-                    await vm.KeyFrameStrip.IdleTask;
-                    await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                    await vm.Strip.KeyFrames.IdleTask;
+                    await vm.Preview.DisposalTask;
                 }
                 return true;
             }, CancellationToken.None);

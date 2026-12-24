@@ -12,6 +12,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using TSCutter.GUI.ViewModels;
+using TSCutter.GUI.ViewModels.Preview;
 using TSCutter.GUI.Themes;
 
 namespace TSCutter.GUI.Views;
@@ -131,14 +132,14 @@ public partial class MainWindow
                 Gesture = new KeyGesture(key), Command = new RelayCommand(() => AdjustFullScreenSeek(key))
             });
         var togglePlayback = new RelayCommand(TogglePlaybackFromSpace,
-            () => DataContext is MainWindowViewModel { CanTogglePlayback: true });
+            () => DataContext is MainWindowViewModel { Playback.CanToggle: true });
         foreach (var key in new[] { Key.Left, Key.Right })
             FullScreenVolumeSlider.KeyBindings.Add(new KeyBinding
             {
                 Gesture = new KeyGesture(key), Command = new RelayCommand(() =>
                 {
                     ShowFullScreenControls();
-                    ViewModel.PreviewVolume = Math.Clamp(ViewModel.PreviewVolume + (key == Key.Left ? -0.05 : 0.05), 0, 1);
+                    ViewModel.Playback.Volume = Math.Clamp(ViewModel.Playback.Volume + (key == Key.Left ? -0.05 : 0.05), 0, 1);
                 })
             });
         FullScreenSeekSlider.KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.Space), Command = togglePlayback });
@@ -281,7 +282,11 @@ public partial class MainWindow
             else if (WindowState == WindowState.FullScreen)
                 EnterVideoFullScreenLayout();
         }
-        if (e.PropertyName == nameof(MainWindowViewModel.IsPlaybackPlaying))
+    }
+
+    private void FullScreenPlaybackChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PlaybackViewModel.IsPlaying))
             ShowFullScreenControls();
     }
 
@@ -296,7 +301,7 @@ public partial class MainWindow
     private void UpdateFullScreenControls()
     {
         if (!IsVideoFullScreen || !IsActive || fullScreenSeeking || FullScreenControls.IsPointerOver
-            || DataContext is not MainWindowViewModel { IsPlaybackPlaying: true }
+            || DataContext is not MainWindowViewModel { Playback.IsPlaying: true }
             || Stopwatch.GetElapsedTime(fullScreenLastInput) < TimeSpan.FromSeconds(3))
             return;
         FullScreenControls.Opacity = 0;
@@ -325,12 +330,12 @@ public partial class MainWindow
     {
         if (fullScreenSeeking)
             return true;
-        if (DataContext is not MainWindowViewModel { IsVideoInitialized: true, IsDecoding: false } vm
+        if (DataContext is not MainWindowViewModel { IsVideoInitialized: true, Preview.IsDecoding: false } vm
             || !MainTimeline.IsEnabled)
             return false;
         ShowFullScreenControls();
         fullScreenSeeking = true;
-        vm.BeginTimelineScrub();
+        vm.Playback.BeginTimelineScrub();
         return true;
     }
 
@@ -340,7 +345,7 @@ public partial class MainWindow
             return;
         fullScreenSeeking = false;
         var time = FullScreenSeekSlider.Value;
-        await SeekPreviewAsync(ViewModel.ToSourceTime(time), () => ViewModel.SeekDisplayedTimeAsync(time));
+        await SeekPreviewAsync(ViewModel.ResultPreview.ToSourceTime(time), () => ViewModel.ResultPreview.SeekDisplayedTimeAsync(time));
         ShowFullScreenControls();
     }
 }

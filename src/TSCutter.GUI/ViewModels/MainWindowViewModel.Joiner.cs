@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -18,18 +17,6 @@ public partial class MainWindowViewModel
     private JoinerWindowViewModel? _joinerWindow;
     private bool _addingBoundedSegmentClip;
     private IDisposable? _joinerFeedbackTimer;
-    private string? _savedJoinerState;
-    private bool _joinerSourcesRelocated;
-
-    private bool HasUnsavedJoinerChanges => HasJoinerEntries && _joinerSourcesRelocated ||
-        (_projectPath is not null || HasJoinerEntries) && _savedJoinerState != CaptureJoinerState();
-
-    // 仅含合并队列的工程在清空队列后仍可保存；新建的空工作区不能保存。
-    private bool CanSaveClearedJoiner => !IsVideoInitialized && ExportQueue.Count == 0 && !HasJoinerEntries &&
-        (_recoveredUnsaved || _projectPath is not null && _savedJoinerState is not null);
-
-    private string? CaptureJoinerState() => _joinerEntries.Capture() is { } joiner
-        ? JsonSerializer.Serialize(joiner, AppJsonContext.Default.ProjectJoiner) : null;
 
     public int JoinerQueueCount => _joinerEntries.Count;
     public bool HasJoinerEntries => JoinerQueueCount > 0;
@@ -53,7 +40,7 @@ public partial class MainWindowViewModel
 
     private void OnJoinerEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        OnPropertyChanged(nameof(HasUnsavedProjectChanges));
+        Project.NotifyChanged();
         if (e.Action == NotifyCollectionChangedAction.Move)
             return;
         if (e.Action == NotifyCollectionChangedAction.Replace)
@@ -62,8 +49,7 @@ public partial class MainWindowViewModel
             return;
         }
 
-        SaveProjectCommand.NotifyCanExecuteChanged();
-        SaveProjectAsCommand.NotifyCanExecuteChanged();
+        Project.RefreshCommands();
         _joinerFeedbackTimer?.Dispose();
         _joinerFeedbackTimer = null;
         if (e.Action == NotifyCollectionChangedAction.Add)
@@ -92,23 +78,23 @@ public partial class MainWindowViewModel
     [RelayCommand(CanExecute = nameof(CanAddToJoiner))]
     private async Task AddToJoinerAsync()
     {
-        if (!CanAddToJoiner || _videoInstance is not { } video)
+        if (!CanAddToJoiner || Preview.Video is not { } video)
             return;
 
-        var selection = _activePreviewSelection ?? video.StreamSelection;
+        var selection = Preview.StreamSelection ?? video.StreamSelection;
         // 每个 TS 条目只取一个节目。重新探测时流索引可能变化，因此按标记时的视频 PID 找回原轨道。
         var programId = video.CanBinaryClip ? selection?.ProgramId : null;
         var videoPid = video.CanBinaryClip ? selection?.StreamId ?? video.VideoPid : (int?)null;
         // TS 只记录取消勾选的 PID，不能据此认定用户明确选择了其他视频轨或数据轨。
         var entry = new JoinerEntry(VideoPath, CaptureJoinerRanges(Clips), programId,
-            selection?.StreamIndex, CurrentRemuxSettings?.StreamIndices.ToArray(), SelectedExcludedPids, videoPid);
+            selection?.StreamIndex, Format.Remux?.StreamIndices.ToArray(), Format.UncheckedPids, videoPid);
 
-        var precision = UsesFrameAccurateCut ? JoinerPrecision.FrameAccurate : JoinerPrecision.KeyFrame;
+        var precision = CutMode.UsesFrameAccurate ? JoinerPrecision.FrameAccurate : JoinerPrecision.KeyFrame;
         if (_joinerWindow?.PendingImports is { IsCompleted: false } imports)
         {
             var resetRevision = _joinerEntries.ResetRevision;
             await imports;
-            if (resetRevision != _joinerEntries.ResetRevision || !CanAddToJoiner || !ReferenceEquals(video, _videoInstance))
+            if (resetRevision != _joinerEntries.ResetRevision || !CanAddToJoiner || !ReferenceEquals(video, Preview.Video))
                 return;
         }
         var queueMode = _joinerEntries.Precision;
@@ -117,15 +103,15 @@ public partial class MainWindowViewModel
             var strings = LocalizationManager.Instance;
             var message = queueMode == JoinerPrecision.KeyFrame
                 ? strings.String_Joiner_ConfirmKeyFrameQueue : strings.String_Joiner_ConfirmSmartQueue;
-            if (!await ShowConfirmAsync(message, strings.String_Joiner_Title))
+            if (!await MainWindowMessages.ConfirmAsync(message, strings.String_Joiner_Title))
                 return;
             // 拼接窗口是非模态的，确认期间队列可能已清空或切换剪辑模式。
-            if (!HasJoinerEntries || _joinerEntries.Precision != queueMode || !CanAddToJoiner || !ReferenceEquals(video, _videoInstance))
+            if (!HasJoinerEntries || _joinerEntries.Precision != queueMode || !CanAddToJoiner || !ReferenceEquals(video, Preview.Video))
                 return;
         }
         if (_joinerWindow?.PendingOutput is { } output && MediaFileUtil.ConflictsWithSource(output, entry.SourcePath))
         {
-            await ShowMessageAsync(LocalizationManager.Instance.String_MergeClips_OutputMatchesSource,
+            await MainWindowMessages.ShowAsync(LocalizationManager.Instance.String_MergeClips_OutputMatchesSource,
                 LocalizationManager.Instance.String_Joiner_Title);
             return;
         }

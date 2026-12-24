@@ -14,7 +14,6 @@ using Avalonia.Threading;
 using Classic.Avalonia.Theme;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.ViewModels;
 
 namespace TSCutter.GUI.Web;
@@ -620,7 +619,7 @@ internal static partial class WebUiLauncher
             var editor = owner.DataContext as MainWindowViewModel;
             var theme = ThemeModel.AllThemes.Concat(ThemeModel.AllDarkThemes).FirstOrDefault(item => item.Variant == Avalonia.Application.Current?.ActualThemeVariant);
             var next = new WebUiServer(new WebUiServerOptions(workspace, port, config.WebUiAllowLan, config.WebUiMaxWorkers,
-                WebUiPreferences.CreateSnapshot(config, editor?.CutMode, editor?.ClipMode), theme?.Name, config.Language, theme?.IsDarkTheme == true, EnableIpv6: config.WebUiEnableIpv6), logins);
+                WebUiPreferences.CreateSnapshot(config, editor?.ExportSettings.CutMode.Mode, editor?.ClipMode), theme?.Name, config.Language, theme?.IsDarkTheme == true, EnableIpv6: config.WebUiEnableIpv6), logins);
             next.UsersChanged += OnUsersChanged;
             next.PreferencesChanged += OnPreferencesChanged;
             next.McpSelfService = config.WebUiMcpSelfService;
