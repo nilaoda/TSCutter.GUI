@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.TransportStream.Packets;
 using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
@@ -204,6 +205,53 @@ public sealed class MediaMuxServiceTests
                 }
             }
         }
+    }
+
+    /// <summary>普通 TS：同一文件的轨道设置正负偏移后，相对时间、压缩负载不变，每个包都在解码之前到达；PGS 只能写入 M2TS。</summary>
+    [RemuxExportFact]
+    public async Task TransportStreamKeepsOffsetsAndArrivalOrder()
+    {
+        using var directory = new TemporaryDirectory();
+        var service = new MediaMuxService();
+        var source = await service.ProbeAsync(Fixture("multi.mkv"));
+        var plain = Path.Combine(directory.Path, "plain.ts");
+        await service.ExportAsync(new(plain, "ts", [Select(source, 0), Select(source, 1)]));
+        var (video, audio) = (Packets(plain, 0), Packets(plain, 1));
+        foreach (var offset in new[] { -5000m, 3000m })
+        {
+            var path = Path.Combine(directory.Path, $"offset{offset}.ts");
+            await service.ExportAsync(new(path, "ts", [Select(source, 0), Select(source, 1, offset)]));
+            var (shiftedVideo, shiftedAudio) = (Packets(path, 0), Packets(path, 1));
+            Assert.Equal(video.Select(packet => packet.Hash), shiftedVideo.Select(packet => packet.Hash));
+            Assert.Equal(audio.Select(packet => packet.Hash), shiftedAudio.Select(packet => packet.Hash));
+            Assert.InRange(shiftedAudio[0].Time - shiftedVideo[0].Time - (audio[0].Time - video[0].Time),
+                (double)offset / 1000 - 0.001, (double)offset / 1000 + 0.001);
+            Assert.InRange(MinimumArrivalLead(path), 0.6, 1);
+        }
+
+        var bitmap = await service.ProbeAsync(Fixture("bitmap.mkv"));
+        var subtitle = bitmap.Streams.Single(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE);
+        Assert.False(subtitle.CanCopyTo("ts"));
+        Assert.True(subtitle.CanCopyTo("m2ts"));
+    }
+
+    // 各轨 PES 的解码时间比当时的 PCR 提前的秒数，取最小值。
+    private static double MinimumArrivalLead(string path)
+    {
+        var clock = -1L;
+        var lead = double.MaxValue;
+        foreach (var packet in File.ReadAllBytes(path).Chunk(188))
+        {
+            var pid = (packet[1] & 0x1F) << 8 | packet[2];
+            var start = (packet[3] & 0x20) != 0 ? 5 + packet[4] : 4;
+            if ((packet[3] & 0x20) != 0 && packet[4] >= 7 && (packet[5] & 0x10) != 0)
+                clock = (long)BinaryPrimitives.ReadUInt32BigEndian(packet.AsSpan(6)) << 1 | (long)packet[10] >> 7;
+            if (pid is < 0x100 or >= 0x110 || (packet[1] & 0x40) == 0)
+                continue;
+            var decode = TsTimestampFieldCodec.ReadPesTimestamp(packet.AsSpan(start + ((packet[start + 7] & 0x40) != 0 ? 14 : 9)));
+            lead = Math.Min(lead, (decode - clock) / 90_000.0);
+        }
+        return lead;
     }
 
     [RemuxExportFact]

@@ -2,6 +2,7 @@ using System.Text;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
 using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.FFmpeg.Muxing;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
@@ -162,6 +163,34 @@ public sealed class OtherContainerToTsExportTests : IDisposable
         await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(
             new RemuxExportRequest(output, [new RemuxExportSegment(source, 0, 2, all)])));
         Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    /// <summary>MKV 中的 DVB 字幕写回 TS：混流时全部保留，剪辑时保留选择范围内的字幕，压缩负载不变。</summary>
+    [NativeMediaFact("subtitles")]
+    public async Task DvbSubtitlesReturnToTs()
+    {
+        var service = new MediaMuxService();
+        var broadcast = await service.ProbeAsync(Fixture("bitmap.ts", "subtitles"));
+        var source = Output("source.mkv");
+        await service.ExportAsync(new MediaMuxRequest(source, "mkv", MediaMuxDefaults.WholeFile(broadcast, [])));
+        var muxed = Output("muxed.ts");
+        await service.ExportAsync(new MediaMuxRequest(muxed, "ts", MediaMuxDefaults.WholeFile(await service.ProbeAsync(source), [])));
+        var expected = Packets(broadcast.Path, AVMediaType.AVMEDIA_TYPE_SUBTITLE);
+        Assert.Equal(6, expected.Count);
+        Assert.Equal(expected.Take(4), Packets(muxed, AVMediaType.AVMEDIA_TYPE_SUBTITLE).Take(4));
+
+        var keyframe = Output("keyframe.ts");
+        await RemuxAsync(source, keyframe, "ts", (2, 4));
+        var smart = Output("smart.ts");
+        FrameAccurateExportSettings settings;
+        using (var index = MediaClipIndex.Open(source))
+            settings = ClipCutPlanning.FrameAccurateSettings(source, index, "ts", null, null);
+        Assert.Equal(2, settings.StreamIndices.Count);
+        var frames = FrameAccurateExportTests.Decode(source, out _).OrderBy(frame => frame.Pts).ToList();
+        await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(smart,
+            [new(source, frames[22].Pts, frames[45].Pts, settings)]));
+        foreach (var path in new[] { keyframe, smart })
+            Assert.Equal(expected.Skip(1).Take(2), Packets(path, AVMediaType.AVMEDIA_TYPE_SUBTITLE));
     }
 
     [NativeMediaFact("frameaccurate")]

@@ -165,12 +165,6 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             format == "mpegts" ? "MPEG-TS" : format.ToUpperInvariant();
     }
 
-    private static string FormatName(string container) => container switch
-    {
-        "mkv" => "matroska", "ts" or "m2ts" => "mpegts", "mp4" => "mp4",
-        _ => throw new MediaMuxException(MediaMuxError.InvalidRequest)
-    };
-
     private static bool Supports(string container, AVStream* stream)
     {
         if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT)
@@ -181,10 +175,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         if (container == "m2ts" && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
             stream->codecpar->codec_id is not (AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_HDMV_TEXT_SUBTITLE))
             return false;
-        return SupportsCodec(container, stream->codecpar->codec_id, stream->codecpar);
+        return container == "ts" ? TransportStreamMuxer.Supports(stream->codecpar) : SupportsCodec(container, stream->codecpar->codec_id);
     }
-
-    internal static bool SupportsCodec(string container, AVCodecID codec) => SupportsCodec(container, codec, null);
 
     /// <summary>不经转码即可保留该轨道的换封装容器（见 <see cref="TsExportContainers"/>）；数据轨与未识别的编码为空。</summary>
     internal static IReadOnlyList<string> DescribeCopyContainers(MediaStream stream)
@@ -196,15 +188,18 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         return TsExportContainers.All.Where(container => Supports(container, raw)).ToArray();
     }
 
-    private static bool SupportsCodec(string container, AVCodecID codec, AVCodecParameters* parameters)
+    /// <summary>该容器能否原样保留这种编码；具体轨道的编码配置另由 <see cref="Supports"/> 检查。</summary>
+    internal static bool SupportsCodec(string container, AVCodecID codec)
     {
-        var format = FF.av_guess_format(FormatName(container), null!, null!);
+        if (container == "ts")
+            return TransportStreamMuxer.Supports(codec);
+        var format = FF.av_guess_format(RemuxExportService.FormatName(container), null!, null!);
         if (format == null)
             throw FFmpegException.FromErrorCode(FF.AVERROR_INVALIDDATA);
         // 使用正常兼容级别，避免 Matroska 的非标准 VFW/ACM 回退误报支持未知编码。
         var support = FF.avformat_query_codec(format, codec, 0);
         // MPEG-TS 没有完整的 query_codec 回调，负值表示未知，不能误判为拒绝 H.264 等标准轨道。
-        if (support >= 0 || container is not ("ts" or "m2ts"))
+        if (support >= 0 || container != "m2ts")
             return support > 0;
         return codec is AVCodecID.AV_CODEC_ID_H264 or AVCodecID.AV_CODEC_ID_HEVC or
                 AVCodecID.AV_CODEC_ID_MPEG1VIDEO or AVCodecID.AV_CODEC_ID_MPEG2VIDEO or AVCodecID.AV_CODEC_ID_MPEG4 or
@@ -213,9 +208,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 AVCodecID.AV_CODEC_ID_MP2 or AVCodecID.AV_CODEC_ID_MP3 or AVCodecID.AV_CODEC_ID_AC3 or
                 AVCodecID.AV_CODEC_ID_EAC3 or AVCodecID.AV_CODEC_ID_DTS or AVCodecID.AV_CODEC_ID_TRUEHD or
                 AVCodecID.AV_CODEC_ID_PCM_BLURAY or AVCodecID.AV_CODEC_ID_OPUS or
-                AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_HDMV_TEXT_SUBTITLE or
-                AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-            container == "ts" && parameters != null && new CodecParameters(parameters) is { IsAv3a: true, HasReliableCodecParameters: true };
+                AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_HDMV_TEXT_SUBTITLE;
     }
 
     private static AVCodecID? SubtitleTarget(string container, AVStream* stream)
@@ -288,6 +281,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         var context = "";
         var cursors = new Dictionary<string, InputCursor>(MediaFileUtil.PathComparer);
         AVFormatContext* output = null;
+        // 普通 TS 由 TSCutter 封装，见 TransportStreamMuxer；其余格式使用 FFmpeg 的封装器。
+        TransportStreamMuxer? muxer = null;
         AVIOInterruptCB_callback interrupt = _ => token.IsCancellationRequested ? 1 : 0;
         fileAccess.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!, $".tscutter-mux-{Guid.NewGuid():N}.tmp");
@@ -327,7 +322,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             logs.Clear();
             operation = MediaMuxOperation.CreateOutput;
             context = "";
-            FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, FormatName(request.Container), temporary));
+            FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, RemuxExportService.FormatName(request.Container), temporary));
             if (output == null)
                 throw new OutOfMemoryException();
             output->interrupt_callback = new AVIOInterruptCB { callback = interrupt };
@@ -364,12 +359,15 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 stream->codecpar->codec_tag = RemuxCodecTag.Select(request.Container, source->codecpar);
                 if (request.Container == "mp4" && source->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC && !track.Stream.IsCover)
                 {
-                    state.Hevc = HevcMp4PacketConverter.Create(stream->codecpar);
+                    state.Converter = HevcMp4PacketConverter.Create(stream->codecpar);
                     // 参数集只在码流中：按文件开头关键帧中的参数集补全配置记录，改标 hvc1／dvh1。
-                    if (state.Hevc is null && transport is null &&
+                    if (state.Converter is null && transport is null &&
                         HevcInBandConfiguration.TryFill(stream->codecpar, [(track.Source.Path, track.Stream.Index, null)], token))
                         stream->codecpar->codec_tag = RemuxCodecTag.Select(request.Container, stream->codecpar);
                 }
+                else if (request.Container == "ts" && source->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO &&
+                         KeepsHeadersOutOfPackets(cursor.Input))
+                    state.Converter = TsVideoPacketConverter.Create(stream->codecpar);
                 if (state.Subtitle is null)
                     stream->time_base = source->time_base;
                 stream->avg_frame_rate = source->avg_frame_rate;
@@ -379,7 +377,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 FFmpegException.Check(FF.av_dict_set(&stream->metadata, "language", track.Language.Length == 0 ? null! : track.Language, 0));
                 FFmpegException.Check(FF.av_dict_set(&stream->metadata, "title", track.Title.Length == 0 ? null! : track.Title, 0));
                 // 旧容器的统计和轨道名称不能覆盖新的时长及名称。
-                foreach (var key in new[] { "language_ietf", "language-ietf", "name", "DURATION", "DURATION-eng", "NUMBER_OF_BYTES", "NUMBER_OF_FRAMES", "BPS", "BPS-eng" })
+                RemuxExportService.RemoveDurationTags(&stream->metadata);
+                foreach (var key in new[] { "language_ietf", "language-ietf", "name" })
                     FFmpegException.Check(FF.av_dict_set(&stream->metadata, key, null!, 0));
                 if (track.Stream.IsCover)
                     FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
@@ -430,12 +429,16 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                         FFmpegException.Check(FF.av_dict_set(&options, "movflags", "+faststart", 0));
                 }
                 if (request.Container == "m2ts")
+                {
                     FFmpegException.Check(FF.av_dict_set(&options, "mpegts_m2ts_mode", "1", 0));
-                if (request.Container is "ts" or "m2ts")
                     FFmpegException.Check(FF.av_dict_set(&options, "mpegts_copyts", "1", 0));
+                }
                 logs.Clear();
                 operation = MediaMuxOperation.WriteHeader;
-                FFmpegException.Check(FF.avformat_write_header(output, &options));
+                if (request.Container == "ts")
+                    muxer = new TransportStreamMuxer(output, InterleaveAllowance(cursors.Values));
+                else
+                    FFmpegException.Check(FF.avformat_write_header(output, &options));
             }
             finally { FF.av_dict_free(&options); }
             progress?.Report(new(0, 0, 0));
@@ -520,7 +523,11 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                         state.LastDts = packet->dts;
                         packet->stream_index = state.OutputIndex;
                         packet->pos = -1;
-                        FFmpegException.Check(FF.av_interleaved_write_frame(output, state.Hevc is { } hevc ? hevc.Convert(packet) : packet));
+                        var converted = state.Converter is { } converter ? converter.Convert(packet) : packet;
+                        if (muxer is not null)
+                            muxer.Write(converted);
+                        else
+                            FFmpegException.Check(FF.av_interleaved_write_frame(output, converted));
                         packets++;
                     }
                 }
@@ -542,7 +549,10 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             logs.Clear();
             operation = MediaMuxOperation.FinalizeOutput;
             context = "";
-            FFmpegException.Check(FF.av_write_trailer(output));
+            if (muxer is not null)
+                muxer.Complete();
+            else
+                FFmpegException.Check(FF.av_write_trailer(output));
             FFmpegException.Check(FF.avio_closep(&output->pb));
             foreach (var cursor in cursors.Values)
                 EnsureUnchanged(cursor.Source, allowAppend: transport is not null);
@@ -560,6 +570,11 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         {
             throw new MediaMuxFailureException(operation, request.Container, context, logs.Messages, exception);
         }
+        catch (InvalidDataException exception) when (muxer is not null)
+        {
+            // 轨道的码流没有 TS 要求的帧头或起始码。
+            throw new MediaMuxException(MediaMuxError.UnsupportedTrack, $"{context} · {exception.Message}");
+        }
         finally
         {
             if (output != null)
@@ -576,13 +591,24 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         }
     }
 
+    /// <summary>来源容器把参数集、序列头存放在包之外，写入 TS 时须补进码流。TS 等来源的包中已有随内容变化的参数，不能再加开头的那一份。</summary>
+    private static bool KeepsHeadersOutOfPackets(FormatContext input) =>
+        input.InputFormat?.Name.Split(',').Any(name => name is "mov" or "matroska" or "avi" or "flv" or "asf") == true;
+
+    /// <summary>
+    /// 同一来源的各轨按文件中的顺序到达，偏移不同时与输出时间相差这么久（90 kHz）；最多计 60 秒，避免缓存过多数据。
+    /// </summary>
+    private static long InterleaveAllowance(IEnumerable<InputCursor> cursors) => (long)(90_000 * Math.Min(60, cursors
+        .Select(cursor => cursor.Tracks.Values.Where(state => state.Track.Stream.IsTimed).Select(state => state.Shift).ToArray())
+        .Where(shifts => shifts.Length > 0).Select(shifts => shifts.Max() - shifts.Min()).DefaultIfEmpty(0).Max()));
+
     private sealed class OutputTrack(MediaMuxTrack track, int outputIndex, double shift)
     {
         public MediaMuxTrack Track { get; } = track;
         public int OutputIndex { get; } = outputIndex;
         public double Shift { get; } = shift;
         public MediaMuxSubtitleTranscoder? Subtitle { get; set; }
-        public HevcMp4PacketConverter? Hevc { get; set; }
+        public IVideoPacketConverter? Converter { get; set; }
         public long DeltaTicks { get; set; }
         public long EndTicks { get; set; } = long.MaxValue;
         public bool Finished { get; set; }
@@ -718,7 +744,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             foreach (var state in Tracks.Values)
             {
                 state.Subtitle?.Dispose();
-                state.Hevc?.Dispose();
+                state.Converter?.Dispose();
             }
             Packet.Dispose();
             if (transport is null)
@@ -747,18 +773,12 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         return true;
     }
 
-    // 用整数保持时间基精度，避免长片和分数帧率经过 double 换算后产生重复 DTS。
     internal static long Rescale(long value, AVRational source, AVRational destination)
     {
-        if (value == FF.AV_NOPTS_VALUE)
-            return value;
-        if (source.num <= 0 || source.den <= 0 || destination.num <= 0 || destination.den <= 0)
+        if (value != FF.AV_NOPTS_VALUE && (source.num <= 0 || source.den <= 0 || destination.num <= 0 || destination.den <= 0))
             throw new MediaMuxException(MediaMuxError.MissingTimestamp);
-        var numerator = (Int128)value * source.num * destination.den;
-        var denominator = (long)source.den * destination.num;
-        return checked((long)(numerator >= 0 ? (numerator + denominator / 2) / denominator :
-            -((-numerator + denominator / 2) / denominator)));
+        return MediaTime.Rescale(value, source, destination);
     }
 
-    private static double Seconds(long value, AVRational timeBase) => value * (double)timeBase.num / timeBase.den;
+    private static double Seconds(long value, AVRational timeBase) => MediaTime.Seconds(value, timeBase);
 }

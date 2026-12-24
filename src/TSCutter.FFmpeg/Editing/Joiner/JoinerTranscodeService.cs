@@ -161,7 +161,7 @@ internal sealed partial class JoinerTranscodeService : IDisposable
         return pts == FF.AV_NOPTS_VALUE ? double.NaN : Seconds(pts, source->time_base);
     }
 
-    private static double Seconds(long ticks, AVRational timeBase) => ticks * (double)timeBase.num / timeBase.den;
+    private static double Seconds(long ticks, AVRational timeBase) => MediaTime.Seconds(ticks, timeBase);
     private static long ToTicks(double time, AVRational timeBase) => checked((long)Math.Round(time * timeBase.den / timeBase.num));
     private static RemuxExportException Unsupported(int slot, string detail) =>
         new(RemuxExportError.UnsupportedTrack, $"{slot + 1}: {detail}");

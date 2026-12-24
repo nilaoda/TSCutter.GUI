@@ -12,7 +12,7 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Media;
 
-/// <summary>TS 封装器：节目表中的编码与 HDR 标识、PCR 与连续计数、音频帧头。</summary>
+/// <summary>TS 封装器：节目表中的编码、HDR 与字幕标识、PCR 与连续计数、音频和字幕的 PES 格式。</summary>
 public sealed unsafe class TransportStreamMuxerTests
 {
     private const int VideoPid = 0x100;
@@ -73,9 +73,13 @@ public sealed unsafe class TransportStreamMuxerTests
         var stream = FF.avformat_new_stream(output, null);
         var parameters = stream->codecpar;
         parameters->codec_id = codec;
-        var video = codec is AVCodecID.AV_CODEC_ID_H264 or AVCodecID.AV_CODEC_ID_HEVC;
-        parameters->codec_type = video ? AVMediaType.AVMEDIA_TYPE_VIDEO : AVMediaType.AVMEDIA_TYPE_AUDIO;
-        if (!video)
+        parameters->codec_type = codec switch
+        {
+            AVCodecID.AV_CODEC_ID_H264 or AVCodecID.AV_CODEC_ID_HEVC or AVCodecID.AV_CODEC_ID_VC1 => AVMediaType.AVMEDIA_TYPE_VIDEO,
+            AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT => AVMediaType.AVMEDIA_TYPE_SUBTITLE,
+            _ => AVMediaType.AVMEDIA_TYPE_AUDIO
+        };
+        if (parameters->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
         {
             parameters->sample_rate = 48000;
             FF.av_channel_layout_default(&parameters->ch_layout, 2);
@@ -123,7 +127,7 @@ public sealed unsafe class TransportStreamMuxerTests
 
     private static string Hex(params byte[] data) => Convert.ToHexString(data);
 
-    /// <summary>杜比视界的配置和 HDR Vivid 的标识写入 PMT，重新打开后仍能读出同样的配置。</summary>
+    /// <summary>杜比视界的配置和 HDR Vivid 的标识写入 PMT，重新打开后仍能读出同样的配置，再次混流为 TS 时保留。</summary>
     [NativeMediaTheory("frameaccurate")]
     [InlineData(5, 7, 0, false, "0504444F5649B00501000A3D03")]
     [InlineData(8, 7, 1, false, "0504444F5649B0050100103D13")]
@@ -160,6 +164,7 @@ public sealed unsafe class TransportStreamMuxerTests
         var video = Program(output, out _).StreamDefinitions[VideoPid];
         Assert.Equal((TsStreamTypes.Hevc, expected), (video.StreamType, Hex(video.Descriptors)));
         var path = Path.GetTempFileName();
+        var remuxed = Path.Combine(Path.GetTempPath(), $"muxer-{Guid.NewGuid():N}.ts");
         try
         {
             File.WriteAllBytes(path, output);
@@ -169,8 +174,17 @@ public sealed unsafe class TransportStreamMuxerTests
             Assert.Equal(AVCodecID.AV_CODEC_ID_HEVC, stream->codecpar->codec_id);
             var record = FrameAccurateVideoEncoder.DolbyVisionConfiguration(stream->codecpar);
             Assert.Equal(profile != 0 ? new DolbyVisionRecord(profile, true, false, true, compatibility, 0) : null, record);
+
+            var service = new MediaMuxService();
+            var probed = service.ProbeAsync(path).GetAwaiter().GetResult();
+            service.ExportAsync(new MediaMuxRequest(remuxed, "ts", MediaMuxDefaults.WholeFile(probed, []))).GetAwaiter().GetResult();
+            Assert.Equal(expected, Hex(Program(File.ReadAllBytes(remuxed), out _).StreamDefinitions[VideoPid].Descriptors));
         }
-        finally { File.Delete(path); }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(remuxed);
+        }
     }
 
     /// <summary>单独存放的增强层依赖另一条轨道，不能写成 TS。</summary>
@@ -269,6 +283,100 @@ public sealed unsafe class TransportStreamMuxerTests
         var payloads = Payloads(output, VideoPid);
         Assert.Equal(["7FF0FF2D0138", "7FE0FF2D", "7FE8FF2D03C0"], payloads.Select(payload => Hex(payload[..^300])));
         Assert.All(payloads, payload => Assert.Equal(packet, payload[^300..]));
+    }
+
+    /// <summary>
+    /// DVB 字幕补上 PES 数据的头尾，页号取自附加数据；图文电视每个 PES 占满整数个传输包，作为唯一轨道时时钟单独写出。
+    /// </summary>
+    [NativeRuntimeFact]
+    public void DvbSubtitlesAndTeletextFollowTheirPesLayouts()
+    {
+        byte[] segments = [0x0F, 0x10, 0, 1, 0, 2, 30, 0, 0x0F, 0x80, 0, 1, 0, 0];
+        var output = Mux(context =>
+        {
+            AddStream(context, AVCodecID.AV_CODEC_ID_H264);
+            AddStream(context, AVCodecID.AV_CODEC_ID_DVB_SUBTITLE, [0, 5, 0, 6, 0x20, 0, 7, 0, 8, 0x10]);
+            AddStream(context, AVCodecID.AV_CODEC_ID_DVB_SUBTITLE);
+            FF.av_dict_set(&context->streams[1]->metadata, "language", "chi,eng", 0);
+            context->streams[2]->disposition = 0x80;
+        }, [.. Enumerable.Range(0, 100).Select(index => new Sample(0, index == 0 ? KeyFrame : Frame, index * 3600, index * 3600, index == 0)),
+            new Sample(1, segments, 90_000, 90_000), new Sample(2, segments, 90_000, 93_600)]);
+        var program = Program(output, out _);
+        Assert.Equal((TsStreamTypes.PrivateData, "59106368692000050006656E671000070008"),
+            (program.StreamDefinitions[VideoPid + 1].StreamType, Hex(program.StreamDefinitions[VideoPid + 1].Descriptors)));
+        Assert.Equal("5908756E642000010001", Hex(program.StreamDefinitions[VideoPid + 2].Descriptors));
+        foreach (var pid in new[] { VideoPid + 1, VideoPid + 2 })
+            Assert.Equal([0x20, 0, .. segments, 0xFF], Assert.Single(Payloads(output, pid)));
+
+        byte[] teletext = [0x10, 0x02, 0x2C, .. new byte[44]];
+        output = Mux(context => AddStream(context, AVCodecID.AV_CODEC_ID_DVB_TELETEXT, [0x11, 0x88]),
+            [new Sample(0, teletext, 0, 0), new Sample(0, teletext, 45_000, 45_000)]);
+        Assert.Equal("5605756E641188", Hex(Program(output, out _).StreamDefinitions[VideoPid].Descriptors));
+        var payloads = Payloads(output, VideoPid);
+        Assert.Equal(2, payloads.Count);
+        // 47 字节负载补两个填充数据单元，加上 45 字节的头正好一个传输包。
+        Assert.All(payloads, payload => Assert.Equal([.. teletext, 0xFF, 0x2C, .. Enumerable.Repeat((byte)0xFF, 44), 0xFF, 0x2C,
+            .. Enumerable.Repeat((byte)0xFF, 44)], payload));
+        // 带负载的包没有适配字段。
+        Assert.All(Packets(output).Where(packet => Pid(packet) == VideoPid && (packet[3] & 0x10) != 0), packet => Assert.Equal(0, packet[3] & 0x20));
+    }
+
+    /// <summary>VC-1 使用扩展流编号；没有起始码的 VC-1、没有帧头的 LATM 不能写入。</summary>
+    [NativeRuntimeFact]
+    public void Vc1AndLatmRequireTheirTransportFormats()
+    {
+        byte[] picture = [0, 0, 1, 0x0D, 0xC0, 0xC7];
+        var output = Mux(context => AddStream(context, AVCodecID.AV_CODEC_ID_VC1), [new Sample(0, picture, 0, 3000, true)]);
+        var stream = Program(output, out _).StreamDefinitions[VideoPid];
+        Assert.Equal((TsStreamTypes.Vc1, "050456432D31"), (stream.StreamType, Hex(stream.Descriptors)));
+        var pes = Packets(output).First(packet => Pid(packet) == VideoPid && (packet[1] & 0x40) != 0);
+        var header = pes.AsSpan(5 + pes[4]);
+        Assert.Equal((0xFD, 0xC1, "0F8155"), (header[3], header[7], Hex(header.Slice(19, 3).ToArray())));
+        Assert.Equal(picture, Assert.Single(Payloads(output, VideoPid)));
+
+        byte[] latm = [0x56, 0xE0, 0x02, 0x20, 0];
+        output = Mux(context => AddStream(context, AVCodecID.AV_CODEC_ID_AAC_LATM), [new Sample(0, latm, 0, 0)]);
+        Assert.Equal(TsStreamTypes.AacLatm, Program(output, out _).StreamDefinitions[VideoPid].StreamType);
+        Assert.Equal(latm, Assert.Single(Payloads(output, VideoPid)));
+        foreach (var codec in new[] { AVCodecID.AV_CODEC_ID_VC1, AVCodecID.AV_CODEC_ID_AAC_LATM })
+            Assert.Throws<InvalidDataException>(() => Mux(context => AddStream(context, codec), [new Sample(0, [0xC0, 0xC7], 0, 0)]));
+    }
+
+    /// <summary>来源时间戳大幅跳变时标记时钟不连续并直接跳过去，不用空包填满中间的时间；较短的间隔仍连续补时钟。</summary>
+    [NativeRuntimeFact]
+    public void TimestampJumpsAreNotFilledWithClockPackets()
+    {
+        foreach (var (seconds, jumps) in new[] { (60, false), (36_000, true) })
+        {
+            var output = Mux(context => AddStream(context, AVCodecID.AV_CODEC_ID_H264),
+                [.. new[] { 0L, seconds * 90_000L }.SelectMany(start => Enumerable.Range(0, 50).Select(index =>
+                    new Sample(0, index == 0 ? KeyFrame : Frame, start + index * 3600, start + index * 3600, index == 0)))]);
+            Assert.Equal(100, Payloads(output, VideoPid).Count);
+            Assert.Equal(jumps ? 1 : 0, Packets(output).Count(packet => (packet[3] & 0x20) != 0 && packet[4] > 0 && (packet[5] & 0x80) != 0));
+            Assert.InRange(output.Length / 188, jumps ? 100 : 1500, jumps ? 400 : 4000);
+        }
+    }
+
+    /// <summary>从中间截取的录像：开头残缺的包跳过，起始码前的零字节和之后的损坏包原样保留。</summary>
+    [NativeRuntimeFact]
+    public void DamagedPacketsDoNotFailTheWholeTrack()
+    {
+        byte[] damaged = [0x65, 0x88, 0x84, 0x21], padded = [0, 0, 0, .. KeyFrame];
+        byte[] adts = [0xFF, 0xF1, 0x4C, 0x80, 0x01, 0x1F, 0xFC, 0x21];
+        var output = Mux(context =>
+        {
+            AddStream(context, AVCodecID.AV_CODEC_ID_H264);
+            AddStream(context, AVCodecID.AV_CODEC_ID_AAC);
+        }, [new Sample(0, damaged, 0, 0), new Sample(1, damaged, 0, 0), new Sample(0, padded, 3600, 3600, true), new Sample(1, adts, 3600, 3600),
+            new Sample(0, damaged, 7200, 7200), new Sample(1, damaged, 7200, 7200), new Sample(0, Frame, 12_600, 10_800)]);
+        // DTS 晚于 PTS 时以 PTS 为准，PES 中只写 PTS。
+        Assert.All(Packets(output).Where(packet => Pid(packet) == VideoPid && (packet[1] & 0x40) != 0),
+            packet => Assert.Equal(0x80, packet[((packet[3] & 0x20) != 0 ? 5 + packet[4] : 4) + 7]));
+        var video = Payloads(output, VideoPid);
+        Assert.Equal(3, video.Count);
+        Assert.Equal(padded, video[0][^padded.Length..]);
+        Assert.Equal(damaged, video[1]);
+        Assert.Equal([adts, damaged], Payloads(output, VideoPid + 1));
     }
 
     /// <summary>能用 ADTS 表示的配置写出帧头，声道布局在码流中说明时每帧都带上；其他配置不写。</summary>
