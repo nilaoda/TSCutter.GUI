@@ -2212,6 +2212,8 @@
     <x:String x:Key="String.WebUi.Location">Location</x:String>
     <x:String x:Key="String.WebUi.WorkspaceFolder">Workspace folder</x:String>
     <x:String x:Key="String.WebUi.FileName">File name</x:String>
+    <x:String x:Key="String.WebUi.FileSize">Size</x:String>
+    <x:String x:Key="String.WebUi.FileModified">Date modified</x:String>
     <x:String x:Key="String.WebUi.FileType">File type</x:String>
     <x:String x:Key="String.WebUi.Up">Up</x:String>
     <x:String x:Key="String.WebUi.Save">Save</x:String>

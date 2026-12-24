@@ -2212,6 +2212,8 @@
     <x:String x:Key="String.WebUi.Location">位置</x:String>
     <x:String x:Key="String.WebUi.WorkspaceFolder">工作資料夾</x:String>
     <x:String x:Key="String.WebUi.FileName">檔案名稱</x:String>
+    <x:String x:Key="String.WebUi.FileSize">大小</x:String>
+    <x:String x:Key="String.WebUi.FileModified">修改日期</x:String>
     <x:String x:Key="String.WebUi.FileType">檔案類型</x:String>
     <x:String x:Key="String.WebUi.Up">上一層</x:String>
     <x:String x:Key="String.WebUi.Save">儲存</x:String>

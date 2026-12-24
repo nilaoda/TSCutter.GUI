@@ -13,6 +13,14 @@
     <Style Selector=":is(classic|ClassicWindow).desktop-theme Image.theme-icon">
         <Setter Property="(local:ThemeRenderOptions.EdgeMode)" Value="Antialias" />
     </Style>
+    <!-- 这些主题的文件图标与强调色相近；文件列表的选中行用浅底，保留原来的文字和图标颜色。 -->
+    <Style Selector=":is(classic|ClassicWindow).flat-theme DataGrid.file-list DataGridRow:selected, :is(classic|ClassicWindow).macos DataGrid.file-list DataGridRow:selected">
+        <Setter Property="Foreground" Value="{DynamicResource {x:Static common:SystemColors.WindowTextBrushKey}}" />
+        <Style Selector="^ /template/ Rectangle#BackgroundRectangle">
+            <Setter Property="Fill" Value="{DynamicResource {x:Static common:SystemColors.HighlightBrushKey}}" />
+            <Setter Property="Opacity" Value="0.35" />
+        </Style>
+    </Style>
     <!-- 保留工具栏原有的布局部件和交互，只替换新主题的图标绘制。 -->
     <Style Selector=":is(classic|ClassicWindow).desktop-theme common|ToolBarButton.themed-icon">
         <Setter Property="Template">
