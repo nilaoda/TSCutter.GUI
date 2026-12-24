@@ -70,6 +70,7 @@ internal static class RemuxCodecTag
     /// <summary>
     /// 音频只声明了声道数、没有声道布局时（相机 MOV 的 lpcm 常见）按声道数补上默认布局，与 ffmpeg 命令行的推测一致；
     /// MP4 写入 PCM（ipcm 与 chnl）时必须有明确的布局，否则写入失败（Invalid argument）。
+    /// AC-3 等编码的码流自带布局，三声道以上时默认布局可能与实际不符（3.0 会被当成 2.1），保持未知，由播放器从码流读取。
     /// </summary>
     public static unsafe void FillChannelLayout(AVCodecParameters* parameters)
     {
@@ -77,6 +78,9 @@ internal static class RemuxCodecTag
             parameters->ch_layout.order != AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC || parameters->ch_layout.nb_channels <= 0)
             return;
         var channels = parameters->ch_layout.nb_channels;
+        var pcm = parameters->codec_id is >= AVCodecID.AV_CODEC_ID_PCM_S16LE and < AVCodecID.AV_CODEC_ID_ADPCM_IMA_QT;
+        if (channels > 2 && !pcm)
+            return;
         FF.av_channel_layout_uninit(&parameters->ch_layout);
         FF.av_channel_layout_default(&parameters->ch_layout, channels);
     }
