@@ -5,8 +5,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
-using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Classic.Avalonia.Theme;
 using Classic.CommonControls.Dialogs;
@@ -25,6 +23,8 @@ namespace TSCutter.GUI.Web;
 
 internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFactory
 {
+    private readonly WebUiFileSort fileSort = new();
+
     public override async Task<object?> ShowDialogAsync<TSettings>(IView? owner, TSettings settings)
     {
         var window = owner?.RefObj as Window ??
@@ -55,11 +55,6 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
     private enum PickerKind
     {
         Open, Save, Folder
-    }
-
-    private sealed record Entry(string Name, bool IsDirectory)
-    {
-        public override string ToString() => IsDirectory ? Name + "/" : Name;
     }
 
     private sealed record Location(string Name, string Path)
@@ -103,32 +98,7 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
         var saving = kind == PickerKind.Save;
         var pathLabel = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
         var error = new TextBlock { TextWrapping = global::Avalonia.Media.TextWrapping.Wrap };
-        var entries = new ListBox { SelectionMode = multiple ? SelectionMode.Multiple : SelectionMode.Single };
-        entries.ItemTemplate = new FuncDataTemplate<Entry>((item, _) =>
-        {
-            if (item is not { } entry)
-                return null;
-            var icon = new Image
-            {
-                Width = 18,
-                Height = 18,
-                Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Classes = { "theme-icon", "file-entry-icon" }
-            };
-            // 动态资源随主题及深浅色切换，文件列表与软件其余图标保持一致。
-            icon.Bind(Image.SourceProperty, new DynamicResourceExtension(entry.IsDirectory ? "Icon.folder" : "Icon.file"));
-            var label = new TextBlock
-            {
-                Text = entry.Name,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Children = { icon, label } };
-            Grid.SetColumn(label, 1);
-            ToolTip.SetTip(row, entry.Name);
-            return row;
-        });
+        var entries = new WebUiFileList(strings, fileSort, multiple, foldersOnly: kind == PickerKind.Folder);
         var name = new TextBox { Name = "FileName", Text = Path.GetFileName(suggestedName), IsVisible = saving };
         var up = new Button { Content = strings.String_WebUi_Up };
         var sameDirectory = MediaFileUtil.PathsEqual(workspace.InputDirectory, workspace.OutputDirectory);
@@ -188,22 +158,20 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
         {
             error.Text = null;
             newFolder.IsVisible = kind != PickerKind.Open;
-            entries.SelectedItems?.Clear();
             var relative = Path.GetRelativePath(root, directory);
             pathLabel.Text = relative == "." ? "/" : "/" + relative;
             up.IsEnabled = relative != ".";
             try
             {
-                entries.ItemsSource = new DirectoryInfo(directory).EnumerateFileSystemInfos()
+                entries.ShowEntries(new DirectoryInfo(directory).EnumerateFileSystemInfos()
                     .Where(item => (item.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) == 0 &&
                         !item.Name.StartsWith('.') && (item.Attributes.HasFlag(FileAttributes.Directory) ||
                             kind != PickerKind.Folder && MatchesFile(item.Name)) && Resolve(item.FullName) is not null)
-                    .Select(item => new Entry(item.Name, item.Attributes.HasFlag(FileAttributes.Directory)))
-                    .OrderByDescending(item => item.IsDirectory).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+                    .Select(WebUiFileEntry.Create));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                entries.ItemsSource = Array.Empty<Entry>();
+                entries.ShowEntries([]);
                 error.Text = strings.String_WebUi_FolderUnreadable;
             }
         }
@@ -242,7 +210,7 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
 
         async Task ChooseAsync()
         {
-            if (entries.SelectedItem is Entry { IsDirectory: true } selected)
+            if (entries.SelectedEntry is { IsDirectory: true } selected)
             {
                 var next = Resolve(Path.Combine(directory, selected.Name));
                 if (next is not null && Directory.Exists(next))
@@ -303,9 +271,9 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
                 return;
             }
 
-            var files = entries.SelectedItems?.OfType<Entry>().Where(item => !item.IsDirectory)
+            var files = entries.SelectedItems.OfType<WebUiFileEntry>().Where(item => !item.IsDirectory)
                 .Select(item => Resolve(Path.Combine(directory, item.Name))).OfType<string>()
-                .Where(path => File.Exists(path) && MatchesFile(Path.GetFileName(path))).ToArray() ?? [];
+                .Where(path => File.Exists(path) && MatchesFile(Path.GetFileName(path))).ToArray();
             if (files.Length != 0)
                 dialog.Close(files);
         }
@@ -338,9 +306,9 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
         };
         // 各过滤项独立生效，只有用户切换到“所有文件”时才放开后缀限制。
         fileType.SelectionChanged += (_, _) => ShowDirectory();
-        entries.SelectionChanged += (_, _) =>
+        entries.EntrySelected += file =>
         {
-            if (saving && entries.SelectedItem is Entry { IsDirectory: false } file)
+            if (saving && !file.IsDirectory)
             {
                 name.Text = file.Name;
                 name.SelectionStart = 0;
@@ -353,7 +321,7 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
             try { await ChooseAsync(); }
             catch (Exception exception) { error.Text = exception.Message; }
         }
-        entries.DoubleTapped += ChooseSafely;
+        entries.Activated += ChooseSafely;
         accept.Click += ChooseSafely;
         cancel.Click += (_, _) => dialog.Close();
         var navigation = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,Auto,*"), ColumnSpacing = 8,
@@ -408,9 +376,10 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
         {
             // 手机旋转时收缩文件列表，确保窗口底部的操作按钮仍可点击。
             var size = viewport.ClientSize;
-            dialog.Width = size.Width > 16 ? Math.Min(640, size.Width - 16) : 640;
-            dialog.Height = size.Height > 16 ? Math.Min(460, size.Height - 16) : 460;
+            dialog.Width = size.Width > 16 ? Math.Min(720, size.Width - 16) : 720;
+            dialog.Height = size.Height > 16 ? Math.Min(480, size.Height - 16) : 480;
             var narrow = dialog.Width < 520;
+            entries.SetCompact(narrow);
             navigation.ColumnDefinitions = new ColumnDefinitions(narrow ? "Auto,*,Auto" : "Auto,Auto,Auto,Auto,*");
             navigation.RowDefinitions = new RowDefinitions(narrow ? "Auto,Auto" : "Auto");
             navigation.RowSpacing = narrow ? 6 : 0;
