@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -38,8 +39,6 @@ internal enum InputRole
 
 internal static partial class Commands
 {
-    private const int MaxListedEvents = 20;
-
     internal static async Task<int> ProbeAsync(CLIText text, string path, bool programs, JsonObject? json, CancellationToken token,
         string? ffmpegRoot = null)
     {
@@ -171,6 +170,7 @@ internal static partial class Commands
             status.End();
         }
 
+        var events = result.Events.Where(item => item.Severity != TsCheckSeverity.Info).ToArray();
         if (json is not null)
         {
             json["verdict"] = result.Verdict.ToString().ToLowerInvariant();
@@ -179,11 +179,12 @@ internal static partial class Commands
             json["packets"] = result.PacketCount;
             json["errors"] = result.ErrorCount;
             json["warnings"] = result.WarningCount;
-            json["events"] = JsonRows(result.Events.Where(item => item.Severity != TsCheckSeverity.Info).Take(MaxListedEvents),
+            json["events"] = JsonRows(events,
                 item => new JsonObject
                 {
                     ["severity"] = item.Severity.ToString().ToLowerInvariant(),
                     ["type"] = item.Type.ToString().ToLowerInvariant(),
+                    ["seconds"] = EventSeconds(item) is { } seconds ? JsonSeconds(seconds) : null,
                     ["pid"] = item.Pid >= 0 ? item.Pid : (int?)null,
                     ["packet"] = item.StartPacket,
                     ["offset"] = item.FileOffset,
@@ -192,9 +193,25 @@ internal static partial class Commands
                     ["time_estimated"] = item.IsEstimatedTime,
                     ["occurrences"] = item.Occurrences
                 });
+            json["omitted_events"] = result.OmittedEventCount;
         }
         else
         {
+            // 条目可能很多，结论写在列表之后，命令结束时仍留在屏幕上。
+            foreach (var item in events)
+            {
+                var repeat = item.Occurrences > 1 ? FormattableString.Invariant($" x{item.Occurrences}") : "";
+                var name = EventText(text, item.Type);
+                if (EventSeconds(item) is { } seconds)
+                    name = text.String_Check_EventSeconds(name, seconds.ToString("0.000", CultureInfo.InvariantCulture));
+                Console.WriteLine(text.String_Check_EventLine(CLIStyle.Paint(SeverityText(text, item.Severity),
+                        item.Severity == TsCheckSeverity.Error ? Tone.Error : Tone.Warning), name,
+                        item.PidText, item.StartPacket, item.FileOffset, repeat, EventTime(item)));
+            }
+            if (result.OmittedEventCount > 0)
+                Console.WriteLine(text.String_Check_OmittedEvents(Invariant(result.OmittedEventCount)));
+            if (events.Length > 0)
+                Console.WriteLine();
             WriteTextField(text.String_Check_Verdict, VerdictText(text, result.Verdict), result.Verdict switch
             {
                 TsCheckVerdict.Pass => Tone.Success,
@@ -206,13 +223,6 @@ internal static partial class Commands
             WriteTextField(text.String_Check_Packets, Invariant(result.PacketCount));
             WriteTextField(text.String_Check_Errors, Invariant(result.ErrorCount), result.ErrorCount > 0 ? Tone.Error : null);
             WriteTextField(text.String_Check_Warnings, Invariant(result.WarningCount), result.WarningCount > 0 ? Tone.Warning : null);
-            foreach (var item in result.Events.Where(item => item.Severity != TsCheckSeverity.Info).Take(MaxListedEvents))
-            {
-                var repeat = item.Occurrences > 1 ? FormattableString.Invariant($" x{item.Occurrences}") : "";
-                Console.WriteLine(text.String_Check_EventLine(CLIStyle.Paint(SeverityText(text, item.Severity),
-                        item.Severity == TsCheckSeverity.Error ? Tone.Error : Tone.Warning), EventText(text, item.Type),
-                        item.PidText, item.StartPacket, item.FileOffset, repeat, EventTime(item)));
-            }
         }
         if (result.WasCancelled)
             return ExitCodes.Cancelled;
@@ -223,6 +233,12 @@ internal static partial class Commands
     private static string EventTime(TsCheckEvent item) => item.TimeSeconds is { } seconds
         ? TsCheckEvent.FormatTime(seconds) + (item.IsEstimatedTime ? "*" : "")
         : "-";
+
+    /// <summary>时钟倒退、跳变或缺口的时长（秒）；合并了多次发生时是第一次的时长，其他事件为 null。</summary>
+    private static double? EventSeconds(TsCheckEvent item) => item.Type is TsCheckEventType.PcrBackward or
+        TsCheckEventType.PcrJump or TsCheckEventType.PcrGap or TsCheckEventType.PtsBackward or TsCheckEventType.PtsJump or
+        TsCheckEventType.DtsBackward or TsCheckEventType.DtsAfterPts or TsCheckEventType.StreamGap &&
+        item.MessageArguments is [double seconds, ..] ? seconds : null;
 
     private static string VerdictText(CLIText text, TsCheckVerdict verdict) => verdict switch
     {

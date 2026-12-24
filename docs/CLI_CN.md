@@ -774,15 +774,17 @@ claude mcp add tscutter -- tscutter mcp
 | --- | --- | --- |
 | `verdict` | `str` | 结论（pass、warning、error 或 incomplete） |
 | `packet_size`, `sync_offset`, `packets`, `errors`, `warnings` | `int` | 包布局、检查包数、错误和警告数 |
-| `events` | `obj[]` | 最多 20 条错误或警告 |
+| `events` | `obj[]` | 按检出顺序列出的错误和警告 |
 | `events[].severity`, `.type` | `str` | 级别、小写事件标识 |
+| `events[].seconds` | `num?` | PCR、PTS 或 DTS 倒退、跳变或缺口的时长（秒），多次发生时是第一次的；其他事件为 null |
 | `events[].pid` | `int?` | 所属 PID |
 | `events[].packet`, `.offset`, `.occurrences` | `int` | 起始包序号、字节偏移、发生次数 |
 | `events[].time` | `num?` | 距文件开头的秒数 |
 | `events[].source_time` | `num?` | 源时钟上的秒数 |
 | `events[].time_estimated` | `bool` | 时间取自附近时钟，而非事件自身的时间戳 |
+| `omitted_events` | `int` | 超过 20,000 条后没有列出的条数，通常为 0 |
 
-文本输出以 `时间=hh:mm:ss.mmm` 显示同一个距文件开头的时间，估算时后跟 `*`，无法确定时为 `-`。
+文本输出以 `时间=hh:mm:ss.mmm` 显示同一个距文件开头的时间，估算时后跟 `*`，无法确定时为 `-`。倒退、跳变或缺口的时长写在事件名称后面。结论和错误数写在列表之后；条目很多时可以重定向到文件查看。
 
 ```json
 {
@@ -798,6 +800,7 @@ claude mcp add tscutter -- tscutter mcp
     {
       "severity": "error",
       "type": "invalidpacketheader",
+      "seconds": null,
       "pid": 256,
       "packet": 0,
       "offset": 0,
@@ -806,7 +809,8 @@ claude mcp add tscutter -- tscutter mcp
       "time_estimated": true,
       "occurrences": 1
     }
-  ]
+  ],
+  "omitted_events": 0
 }
 ```
 

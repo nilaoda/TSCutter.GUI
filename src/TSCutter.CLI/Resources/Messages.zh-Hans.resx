@@ -99,6 +99,8 @@
   <data name="String.Check.Severity.Warning" xml:space="preserve"><value>警告</value></data>
   <data name="String.Check.Severity.Error" xml:space="preserve"><value>错误</value></data>
   <data name="String.Check.EventLine" xml:space="preserve"><value>  {0} {1} 时间={6} PID={2} 包号={3} 偏移={4}{5}</value></data>
+  <data name="String.Check.EventSeconds" xml:space="preserve"><value>{0}（{1} 秒）</value></data>
+  <data name="String.Check.OmittedEvents" xml:space="preserve"><value>  另有 {0} 条未列出</value></data>
   <data name="String.Check.Event.SyncLoss" xml:space="preserve"><value>TS 同步丢失</value></data>
   <data name="String.Check.Event.TrailingBytes" xml:space="preserve"><value>文件尾残缺包</value></data>
   <data name="String.Check.Event.TransportError" xml:space="preserve"><value>传输错误标志</value></data>

@@ -765,15 +765,17 @@ Each table lists fields across the command’s result modes. `int` means integer
 | --- | --- | --- |
 | `verdict` | `str` | pass, warning, error or incomplete |
 | `packet_size`, `sync_offset`, `packets`, `errors`, `warnings` | `int` | Layout, checked packets and error and warning counts |
-| `events` | `obj[]` | Up to 20 error or warning entries |
+| `events` | `obj[]` | Errors and warnings in the order they were found |
 | `events[].severity`, `.type` | `str` | Severity and lowercase event identifier |
+| `events[].seconds` | `num?` | Size of a PCR, PTS or DTS step or gap in seconds, taken from the first occurrence; null for other events |
 | `events[].pid` | `int?` | Associated PID |
 | `events[].packet`, `.offset`, `.occurrences` | `int` | Start packet index, byte offset and occurrences |
 | `events[].time` | `num?` | Seconds from the start of the file |
 | `events[].source_time` | `num?` | Seconds on the source clock |
 | `events[].time_estimated` | `bool` | Time taken from a nearby clock instead of the event's own timestamp |
+| `omitted_events` | `int` | Number of entries not listed beyond the first 20,000, normally 0 |
 
-Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm`, followed by `*` when it is estimated, or `-` when it is unknown.
+Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm`, followed by `*` when it is estimated, or `-` when it is unknown. The size of a step or gap follows the event name. The verdict and the error counts come after the list; redirect the output to a file when there are many entries.
 
 ```json
 {
@@ -789,6 +791,7 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
     {
       "severity": "error",
       "type": "invalidpacketheader",
+      "seconds": null,
       "pid": 256,
       "packet": 0,
       "offset": 0,
@@ -797,7 +800,8 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
       "time_estimated": true,
       "occurrences": 1
     }
-  ]
+  ],
+  "omitted_events": 0
 }
 ```
 
