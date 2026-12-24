@@ -423,6 +423,8 @@ internal static partial class Commands
                 ["notes"] = clip.Notes,
                 ["start"] = JsonSeconds(clip.Start),
                 ["end"] = clip.End is { } end ? JsonSeconds(end) : null,
+                ["start_pts"] = clip.StartPts,
+                ["end_pts"] = clip.EndPts,
                 ["selected"] = clip.Selected,
                 ["needs_review"] = clip.NeedsReview
             });

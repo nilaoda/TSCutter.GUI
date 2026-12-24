@@ -21,8 +21,11 @@ internal static partial class McpTools
     private const double MaximumBlackScanSeconds = 1800;
     private const int MaximumListedBlackStretches = 60;
 
-    /// <summary>连续的黑场：首尾两帧，以及前后紧挨着的有内容画面（范围边缘之外没有扫描时为 null）。</summary>
-    internal readonly record struct BlackStretch(long FirstPts, long LastPts, int Frames, long? BeforePts, long? AfterPts);
+    /// <summary>
+    /// 连续的黑场：首尾两帧，前后紧挨着的有内容画面（范围边缘之外没有扫描时为 null），以及其中隐约看得到内容的帧数。
+    /// </summary>
+    internal readonly record struct BlackStretch(long FirstPts, long LastPts, int Frames, long? BeforePts, long? AfterPts,
+        int FaintFrames = 0);
 
     /// <summary>把按 PTS 排列的扫描结果合并成连续的黑场。</summary>
     internal static IReadOnlyList<BlackStretch> BlackStretches(IReadOnlyList<ScannedFrame> frames)
@@ -33,10 +36,12 @@ internal static partial class McpTools
             if (!frames[i].Black)
                 continue;
             var first = i;
+            var faint = frames[i].Faint ? 1 : 0;
             while (i + 1 < frames.Count && frames[i + 1].Black)
-                i++;
+                if (frames[++i].Faint)
+                    faint++;
             stretches.Add(new BlackStretch(frames[first].Pts, frames[i].Pts, i - first + 1,
-                first > 0 ? frames[first - 1].Pts : null, i + 1 < frames.Count ? frames[i + 1].Pts : null));
+                first > 0 ? frames[first - 1].Pts : null, i + 1 < frames.Count ? frames[i + 1].Pts : null, faint));
         }
         return stretches;
     }
@@ -86,19 +91,26 @@ internal static partial class McpTools
             : "black frames (frames that are almost entirely black; a small logo on black still counts).");
         if (stretches.Length > 0)
             text.AppendLine("Programmes and breaks usually meet next to black frames, but not every black stretch is a boundary " +
-                            "and not every boundary has one. A scene that is almost entirely black, such as a night shot lit by a single small lamp, " +
-                            "also counts as black, so a long stretch may belong to the programme itself and the boundary may be at either end of it; " +
-                            "a dark scene that still shows more of the picture is not listed. " +
-                            "Check both ends of each candidate with frames_around (pass a listed pts).");
+                            "and not every boundary has one. \"plain black\" means nothing can be seen except perhaps a logo or one small light. " +
+                            "\"faint picture in N of M frames\" means N of them show something in the dark: in a stretch of only a few frames, or in fewer than " +
+                            "about half of the frames, it is usually a fade; in most or all frames of a longer stretch it is usually a dark scene, such as a night shot, that belongs to the programme. Do not cut such a scene off as if it were a black break: " +
+                            "when a programme opens with it, the programme starts where the dark scene starts, usually the first frame of the stretch, " +
+                            "not where the picture gets brighter. " +
+                            "The boundary may be at either end of a stretch; a dark scene that still shows more of the picture is not listed. " +
+                            "Check both ends of each candidate with frames_around (pass a listed pts), which draws black frames brightened, and judge by what they show: " +
+                            "in a recording whose black is slightly grey, a real black break can be counted as faint picture too.");
         foreach (var (stretch, i) in stretches.Take(MaximumListedBlackStretches).Select((stretch, i) => (stretch, i)))
         {
             var before = stretch.BeforePts is { } beforePts ? $"last frame before {McpTime(index.Seconds(beforePts), beforePts)}"
                 : "starts at the beginning of the range";
             var after = stretch.AfterPts is { } afterPts ? $"first frame after {McpTime(index.Seconds(afterPts), afterPts)}"
                 : "runs to the end of the range";
+            var content = stretch.FaintFrames > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"faint picture in {stretch.FaintFrames} of {stretch.Frames} frames")
+                : "plain black";
             text.AppendLine(CultureInfo.InvariantCulture,
                 $"{i + 1}. {McpTime(index.Seconds(stretch.FirstPts), stretch.FirstPts)} - " +
-                $"{McpTime(index.Seconds(stretch.LastPts), stretch.LastPts)}, {stretch.Frames} frame(s); {before}; {after}");
+                $"{McpTime(index.Seconds(stretch.LastPts), stretch.LastPts)}, {stretch.Frames} frame(s), {content}; {before}; {after}");
         }
         if (stretches.Length > MaximumListedBlackStretches)
             text.AppendLine(CultureInfo.InvariantCulture,

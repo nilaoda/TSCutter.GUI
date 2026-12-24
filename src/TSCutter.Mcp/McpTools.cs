@@ -58,7 +58,7 @@ internal static partial class McpTools
         TSCutter helps cut the main content (TV episodes, variety shows) out of broadcast recordings.
         Suggested workflow:
         1. Call media_info to get the duration, the cut precision and, for broadcast recordings, the channel and EPG programmes when the file has them.
-        2. Call contact_sheet over the whole recording (about one frame every 30-60 seconds; interval sets the spacing directly) to tell main content from ads, openings, endings and previews. One image holds at most 60 frames, which covers 30-60 minutes at that spacing, so split a longer recording into several calls. Call black_frames over the recording (up to 30 minutes per call) to list the black frames, next to which programmes and breaks usually meet.
+        2. Call contact_sheet over the whole recording (about one frame every 30-60 seconds; interval sets the spacing directly) to tell main content from ads, openings, endings and previews. One image holds at most 60 frames, which covers about 30-59 minutes at that spacing because both the start and the end are sampled (0 to 3540 at an interval of 60 is 60 frames, 0 to 3600 is 61), so split a longer recording into several calls. Call black_frames over the recording (up to 30 minutes per call) to list the black frames, next to which programmes and breaks usually meet.
         3. Narrow each boundary with contact_sheet over shorter ranges, starting from the black frames near it. Finish every boundary with frames_around: pick the exact frame (or keyframe) there and pass its pts back in the clip, rather than a rounded time.
         4. Call write_clip_points (or write_project for a TSCutter project) with the clips to keep. The result includes a boundary check image with the frames on both sides of every boundary: look at each row, and if a boundary is wrong, fix it and write again with overwrite true. Then tell the user to review them in TSCutter (File > Import cut points, or open the project) before exporting; the result is a suggestion, not a final cut.
         5. Call export only when the user asks for it. read_project lists the clips of an existing project with their numbers and names, which export can choose from.
@@ -66,7 +66,7 @@ internal static partial class McpTools
         - Use only this server's tools for the whole job, from viewing frames to writing clips. Its times and pts are on this server's video timeline (0 is the first frame); times or frame numbers from other video tools, such as ffmpeg-based ones, usually count from somewhere else and must not be mixed in.
         - Each image is limited to about 1.2 megapixels, so tiles get smaller as frames are added: with 16:9 video, 24 frames give tiles about 290 px wide, where large on-screen text such as air-time captions is just legible, and 60 frames about 180 px, where only shapes and colours can be told apart. For more frames, split the time range into several calls.
         - To read small text such as corner captions, on-screen air times or logos, look at one or a few frames with a large tile_width, e.g. frames_around with before 0, after 0 and tile_width 960.
-        - Programmes and breaks usually meet at black frames or fades. black_frames lists every black frame in a range, and tiles that are (almost) entirely black are marked "black" in the text, so look around them first. Some boundaries have no black frame. A scene that is almost entirely black, such as a night shot lit by a single small lamp, counts as black too, so check both ends of a long black stretch; a dark scene that still shows more of the picture does not count and is not listed.
+        - Programmes and breaks usually meet at black frames or fades. black_frames lists every black frame in a range, and tiles that are (almost) entirely black are marked "black" in the text and drawn brightened, so look around them first. Some boundaries have no black frame. A scene that is almost entirely black, such as a night shot, counts as black too: black_frames then lists a "faint picture" and the brightened tiles show it. Such a scene usually belongs to the programme, so check both ends of a long black stretch and keep the scene when a programme opens or ends with it; a dark scene that still shows more of the picture does not count and is not listed.
         - frames_around shows at most 24 frames on each side (about one second at 25 fps). For a longer transition, use contact_sheet over a range of a few seconds.
         - Times are seconds on the video timeline (0 is the first frame), or HH:MM:SS.mmm. Tools list every frame with its seconds and its pts (presentation timestamp, an integer in the video stream's time base). To select exactly a listed frame, pass its pts back (frames_around pts, or start_pts/end_pts of a clip) instead of a time.
         - A clip keeps both its start frame and its end frame, like the in and out marks in TSCutter. With frame precision, a start time selects the first frame at or after it and an end time the last frame at or before it; a time copied from a tile label selects that tile's frame.
@@ -82,14 +82,14 @@ internal static partial class McpTools
             """{"type":"object","properties":{"path":{"type":"string","description":"Absolute path of the video file."}},"required":["path"]}""",
             readOnly: true),
         McpTool("contact_sheet", "TSCutter contact sheet",
-            "TSCutter: evenly samples frames between start and end and returns them as one grid image (JPEG), with the time of each tile listed in text and black frames marked.",
+            "TSCutter: evenly samples frames between start and end and returns them as one grid image (JPEG), with the time of each tile listed in text. Tiles that are almost entirely black are marked and drawn brightened, so that a dark scene can be told from a black break.",
             """
             {"type":"object","properties":{
               "path":{"type":"string","description":"Absolute path of the video file."},
               "start":{"type":["number","string"],"description":"Start time in seconds or HH:MM:SS.mmm. Default 0."},
               "end":{"type":["number","string"],"description":"End time in seconds or HH:MM:SS.mmm. Default: end of the video."},
               "count":{"type":"integer","minimum":1,"maximum":60,"description":"Number of frames. Default 24. Give either count or interval."},
-              "interval":{"type":["number","string"],"description":"Seconds between samples, in seconds or HH:MM:SS.mmm, instead of count: frames are taken at start, start + interval and so on up to end, at most 60 of them."},
+              "interval":{"type":["number","string"],"description":"Seconds between samples, in seconds or HH:MM:SS.mmm, instead of count: frames are taken at start, start + interval and so on up to and including end, at most 60 of them, so end can be at most 59 intervals after start."},
               "columns":{"type":"integer","minimum":1,"maximum":10,"description":"Tiles per row. Default: chosen to make the tiles as large as possible."},
               "tile_width":{"type":"integer","minimum":96,"maximum":960,"description":"Largest tile width in pixels. Default 320; use up to 960 with a few frames to read small text. Tiles are made smaller when needed so that the image stays within 1568x1568 pixels and about 1.2 megapixels."},
               "keyframes_only":{"type":"boolean","description":"Show the keyframe at or before each sample time instead of the frame at the time. Default false."}},
@@ -97,7 +97,7 @@ internal static partial class McpTools
             """,
             readOnly: true),
         McpTool("frames_around", "TSCutter frames around a time",
-            "TSCutter: consecutive frames (or keyframes) before and after a time as one grid image (JPEG), for choosing an exact cut point.",
+            "TSCutter: consecutive frames (or keyframes) before and after a time as one grid image (JPEG), for choosing an exact cut point. Black frames are marked and drawn brightened as in contact_sheet.",
             """
             {"type":"object","properties":{
               "path":{"type":"string","description":"Absolute path of the video file."},
@@ -111,7 +111,7 @@ internal static partial class McpTools
             """,
             readOnly: true),
         McpTool("black_frames", "TSCutter black frames",
-            "TSCutter: decodes every frame over a time range of up to 30 minutes and lists the stretches of (almost) entirely black frames, with the last frame before and the first frame after each, as candidates for boundaries between programmes and breaks. A scene that is almost entirely black, such as a night shot lit by a single small lamp, counts as black too, so a boundary can be at either end of a stretch; dark scenes that still show more of the picture are not listed. contact_sheet marks black tiles by the same rule on the scaled tile, so frames close to the limit can be marked differently there. No image; scanning takes roughly a few seconds per minute of HD video.",
+            "TSCutter: decodes every frame over a time range of up to 30 minutes and lists the stretches of (almost) entirely black frames, with the last frame before and the first frame after each, as candidates for boundaries between programmes and breaks. Each stretch is listed as plain black or with the number of frames that still show a faint picture: many such frames are a dark scene, usually part of the programme rather than a break, so a boundary can be at either end of a stretch; dark scenes that still show more of the picture are not listed. contact_sheet marks black tiles by the same rule on the scaled tile, so frames close to the limit can be marked differently there. No image; scanning takes roughly a few seconds per minute of HD video.",
             """
             {"type":"object","properties":{
               "path":{"type":"string","description":"Absolute path of the video file."},
@@ -142,7 +142,7 @@ internal static partial class McpTools
             ClipsSchema("Absolute path of the .tscut file to write.", project: true),
             readOnly: false),
         McpTool("read_project", "Read TSCutter project",
-            "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision, saved audio delay and export queue, and every timeline clip with its number, name, start and end, notes, whether it is selected for export and whether its boundaries still need checking. export takes these numbers and names.",
+            "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision, saved audio delay and export queue, and every timeline clip with its number, name, start and end (time and pts), notes, whether it is selected for export and whether its boundaries still need checking. export takes these numbers and names.",
             """{"type":"object","properties":{"file":{"type":"string","description":"Absolute path of the project (.tscut)."}},"required":["file"]}""",
             readOnly: true),
         McpTool("export", "Export with TSCutter",
@@ -617,7 +617,7 @@ internal static partial class McpTools
     {
         // 解码不了的画面（例如录像末尾不完整的一帧）记为 null，画成打叉的格子，其余画面照常返回。
         var tiles = new List<Frame?>(frames.Count);
-        bool[] black;
+        string[] black;
         using var status = McpProgress.Open();
         SheetLayout? planned = null;
         byte[] jpeg;
@@ -649,7 +649,7 @@ internal static partial class McpTools
                     : $"None of the {frames.Count} frames from {McpClock(index.Seconds(frames[0].Pts))} to " +
                       $"{McpClock(index.Seconds(frames[^1].Pts))} could be decoded; the recording may be damaged there.");
             var layout = planned.Value;
-            black = tiles.Select(tile => tile is not null && ContactSheet.IsBlack(tile)).ToArray();
+            black = tiles.Select(BrightenIfBlack).ToArray();
             jpeg = ContactSheet.Compose(tiles, layout.Columns, layout.TileWidth, layout.TileHeight, SheetQuality,
                 labels: frames.Select((frame, i) => $"{i + 1} {McpClock(index.Seconds(frame.Pts))}").ToArray());
         }
@@ -673,12 +673,14 @@ internal static partial class McpTools
         {
             var seconds = index.Seconds(frames[i].Pts);
             var marks = (frames[i].KeyFrame ? ", keyframe" : "") + (center?.Pts == frames[i].Pts ? ", requested time" : "") +
-                        (black[i] ? ", black" : "") +
+                        black[i] +
                         (tiles[i] is not null ? "" : IsLastFrame(index, frames[i])
                             ? ", could not be decoded: incomplete last frame of the recording" : ", could not be decoded");
             text.AppendLine(CultureInfo.InvariantCulture,
                 $"{i + 1}. {McpClock(seconds)} ({McpSeconds(seconds)} s, pts {frames[i].Pts}{marks})");
         }
+        if (black.Any(mark => mark.Length > 0))
+            text.AppendLine(BlackTileNote);
         return new CallToolResult
         {
             Content = [ImageContentBlock.FromBytes(jpeg, "image/jpeg"), new TextContentBlock { Text = text.ToString() }]
@@ -694,6 +696,23 @@ internal static partial class McpTools
           "incomplete frame; this does not mean the recording is damaged. End a clip on an earlier frame."
         : string.Create(CultureInfo.InvariantCulture,
             $"{failed} frame(s) could not be decoded and are drawn as crossed-out tiles; the recording may be damaged there. Do not place a boundary on them.");
+
+    /// <summary>
+    /// 几乎全黑的格子就地提亮，让暗画面看得出来，并返回写在该格文字中的标记：黑场，或隐约有画面；其他格子不变，返回空文本。
+    /// </summary>
+    private static string BrightenIfBlack(Frame? tile)
+    {
+        if (tile is null || !ContactSheet.IsBlack(tile))
+            return "";
+        var faint = ContactSheet.HasFaintPicture(tile);
+        ContactSheet.Brighten(tile);
+        return faint ? ", black with a faint picture" : ", black";
+    }
+
+    /// <summary>有格子标为黑场时附在文字中的说明。</summary>
+    private const string BlackTileNote =
+        "Tiles marked black are almost entirely black and are drawn brightened: a real black break still shows nothing but perhaps a logo, " +
+        "while a dark scene of the programme shows its picture. Do not cut a dark scene off as if it were a black break.";
 
     private static bool IsLastFrame(MediaClipIndex index, ClipFrame frame) => index.FrameAtOrAfter(frame.Pts + 1) is null;
 

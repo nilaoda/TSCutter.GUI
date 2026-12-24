@@ -468,6 +468,45 @@ public sealed class McpServerTests : IDisposable
     }
 
     /// <summary>
+    /// 几乎全黑的画面中：全黑、噪声和台标不算有画面，成片的微亮像素算；提亮后微亮处看得出来，纯黑仍是纯黑。
+    /// </summary>
+    [FFmpegMediaFact]
+    public unsafe void DarkScenesAreToldFromBlackFramesAndBrightened()
+    {
+        LoadFFmpeg();
+        Assert.False(HasFaintPicture(0, 0, 0));
+        Assert.False(HasFaintPicture(6, 0, 0));
+        Assert.False(HasFaintPicture(0, 0xff, 2));
+        Assert.True(HasFaintPicture(0, 20, 5));
+        Assert.True(HasFaintPicture(20, 0, 0));
+
+        using var frame = Create(0, 20, 5);
+        ContactSheet.Brighten(frame);
+        var stride = frame.Linesize[0];
+        var brightened = new Span<byte>(frame.Data[0], stride * 50);
+        Assert.InRange(brightened[0], 75, 85);
+        Assert.Equal(0, brightened[49 * stride + 99 * 4]);
+
+        static bool HasFaintPicture(byte level, byte content, int percent)
+        {
+            using var frame = Create(level, content, percent);
+            Assert.True(ContactSheet.IsBlack(frame));
+            return ContactSheet.HasFaintPicture(frame);
+        }
+
+        // 100×50 的 BGRA 画面：底色为灰度 level，前 percent% 的像素为灰度 content。
+        static Frame Create(byte level, byte content, int percent)
+        {
+            var created = Frame.CreateVideo(100, 50, AVPixelFormat.AV_PIX_FMT_BGRA);
+            var line = created.Linesize[0];
+            var pixels = new Span<byte>(created.Data[0], line * 50);
+            for (var i = 0; i < 100 * 50; i++)
+                pixels.Slice(i / 100 * line + i % 100 * 4, 4).Fill(i < 100 * 50 * percent / 100 ? content : level);
+            return created;
+        }
+    }
+
+    /// <summary>
     /// 网格图按间隔取样：从起点每隔固定秒数取一张，直到终点；几乎全黑的画面标为黑场。素材 2–3 秒全黑（右上角有小台标），
     /// 前后各有淡出、淡入，淡变中看得出内容的画面和正常画面都不标。
     /// </summary>
@@ -487,6 +526,11 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal(4, tiles[^1].Seconds, 3);
         Assert.All(tiles.Where(tile => tile.Seconds is > 2.1 and < 2.9), tile => Assert.True(tile.Black, $"{tile.Seconds}"));
         Assert.All(tiles.Where(tile => tile.Seconds is < 1.5 or > 3.5), tile => Assert.False(tile.Black, $"{tile.Seconds}"));
+        // 真正的黑场不标成隐约有画面；有黑场时说明这些格子提亮过，没有时不说明。
+        Assert.Matches(@"\(2\.6 s, pts \d+(, keyframe)?, black\)", text);
+        Assert.Contains("drawn brightened", text);
+        Assert.DoesNotContain("drawn brightened", Text(await CallAsync("contact_sheet",
+            new { path = Fixture("black-break.ts"), start = 4, end = 5, count = 4 })));
     }
 
     [FFmpegMediaFact]
@@ -496,7 +540,7 @@ public sealed class McpServerTests : IDisposable
         var text = Text(await CallAsync("black_frames", new { path = Fixture("black-break.ts") })).ReplaceLineEndings("\n");
         Assert.Matches(@"^Scanned 1\d\d frames from 00:00:00\.000 to 00:00:06\.\d{3}: 1 stretch\(es\) of black frames", text);
         var stretch = Regex.Match(text,
-            @"^1\. \S+ \(([\d.]+) s, pts (\d+)\) - \S+ \(([\d.]+) s, pts \d+\), (\d+) frame\(s\); " +
+            @"^1\. \S+ \(([\d.]+) s, pts (\d+)\) - \S+ \(([\d.]+) s, pts \d+\), (\d+) frame\(s\), (?:plain black|faint picture in \d of \d+ frames); " +
             @"last frame before \S+ \(([\d.]+) s, pts \d+\); first frame after \S+ \(([\d.]+) s, pts \d+\)$",
             RegexOptions.Multiline);
         Assert.True(stretch.Success, text);
@@ -531,6 +575,8 @@ public sealed class McpServerTests : IDisposable
             [new McpTools.BlackStretch(1, 1, 1, null, 2), new McpTools.BlackStretch(3, 4, 2, 2, 5), new McpTools.BlackStretch(6, 6, 1, 5, null)],
             McpTools.BlackStretches([new(1, true), new(2, false), new(3, true), new(4, true), new(5, false), new(6, true)]));
         Assert.Empty(McpTools.BlackStretches([new(1, false), new(2, false)]));
+        Assert.Equal([new McpTools.BlackStretch(1, 3, 3, null, 4, FaintFrames: 2)],
+            McpTools.BlackStretches([new(1, true, true), new(2, true), new(3, true, true), new(4, false)]));
     }
 
     [Fact]

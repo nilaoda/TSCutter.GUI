@@ -9,9 +9,12 @@ using TSCutter.Core.Editing;
 
 namespace TSCutter.FFmpeg.Editing.Export;
 
-/// <summary>时间线上的一个片段。<see cref="Number"/> 从 1 起，与按序号选择片段时一致；<see cref="End"/> 为 null 表示到文件结尾。</summary>
-internal sealed record ProjectSummaryClip(int Number, string Name, string Notes, double Start, double? End, bool Selected,
-    bool NeedsReview);
+/// <summary>
+/// 时间线上的一个片段。<see cref="Number"/> 从 1 起，与按序号选择片段时一致。<see cref="StartPts"/> 和 <see cref="EndPts"/>
+/// 是保留的第一帧和最后一帧在视频流时间基下的 PTS；到文件结尾的片段 <see cref="End"/> 与 <see cref="EndPts"/> 为 null。
+/// </summary>
+internal sealed record ProjectSummaryClip(int Number, string Name, string Notes, double Start, double? End, long StartPts,
+    long? EndPts, bool Selected, bool NeedsReview);
 
 /// <summary>导出队列中的一项：目标（保存的路径或生成的文件名）、来源及是否可用、是否帧精确；来源是光盘时 <see cref="Disc"/> 为所选标题。</summary>
 internal sealed record ProjectSummaryQueueItem(int Number, string Output, string SourcePath, bool SourceAvailable,
@@ -50,8 +53,8 @@ internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bo
         var clips = project.Source is null
             ? []
             : project.Clips.Select((clip, index) => new ProjectSummaryClip(index + 1, ProjectExportPlanner.ClipName(clip),
-                clip.Notes ?? "", clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime, clip.IsSelected,
-                clip.NeedsBoundaryReview)).ToArray();
+                clip.Notes ?? "", clip.StartTime, clip.EndPosition < 0 ? null : clip.EndTime,
+                clip.StartPts, clip.EndPosition < 0 ? null : clip.EndPts, clip.IsSelected, clip.NeedsBoundaryReview)).ToArray();
         var queue = project.Queue.Select((item, index) => new ProjectSummaryQueueItem(index + 1,
             item.OutputFilePath.Length > 0 ? item.OutputFilePath : item.GeneratedFileName, item.Source.Path,
             Available(item.Source), item.FrameAccurate is not null, item.Source.Disc)).ToArray();
