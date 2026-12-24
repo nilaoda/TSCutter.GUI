@@ -233,13 +233,13 @@ public sealed class ProjectRecoveryWorkflowTests
                 Assert.Null(await edit);
                 entries.IsEditing = false;
 
-                // 模拟主窗口打开光盘的情况。恢复文件应只保存合并队列，不包含光盘源和主窗口片段。
+                // 主窗口打开的是光盘标题时，恢复文件同样保存来源、标题和片段。
                 typeof(MainWindowViewModel).GetField("_discInput", Private)!.SetValue(first,
                     new DiscInput(DiscKind.Dvd, "disc", 1, 1, TimeSpan.FromMinutes(1), []));
                 await first.Project.Recovery.SaveAsync();
                 snapshot = ProjectRecoveryStore.Read(first.Project.Recovery.Store.OwnFilePath).Project;
-                Assert.Null(snapshot.Source);
-                Assert.Empty(snapshot.Clips);
+                Assert.Equal((DiscKind.Dvd, 1), (snapshot.Source!.Disc!.Kind, snapshot.Source.Disc.Title));
+                Assert.Single(snapshot.Clips);
                 Assert.Single(snapshot.Joiner!.Entries);
 
                 await first.CloseVideoClickCommand.ExecuteAsync(null);

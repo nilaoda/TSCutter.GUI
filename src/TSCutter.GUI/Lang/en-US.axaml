@@ -1602,7 +1602,6 @@
     <x:String x:Key="String.Disc.NotDiscError">The source is not a recognizable DVD/Blu-ray video disc (it may be damaged or lack a video disc structure): {0}</x:String>
     <x:String x:Key="String.Disc.ExportBoundary">The playlist joins another clip inside a GOP at the time below, so it cannot be joined safely without re-encoding. Keep the export range on one side of this time.</x:String>
     <x:String x:Key="String.Disc.OpenFailed">Opening the disc title failed: {0}</x:String>
-    <x:String x:Key="String.Disc.ProjectUnsupported">Disc sources cannot be saved into project files yet.</x:String>
     <x:String x:Key="String.Disc.KindBluRay">Blu-ray</x:String>
     <x:String x:Key="String.Disc.KindDvd">DVD</x:String>
     <x:String x:Key="String.Disc.InfoText">{0} title {1} · {2}</x:String>

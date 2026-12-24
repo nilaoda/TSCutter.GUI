@@ -4,14 +4,17 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Classic.CommonControls.Dialogs;
+using TSCutter.Core.Discs;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
+using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Application;
 using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.ViewModels.Editing.Export;
 using TSCutter.GUI.ViewModels.Editing.Projects;
+using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.ViewModels;
 
@@ -24,7 +27,6 @@ public partial class MainWindowViewModel : IProjectWorkspace
     // 未打开文件时在黑色预览区显示打开提示，打开或加载中隐藏。
     public bool ShowRecentStartPage => !HasCurrentFile && !Preview.IsLoading;
 
-    bool IProjectWorkspace.IsDiscVideo => _discInput is not null;
     JoinerQueue IProjectWorkspace.JoinerEntries => _joinerEntries;
     bool IProjectWorkspace.IsJoinerBusy => _joinerWindow is { IsBusy: true };
     IReadOnlyList<PickedClip> IProjectWorkspace.ProjectClips => _joinerEdit is { } draft ? draft.Clips : Clips;
@@ -73,7 +75,7 @@ public partial class MainWindowViewModel : IProjectWorkspace
               ExportQueue.Items.Any(item => item.FrameAccurate is not null) ? 5 : 4,
         CutMode = cutMode,
         ClipMode = listMode,
-        Source = IsVideoInitialized ? new ProjectSource { Path = VideoPath } : null,
+        Source = IsVideoInitialized ? new ProjectSource { Path = VideoPath, Disc = CaptureDisc() } : null,
         PreviewSelection = IsVideoInitialized ? Preview.StreamSelection : null,
         ExportCurrentProgramOnly = ExportCurrentProgramOnly,
         RemuxSettings = Format.Remux?.Snapshot(),
@@ -92,20 +94,42 @@ public partial class MainWindowViewModel : IProjectWorkspace
         TimelineViewStart = includeNavigation ? Preview.TimelineViewport.ViewStart : 0
     };
 
+    private ProjectDisc? CaptureDisc() => _discInput is { } disc && Preview.Video is { } video
+        ? ProjectDisc.From(disc, video.FirstKeyFrameSeconds, video.FirstFramePts) : null;
+
     async Task<bool> IProjectWorkspace.InstallProjectAsync(CutterProject project, string openFailed)
     {
+        if (WebUiSession.Current is not null && CutterProjectFile.HasDiscSources(project))
+        {
+            await MainWindowMessages.ShowAsync(LocalizationManager.Instance.String_WebUi_DiscUnavailable,
+                LocalizationManager.Instance.String_Error, MessageBoxIcon.Error);
+            return false;
+        }
         if (project.Source is not null)
         {
             VideoInstance? prepared = null;
+            (DiscInput Input, DiscTitleInfo Title)? disc = null;
             Preview.IsLoading = true;
             NotifyVideoCapabilityChanged();
             try
             {
-                prepared = Preview.CreateVideo(project.Source.Path, project.PreviewSelection,
+                if (project.Source.Disc is { } saved)
+                {
+                    disc = await FindDiscTitleAsync(project.Source.Path, saved);
+                    // 导出任务与预览共用这次扫描得到的标题。
+                    project.Source.Path = disc.Value.Input.SourcePath;
+                    project.AttachDiscs(disc.Value.Input);
+                }
+                prepared = Preview.CreateVideo(project.Source.Path, project.PreviewSelection, disc?.Input,
                     preferHardware: _configService.CurrentConfig.PreferHardwareDecoding);
                 await prepared.InitVideoAsync();
                 if (project.Clips.Count > 0 && !prepared.CanClip)
                     throw new InvalidDataException("Clips require a supported TS, M2TS, MP4 or MKV source file.");
+            }
+            catch (OperationCanceledException)
+            {
+                prepared?.Dispose();
+                return false;
             }
             catch (Exception exception)
             {
@@ -119,8 +143,8 @@ public partial class MainWindowViewModel : IProjectWorkspace
                 Preview.IsLoading = false;
                 NotifyVideoCapabilityChanged();
             }
-            _discInput = null;
-            _discTitleInfo = null;
+            _discInput = disc?.Input;
+            _discTitleInfo = disc?.Title;
             VideoPath = project.Source.Path;
             if (!await LoadVideoAsync(prepared))
                 return false;
@@ -136,12 +160,27 @@ public partial class MainWindowViewModel : IProjectWorkspace
         return true;
     }
 
+    /// <summary>重新扫描光盘，取得工程保存的标题及其章节。光盘内容已按指纹核对，正常情况下总能找到。</summary>
+    private async Task<(DiscInput Input, DiscTitleInfo Title)> FindDiscTitleAsync(string path, ProjectDisc saved)
+    {
+        var scan = await ExportPreparation.RunAsync((_, token) => DiscScanService.ScanAsync(path, token),
+            caption: LocalizationManager.Instance.String_Disc_Scanning);
+        for (var index = 0; index < scan.Inputs.Length; index++)
+        {
+            var input = scan.Inputs[index];
+            if (input.Kind == saved.Kind && input.TitleNumber == saved.Title && input.Angle == saved.Angle)
+                return (input, scan.Titles[index]);
+        }
+        throw new InvalidDataException("The saved title was not found on the disc.");
+    }
+
     internal async Task RestoreProjectAsync(CutterProject project)
     {
         ApplyExportCurrentProgramOnly(project.ExportCurrentProgramOnly);
         CutMode.Apply(project.CutMode);
         ClipMode = project.ClipMode;
-        var currentSourceLength = project.Source is null ? 0 : new FileInfo(project.Source.Path).Length;
+        var currentSourceLength = project.Source is null ? 0
+            : project.Source.Disc is not null ? project.Source.Length : new FileInfo(project.Source.Path).Length;
         foreach (var saved in project.Clips)
         {
             Clips.Add(ProjectClipMapper.FromProject(saved, project.Source!, currentSourceLength, Preview.DurationMax,

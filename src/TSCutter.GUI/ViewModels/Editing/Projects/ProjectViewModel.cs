@@ -12,8 +12,10 @@ using CommunityToolkit.Mvvm.Input;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.FileSystem;
 using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
+using TSCutter.Core.Discs;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
@@ -79,9 +81,6 @@ public sealed partial class ProjectViewModel : ObservableObject
     /// <summary>有可以写入工程的内容。</summary>
     internal bool HasContent => workspace.IsVideoInitialized || workspace.ExportQueue.Count > 0 || HasJoinerEntries || CanSaveClearedJoiner;
 
-    internal bool HasDiscSources => workspace.IsDiscVideo || workspace.ExportQueue.Items.Any(item =>
-        item.RemuxSettings?.Disc is not null || item.FrameAccurate?.Disc is not null);
-
     // 仅含合并队列的工程在清空队列后仍可保存；新建的空工作区不能保存。
     private bool CanSaveClearedJoiner => !workspace.IsVideoInitialized && workspace.ExportQueue.Count == 0 && !HasJoinerEntries &&
         (IsRecovered || FilePath is not null && savedJoinerState is not null);
@@ -127,6 +126,8 @@ public sealed partial class ProjectViewModel : ObservableObject
             project.Version = Math.Max(project.Version, 7);
         if (CutterProjectFile.RequiresContainerVersion(project))
             project.Version = Math.Max(project.Version, 8);
+        if (CutterProjectFile.HasDiscSources(project))
+            project.Version = Math.Max(project.Version, 9);
         return project;
     }
 
@@ -211,7 +212,13 @@ public sealed partial class ProjectViewModel : ObservableObject
             savedJoinerState = null;
             IsRecovered = true;
             if (projectPath is null && project.Source is not null)
-                recentItems.Record(new RecentItem { Kind = RecentItemKind.Video, Path = project.Source.Path });
+                recentItems.Record(project.Source.Disc is { } disc
+                    ? new RecentItem
+                    {
+                        Kind = RecentItemKind.Disc, Path = project.Source.Path, DiscKind = disc.Kind,
+                        DiscInputPath = project.Source.Path, DiscTitle = disc.Title
+                    }
+                    : new RecentItem { Kind = RecentItemKind.Video, Path = project.Source.Path });
             return true;
         }
         MarkSaved();
@@ -234,10 +241,9 @@ public sealed partial class ProjectViewModel : ObservableObject
         while (attempt.SourcePath is { } sourcePath)
         {
             var nearby = projectFolder is null ? null
-                : Path.Combine(projectFolder, CutterProjectService.GetSourceFileName(sourcePath));
+                : CutterProjectFile.FindNearby(projectFolder, sourcePath, attempt.IsDiscFolder);
             string location;
-            if (nearby is not null && !attempt.ContentsChanged && !sourceLocations.ContainsKey(sourcePath) &&
-                File.Exists(nearby) && !MediaFileUtil.PathsEqual(nearby, sourcePath))
+            if (nearby is not null && !attempt.ContentsChanged && !sourceLocations.ContainsKey(sourcePath))
             {
                 location = nearby;
             }
@@ -250,15 +256,9 @@ public sealed partial class ProjectViewModel : ObservableObject
                     return null;
                 // 没有工程文件时（从视频开始的恢复内容）从原源文件所在的文件夹开始，文件夹也不在时由系统决定。
                 var startFolder = projectFolder ?? ExistingFolderOf(sourcePath);
-                var selected = await dialogs.ShowOpenFilesDialogAsync(workspace, new OpenFileDialogSettings
-                {
-                    Title = LocalizationManager.Instance.String_Project_SourceLocate,
-                    SuggestedStartLocation = startFolder is null ? null : new DesktopDialogStorageFolder(startFolder),
-                    Filters = VideoFileFilters.Open
-                });
-                if (selected.Count == 0)
+                if (await PickSourceAsync(startFolder, attempt.IsDiscFolder) is not { } picked)
                     return null;
-                location = selected[0].LocalPath;
+                location = picked;
                 DialogFolderMemory.Shared.RememberImport(location);
             }
             sourceLocations[sourcePath] = location;
@@ -266,7 +266,27 @@ public sealed partial class ProjectViewModel : ObservableObject
         }
         return attempt.Project;
 
-        async Task<(CutterProject? Project, string? SourcePath, bool ContentsChanged)> TryLoadAsync()
+        async Task<string?> PickSourceAsync(string? startFolder, bool isDiscFolder)
+        {
+            var start = startFolder is null ? null : new DesktopDialogStorageFolder(startFolder);
+            if (isDiscFolder)
+            {
+                var folder = await dialogs.ShowOpenFolderDialogAsync(workspace, new OpenFolderDialogSettings
+                {
+                    Title = LocalizationManager.Instance.String_Project_SourceLocate, SuggestedStartLocation = start
+                });
+                // 与打开光盘文件夹相同，选中 VIDEO_TS 或 BDMV 时使用上一级文件夹。
+                return folder?.Path is null ? null : DiscScanService.GetDirectoryRoot(folder.Path.LocalPath) ?? folder.Path.LocalPath;
+            }
+            var files = await dialogs.ShowOpenFilesDialogAsync(workspace, new OpenFileDialogSettings
+            {
+                Title = LocalizationManager.Instance.String_Project_SourceLocate, SuggestedStartLocation = start,
+                Filters = VideoFileFilters.Open
+            });
+            return files.Count == 0 ? null : files[0].LocalPath;
+        }
+
+        async Task<(CutterProject? Project, string? SourcePath, bool ContentsChanged, bool IsDiscFolder)> TryLoadAsync()
         {
             try
             {
@@ -274,16 +294,16 @@ public sealed partial class ProjectViewModel : ObservableObject
                     ? await CutterProjectService.LoadAsync(projectPath!, sourceLocations: sourceLocations)
                     : await Task.Run(() => CutterProjectService.Prepare(
                         ProjectRecoveryStore.Read(recoveryPath).Project, sourceLocations));
-                return (project, null, false);
+                return (project, null, false, false);
             }
             catch (FileNotFoundException missing) when (missing.FileName is not null &&
                                                        !MediaFileUtil.PathsEqual(missing.FileName, recoveryPath ?? projectPath!))
             {
-                return (null, missing.FileName, false);
+                return (null, missing.FileName, false, missing is ProjectDiscFolderMissingException);
             }
             catch (ProjectSourceChangedException changed)
             {
-                return (null, changed.SourcePath, true);
+                return (null, changed.SourcePath, true, changed.IsDiscFolder);
             }
         }
 
@@ -301,9 +321,8 @@ public sealed partial class ProjectViewModel : ObservableObject
         }
     }
 
-    // 首版不支持把 ISO 来源与所选标题写入工程文件，避免只存路径而丢失标题。
     private bool CanSave => !workspace.IsLoadingVideo && !workspace.JoinerEntries.IsEditing && !workspace.IsEditingJoinerEntry &&
-        !HasDiscSources && HasContent;
+        HasContent;
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SaveAsync() => await SaveCoreAsync(saveAs: false);
@@ -315,12 +334,6 @@ public sealed partial class ProjectViewModel : ObservableObject
     {
         if (workspace.IsEditingJoinerEntry)
             return false;
-        if (HasDiscSources)
-        {
-            await MainWindowMessages.ShowAsync(LocalizationManager.Instance.String_Disc_ProjectUnsupported,
-                LocalizationManager.Instance.String_Project_Save, MessageBoxIcon.Warning);
-            return false;
-        }
         var path = saveAs ? null : FilePath;
         if (path is not null && !MediaFileAccess.Current.AllowsOutput(path))
             path = null;
@@ -349,7 +362,7 @@ public sealed partial class ProjectViewModel : ObservableObject
             if (result?.Path is null)
                 return false;
             path = result.Path.LocalPath;
-            if (workspace.IsEditingJoinerEntry || HasDiscSources)
+            if (workspace.IsEditingJoinerEntry)
                 return false;
         }
 
@@ -407,7 +420,9 @@ public sealed partial class ProjectViewModel : ObservableObject
     {
         var name = FilePath is not null
             ? Path.GetFileNameWithoutExtension(FilePath)
-            : string.IsNullOrEmpty(workspace.VideoPath) ? "TSCutter" : Path.GetFileNameWithoutExtension(workspace.VideoPath);
+            : string.IsNullOrEmpty(workspace.VideoPath) ? "TSCutter"
+            : Directory.Exists(workspace.VideoPath) ? Path.GetFileName(workspace.VideoPath) // 光盘文件夹名称中的点不是扩展名。
+            : Path.GetFileNameWithoutExtension(workspace.VideoPath);
         while (name.EndsWith(".tscut", StringComparison.OrdinalIgnoreCase))
             name = name[..^".tscut".Length];
         return string.IsNullOrWhiteSpace(name) ? "TSCutter" : name;
@@ -445,6 +460,8 @@ public sealed partial class ProjectViewModel : ObservableObject
             LocalizationManager.Instance.String_Project_SourceChanged, changed.SourcePath),
         FileNotFoundException missing when missing.FileName is not null => string.Format(
             LocalizationManager.Instance.String_Project_SourceMissing, missing.FileName),
+        DiscScanException => DiscScanService.DescribeFailure(exception),
+        DiscOpenException open => string.Format(LocalizationManager.Instance.String_Disc_OpenFailed, open.Message),
         InvalidDataException or System.Text.Json.JsonException =>
             LocalizationManager.Instance.String_Project_Invalid,
         _ => exception.Message

@@ -168,7 +168,9 @@ internal sealed class ClipExportPreflight
     public static FrameAccurateSupport CheckFrameAccurateSupport(FrameAccurateExportRequest request, CancellationToken token)
     {
         var first = request.Segments[0];
-        using var input = MediaInputFile.Open(first.SourcePath, () => token.IsCancellationRequested);
+        using var input = first.Settings.Disc is { } disc
+            ? InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested)
+            : MediaInputFile.Open(first.SourcePath, () => token.IsCancellationRequested);
         input.LoadStreamInfo();
         return FrameAccurateExportService.CheckSupport(input, first.Settings.VideoIndex, first.Settings.StreamIndices,
             first.Settings.Container);

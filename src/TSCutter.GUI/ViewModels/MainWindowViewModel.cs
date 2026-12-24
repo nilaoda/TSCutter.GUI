@@ -1247,7 +1247,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     }
 
     // 光盘镜像和目录先经 libbluray/libdvdread 枚举标题，
-    // 用户选择标题后再打开预览。光盘来源与标题选择不写入工程文件。
+    // 用户选择标题后再打开预览。
     private async Task OpenDiscAsync(string sourcePath, RecentItem? previous = null)
     {
         if (WebUiSession.Current is not null)

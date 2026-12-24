@@ -1,8 +1,10 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TSCutter.Core.Discs;
 using TSCutter.Core.Editing;
 
 namespace TSCutter.FFmpeg.Editing.Export;
@@ -11,17 +13,24 @@ namespace TSCutter.FFmpeg.Editing.Export;
 internal sealed record ProjectSummaryClip(int Number, string Name, string Notes, double Start, double? End, bool Selected,
     bool NeedsReview);
 
-/// <summary>导出队列中的一项：目标（保存的路径或生成的文件名）、来源及是否可用、是否帧精确。</summary>
+/// <summary>导出队列中的一项：目标（保存的路径或生成的文件名）、来源及是否可用、是否帧精确；来源是光盘时 <see cref="Disc"/> 为所选标题。</summary>
 internal sealed record ProjectSummaryQueueItem(int Number, string Output, string SourcePath, bool SourceAvailable,
-    bool FrameAccurate);
+    bool FrameAccurate, ProjectDisc? Disc);
 
 /// <summary>
 /// 工程的内容摘要：源文件及是否可用、保留或删除模式、剪辑方式、时间线上的片段、合并条目数与导出队列。
 /// 只读取工程文件，不打开来源；来源在原位置或工程文件夹中有同名文件时算作可用。没有时间线的工程 <see cref="SourcePath"/> 为 null。
+/// 来源是 DVD 或蓝光时 <see cref="Disc"/> 为所选标题。
 /// </summary>
 internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bool SourceAvailable, bool Remove,
-    bool FrameAccurate, IReadOnlyList<ProjectSummaryClip> Clips, int JoinerEntries, IReadOnlyList<ProjectSummaryQueueItem> Queue)
+    bool FrameAccurate, IReadOnlyList<ProjectSummaryClip> Clips, int JoinerEntries, IReadOnlyList<ProjectSummaryQueueItem> Queue,
+    ProjectDisc? Disc)
 {
+    /// <summary>光盘类型与标题：DVD 为标题号，蓝光为播放列表文件名。</summary>
+    public static string DescribeDisc(ProjectDisc disc) => disc.Kind == DiscKind.Dvd
+        ? string.Create(CultureInfo.InvariantCulture, $"DVD {disc.Title}")
+        : string.Create(CultureInfo.InvariantCulture, $"Blu-ray {disc.Title:D5}.mpls");
+
     public int SelectedClips => Clips.Count(clip => clip.Selected);
 
     /// <summary>读取工程文件；文件过大或内容无效时抛出 <see cref="InvalidDataException"/> 或 JSON 异常。</summary>
@@ -34,8 +43,8 @@ internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bo
         CutterProjectFile.Validate(project, checkSourceFiles: false);
 
         var folder = Path.GetDirectoryName(projectPath)!;
-        bool Available(ProjectSource source) => File.Exists(source.Path) ||
-                                                File.Exists(Path.Combine(folder, Path.GetFileName(source.Path)));
+        bool Available(ProjectSource source) => CutterProjectFile.SourceExists(source, source.Path) ||
+            CutterProjectFile.FindNearby(folder, source.Path, source.Disc is { IsFolder: true }) is not null;
 
         var clips = project.Source is null
             ? []
@@ -44,9 +53,9 @@ internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bo
                 clip.NeedsBoundaryReview)).ToArray();
         var queue = project.Queue.Select((item, index) => new ProjectSummaryQueueItem(index + 1,
             item.OutputFilePath.Length > 0 ? item.OutputFilePath : item.GeneratedFileName, item.Source.Path,
-            Available(item.Source), item.FrameAccurate is not null)).ToArray();
+            Available(item.Source), item.FrameAccurate is not null, item.Source.Disc)).ToArray();
         return new ProjectSummary(projectPath, project.Source?.Path, project.Source is { } source && Available(source),
             project.ClipMode == ClipListMode.Remove, project.CutMode == ClipCutMode.FrameAccurate, clips,
-            project.Joiner?.Entries.Count ?? 0, queue);
+            project.Joiner?.Entries.Count ?? 0, queue, project.Source?.Disc);
     }
 }

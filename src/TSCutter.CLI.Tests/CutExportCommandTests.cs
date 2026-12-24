@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using TSCutter.Core.Discs;
 using TSCutter.Core.Editing;
 using Xunit;
 
@@ -97,6 +98,45 @@ public sealed class CutExportCommandTests : IDisposable
         var summary = (await RunAsync(ExitCodes.Success, "export", projectPath)).Output.Report();
         Assert.Equal(1, summary.Number("joiner_entries"));
         Assert.Empty(summary.Rows("queue"));
+    }
+
+    [Fact]
+    public async Task DiscProjectsShowTheirTitleAndKeepTheirFormat()
+    {
+        var disc = Output("movie");
+        var project = Output("disc.tscut");
+        WriteDiscProject(project, disc);
+        var report = (await RunAsync(ExitCodes.Success, "project", project)).Output.Report();
+        Assert.Equal(("dvd", 2), (report.GetProperty("disc").GetProperty("type").GetString(), report.GetProperty("disc").GetProperty("title").GetInt32()));
+        Assert.True(report.GetProperty("source_available").GetBoolean());
+        Assert.Contains(".vob", (await RunAsync(ExitCodes.InvalidArguments, "export", project, "-o", Output("a.mkv"))).Error);
+
+        Directory.Delete(disc, recursive: true);
+        report = (await RunAsync(ExitCodes.Success, "project", project)).Output.Report();
+        Assert.False(report.GetProperty("source_available").GetBoolean());
+        Assert.Contains(disc, (await RunAsync(ExitCodes.FileError, "export", project, "-o", Output("a.vob"))).Error);
+        AssertOnlyFiles("disc.tscut");
+    }
+
+    /// <summary>写出来源为 DVD 文件夹的工程；文件夹只有结构，不能播放。</summary>
+    internal static void WriteDiscProject(string path, string disc)
+    {
+        var structure = Directory.CreateDirectory(Path.Combine(disc, "VIDEO_TS")).FullName;
+        File.WriteAllBytes(Path.Combine(structure, "VIDEO_TS.IFO"), new byte[2048]);
+        File.WriteAllBytes(Path.Combine(structure, "VTS_01_1.VOB"), new byte[20_000]);
+        var project = new CutterProject
+        {
+            Version = 9,
+            Source = new ProjectSource
+            {
+                Path = disc, Disc = ProjectDisc.From(new DiscInput(DiscKind.Dvd, disc, 2, 1, TimeSpan.FromSeconds(60), []))
+            },
+            RemuxSettings = new RemuxExportSettings { Container = "vob", StreamIndices = [0] },
+            Clips = [new ProjectClip { StartTime = 1, EndTime = 5, StartPosition = 14, EndPosition = 14, IsSelected = true }]
+        };
+        CutterProjectFile.PopulateSources(project);
+        project.AttachDiscs();
+        File.WriteAllText(path, CutterProjectFile.Serialize(project));
     }
 
     [Fact]

@@ -1602,7 +1602,6 @@
     <x:String x:Key="String.Disc.NotDiscError">无法识别为 DVD/蓝光视频光盘（来源可能损坏或缺少光盘结构）：{0}</x:String>
     <x:String x:Key="String.Disc.ExportBoundary">播放列表在以下时间点从 GOP 中间接入另一片段，无法直接无损拼接。请将导出范围限制在此时间点的一侧。</x:String>
     <x:String x:Key="String.Disc.OpenFailed">打开光盘标题失败：{0}</x:String>
-    <x:String x:Key="String.Disc.ProjectUnsupported">光盘来源暂不支持保存工程文件。</x:String>
     <x:String x:Key="String.Disc.KindBluRay">蓝光</x:String>
     <x:String x:Key="String.Disc.KindDvd">DVD</x:String>
     <x:String x:Key="String.Disc.InfoText">{0} 标题 {1} · {2}</x:String>

@@ -460,7 +460,9 @@ Items are then written one after another. If one fails or is cancelled, the item
 
 Sources moved together with the project are found in the project folder by file name and must match the saved fingerprint.
 
-Discs, the remote workspace and interactive confirmations remain in the desktop app. For plain local files, the CLI handles those cases without asking:
+Projects whose source is a DVD or Blu-ray (an image or a disc folder) can also be listed and exported; the `-o` extension must match the output format saved in the project. Other commands don't read discs directly, so open the title in the desktop app and save a project first.
+
+The remote workspace and interactive confirmations remain in the desktop app. The CLI handles those cases without asking:
 - When a frame-accurate source needs timestamp normalization, the CLI normalizes it and says so on stderr.
 - Clips marked for boundary review are exported, and their number is reported on stderr.
 - A missing program table near a cut is reported as a warning.
@@ -924,6 +926,7 @@ With `-o`, the report also includes the fields from the `cut` write summary. `pr
 | --- | --- | --- |
 | `project` | `str` | Absolute project path, present for summaries and successful exports |
 | `source`, `source_available` | `str?`, `bool?` | Saved timeline source and availability |
+| `disc` | `obj?` | Title of a disc source: `type` (`dvd` or `bluray`) and `title` (DVD title number or Blu-ray playlist number); also present in `queue[]` |
 | `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | Saved list mode, cut precision, total clips and clips checked for export |
 | `timeline_clips` | `obj[]?` | Timeline clips on inspection; null without a timeline |
 | `timeline_clips[].clip`, `.name`, `.notes`, `.start`, `.end` | `int`, `str`, `str`, `num`, `num?` | One-based number, name, notes, and start and end in seconds; null end when the clip runs to the end of the file |

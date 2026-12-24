@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using TSCutter.Core.Discs;
 using TSCutter.Core.IO;
 using TSCutter.Core.Media;
 
@@ -14,7 +15,7 @@ namespace TSCutter.Core.Editing;
 
 /// <summary>
 /// 工程（.tscut）与剪辑点文件（.tscutpoints）的读取、校验与源文件定位，桌面端与命令行共用。
-/// 支持工程版本 1–8。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
+/// 支持工程版本 1–9。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
 /// </summary>
 public static class CutterProjectFile
 {
@@ -50,12 +51,23 @@ public static class CutterProjectFile
             catch (FileNotFoundException missing) when (missing.FileName is { } sourcePath &&
                                                        !MediaFileUtil.PathsEqual(sourcePath, path))
             {
-                var nearby = Path.Combine(folder, GetSourceFileName(sourcePath));
-                if (locations.ContainsKey(sourcePath) || !File.Exists(nearby) || MediaFileUtil.PathsEqual(nearby, sourcePath))
+                var nearby = FindNearby(folder, sourcePath, missing is ProjectDiscFolderMissingException);
+                if (nearby is null || locations.ContainsKey(sourcePath))
                     throw;
                 locations[sourcePath] = nearby;
             }
         }
+    }
+
+    /// <summary><paramref name="folder"/> 中与保存的来源同名的文件（或光盘文件夹）；没有或就是原位置时返回 null。</summary>
+    public static string? FindNearby(string folder, string sourcePath, bool isDiscFolder)
+    {
+        // 光驱根目录没有名称，不能把工程所在的文件夹当作光盘。
+        if (GetSourceFileName(sourcePath) is not { Length: > 0 } name)
+            return null;
+        var nearby = Path.Combine(folder, name);
+        return (isDiscFolder ? Directory.Exists(nearby) : File.Exists(nearby)) && !MediaFileUtil.PathsEqual(nearby, sourcePath)
+            ? nearby : null;
     }
 
     /// <summary>读取剪辑点文件并按 <see cref="ValidateClipPoints"/> 校验；不打开源文件。</summary>
@@ -107,6 +119,8 @@ public static class CutterProjectFile
             !Enum.IsDefined(file.CutMode) || !Enum.IsDefined(file.ClipMode) ||
             file.PreviewSelection is not { StreamIndex: >= 0 } || file.FirstFramePts == long.MinValue)
             throw new InvalidDataException("Invalid clip point file.");
+        if (file.Source.Disc is not null)
+            throw new InvalidDataException("Clip point files do not support disc sources.");
         ValidateSourceShape(file.Source, checkSourceFiles: false);
         foreach (var clip in file.Clips)
         {
@@ -157,13 +171,27 @@ public static class CutterProjectFile
 
     /// <summary>
     /// 为工程（或剪辑点文件）中的每个来源生成快照：以该来源的片段与队列项边界作为采样位置，
-    /// 当前素材与队列中同一路径的项共用一份快照。
+    /// 当前素材与队列中同一路径的项共用一份快照。光盘来源按路径计算一次指纹，各来源保留自己的标题。
     /// </summary>
     public static void PopulateSources(CutterProject project)
     {
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var currentPath = project.Source is null ? null : Path.GetFullPath(project.Source.Path);
-        var queue = project.Queue.ToLookup(item => Path.GetFullPath(item.Source.Path), comparer);
+        var discs = new Dictionary<(string Path, DiscKind Kind), ProjectSource>();
+        foreach (var source in EnumerateSources(project).Where(source => source.Disc is not null))
+        {
+            var disc = source.Disc!;
+            var path = Path.GetFullPath(source.Path);
+            if (!discs.TryGetValue((path, disc.Kind), out var snapshot))
+                discs[(path, disc.Kind)] = snapshot = SnapshotDisc(path, disc.Kind);
+            source.Path = snapshot.Path;
+            source.Length = snapshot.Length;
+            source.PrefixFingerprint = snapshot.PrefixFingerprint;
+            source.AnchorOffsets = [];
+            disc.IsFolder = Directory.Exists(path);
+        }
+
+        var currentPath = project.Source is null or { Disc: not null } ? null : Path.GetFullPath(project.Source.Path);
+        var queue = project.Queue.Where(item => item.Source.Disc is null).ToLookup(item => Path.GetFullPath(item.Source.Path), comparer);
         var joiner = (project.Joiner?.Entries ?? []).ToLookup(item => Path.GetFullPath(item.Source.Path), comparer);
         var paths = queue.Select(group => group.Key).Concat(joiner.Select(group => group.Key));
         if (currentPath is not null)
@@ -213,6 +241,18 @@ public static class CutterProjectFile
         };
     }
 
+    private static ProjectSource SnapshotDisc(string path, DiscKind kind)
+    {
+        if (!Directory.Exists(path))
+            return Snapshot(path);
+        var (length, fingerprint) = DiscFingerprint.Compute(path, kind);
+        return new ProjectSource { Path = path, Length = length, PrefixFingerprint = fingerprint };
+    }
+
+    /// <summary>工程是否有 DVD 或蓝光来源，须使用版本 9。</summary>
+    public static bool HasDiscSources(CutterProject project) =>
+        project.Source?.Disc is not null || project.Queue?.Any(item => item?.Source?.Disc is not null) == true;
+
     /// <summary>
     /// 工程是否保存了旧版程序不能写出的输出，须使用版本 8：MOV、M4V 或 WebM，以及 MP4、MKV 等来源的 TS。
     /// 队列中的帧精确任务不记录来源格式，写 TS 时不能区分来源，不作判断。
@@ -232,8 +272,14 @@ public static class CutterProjectFile
         if (project.PreviewSelection is { } selection &&
             (project.Source is null || selection.StreamIndex < 0))
             throw new InvalidDataException("The saved preview track is invalid.");
-        if (project.Version is < 1 or > 8)
+        if (project.Version is < 1 or > 9)
             throw new InvalidDataException($"Unsupported project version: {project.Version}.");
+        if (project.Version < 9 && HasDiscSources(project))
+            throw new InvalidDataException("Disc sources require project version 9.");
+        // 光盘标题按时间剪辑，没有封装设置就无法导出。
+        if (project.Source?.Disc is not null && (project.TsExportContainer is not null ||
+                project.RemuxSettings is null && project.Clips is { Count: > 0 }))
+            throw new InvalidDataException("Invalid media export settings.");
         if (project.Joiner is not null && project.Version < 7)
             throw new InvalidDataException("A join queue requires project version 7.");
         if (project.Version < 8 && (project.TsExportContainer is not null ||
@@ -269,7 +315,7 @@ public static class CutterProjectFile
         }
 
         foreach (var clip in project.Clips)
-            ValidateClip(clip, project.Source!.Length, project.RemuxSettings is not null, checkSourceFiles);
+            ValidateClip(clip, MaximumPosition(project.Source!), project.RemuxSettings is not null, checkSourceFiles);
 
         var paths = new HashSet<string>(MediaFileUtil.PathComparer);
         foreach (var item in project.Queue)
@@ -278,15 +324,19 @@ public static class CutterProjectFile
                 item.ClipIndex < 1 || item.GeneratedFileName is null || item.GeneratedFileName.Length > 255 ||
                 item.ProgramId is < 1 or > 65535 || item.RemuxSettings is { IsValid: false } ||
                 item.RemuxSettings is not null && (item.ProgramId is not null || item.TsExportContainer is not null) ||
+                item.Source.Disc is not null && (item.TsExportContainer is not null ||
+                    item.RemuxSettings is null && item.FrameAccurate is null) ||
                 !TsExportContainers.IsValid(item.TsExportContainer) || !AudioTrackLanguages.IsValid(item.AudioLanguages) ||
                 !IsValidSignature(item.StartSignature) || !IsValidSignature(item.EndSignature))
                 throw new InvalidDataException("A queued export is invalid.");
             ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);
+            var maximumPosition = MaximumPosition(item.Source);
             if (!(item.EndPosition == -1 && item.EndTime == -1
                     ? IsFiniteNonnegative(item.StartTime) && item.StartPosition >= 0 &&
-                      item.StartPosition <= item.Source.Length
+                      item.StartPosition <= maximumPosition
                     : ValidRange(item.StartTime, item.EndTime,
-                        item.StartPosition, item.EndPosition, item.Source.Length, item.RemuxSettings is not null)) ||
+                        item.StartPosition, item.EndPosition, maximumPosition,
+                        item.RemuxSettings is not null || item.Source.Disc is not null)) ||
                 !IsValidProjectPath(item.OutputFilePath, checkSourceFiles) ||
                 !paths.Add(MediaFileUtil.CanonicalPath(item.OutputFilePath)))
                 throw new InvalidDataException("A queued export has invalid boundaries or output path.");
@@ -299,7 +349,7 @@ public static class CutterProjectFile
                 throw new InvalidDataException("The saved join queue is invalid.");
             foreach (var item in joiner.Entries)
             {
-                if (item?.Source is null || item.Ranges is not { Count: > 0 and <= MaximumItems } ||
+                if (item?.Source is null or { Disc: not null } || item.Ranges is not { Count: > 0 and <= MaximumItems } ||
                     !ValidJoinerTracks(item))
                     throw new InvalidDataException("A join queue entry is invalid.");
                 ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);
@@ -315,6 +365,9 @@ public static class CutterProjectFile
         if (paths.Count > 0 && EnumerateSources(project).Any(source => paths.Contains(MediaFileUtil.CanonicalPath(source.Path))))
             throw new InvalidDataException("An export target conflicts with a source file.");
     }
+
+    // 光盘片段的位置是标题内的字节位置，播放列表重复引用同一文件时可以超过光盘本身的大小。
+    private static long MaximumPosition(ProjectSource source) => source.Disc is null ? source.Length : long.MaxValue;
 
     // 按时间标记的切点可能没有 PTS（long.MinValue）或包位置（-1）；画面显示顺序也可能与文件中的包顺序不同。
     private static bool ValidJoinerBoundary(KeptBoundary boundary, long length) =>
@@ -349,8 +402,8 @@ public static class CutterProjectFile
             var replacement = sourceLocations?.FirstOrDefault(item => SavedPathsEqual(item.Key, originalPath)).Value;
             if (replacement is null)
             {
-                if (!Path.IsPathFullyQualified(originalPath) || !File.Exists(originalPath))
-                    throw new FileNotFoundException("A project source file is missing.", originalPath);
+                if (!Path.IsPathFullyQualified(originalPath) || !SourceExists(source, originalPath))
+                    throw MissingSource(source, originalPath);
                 continue;
             }
             if (!Path.IsPathFullyQualified(replacement))
@@ -360,7 +413,7 @@ public static class CutterProjectFile
             var candidate = new ProjectSource
             {
                 Path = replacement, Length = source.Length,
-                AnchorOffsets = source.AnchorOffsets, PrefixFingerprint = source.PrefixFingerprint
+                AnchorOffsets = source.AnchorOffsets, PrefixFingerprint = source.PrefixFingerprint, Disc = source.Disc
             };
             try
             {
@@ -368,14 +421,15 @@ public static class CutterProjectFile
             }
             catch (FileNotFoundException)
             {
-                throw new FileNotFoundException("A project source file is missing.", originalPath);
+                throw MissingSource(source, originalPath);
             }
             catch (ProjectSourceChangedException)
             {
-                throw new ProjectSourceChangedException(originalPath);
+                throw new ProjectSourceChangedException(originalPath, source.Disc is { IsFolder: true });
             }
             source.Path = Path.GetFullPath(replacement);
         }
+        project.AttachDiscs();
 
         // 其他系统的导出记录不能当作本机已导出结果，队列则保留文件名，改到重定位后的源目录。
         foreach (var clip in project.Clips)
@@ -387,9 +441,18 @@ public static class CutterProjectFile
             }
         foreach (var item in project.Queue)
             if (!Path.IsPathFullyQualified(item.OutputFilePath))
-                item.OutputFilePath = Path.Combine(Path.GetDirectoryName(item.Source.Path)!,
+                item.OutputFilePath = Path.Combine(Path.GetDirectoryName(item.Source.Path) ?? item.Source.Path,
                     GetSourceFileName(item.OutputFilePath));
     }
+
+    /// <summary>来源在 <paramref name="path"/> 是否存在：光盘文件夹查找文件夹，其他来源查找文件。</summary>
+    public static bool SourceExists(ProjectSource source, string path) =>
+        source.Disc is { IsFolder: true } ? Directory.Exists(path) : File.Exists(path);
+
+    private static FileNotFoundException MissingSource(ProjectSource source, string path) =>
+        source.Disc is { IsFolder: true }
+            ? new ProjectDiscFolderMissingException(path)
+            : new FileNotFoundException("A project source file is missing.", path);
 
     /// <summary>保存的路径（可能来自其他系统）中的文件名。</summary>
     public static string GetSourceFileName(string path) =>
@@ -442,21 +505,47 @@ public static class CutterProjectFile
             source.Length < 0 || source.AnchorOffsets is null ||
             source.AnchorOffsets.Count > 2048 ||
             source.AnchorOffsets.Any(offset => offset < 0 || offset > source.Length) ||
-            string.IsNullOrWhiteSpace(source.PrefixFingerprint))
+            string.IsNullOrWhiteSpace(source.PrefixFingerprint) ||
+            source.Disc is { } disc && (!disc.IsValid || source.AnchorOffsets.Count > 0))
             throw new InvalidDataException("A source file entry is invalid.");
     }
 
-    /// <summary>源文件须存在、不短于保存的长度，且保存的前缀指纹一致；否则抛出相应异常。</summary>
+    /// <summary>
+    /// 源文件须存在、不短于保存的长度，且保存的前缀指纹一致；光盘内容不会增长，长度须相同。不符时抛出相应异常。
+    /// </summary>
     public static void ValidateSourceContents(ProjectSource source)
     {
+        if (source.Disc is { IsFolder: true } disc)
+        {
+            ValidateDiscFolder(source, disc.Kind);
+            return;
+        }
         var file = new FileInfo(source.Path);
         if (!file.Exists)
             throw new FileNotFoundException("A project source file is missing.", source.Path);
         // A recording may still be growing. Its saved prefix must remain intact.
-        if (file.Length < source.Length ||
+        if (file.Length < source.Length || source.Disc is not null && file.Length != source.Length ||
             !string.Equals(ComputeFingerprint(source.Path, source.Length, source.AnchorOffsets),
                 source.PrefixFingerprint, StringComparison.OrdinalIgnoreCase))
             throw new ProjectSourceChangedException(source.Path);
+    }
+
+    private static void ValidateDiscFolder(ProjectSource source, DiscKind kind)
+    {
+        if (!Directory.Exists(source.Path))
+            throw new ProjectDiscFolderMissingException(source.Path);
+        (long Length, string Fingerprint) current;
+        try
+        {
+            current = DiscFingerprint.Compute(source.Path, kind);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            throw new ProjectSourceChangedException(source.Path, isDiscFolder: true);
+        }
+        if (current.Length != source.Length ||
+            !string.Equals(current.Fingerprint, source.PrefixFingerprint, StringComparison.OrdinalIgnoreCase))
+            throw new ProjectSourceChangedException(source.Path, isDiscFolder: true);
     }
 
     private static string ComputeFingerprint(string path, long prefixLength,
@@ -474,17 +563,24 @@ public static class CutterProjectFile
         IsFiniteNonnegative(startTime) && double.IsFinite(endTime) && endTime >= startTime &&
         start >= 0 && start <= length && (end == -1 || end >= 0 && (timeBased || end > start) && end <= length);
 
-    private static bool IsValidSignature(string? text) => text is null || PacketEndSignature.TryParse(text, out _);
+    // DVD 智能剪辑的切点可以是关键帧之间的画面，签名后带有偏移。
+    private static bool IsValidSignature(string? text) => text is null || DvdFrameAnchor.TryParse(text, out _);
 
     private static bool IsFiniteNonnegative(double value) => double.IsFinite(value) && value >= 0;
 }
 
 /// <summary>工程中的源文件内容与保存的指纹不符（或比保存时短）。</summary>
-public sealed class ProjectSourceChangedException(string sourcePath)
+public sealed class ProjectSourceChangedException(string sourcePath, bool isDiscFolder = false)
     : IOException($"A project source file has changed: {sourcePath}")
 {
     public string SourcePath { get; } = sourcePath;
+    /// <summary>来源是光盘文件夹，重新定位时须选择文件夹。</summary>
+    public bool IsDiscFolder { get; } = isDiscFolder;
 }
+
+/// <summary>工程中的光盘文件夹不在原位置；重新定位时须选择文件夹。</summary>
+public sealed class ProjectDiscFolderMissingException(string sourcePath)
+    : FileNotFoundException("A project source folder is missing.", sourcePath);
 
 /// <summary>工程与剪辑点文件的序列化选项，与桌面端保存时相同：缩进输出，枚举写成字符串。</summary>
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
