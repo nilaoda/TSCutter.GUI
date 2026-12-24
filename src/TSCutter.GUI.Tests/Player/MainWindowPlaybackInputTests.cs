@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
@@ -11,6 +12,7 @@ using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
+using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.Views;
 using TSCutter.GUI.Themes;
@@ -114,6 +116,80 @@ public sealed class MainWindowPlaybackInputTests
                     window.MouseDown(point, MouseButton.Left);
                     window.MouseUp(point, MouseButton.Left);
                     Assert.Equal(!muted, vm.Playback.Muted);
+                }
+                return true;
+            }
+            finally
+            {
+                window.Close();
+                vm.Close();
+            }
+        }, System.Threading.CancellationToken.None);
+    }
+
+    /// <summary>用工具栏或菜单缩放后，跳到别的画面不能变回适应窗口，放大和缩小以预览区中心为准；点“适应”后恢复自动适应。</summary>
+    [NativeMediaFact("keyframes")]
+    public async Task ZoomCommandsKeepTheZoomWhenTheFrameChanges()
+    {
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage("zh-CN");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var vm = CreateViewModel();
+            var window = new MainWindow { DataContext = vm };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                vm.VideoPath = Path.Combine(NativeTestEnvironment.FixtureDirectory("keyframes"), "fixed.mp4");
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, new object?[] { null })!);
+                Dispatcher.UIThread.RunJobs();
+                var viewer = window.FindControl<TSCutter.GUI.Controls.ImageViewer>("ImageViewer")!;
+                var fitted = viewer.Zoom;
+                var text = LocalizationManager.Instance;
+                var buttons = window.GetVisualDescendants().OfType<Classic.CommonControls.ToolBarButton>().ToArray();
+                var items = window.FindControl<Menu>("AppMenu")!.Items.OfType<MenuItem>()
+                    .Single(item => item.Header?.ToString() == text.String_Menu_View).Items.OfType<MenuItem>().ToArray();
+                foreach (var (button, menu, expected) in new[]
+                         {
+                             (text.String_ToolBar_OriginalSize, text.String_Menu_OriginalSize, 1.0),
+                             (text.String_ToolBar_ZoomIn, text.String_Menu_ZoomIn, Math.Min(3.0, fitted + 0.1)),
+                             (text.String_ToolBar_ZoomOut, text.String_Menu_ZoomOut, Math.Max(0.1, fitted - 0.1))
+                         })
+                foreach (var command in new[]
+                         {
+                             buttons.Single(item => item.Text == button).Command,
+                             items.Single(item => item.Header?.ToString() == menu).Command
+                         })
+                {
+                    viewer.FitCommand.Execute(null);
+                    Assert.Equal(fitted, viewer.Zoom, 6);
+                    command!.Execute(null);
+                    Assert.Equal(expected, viewer.Zoom, 6);
+                    await ShowOtherFrameAsync();
+                    Assert.Equal(expected, viewer.Zoom, 6);
+                    Assert.Equal(expected, vm.ZoomFactor, 6);
+                    if (button == text.String_ToolBar_OriginalSize)
+                        continue;
+                    var size = viewer.SourcePixelSize;
+                    Assert.Equal(viewer.Bounds.Width / 2, viewer.OffsetX + size.Width * expected / window.RenderScaling / 2, 6);
+                    Assert.Equal(viewer.Bounds.Height / 2, viewer.OffsetY + size.Height * expected / window.RenderScaling / 2, 6);
+                }
+                viewer.FitCommand.Execute(null);
+                await ShowOtherFrameAsync();
+                Assert.Equal(fitted, viewer.Zoom, 6);
+
+                async Task ShowOtherFrameAsync()
+                {
+                    var time = vm.Preview.CurrentTime;
+                    await vm.Preview.DrawNextFrameCoreAsync(time > 0 ? -1 : 1, propagateFailure: true);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.NotEqual(time, vm.Preview.CurrentTime);
                 }
                 return true;
             }

@@ -175,6 +175,10 @@ public class ImageViewer : Control
 
     public ICommand ActualSizeCommand => new RelayCommand(ShowActualSize, () => true);
 
+    public ICommand ZoomInCommand => new RelayCommand(() => SetZoom(Math.Min(MaxZoomFactor, Zoom + 0.1)));
+
+    public ICommand ZoomOutCommand => new RelayCommand(() => SetZoom(Math.Max(MinZoomFactor, Zoom - 0.1)));
+
     /// <summary>
     /// Returns the physical pixel budget useful for a preview decode. The decoder
     /// still clamps this to the video's native dimensions, so a large viewer never
@@ -209,6 +213,24 @@ public class ImageViewer : Control
         Zoom = 1.0;
         OffsetX = 0;
         OffsetY = 0;
+        AutoFit = false;
+    }
+
+    // 按钮和菜单以预览区中心缩放。
+    private void SetZoom(double zoom)
+    {
+        if (Image is null && GpuFrame is null) return;
+
+        SetZoom(zoom, new Point(Bounds.Width / 2, Bounds.Height / 2));
+    }
+
+    // center 处的画面保持不动；手动缩放后关闭自动适应，切换画面时保持这个比例。
+    private void SetZoom(double zoom, Point center)
+    {
+        var ratio = zoom / Zoom;
+        Zoom = zoom;
+        OffsetX -= (center.X - OffsetX) * (ratio - 1);
+        OffsetY -= (center.Y - OffsetY) * (ratio - 1);
         AutoFit = false;
     }
 
@@ -391,14 +413,7 @@ public class ImageViewer : Control
         var newZoom = CalculateNextZoom(Zoom, zoomDelta, MinZoomFactor, MaxZoomFactor);
         if (Math.Abs(newZoom - Zoom) < double.Epsilon) return;
 
-        var appliedZoomRatio = newZoom / Zoom;
-        
-        Zoom = newZoom;
-
-        OffsetX -= (zoomCenter.X - OffsetX) * (appliedZoomRatio - 1);
-        OffsetY -= (zoomCenter.Y - OffsetY) * (appliedZoomRatio - 1);
-
-        AutoFit = false;
+        SetZoom(newZoom, zoomCenter);
         InvalidateVisual();
         _lastZoomTime = DateTime.Now;
         e.Handled = true;

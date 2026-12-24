@@ -364,9 +364,9 @@
                                   ToggleType="CheckBox" IsChecked="{Binding #CutterMainWindow.IsVideoFullScreen, Mode=OneWay}"
                                   InputGesture="{OnPlatform F11, macOS=Ctrl+⌘+F}" />
                         <Separator />
-                        <MenuItem Header="{DynamicResource String.Menu.ZoomIn}" Command="{Binding ZoomInCommand}"/>
-                        <MenuItem Header="{DynamicResource String.Menu.ZoomOut}" Command="{Binding ZoomOutCommand}"/>
-                        <MenuItem Header="{DynamicResource String.Menu.OriginalSize}" Command="{Binding ZoomNoneCommand}"/>
+                        <MenuItem Header="{DynamicResource String.Menu.ZoomIn}" Command="{Binding ZoomInCommand, ElementName=ImageViewer}"/>
+                        <MenuItem Header="{DynamicResource String.Menu.ZoomOut}" Command="{Binding ZoomOutCommand, ElementName=ImageViewer}"/>
+                        <MenuItem Header="{DynamicResource String.Menu.OriginalSize}" Command="{Binding ActualSizeCommand, ElementName=ImageViewer}"/>
                         <MenuItem Header="{DynamicResource String.Menu.Fit}" Command="{Binding FitCommand, ElementName=ImageViewer}"/>
                         <Separator />
                         <MenuItem Header="{DynamicResource String.Menu.KeyFrameOverview}"
@@ -547,17 +547,17 @@
                                                       LargeIcon="/Assets/magnifying_glass_4-zoom-in.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.zoom-in}"
                                                       Text="{DynamicResource String.ToolBar.ZoomIn}"
-                                                      Command="{Binding ZoomInCommand}" />
+                                                      Command="{Binding ZoomInCommand, ElementName=ImageViewer}" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.ZoomOut}"
                                                       LargeIcon="/Assets/magnifying_glass_4-zoom-out.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.zoom-out}"
                                                       Text="{DynamicResource String.ToolBar.ZoomOut}"
-                                                      Command="{Binding ZoomOutCommand}" />
+                                                      Command="{Binding ZoomOutCommand, ElementName=ImageViewer}" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.OriginalSize}"
                                                       LargeIcon="/Assets/original.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.original}"
                                                       Text="{DynamicResource String.ToolBar.OriginalSize}"
-                                                      Command="{Binding ZoomNoneCommand}" />
+                                                      Command="{Binding ActualSizeCommand, ElementName=ImageViewer}" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.Fit}"
                                                       LargeIcon="/Assets/fit.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.fit}"
