@@ -34,6 +34,8 @@ internal sealed unsafe class LateAudioParameters
     {
         /// <summary>同一 PID 的各条流：蓝光的 TrueHD 与内含的 AC-3 共用一个 PID。</summary>
         public List<int> Indices { get; } = [];
+        /// <summary>节目表只声明为私有数据，尚不知道是不是音频。</summary>
+        public bool Unidentified { get; init; }
         public List<byte> Data { get; } = [];
         public int PesCount { get; set; }
         public int Attempts { get; set; }
@@ -48,19 +50,20 @@ internal sealed unsafe class LateAudioParameters
         public List<byte> Current { get; set; } = [];
     }
 
-    private LateAudioParameters(FormatContext input, IEnumerable<int> indices, CancellationToken token)
+    private LateAudioParameters(FormatContext input, IEnumerable<int> indices, CancellationToken token, bool unidentified = false)
     {
         _input = input;
         _token = token;
         AVFormatContext* raw = input;
         foreach (var index in indices.Distinct())
             if (index >= 0 && index < raw->nb_streams && raw->streams[index]->id is > 0 and < 0x1FFF &&
-                // SMPTE 302M 的参数固定，不需要查找。
-                raw->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_S302M &&
-                AudioStreamParameters.IsIncomplete(raw->streams[index]->codecpar))
+                (unidentified ? IsUnidentified(raw->streams[index]) :
+                    // SMPTE 302M 的参数固定，不需要查找。
+                    raw->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_S302M &&
+                    AudioStreamParameters.IsIncomplete(raw->streams[index]->codecpar)))
             {
                 if (!_tracks.TryGetValue(raw->streams[index]->id, out var track))
-                    _tracks.Add(raw->streams[index]->id, track = new Track());
+                    _tracks.Add(raw->streams[index]->id, track = new Track { Unidentified = unidentified });
                 track.Indices.Add(index);
             }
         _pending = _tracks.Count;
@@ -85,24 +88,45 @@ internal sealed unsafe class LateAudioParameters
         return search._tracks.Values.Where(track => !track.HasData).SelectMany(track => track.Indices).ToHashSet();
     }
 
+    /// <summary>探测时没有读到数据、节目表又只声明为私有数据（流类型 6，没有说明编码的描述符）的流。</summary>
+    private static bool IsUnidentified(AVStream* stream) =>
+        stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_DATA && stream->codecpar->codec_tag == 6 &&
+        stream->start_time == FF.AV_NOPTS_VALUE;
+
+    /// <summary>
+    /// 有的 M2TS 把 AAC 等音频声明为私有数据，要读到内容才能识别。所选的流在探测时没有数据而无法识别时，
+    /// 在 TS 文件中抽查；是音频则记下编码，采样率等参数仍待补全。没有这样的流时不读取来源。
+    /// </summary>
+    /// <returns>识别出的音轨。</returns>
+    public static IReadOnlyList<int> IdentifyFromSamples(FormatContext input, IEnumerable<int> indices, string path,
+        CancellationToken token)
+    {
+        var search = new LateAudioParameters(input, indices, token, unidentified: true);
+        search.ReadSamples(path);
+        return search._tracks.Values.SelectMany(track => track.Indices).Where(index =>
+            ((AVFormatContext*)input)->streams[index]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO).ToArray();
+    }
+
     /// <summary>
     /// 在 TS 文件中均匀抽查若干位置来补全参数，读取量有上限；小文件完整读取。只短暂出现的音轨可能找不到。
     /// </summary>
-    public static void CompleteFromSamples(FormatContext input, IEnumerable<int> indices, string path, CancellationToken token)
+    public static void CompleteFromSamples(FormatContext input, IEnumerable<int> indices, string path, CancellationToken token) =>
+        new LateAudioParameters(input, indices, token).ReadSamples(path);
+
+    private void ReadSamples(string path)
     {
-        var search = new LateAudioParameters(input, indices, token);
-        if (search._pending == 0)
+        if (_pending == 0)
             return;
         using var source = MediaFileUtil.OpenRead(path, 1);
         if (source.Length <= (long)SampleCount * ReadBytes)
         {
-            search.Read(source, long.MaxValue);
+            Read(source, long.MaxValue);
             return;
         }
-        for (var i = 0; i < SampleCount && search._pending > 0; i++)
+        for (var i = 0; i < SampleCount && _pending > 0; i++)
         {
             source.Position = source.Length / SampleCount * i;
-            search.Read(source, ReadBytes);
+            Read(source, ReadBytes);
         }
     }
 
@@ -228,6 +252,11 @@ internal sealed unsafe class LateAudioParameters
                 foreach (var index in track.Indices)
                 {
                     var target = ((AVFormatContext*)_input)->streams[index]->codecpar;
+                    if (track.Unidentified)
+                    {
+                        (target->codec_type, target->codec_id) = (parameters->codec_type, parameters->codec_id);
+                        continue;
+                    }
                     if (!AudioStreamParameters.IsIncomplete(target) || !IsSameCodec(parameters->codec_id, target->codec_id))
                         continue;
                     FFmpegException.Check(FF.avcodec_parameters_copy(target, parameters));
@@ -235,7 +264,10 @@ internal sealed unsafe class LateAudioParameters
                 }
             }
             track.Finished = track.Indices.All(index =>
-                !AudioStreamParameters.IsIncomplete(((AVFormatContext*)_input)->streams[index]->codecpar));
+            {
+                var target = ((AVFormatContext*)_input)->streams[index]->codecpar;
+                return track.Unidentified ? target->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO : !AudioStreamParameters.IsIncomplete(target);
+            });
         }
         catch (FFmpegException) when (!_token.IsCancellationRequested)
         {
