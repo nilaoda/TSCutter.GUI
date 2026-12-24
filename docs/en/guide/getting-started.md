@@ -58,7 +58,7 @@ Turn on **Remove** to mark sections to discard, such as commercials or opening c
 
 Unsaved clips, the export queue and project settings are written to a recovery file in the app data folder at regular intervals. Project files and source files are never touched. After a crash or power cut, the next launch lists the work that can be recovered, with the source file, project, clip and queue counts and the save time. Choose to recover it, delete it, or be asked again next time; a missing source file can be located during recovery. Recovered work is marked unsaved and the title bar shows "Recovered". The recovery file is deleted on a normal exit, after saving the project, or when you discard changes.
 
-Turn off **Auto-save recovery data** or change the interval (30 seconds to 10 minutes, 1 minute by default) on the General page of **Tools → Settings**. Each running app instance keeps its own recovery file. Disc sources cannot be saved as projects and are not recovered.
+Turn off **Auto-save recovery data** or change the interval (30 seconds to 10 minutes, 1 minute by default) on the General page of **Tools → Settings**. Each running app instance keeps its own recovery file.
 
 ## Task progress
 

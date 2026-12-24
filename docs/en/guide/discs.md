@@ -21,7 +21,16 @@ Disc titles also support [smart cut](./smart-cut), using the container chosen in
 
 DVD seeking is only VOBU-accurate, and every jump rebuilds timestamps, so preview times may differ from the actual position. The app records each cut by the picture shown when marking (a nearby keyframe plus an offset), and the export reads forward from shortly before the first cut to find exactly that picture.
 
+## Save a project
+
+Disc sources can be saved to a `.tscut` project like ordinary files, including the selected title, clips, export settings and export queue. [Auto-save and recovery](./getting-started#auto-save-and-recovery) covers them too. When you reopen the project, the app checks the disc contents and selects the same title.
+
+- If the image or disc folder has moved, the app first looks for it by name in the project's folder, then asks you to choose it: the ISO file for an image, or the folder containing `VIDEO_TS` or `BDMV`.
+- The command line can also [list and export](./cli#use-desktop-projects-and-clip-points) these projects.
+- Older versions cannot open a project with a disc source.
+
 ## Not supported yet
 
 - Playlists whose stream layout changes between PlayItems have not been validated; track selection reflects the streams detected when opening the title.
-- Disc menus, protected Blu-ray discs, and saving disc sources in projects.
+- Disc menus and protected Blu-ray discs.
+- Disc sources in clip point files, Video Joiner and remote editing.

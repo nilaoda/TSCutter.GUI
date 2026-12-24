@@ -109,6 +109,8 @@ tscutter export editing.tscut --queue --output-dir exports
 
 `cut` 和 `export -o` 的输出格式由扩展名决定：TS 来源可以写成原来的 TS／M2TS，或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等来源可以写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所选格式须能放下来源的轨道；也可以写成 `.ts`，TS 放不下的轨道不输出，并在标准错误中列出，详见[输出格式](./editing#mp4、mkv-等换成-ts)。`export --by-name` 使用工程中保存的输出格式；没有保存时与来源格式相同，例如 MOV 来源写成 `.mov`，只有 MP4 或 MKV 放得下全部轨道时改用它们。
 
+来源为 DVD 或蓝光的工程（ISO 镜像或光盘文件夹）同样可以用 `project` 查看、用 `export` 导出，`-o` 的扩展名须与工程保存的输出格式相同。其他命令不直接读取光盘，请先在桌面端打开标题并保存工程。
+
 ### 片段开头缺少节目表
 
 写出 TS 或 M2TS 时，`cut` 和 `export` 与桌面端导出一样，检查片段开头有没有完整的节目表（PAT/PMT）。缺少时默认与桌面端提示的默认按钮相同：能补充就把切点附近的节目表补到开头，否则只导出当前节目并重建节目表，都不行时原样写出，并在标准错误中说明采用了哪种处理。节目表完整的片段照常原样写出，不做多余处理。也可以用 `--missing-tables` 指定：`keep` 原样写出，`supplement` 补充节目表，`current-program` 只导出当前节目，`stop` 不写出文件（退出码 `3`）。这些处理都不重新编码。TS 来源写成 MP4 或 MKV 时，能找到的节目表会自动用于识别轨道，不需要指定。
@@ -158,7 +160,7 @@ tscutter check recording.ts --format json > check.json
 tscutter --lang zh-CN cut --help
 ```
 
-默认输出本地化文本；`--format json` 输出结构化结果，键名不随语言变化。支持 `en-US`、`zh-CN`、`zh-TW`；诊断和进度写到标准错误，便于单独保存标准输出。`--color never` 关闭彩色输出，标准错误重定向时不显示进度条。
+默认输出本地化文本；`--format json` 输出结构化结果，键名不随语言变化。支持 `en-US`、`zh-CN`、`zh-TW`；诊断和进度写到标准错误，便于单独保存标准输出。`--color never` 关闭彩色输出，标准错误重定向时不显示进度条。读取片段之前的字幕较慢时，剩余时间的位置会显示说明。
 
 由其他程序调用时，`--progress plain` 或 `--progress json` 把进度写成逐行文字或 JSON，`--progress-output` 把进度写到文件或命名管道，`--progress never` 不输出进度；也可以用环境变量 `TSCUTTER_PROGRESS` 设置默认方式。
 

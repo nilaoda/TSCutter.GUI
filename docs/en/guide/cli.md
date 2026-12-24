@@ -109,6 +109,8 @@ By default only the clips checked in the project are exported, as in the desktop
 
 For `cut` and `export -o`, the filename extension sets the output format. A TS source can be written as TS/M2TS like the source, or as `.mp4` or `.mkv`. MP4, MOV, MKV, WebM and similar sources can be written as `.mp4`, `.mov`, `.m4v`, `.mkv` or `.webm`, provided the format can hold their tracks. They can also be written as `.ts`; tracks TS cannot hold are left out and listed on standard error, see [Output format](./editing#changing-mp4-mkv-and-similar-sources-to-ts). `export --by-name` uses the output format saved in the project. If none is saved, it keeps the source format, such as `.mov` for a MOV source, or uses MP4 or MKV when only those can hold every track.
 
+Projects with a DVD or Blu-ray source (an ISO image or a disc folder) can be listed with `project` and exported with `export` too; the `-o` extension must match the output format saved in the project. Other commands do not read discs directly, so open the title in the desktop app and save a project first.
+
 ### Clips without program tables at the start
 
 When writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the clip starts with complete program tables (PAT/PMT). If not, the default does what the desktop warning's default button does: it adds the tables found near the cut to the start when it can, otherwise exports only the current program with rebuilt tables, otherwise writes the packets unchanged, and a note on standard error says which was done. Clips with complete tables are written unchanged as before. `--missing-tables` picks a fix instead: `keep` writes the packets unchanged, `supplement` adds the tables, `current-program` exports only the current program, and `stop` writes nothing (exit code `3`). None of these re-encode anything. When a TS source is written as MP4 or MKV, tables found near the cut are used automatically to identify the tracks, with nothing to set.
@@ -158,7 +160,7 @@ tscutter check recording.ts --format json > check.json
 tscutter --lang en-US cut --help
 ```
 
-Output defaults to localized text. `--format json` returns structured results whose keys do not change with the language. The supported languages are `en-US`, `zh-CN` and `zh-TW`. Diagnostics and progress go to standard error, so standard output can be saved separately. `--color never` disables color; progress bars are hidden when standard error is redirected.
+Output defaults to localized text. `--format json` returns structured results whose keys do not change with the language. The supported languages are `en-US`, `zh-CN` and `zh-TW`. Diagnostics and progress go to standard error, so standard output can be saved separately. `--color never` disables color; progress bars are hidden when standard error is redirected. If reading the subtitles before a clip takes a while, a message replaces the remaining time.
 
 When another program runs the CLI, `--progress plain` or `--progress json` writes progress as text lines or JSON lines, `--progress-output` sends it to a file or named pipe, and `--progress never` turns it off. The `TSCUTTER_PROGRESS` environment variable sets the default.
 

@@ -41,6 +41,8 @@ The output no longer carries TS error marks such as TEI and continuity counters.
 
 When the container of a TS source changes, the clip is written straight into the new file with no intermediate file. If the clip starts without program tables, tables found near the cut are used automatically to identify the tracks. [Start at time zero and remove null packets](#start-at-time-zero-and-remove-null-packets) applies to TS output only.
 
+When M2TS is changed to MKV, a PGS subtitle already on screen at the start of a clip is restored by reading back about 30 seconds at most; one that appeared earlier and was not updated since cannot be restored. Subtitles are cleared at the end of each clip and do not carry over into the next.
+
 ### Changing MP4, MKV and similar sources to TS
 
 The output is TS with 188-byte packets, from keyframe cuts and smart cuts alike, with no intermediate file:
@@ -168,6 +170,8 @@ Before an export starts, the size of each output is estimated and compared with 
 A dialog appears only when space is clearly short. It lists each disk's required and available space, defaults to cancelling, and offers **Export Anyway**. When space is enough, or cannot be read (for example a network drive that does not answer), the export starts right away. If the disk still fills up during an export, a clear "destination disk is full" message is shown and the half-written file is removed; in the queue, the remaining items for that disk are marked as failed and items on other disks continue.
 
 ## Export results
+
+If reading the subtitles before a clip takes a while during export, the progress bar pauses and "Reading earlier subtitles…" appears in place of the speed until it finishes.
 
 After saving a clip, merging clips or exporting in remove mode, a result window shows the output location, size, elapsed time and average speed, the clip content, the smart cut re-encoding share and the TS check result, with buttons to open the file, show it in its folder or copy a summary.
 
