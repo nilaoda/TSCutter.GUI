@@ -3,6 +3,7 @@ using Avalonia.Headless;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using FFmpeg.AutoGen.Abstractions;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
@@ -280,13 +281,14 @@ public sealed class RemuxPgsTests
     }
 
     /// <summary>
-    /// MKV 来源的 DVD 字幕：起点处仍在显示的保留剩余时间，跨越终点的在终点结束。素材在 1 秒处显示 4 秒的字幕，
+    /// MKV 来源的 DVD 字幕与文字字幕：起点处仍在显示的保留剩余时间，跨越终点的在终点结束。素材在 1 秒处显示 4 秒的字幕，
     /// 起点前隔着多个关键帧。直播式写出的 MKV 不记录时长，保留到末尾时同样输出。
     /// </summary>
     [NativeMediaTheory("remux")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task MatroskaSmartCutsClipDvdSubtitles(bool live)
+    [InlineData(AVCodecID.AV_CODEC_ID_DVD_SUBTITLE, false)]
+    [InlineData(AVCodecID.AV_CODEC_ID_DVD_SUBTITLE, true)]
+    [InlineData(AVCodecID.AV_CODEC_ID_SUBRIP, false)]
+    public async Task MatroskaSmartCutsClipSubtitles(AVCodecID codec, bool live)
     {
         var directory = Directory.CreateTempSubdirectory("tscutter-dvd-subtitles-").FullName;
         try
@@ -294,9 +296,10 @@ public sealed class RemuxPgsTests
             var source = Path.Combine(directory, "source.mkv");
             var output = Path.Combine(directory, "smart.mkv");
             var stop = (ushort)Math.Round(4 * 90_000 / 1024.0);
-            // 长度与控制段位置、一字节图形数据、显示（日期 0）和停止两组控制。
-            WriteSubtitle(source, AVCodecID.AV_CODEC_ID_DVD_SUBTITLE,
-                [0, 17, 0, 5, 0xFF, 0, 0, 0, 11, 1, 0xFF, (byte)(stop >> 8), (byte)stop, 0, 11, 2, 0xFF], 1000, 4000, live);
+            // DVD 字幕：长度与控制段位置、一字节图形数据、显示（日期 0）和停止两组控制。
+            byte[] data = codec == AVCodecID.AV_CODEC_ID_SUBRIP ? [0x31]
+                : [0, 17, 0, 5, 0xFF, 0, 0, 0, 11, 1, 0xFF, (byte)(stop >> 8), (byte)stop, 0, 11, 2, 0xFF];
+            WriteSubtitle(source, codec, data, 1000, 4000, live);
             var settings = new FrameAccurateExportSettings { Container = "mkv", VideoIndex = 0, StreamIndices = [0, 1] };
             using var index = MediaClipIndex.Open(source);
             FrameAccurateExportSegment Clip(double start, double? end) => new(source, index.ToPts(start),
@@ -315,6 +318,79 @@ public sealed class RemuxPgsTests
             }
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    /// <summary>
+    /// 裁剪跨越切点的 ASS 动画时改写其中的时间，两种剪辑以及拼接两个文件的画面都与原片相同。素材在 1 秒处显示 5 秒，
+    /// 动画分别在切点前结束、恰好在切点结束和跨越切点。
+    /// </summary>
+    [NativeMediaTheory("remux")]
+    [InlineData(@"{\move(10,20,300,150)}text")]
+    [InlineData(@"{\move(10,20,300,150,500,3500)}text")]
+    [InlineData(@"{\move(10,20,300,150,0,600)}text")]
+    [InlineData(@"{\fad(1600,2000)}text")]
+    [InlineData(@"{\fade(200,40,160,0,1500,2500,4800)}text")]
+    [InlineData(@"{\t(\fscx200\frz40)}text")]
+    [InlineData(@"{\t(2,\fscx200)\t(500,3000,0.5,\clip(0,0,200,170))}te{\t(0,1000,\fs40)}xt")]
+    [InlineData(@"{\k}one {\k200}two {\k100}three")]
+    [InlineData(@"{\an5\1c&H0000FF&}字{\kf300}one {\k80}two {\K120}three {\kt350\ko100}four")]
+    public async Task ClippedAssEffectsKeepTheirPictures(string text)
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            var directory = Directory.CreateTempSubdirectory("tscutter-ass-effects-").FullName;
+            try
+            {
+                var source = Path.Combine(directory, "source.mkv");
+                var output = Path.Combine(directory, "output.mkv");
+                WriteSubtitle(source, AVCodecID.AV_CODEC_ID_ASS, Encoding.UTF8.GetBytes("0,0,Default,,0,0,0,," + text), 1000, 5000,
+                    header: "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n[V4+ Styles]\n" +
+                        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, " +
+                        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, " +
+                        "MarginR, MarginV, Encoding\nStyle: Default,Arial,28,&H00FFFFFF,&H0000FF00,&H00000000,&H00000000,0,0,0,0," +
+                        "100,100,0,0,1,1,0,2,5,5,5,1\n\n[Events]\n" +
+                        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+                using var originalVideo = OpenVideo(source);
+                using var original = Load(source, originalVideo);
+                using var index = MediaClipIndex.Open(source);
+                var copy = Path.Combine(directory, "copy.mkv");
+                File.Copy(source, copy);
+                foreach (var mode in new[] { "keyframe", "smart", "joined" })
+                {
+                    (double Start, double End)[] ranges = [(2, 4), (4, 5)];
+                    if (mode != "keyframe")
+                        await new FrameAccurateExportService().ExportAsync(new(output, ranges.Select((range, i) => new FrameAccurateExportSegment(
+                            mode == "joined" && i > 0 ? copy : source, index.ToPts(range.Start), index.ToPts(range.End), new FrameAccurateExportSettings
+                                { Container = "mkv", VideoIndex = 0, StreamIndices = [0, 1] }, EndExclusive: true)).ToArray()));
+                    else
+                        await new RemuxExportService().ExportAsync(new(output, ranges.Select(range => new RemuxExportSegment(source,
+                            range.Start, range.End, new RemuxExportSettings
+                            {
+                                Container = "mkv", ReferenceVideoIndex = 0, StreamIndices = [0, 1],
+                                TimelineOriginSeconds = originalVideo.TimelineOriginSeconds
+                            }, EndExclusive: true)).ToArray()));
+                    using (var video = OpenVideo(output))
+                    using (var subtitles = Load(output, video))
+                    {
+                        var offset = 0d;
+                        foreach (var (start, end) in ranges)
+                        {
+                            for (var time = 0.02; time < end - start; time += 0.12)
+                            {
+                                using var expected = original.Render(start + time, new PixelSize(320, 180));
+                                using var actual = subtitles.Render(offset + time, new PixelSize(320, 180));
+                                Assert.True(expected is not null && Signature(expected) == Signature(actual), $"{mode} {start + time:F2}");
+                            }
+                            offset += end - start;
+                        }
+                    }
+                    File.Delete(output);
+                }
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+            return true;
+        }, CancellationToken.None);
     }
 
     /// <summary>PGS 包带有显示时长时，跨越片段终点的部分不计入，否则输出的总时长会变长。</summary>
@@ -351,7 +427,8 @@ public sealed class RemuxPgsTests
     }
 
     // 用素材的画面和一个字幕包写出 MKV，时间单位为毫秒。
-    private static unsafe void WriteSubtitle(string path, AVCodecID codec, byte[] data, long pts, long duration, bool live = false)
+    private static unsafe void WriteSubtitle(string path, AVCodecID codec, byte[] data, long pts, long duration, bool live = false,
+        string? header = null)
     {
         using var input = FormatContext.OpenInputUrl(Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "bitmap.mkv"));
         input.LoadStreamInfo();
@@ -364,6 +441,13 @@ public sealed class RemuxPgsTests
             var subtitle = FF.avformat_new_stream(output, null);
             subtitle->codecpar->codec_type = AVMediaType.AVMEDIA_TYPE_SUBTITLE;
             subtitle->codecpar->codec_id = codec;
+            if (header is not null)
+            {
+                var bytes = Encoding.UTF8.GetBytes(header);
+                subtitle->codecpar->extradata = (byte*)FF.av_mallocz((ulong)bytes.Length + 64);
+                subtitle->codecpar->extradata_size = bytes.Length;
+                bytes.CopyTo(new Span<byte>(subtitle->codecpar->extradata, bytes.Length));
+            }
             FFmpegException.Check(FF.avio_open2(&output->pb, path, 2, null, null));
             if (live)
                 FFmpegException.Check(FF.av_opt_set(output->priv_data, "live", "1", 0));

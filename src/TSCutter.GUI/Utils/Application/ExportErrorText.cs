@@ -69,7 +69,6 @@ internal static class ExportErrorText
             RemuxExportError.InvalidBoundary => strings.String_RemuxExport_Error_Boundary,
             RemuxExportError.UnsafeGop => strings.String_RemuxExport_Error_Gop,
             RemuxExportError.UnsafeDiscBoundary => strings.String_Disc_ExportBoundary,
-            RemuxExportError.SubtitleTiming => strings.String_RemuxExport_Error_SubtitleTiming,
             RemuxExportError.SourceChanged => strings.String_MergeClips_SourceChanged,
             _ => strings.String_RemuxExport_Error_Timestamp
         };

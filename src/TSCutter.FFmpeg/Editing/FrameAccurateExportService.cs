@@ -2372,7 +2372,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         private readonly Dictionary<int, (long End, long Shift)> repairedAudio = initialContext.AudioDonors.Keys
             .ToDictionary(index => initialMap.Output[index], _ => (long.MinValue, 0L));
         private readonly bool[] timestampWarningReported = new bool[output->nb_streams];
-        private readonly long[]? assOrders = joined ? new long[output->nb_streams] : null;
+        private readonly long[] assOrders = new long[output->nb_streams];
         private readonly Packet scratch = new();
         public long Bytes { get; private set; }
         public bool TimestampsCorrected => timestampWarningReported.Any(corrected => corrected);
@@ -2521,9 +2521,9 @@ internal sealed unsafe partial class FrameAccurateExportService
         /// <summary>写出其他轨道（音频、字幕）的包；sourcePosition 为源 PES 的位置，按传输包写出时用。</summary>
         public void Write(AVPacket* packet, int index, bool strict, long sourcePosition)
         {
-            if (assOrders is not null && output->streams[index]->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA)
+            if (output->streams[index]->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA)
             {
-                // 各源从自己的 ReadOrder 开始；输出轨道内的编号必须唯一。
+                // 各源从自己的 ReadOrder 开始，跨越多段的字幕也会重复写出；输出轨道内的编号必须唯一。
                 try { RemuxExportService.RewriteAssReadOrder(packet, assOrders[index]++); }
                 catch (RemuxExportException exception)
                 {
@@ -2936,11 +2936,15 @@ internal sealed unsafe partial class FrameAccurateExportService
                 ? AVDiscard.AVDISCARD_DEFAULT : AVDiscard.AVDISCARD_ALL;
         }
         // TS 的音频可能先于视频写入文件，定位时向前预留余量，早于起点的包会被丢弃。
-        // 文件中的 DVD 字幕要裁剪到选择范围，向前回看以读到起点处仍在显示的字幕，范围与封装导出相同。
+        // 文件中的文字字幕和 DVD 字幕要裁剪到选择范围，向前回看以读到起点处仍在显示的字幕，范围与封装导出相同。
+        // PGS 的起点状态已由 ReadPgsStart 按同样的范围补齐，DVB 字幕按包复制，都不用在这里回看。
         var clipsDvdSubtitles = settings.Disc is null && settings.StreamIndices.Any(index =>
             rawInput->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
-        var preroll = clipsDvdSubtitles ? context.Ticks(SubtitleReadDefaults.LookbackSeconds)
+        var looksBack = clipsDvdSubtitles ||
+            settings.StreamIndices.Any(index => IsTextSubtitle(rawInput->streams[index]->codecpar->codec_id));
+        var preroll = looksBack ? context.Ticks(SubtitleReadDefaults.LookbackSeconds)
             : isTs ? context.Ticks(1) : context.AudioPatches.Count > 0 ? context.Ticks(0.25) : 0;
+        using var lookback = SubtitleLookbackNotice.Begin(looksBack ? SubtitleLookback : null);
         context.SeekVideo(plan.DecodeStartPts - preroll);
         FF.avcodec_flush_buffers(decoder);
         var phase = Phase.WaitStart;
@@ -3099,6 +3103,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             {
                 if (pts != plan.DecodeStartPts)
                     return;
+                lookback?.Dispose();
                 phase = plan.HasHead ? Phase.Head : Phase.Copy;
                 if (phase == Phase.Head)
                     StartEncoder(plan.HeadDelta, plan.Refresh);
@@ -3369,8 +3374,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 var clipEnd = plan.EndExclusive == long.MaxValue ? endTicks
                     : Math.Min(endTicks, Rescale(plan.EndExclusive, videoTimeBase, timeBase));
                 if (stream->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA &&
-                    (clipStart > packet->pts || clipEnd < endTicks) && RemuxExportService.HasTimedAssEffects(packet))
-                    throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, $"#{packet->stream_index}");
+                    (clipStart > packet->pts || clipEnd < endTicks))
+                    RemuxExportService.ClipAssEffects(packet, (clipStart - packet->pts) * timeBase.num / (double)timeBase.den,
+                        (endTicks - packet->pts) * timeBase.num / (double)timeBase.den);
                 packet->pts = packet->dts = clipStart;
                 packet->duration = Math.Max(0, clipEnd - clipStart);
             }

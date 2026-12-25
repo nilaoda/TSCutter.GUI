@@ -6,6 +6,7 @@ using TSCutter.FFmpeg.Editing.AudioRebuild;
 using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
+using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;
@@ -900,6 +901,26 @@ public sealed class RemuxExportServiceTests
         AssertMonotonicDts(target.Path, allowMissingInitialVideoDts: true);
     }
 
+    /// <summary>跨越多段的字幕在智能剪辑中写出多次，编号仍须唯一，否则播放器会当作重复的丢掉。</summary>
+    [RemuxExportFact]
+    public async Task MergedSmartCutsNumberRepeatedSubtitlesUniquely()
+    {
+        var source = Fixture("seek-subtitles.mkv");
+        using var index = MediaClipIndex.Open(source);
+        FrameAccurateExportSettings settings;
+        using (var input = Open(source))
+            settings = ClipExportSettings.CreateFrameAccurate(input, 0, Settings("mkv", 0, 1), "mkv");
+        using var target = new TemporaryOutput("mkv");
+        await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(target.Path,
+            new[] { (Start: 60.2, End: 65.2), (Start: 61, End: 66) }.Select(range => new FrameAccurateExportSegment(source,
+                index.ToPts(range.Start), index.ToPts(range.End), settings, EndExclusive: true)).ToArray()));
+        Assert.Equal([
+            (0, 4.8, "Recent subtitle"), (0.3, 1.3, "Overlapping subtitle"), (1.8, 2.8, "After cut"),
+            (5, 9, "Recent subtitle"), (5, 5.5, "Overlapping subtitle"), (6, 7, "After cut")
+        ], ReadAssCues(target.Path));
+        AssertUniqueAssEvents(target.Path);
+    }
+
     private static unsafe List<(double Start, double End, string Text)> ReadAssCues(string path)
     {
         using var input = Open(path);
@@ -953,16 +974,16 @@ public sealed class RemuxExportServiceTests
     }
 
     [RemuxExportFact]
-    public async Task AnimatedAssEventsMustBeRetainedInFull()
+    public async Task AnimatedAssEventsAreClippedWithTheirFades()
     {
         var source = Fixture("animated.mkv");
         var settings = Settings("mkv", 0, 1, 2);
         settings.TimelineOriginSeconds = VideoStart(source);
         using var target = new TemporaryOutput("mkv");
-        var error = await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(
-            new RemuxExportRequest(target.Path, [new(source, 2, 4, settings)])));
-        Assert.Equal(RemuxExportError.SubtitleTiming, error.Code);
-        Assert.False(File.Exists(target.Path));
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path, [new(source, 2, 4, settings)]));
+        // 素材在 1 秒到 5 秒之间显示，淡入淡出各 0.5 秒。
+        Assert.Equal([(0, 2.04, @"{\fade(255,0,255,-1000,-500,2500,3000)}Animated subtitle")], ReadAssCues(target.Path));
+        File.Delete(target.Path);
         await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path, [new(source, 0, 6, settings)]));
         AssertSubtitleRange(target.Path, 0, 6);
     }

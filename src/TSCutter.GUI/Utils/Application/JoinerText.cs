@@ -275,7 +275,6 @@ internal static class JoinerText
             RemuxExportError.InvalidBoundary => Strings.String_RemuxExport_Error_Boundary,
             RemuxExportError.UnsafeGop => Strings.String_RemuxExport_Error_Gop,
             RemuxExportError.UnsafeDiscBoundary => Strings.String_Disc_ExportBoundary,
-            RemuxExportError.SubtitleTiming => Strings.String_RemuxExport_Error_SubtitleTiming,
             RemuxExportError.MissingTimestamp or RemuxExportError.NonMonotonicTimestamp => Strings.String_RemuxExport_Error_Timestamp,
             RemuxExportError.SourceChanged => Strings.String_MergeClips_SourceChanged,
             RemuxExportError.NoPackets => Strings.String_Joiner_Error_NoPackets,
