@@ -55,7 +55,7 @@ public static class ClipOutputNaming
             position = close;
         }
         var name = Sanitize(result.ToString());
-        var suffix = "." + (extension is "m2ts" or "vob" || RemuxContainers.IsValid(extension) ? extension : "ts");
+        var suffix = "." + (extension is "m2ts" or "tp" or "trp" or "vob" || RemuxContainers.IsValid(extension) ? extension : "ts");
         // A template such as {source} must not suggest overwriting the input.
         if (string.Equals(name + suffix, Path.GetFileName(sourcePath), StringComparison.OrdinalIgnoreCase))
             name += $"_clip{index:000}";

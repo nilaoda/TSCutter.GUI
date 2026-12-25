@@ -1528,8 +1528,8 @@ public sealed partial class TsMultiSourceRepairService
                     }
                     return;
                 }
-                if (info.Pid is 0x0010 or 0x0011 or 0x0012 or 0x0013 or 0x0014 or 0x1FFB &&
-                    info.HasPayload)
+                // 节目占用的保留 PID 按媒体轨道处理。
+                if (observedState is null && TsStreamFilterService.IsServiceInformationPid(info.Pid) && info.HasPayload)
                 {
                     var last = serviceInformationContinuity[info.Pid];
                     if (info.TransportError || info.Discontinuity)
@@ -1553,7 +1553,7 @@ public sealed partial class TsMultiSourceRepairService
                         pcrCollector.MarkTransportDamage(info.Pid, fileOffset);
                     pcrCollector.Process(packet, info, fileOffset);
                 }
-                if (info.Pid == TsDvbTimeTableParser.Pid)
+                if (info.Pid == TsDvbTimeTableParser.Pid && observedState is null)
                 {
                     broadcastClock.ProcessPacket(packet, info, fileOffset, states.Values);
                     return;

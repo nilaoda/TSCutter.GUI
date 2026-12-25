@@ -109,8 +109,8 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
     private bool _sourceContainerMatchesFile;
     /// <summary>所选格式与源文件相同。</summary>
     public bool IsSourceFormat => _sourceContainerMatchesFile && Container == _sourceContainer;
-    /// <summary>TS 原包导出：封装与源文件相同。</summary>
-    public bool IsTsOutput => IsTsSource && Container == _sourceContainer;
+    /// <summary>TS 原包导出：封装与源文件相同；TP、TRP 与 TS 只是扩展名不同。</summary>
+    public bool IsTsOutput => IsTsSource && (Container == _sourceContainer || Container == "ts");
     /// <summary>TS 换封装：剪出的数据直接封装为 MP4 或 MKV。</summary>
     public bool IsTsRemux => IsTsSource && !IsTsOutput;
     /// <summary>TS 换成的封装；保持来源格式时为 null。</summary>
@@ -293,14 +293,15 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
         OnPropertyChanged(nameof(IsSourceFormat));
     }
 
-    /// <param name="container">来源的格式（ts 或 m2ts）。</param>
+    /// <param name="container">来源的格式（ts 或 m2ts），或来源的扩展名 tp、trp，这时还可以选择 ts。</param>
     /// <param name="remuxContainers">预览视频可以换成的封装。</param>
     /// <param name="remuxContainer">当前选择的换封装；保持来源格式时为 null。</param>
     internal void InitializeTs(string container, IEnumerable<RemuxExportTrackChoice> tracks, bool frameAccurate,
         string processingNotice = "", IReadOnlyList<string>? remuxContainers = null, string? remuxContainer = null)
     {
         IsTsSource = true;
-        SetContainers(container, matchesFile: true, remuxContainers ?? []);
+        IEnumerable<string> others = remuxContainers ?? [];
+        SetContainers(container, matchesFile: true, container is "tp" or "trp" ? others.Prepend("ts") : others);
         TsProcessingNotice = processingNotice;
         ShowsFrameAccurateHint = frameAccurate;
         Tracks.AddRange(tracks);

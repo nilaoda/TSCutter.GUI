@@ -125,7 +125,7 @@ internal static partial class Commands
                     status.End();
                 }
             }, overwrite);
-            WritePidFilterSummary(text, requested, plan, filtered, !noServiceInfo, outputPath, json);
+            WritePidFilterSummary(text, catalog, requested, plan, filtered, !noServiceInfo, outputPath, json);
             return ExitCodes.Success;
         }
         catch (MediaOutputConflictException conflict)
@@ -278,8 +278,8 @@ internal static partial class Commands
     /// PID 模式摘要（按实际写出的结果）：请求的 PID、实际写出的 PID、只写出了 PCR 的 PID（PCR 所在 PID 未被选中）、
     /// 自动加入并实际写出的服务信息 PID、写出期间输出 PAT 列出过的节目，以及输出包数。
     /// </summary>
-    private static void WritePidFilterSummary(CLIText text, IReadOnlyList<int> requested, TsFilterPlan plan, TsFilterResult result,
-        bool serviceInformation, string outputPath, JsonObject? json)
+    private static void WritePidFilterSummary(CLIText text, TsCheckResult catalog, IReadOnlyList<int> requested, TsFilterPlan plan,
+        TsFilterResult result, bool serviceInformation, string outputPath, JsonObject? json)
     {
         if (json is not null)
         {
@@ -289,7 +289,7 @@ internal static partial class Commands
             json["pcr_only_pids"] = JsonNumbers(result.PcrOnlyPids.Order());
             json["service_info"] = serviceInformation;
             json["service_info_pids"] = JsonNumbers(result.WrittenPids.Where(pid => serviceInformation &&
-                TsStreamFilterService.IsServiceInformationPid(pid) && !plan.ExplicitPids.Contains(pid)).Order());
+                TsStreamFilterService.IsServiceInformationPid(pid, catalog.Programs.Values) && !plan.ExplicitPids.Contains(pid)).Order());
             json["programs"] = JsonNumbers(result.Programs);
             json["packets_written"] = result.PacketsWritten;
             json["output_bytes"] = new FileInfo(outputPath).Length;
@@ -303,7 +303,7 @@ internal static partial class Commands
         WriteTextField(text.String_Filter_PcrOnlyPids, PidList(result.PcrOnlyPids));
         WriteTextField(text.String_Filter_ServiceInfo, YesNo(text, serviceInformation));
         WriteTextField(text.String_Filter_ServiceInfoPids,
-            PidList(result.WrittenPids.Where(pid => serviceInformation && TsStreamFilterService.IsServiceInformationPid(pid) &&
+            PidList(result.WrittenPids.Where(pid => serviceInformation && TsStreamFilterService.IsServiceInformationPid(pid, catalog.Programs.Values) &&
                 !plan.ExplicitPids.Contains(pid))));
         WriteTextField(text.String_Filter_Programs, result.Programs.Count == 0
             ? "-"

@@ -193,7 +193,7 @@ public sealed partial class ExportQueueViewModel : ObservableObject
         var suggestedName = await SuggestFileNameAsync(generatedName);
         if (!ReferenceEquals(context.SelectedClip, clip) || !CanEditSelectedClip) return;
         var suggestedExtension = Path.GetExtension(suggestedName).TrimStart('.').ToLowerInvariant();
-        if (suggestedExtension is "ts" or "m2ts" or "mts" or "vob" || RemuxContainers.IsValid(suggestedExtension))
+        if (suggestedExtension is "ts" or "m2ts" or "mts" or "tp" or "trp" or "vob" || RemuxContainers.IsValid(suggestedExtension))
             suggestedName = Path.ChangeExtension(suggestedName, extension);
         var settings = new SaveFileDialogSettings
         {
@@ -290,13 +290,12 @@ public sealed partial class ExportQueueViewModel : ObservableObject
             var queued = Items.LastOrDefault(item => MediaFileUtil.PathsEqual(item.SourceFilePath, sourcePath));
             if (queued?.RemuxSettings is { } media) return media.Container;
             if (queued?.TsExportContainer is { } container) return container;
-            return await Task.Run(() => TsPacketLayout.Detect(sourcePath).Extension);
+            return RemuxContainers.FileExtension(await Task.Run(() => TsPacketLayout.Detect(sourcePath).Extension), sourcePath);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // 队列源文件可能暂时不可读；命名提示不应阻止当前文件加入队列。
-            return Path.GetExtension(sourcePath).Equals(".m2ts", StringComparison.OrdinalIgnoreCase) ||
-                   Path.GetExtension(sourcePath).Equals(".mts", StringComparison.OrdinalIgnoreCase) ? "m2ts" : "ts";
+            return RemuxContainers.FileExtension(RemuxContainers.OfFile(sourcePath) == "m2ts" ? "m2ts" : "ts", sourcePath);
         }
     }
 

@@ -203,12 +203,8 @@ internal static class ClipCutPlanning
         catalog.Programs.Values.Where(program => programId is null || program.ProgramNumber == programId)
             .SelectMany(program => program.GetAudioPids()).Distinct().Order().ToArray();
 
-    /// <summary>输出扩展名对应的容器名（小写，不含点）；mts 视同 m2ts。</summary>
-    public static string ContainerOf(string path)
-    {
-        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-        return extension == "mts" ? "m2ts" : extension;
-    }
+    /// <summary>输出扩展名对应的容器名，见 <see cref="RemuxContainers.OfFile"/>。</summary>
+    public static string ContainerOf(string path) => RemuxContainers.OfFile(path);
 
     /// <summary>
     /// TS 输出处理只用于 TS 与 M2TS 输出，去除纯填充包只用于 188 字节包的 TS；不适用时抛出，指明第一个不适用的处理。

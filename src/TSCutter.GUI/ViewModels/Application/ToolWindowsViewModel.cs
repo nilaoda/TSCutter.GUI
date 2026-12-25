@@ -34,7 +34,7 @@ public sealed partial class ToolWindowsViewModel(IDialogService dialogs, INotify
             var settings = new OpenFileDialogSettings
             {
                 Title = title,
-                Filters = [new(LocalizationManager.Instance.String_TsFiles, ["ts", "m2ts", "mts", "m2t", "mpegts"])]
+                Filters = [new(LocalizationManager.Instance.String_TsFiles, VideoFileFilters.TransportStreams)]
             };
             var result = await dialogs.ShowOpenFilesAtImportFolderAsync(owner, settings);
             filePath = result.FirstOrDefault()?.LocalPath;

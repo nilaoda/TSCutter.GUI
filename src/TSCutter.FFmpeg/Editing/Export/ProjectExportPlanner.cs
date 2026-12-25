@@ -194,7 +194,7 @@ internal static class ProjectExportPlanner
             return saved;
         var layout = TsPacketLayout.Detect(project.Source!.Path, token);
         if (layout.GetSupport() == TsPacketLayoutSupport.Supported)
-            return project.TsExportContainer ?? layout.Extension;
+            return project.TsExportContainer is { } container and not "ts" ? container : layout.Extension;
         ensureFFmpeg?.Invoke();
         return RemuxExportService.SourceContainer(project.Source!.Path, token);
     }
@@ -216,6 +216,8 @@ internal static class ProjectExportPlanner
 
         var inputPath = project.Source!.Path;
         var extension = TimelineContainer(project, ensureFFmpeg, token);
+        if (project.TsExportContainer is null)
+            extension = RemuxContainers.FileExtension(extension, inputPath);
         var groups = selection.Mode == TimelineExportMode.ByName
             ? GroupClipsByName(clips)
             : clips.Select(clip => new[] { clip }).ToList();

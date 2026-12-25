@@ -124,7 +124,7 @@ internal static partial class JoinerExportService
         bool allowTranscode, IProgress<double>? progress = null, CancellationToken token = default,
         JoinerExportInspection? approvedInspection = null, bool overwriteApproved = false, JoinerApprovedTarget? approvedTarget = null)
     {
-        var container = Path.GetExtension(outputPath).TrimStart('.').ToLowerInvariant();
+        var container = RemuxContainers.OfFile(outputPath);
         var access = MediaFileAccessHost.Current;
         access.DemandOutput(outputPath);
         if (entries.Any(entry => MediaFileUtil.ConflictsWithSource(outputPath, entry.SourcePath)))

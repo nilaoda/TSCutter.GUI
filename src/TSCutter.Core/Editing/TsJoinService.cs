@@ -553,7 +553,7 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
     private static bool SameDefinition(TsStreamDefinition left, TsStreamDefinition right) =>
         left.StreamType == right.StreamType && left.Descriptors.AsSpan().SequenceEqual(right.Descriptors);
 
-    private static bool IsProgramPid(int pid) => pid is >= 0x20 and < 0x1FFF;
+    private static bool IsProgramPid(int pid) => pid is >= 0x10 and < 0x1FFF;
 
     private static InvalidDataException ProgramError(TsJoinError code, string path, string message,
         int? pid = null, int? trackNumber = null) =>

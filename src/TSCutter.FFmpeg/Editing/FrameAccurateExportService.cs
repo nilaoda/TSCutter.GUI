@@ -229,7 +229,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         if (request.Segments is not { Count: > 0 and <= 256 } || string.IsNullOrWhiteSpace(request.OutputPath))
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
         var first = request.Segments[0];
-        if (!streaming && !Path.GetExtension(request.OutputPath).Equals("." + first.Settings.Container, StringComparison.OrdinalIgnoreCase))
+        if (!streaming && RemuxContainers.OfFile(request.OutputPath) != first.Settings.Container)
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest, Path.GetExtension(request.OutputPath));
         var sources = new Dictionary<string, FrameAccurateExportSettings>(StringComparer.Ordinal);
         foreach (var segment in request.Segments)
@@ -456,7 +456,10 @@ internal sealed unsafe partial class FrameAccurateExportService
                 var program = FindProgram(rawInput, settings.VideoIndex, request.NativeProgramId);
                 if (request.NativeProgramId is not null && program == null)
                     throw new TsClipMergeException(TsClipMergeErrorCode.ProgramTablesUnavailable);
-                var tables = new List<int> { 0, 0x11 };
+                var tables = new List<int> { 0 };
+                // 不按 DVB 分配 PID 的录像会把 SDT 的 PID 用于音视频。
+                if (!UsesStreamId(rawInput, SdtPid))
+                    tables.Add(SdtPid);
                 if (program != null)
                     tables.Add(program->pmt_pid);
                 // 多节目：只输出预览视频所在节目，节目表按该节目重建（与关键帧剪辑的按节目导出相同）。
@@ -710,19 +713,26 @@ internal sealed unsafe partial class FrameAccurateExportService
                     // 避免延长解码缓冲时一并增加音频 PES 聚合。
                     FFmpegException.Check(FF.av_dict_set(&options, "pes_payload_size", "0", 0));
                 }
-                // 复用器的 m2ts 模式固定以 0x0100 作 PMT PID。按传输包写出时文件头被丢弃，192 字节包由
-                // TSCutter 写出，不用此模式；由复用器写出时，沿用 0x0100 的轨道改用源与输出都未占用、也不在排除列表中的 PID。
-                if (settings.Container == "m2ts" && !native)
-                {
-                    FFmpegException.Check(FF.av_dict_set(&options, "mpegts_m2ts_mode", "1", 0));
-                    MoveOffM2tsPmtPid(output, input, excludedSourcePids);
-                }
                 var program = FindProgram(input, settings.VideoIndex);
+                // 复用器的 PMT PID 不能小于 0x0020。
+                var pmtPid = program != null && program->pmt_pid is >= 0x20 and < 0x1FFF ? program->pmt_pid : DefaultPmtPid;
+                while (UsesStreamId(input, pmtPid))
+                    pmtPid++;
+                // 复用器的 m2ts 模式固定以 0x0100 作 PMT PID。按传输包写出时文件头被丢弃，192 字节包由
+                // TSCutter 写出，不用此模式；由复用器写出时，与节目表 PID 相同的轨道改用源与输出都未占用、也不在排除列表中的 PID。
+                if (!native)
+                {
+                    if (settings.Container == "m2ts")
+                    {
+                        FFmpegException.Check(FF.av_dict_set(&options, "mpegts_m2ts_mode", "1", 0));
+                        pmtPid = 0x0100;
+                    }
+                    MoveOffTablePids(output, input, excludedSourcePids, pmtPid);
+                }
+                FFmpegException.Check(FF.av_dict_set(&options, "mpegts_pmt_start_pid", pmtPid.ToString(), 0));
                 if (program != null)
                 {
                     FFmpegException.Check(FF.av_dict_set(&options, "mpegts_service_id", program->id.ToString(), 0));
-                    if (program->pmt_pid is > 0x0F and < 0x1FFF)
-                        FFmpegException.Check(FF.av_dict_set(&options, "mpegts_pmt_start_pid", program->pmt_pid.ToString(), 0));
                     FFmpegException.Check(FF.av_dict_copy(&output->metadata, program->metadata, 0));
                 }
                 RemuxExportService.LimitServiceName(&output->metadata);
@@ -1076,6 +1086,18 @@ internal sealed unsafe partial class FrameAccurateExportService
     private const int AV_FRAME_FLAG_INTERLACED = 1 << 3;
     private const int AV_FRAME_FLAG_TOP_FIELD_FIRST = 1 << 4;
     private const ulong PixelFormatPlanar = 1 << 4;
+
+    // mpegts 复用器在节目没有指定 PMT PID 时使用的默认值，以及固定的 SDT PID。
+    private const int DefaultPmtPid = 0x1000;
+    private const int SdtPid = 0x0011;
+
+    private static bool UsesStreamId(AVFormatContext* input, int id)
+    {
+        for (var i = 0; i < input->nb_streams; i++)
+            if (input->streams[i]->id == id)
+                return true;
+        return false;
+    }
 
     private static AVProgram* FindProgram(AVFormatContext* input, int streamIndex, int? programId = null)
     {
@@ -2106,16 +2128,17 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     /// <summary>
-    /// mpegts 复用器的 m2ts 模式以 0x0100 作 PMT PID（不受 mpegts_pmt_start_pid 影响），轨道 PID 与之相同时拒绝写文件头。
-    /// 使用 0x0100 的轨道按蓝光的分配方式改用新的 PID：视频从 0x1011、音频从 0x1100、其他从 0x1200 起，
+    /// mpegts 复用器的 m2ts 模式以 0x0100 作 PMT PID（不受 mpegts_pmt_start_pid 影响），轨道 PID 与 PMT 相同时拒绝写文件头；
+    /// 它还总在 0x0011 上写 SDT，与使用这个 PID 的轨道混在一起。
+    /// 使用这两个 PID 的轨道按蓝光的分配方式改用新的 PID：视频从 0x1011、音频从 0x1100、其他从 0x1200 起，
     /// 到 0x1FFE 后从 0x0020 继续，跳过输出轨道、源中所有轨道（包括未选和排除的）、源节目表与 PCR 用到的 PID，
     /// 以及 <paramref name="excludedSourcePids"/>（包括源中没有的）；后续按源 PID 排除轨道时不会误中。
     /// 其余轨道保留原 PID；找不到可用 PID 时导出失败。
     /// </summary>
-    private static void MoveOffM2tsPmtPid(AVFormatContext* output, AVFormatContext* input,
-        IReadOnlyCollection<int> excludedSourcePids)
+    private static void MoveOffTablePids(AVFormatContext* output, AVFormatContext* input,
+        IReadOnlyCollection<int> excludedSourcePids, int pmtPid)
     {
-        const int pmtPid = 0x0100, firstPid = 0x0020, lastPid = 0x1FFE;
+        const int firstPid = 0x0020, lastPid = 0x1FFE;
         var used = new HashSet<int>(excludedSourcePids) { pmtPid };
         for (var i = 0; i < output->nb_streams; i++)
             used.Add(output->streams[i]->id);
@@ -2129,7 +2152,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         for (var i = 0; i < output->nb_streams; i++)
         {
             var stream = output->streams[i];
-            if (stream->id != pmtPid)
+            if (stream->id != pmtPid && stream->id != SdtPid)
                 continue;
             var start = stream->codecpar->codec_type switch
             {
@@ -2140,7 +2163,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             var pid = Enumerable.Range(start, lastPid - start + 1).Concat(Enumerable.Range(firstPid, start - firstPid))
                 .Where(candidate => !used.Contains(candidate)).Select(candidate => (int?)candidate).FirstOrDefault()
                 ?? throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream,
-                    $"no free PID for the track on 0x{pmtPid:X4}");
+                    $"no free PID for the track on 0x{stream->id:X4}");
             used.Add(pid);
             stream->id = pid;
         }

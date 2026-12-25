@@ -42,6 +42,9 @@ public sealed class TsProgramFilterWriter : IDisposable
     private readonly TsProgramTableTracker _tables;
     private readonly bool _ownsTables;
     private readonly bool[] _written = new bool[8192];
+    private readonly TsCheckResult _catalog;
+    private byte[] _sdt = [];
+    private bool _routesEit = true;
     private TsCheckProgramSummary? _program;
     private int _pmtPid = -1;
     private byte _patVersion;
@@ -56,6 +59,7 @@ public sealed class TsProgramFilterWriter : IDisposable
         ServiceId = serviceId;
         _stream = stream;
         _buffer = buffer;
+        _catalog = catalog;
         _layout = catalog.PacketLayout;
         _tables = tables;
         _ownsTables = ownsTables;
@@ -136,21 +140,48 @@ public sealed class TsProgramFilterWriter : IDisposable
         var writer = new TsProgramFilterWriter(programId, output, ArrayPool<byte>.Shared.Rent(bufferBytes), catalog, tables,
             ownsTables);
         writer._patVersion = (byte)((catalog.PatVersion + 1) & 0x1F);
-        writer.StaticSections[0x0011] = sdt;
+        writer._sdt = sdt;
         if (program.StreamDefinitions.Count > 0)
             writer.Configure(program, pat, pmt);
         else
         {
-            writer.RoutedPids.Add(0x0011);
-            writer.RoutedPids.Add(0x0014);
+            writer.SelectServiceInformation();
+            writer.RouteServiceInformation();
         }
         return writer;
     }
+
+    // 不按 DVB 分配 PID 的录像会把 SDT、EIT、TDT 的 PID 用于节目表和音视频，这时按节目表路由，不写也不改写相应的服务信息。
+    // 跟踪器可能还没有读到节目的流，因此同时参考节目清单。
+    private bool IsServiceInformation(int pid) =>
+        TsStreamFilterService.IsServiceInformationPid(pid, _tables.Programs.Values) &&
+        TsStreamFilterService.IsServiceInformationPid(pid, _catalog.Programs.Values);
+
+    private void SelectServiceInformation()
+    {
+        _routesEit = IsServiceInformation(0x0012);
+        if (IsServiceInformation(0x0011))
+            StaticSections[0x0011] = _sdt;
+        else
+            StaticSections.Remove(0x0011);
+    }
+
+    private void RouteServiceInformation()
+    {
+        if (IsServiceInformation(0x0011))
+            RoutedPids.Add(0x0011);
+        if (IsServiceInformation(0x0014))
+            RoutedPids.Add(0x0014); // TDT/TOT 是全局时间表，不携带其他 service 项。
+    }
+
+    /// <summary>该 PID 上是 EIT，按服务重组后写出。</summary>
+    internal bool IsEitPid(int pid) => pid == 0x0012 && _routesEit;
 
     /// <summary>按节目当前生效的 PMT 设置路由与输出表；<paramref name="pat"/> 为 null 时只在 PMT PID 改变时重建 PAT。</summary>
     private void Configure(TsCheckProgramSummary program, byte[]? pat, byte[] pmt)
     {
         _program = program;
+        SelectServiceInformation();
         if (program.PmtPid != _pmtPid)
         {
             if (_pmtPid >= 0)
@@ -170,8 +201,7 @@ public sealed class TsProgramFilterWriter : IDisposable
             RoutedPids.Add(program.PcrPid);
         RoutedPids.Add(0);
         RoutedPids.Add(_pmtPid);
-        RoutedPids.Add(0x0011);
-        RoutedPids.Add(0x0014); // TDT/TOT 是全局时间表，不携带其他 service 项。
+        RouteServiceInformation();
     }
 
     /// <summary>
@@ -240,10 +270,10 @@ public sealed class TsProgramFilterWriter : IDisposable
         var changed = _tables.IsTablePid(pid) && _tables.Observe(packet);
         if (changed && UpdateTables())
             return false;
-        if (pid != 0x0012 && !RoutedPids.Contains(pid))
+        if (!IsEitPid(pid) && !RoutedPids.Contains(pid))
             return false;
         WriteRoutedPacket(packet, pid);
-        return pid != 0x0012 && !StaticSections.ContainsKey(pid);
+        return !IsEitPid(pid) && !StaticSections.ContainsKey(pid);
     }
 
     // 表更新与路由切换在同一源包上完成，后续媒体包总能看到对应的输出表。
@@ -285,7 +315,7 @@ public sealed class TsProgramFilterWriter : IDisposable
     internal void WriteRoutedPacket(ReadOnlySpan<byte> packet, int pid)
     {
         var payloadStart = (packet[1] & 0x40) != 0;
-        if (pid == 0x0012)
+        if (IsEitPid(pid))
         {
             if (_program is null)
                 return;

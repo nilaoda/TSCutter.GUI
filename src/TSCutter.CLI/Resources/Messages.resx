@@ -774,6 +774,7 @@ Examples:
   <data name="String.Edit.PmtTooLarge" xml:space="preserve"><value>The edited PMT for program {0} does not fit in one section.</value></data>
   <data name="String.Edit.SdtTooLarge" xml:space="preserve"><value>The edited service information exceeds the SDT or descriptor size limit.</value></data>
   <data name="String.Edit.NoSdtSlots" xml:space="preserve"><value>The input has no SDT packet slots for this service information. Use compact output by omitting --preserve-packet-count.</value></data>
+  <data name="String.Edit.SdtPidInUse" xml:space="preserve"><value>The output uses PID 0x0011, which the SDT needs, for a track or program table, so service names cannot be written. Move it to another PID with --map-pid or --pmt-pid, for example --map-pid 0x0011=0x0101.</value></data>
   <data name="String.Edit.EpgConflict" xml:space="preserve"><value>--preserve-packet-count cannot keep EPG when programs are renumbered or dropped. Add --drop-epg or use compact output.</value></data>
   <data name="String.Edit.NoPsiSlots" xml:space="preserve"><value>Too few packet slots for the edited table on input PID {0}. Use compact output.</value></data>
   <data name="String.Edit.SyncLost" xml:space="preserve"><value>Lost TS packet sync at byte {0}.</value></data>

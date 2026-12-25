@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.Editing;
 using TSCutter.Core.IO;
 using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Media;
@@ -41,7 +42,7 @@ internal static partial class Commands
         if (outputPath is not null)
         {
             outputPath = Path.GetFullPath(outputPath);
-            extension = Path.GetExtension(outputPath).TrimStart('.').ToLowerInvariant();
+            extension = RemuxContainers.OfFile(outputPath);
             if (!MediaMuxService.Containers.Contains(extension))
             {
                 CLIConsole.Error(text.String_Remux_UnsupportedContainer(Path.GetExtension(outputPath),

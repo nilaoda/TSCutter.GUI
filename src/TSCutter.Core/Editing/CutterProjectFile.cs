@@ -262,6 +262,10 @@ public static class CutterProjectFile
         project.Queue?.Any(item => RequiresContainerVersion(item?.RemuxSettings?.Container) ||
                                    RemuxContainers.NeedsMatchingSource(item?.FrameAccurate?.Container)) == true;
 
+    /// <summary>TP、TRP 来源选择输出 .ts 文件。</summary>
+    private static bool UsesTsExtension(CutterProject project) => project.TsExportContainer == "ts" &&
+        RemuxContainers.FileExtension("ts", project.Source?.Path) != "ts";
+
     private static bool RequiresContainerVersion(string? container) =>
         container == "ts" || RemuxContainers.NeedsMatchingSource(container);
 
@@ -287,7 +291,7 @@ public static class CutterProjectFile
             throw new InvalidDataException("Changing the container of a TS source requires project version 8.");
         if (project.Version < 8 && RequiresContainerVersion(project))
             throw new InvalidDataException("MOV, M4V and WebM output, and TS output from other formats, requires project version 8.");
-        if (!TsExportContainers.IsValid(project.TsExportContainer) || !AudioTrackLanguages.IsValid(project.TsAudioLanguages) ||
+        if (!TsExportContainers.IsValid(project.TsExportContainer) && !UsesTsExtension(project) || !AudioTrackLanguages.IsValid(project.TsAudioLanguages) ||
             project.TsExportContainer is not null && project.RemuxSettings is not null)
             throw new InvalidDataException("Invalid media export settings.");
         if (project.RemuxSettings is { IsValid: false } ||

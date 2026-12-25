@@ -115,7 +115,7 @@ internal sealed partial class CLICommands
             {
                 if (!TryParseEdit(field, name, value, out var operation))
                     return _text.String_Edit_InvalidValue(name, value);
-                if (!operation.SelectsProgram && !TsRemuxEngine.IsEditablePid(operation.Source))
+                if (!operation.SelectsProgram && !TsRemuxEngine.IsProgramPid(operation.Source))
                     return _text.String_Edit_ReservedPid(name, operation.SourceLabel);
                 if (field is EditField.Pid or EditField.PmtPid && !TsRemuxEngine.IsEditablePid(operation.Number))
                     return _text.String_Edit_ReservedPid(name, FormattableString.Invariant($"0x{operation.Number:X4}"));

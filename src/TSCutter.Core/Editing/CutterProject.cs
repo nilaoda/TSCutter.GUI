@@ -26,7 +26,10 @@ public sealed class CutterProject : IJsonOnSerializing, IJsonOnDeserialized
     public List<ChannelMergeSettings>? ChannelMerge { get; set; }
     /// <summary>TS 导出时不输出的轨道（PID）；全部保留时为 null。</summary>
     public List<int>? ExcludedTsPids { get; set; }
-    /// <summary>TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；按来源格式输出 TS 时为 null。从工程版本 8 开始保存。</summary>
+    /// <summary>
+    /// TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；按来源格式输出 TS 时为 null。从工程版本 8 开始保存。
+    /// 来源扩展名是 TP、TRP 而选择输出 .ts 文件时为 ts。
+    /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TsExportContainer { get; set; }
     /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>

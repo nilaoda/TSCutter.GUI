@@ -81,7 +81,7 @@ internal sealed class JoinerVideoVerification
         var duration = (Int128)slice.EndPts90k - slice.StartPts90k;
         // 记录的是传输包在源文件中的起始位置；首包之前可能有非 TS 数据。
         var layout = TsPacketLayout.FromPacketOffset(TsPacket.Size, slice.ReferenceStartPosition);
-        if (slice.SpanIndex < 0 || slice.Span.ProgramId is < 1 or > 0xffff || slice.Span.VideoPid is < 0x20 or > 0x1ffe ||
+        if (slice.SpanIndex < 0 || slice.Span.ProgramId is < 1 or > 0xffff || slice.Span.VideoPid is < 0x10 or > 0x1ffe ||
             slice.ReferenceStartPosition < 0 || slice.StartPosition < slice.Span.StartPosition ||
             slice.StartPosition >= slice.EndPosition || slice.EndPosition > slice.ReferenceEndPosition ||
             slice.Span.EndPosition > 0 && slice.EndPosition > slice.Span.EndPosition ||

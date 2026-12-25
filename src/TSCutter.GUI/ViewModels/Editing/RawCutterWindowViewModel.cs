@@ -235,7 +235,7 @@ public partial class RawCutterWindowViewModel : ViewModelBase, IModalDialogViewM
         FilePath = filePath;
         FileSize = fileSize;
         PacketSize = layout.PacketSize;
-        _extension = layout.Extension;
+        _extension = RemuxContainers.FileExtension(layout.Extension, filePath);
         SyncOffset = layout.PacketOffset;
         TotalPackets = Math.Max(0, (FileSize - SyncOffset) / PacketSize);
         OnPropertyChanged(nameof(PacketSize));

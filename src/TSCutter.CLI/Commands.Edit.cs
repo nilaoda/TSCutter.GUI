@@ -300,6 +300,7 @@ internal static partial class Commands
         TsRemuxErrorCode.PmtTooLarge => text.String_Edit_PmtTooLarge(error.Arguments[0]),
         TsRemuxErrorCode.SdtTooLarge => text.String_Edit_SdtTooLarge,
         TsRemuxErrorCode.MetadataRequiresServiceInformationSlots => text.String_Edit_NoSdtSlots,
+        TsRemuxErrorCode.ServiceInformationPidInUse => text.String_Edit_SdtPidInUse,
         TsRemuxErrorCode.PreserveEpgRequiresUnchangedServices => text.String_Edit_EpgConflict,
         TsRemuxErrorCode.InsufficientPsiPacketSlots => text.String_Edit_NoPsiSlots(error.Arguments[0]),
         TsRemuxErrorCode.SyncLost => text.String_Edit_SyncLost(error.Arguments[0]),

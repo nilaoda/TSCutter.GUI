@@ -66,7 +66,8 @@ public sealed class TsServiceFilterService
             {
                 foreach (var pid in context.RoutedPids)
                     (routes[pid] ??= []).Add(context);
-                (routes[0x0012] ??= []).Add(context);
+                if (context.Writer.IsEitPid(0x0012))
+                    (routes[0x0012] ??= []).Add(context);
             }
         }
 

@@ -59,6 +59,52 @@ public sealed class TimelineFilterCommandTests : IDisposable
             AssertOnlyFiles("source.ts");
     }
 
+    /// <summary>
+    /// 节目表和音视频使用 0x10、0x11、0x14 等在 DVB 中留给服务信息的 PID：按节目自己的声明处理，不当作 NIT、SDT、TDT 丢弃或替换。
+    /// </summary>
+    [Fact]
+    public async Task ProgramsMayUseServiceInformationPids()
+    {
+        const int table = 0x10, video = 0x11, audio = 0x14;
+        var pat = Pat((1, table));
+        var pmt = Pmt(1, 0, video, (0x02, video), (0x81, audio));
+        var packets = new List<byte[]>();
+        for (var index = 0; index < 2_000; index++)
+        {
+            if (index % 100 == 0)
+            {
+                packets.Add(Section(0, pat, index / 100));
+                packets.Add(Section(table, pmt, index / 100));
+            }
+            var packet = Enumerable.Repeat((byte)index, 188).ToArray();
+            packet[0] = 0x47;
+            packet[1] = 0;
+            packet[2] = (byte)(index % 4 == 3 ? audio : video);
+            packet[3] = (byte)(0x10 | ((index % 4 == 3 ? index / 4 : index - index / 4) & 0x0F));
+            packets.Add(packet);
+        }
+        File.WriteAllBytes(Source, packets.SelectMany(packet => packet).ToArray());
+
+        static List<byte[]> Media(IEnumerable<byte[]> source, params int[] pids) => source.Where(packet => pids.Contains(packet[2])).ToList();
+        List<byte[]> Written() => File.ReadAllBytes(Target).Chunk(188).ToList();
+        await RunAsync(ExitCodes.Success, CancellationToken.None, "filter", Source, "-o", Target, "--program", "1");
+        Assert.Equal(Media(packets, video, audio), Media(Written(), video, audio));
+        await RunAsync(ExitCodes.Success, CancellationToken.None, "filter", Source, "-o", Target, "--overwrite", "--keep-pid", "0x11");
+        Assert.Equal(Media(packets, video), Media(Written(), video, audio));
+
+        // 节目编辑：改语言时 PID 不变；写入节目名称需要 SDT 的 PID，先把占用它的轨道换走。
+        await RunAsync(ExitCodes.Success, CancellationToken.None, "edit", Source, "-o", Target, "--overwrite", "--language", "0x14=eng");
+        Assert.Equal(Media(packets, video, audio), Media(Written(), video, audio));
+        var refused = await RunAsync(ExitCodes.InvalidInput, CancellationToken.None,
+            "edit", Source, "-o", Target, "--overwrite", "--service-name", "1=News");
+        Assert.Contains("0x0011", refused.Error);
+        await RunAsync(ExitCodes.Success, CancellationToken.None,
+            "edit", Source, "-o", Target, "--overwrite", "--service-name", "1=News", "--map-pid", "0x11=0x101");
+        var renamed = Written();
+        Assert.Equal(Media(packets, video).Count, renamed.Count(packet => (packet[1] & 0x1F) == 1 && packet[2] == 1));
+        Assert.All(renamed.Where(packet => (packet[1] & 0x1F) == 0 && packet[2] == 0x11), packet => Assert.Equal(0x42, packet[5]));
+    }
+
     [Theory]
     [InlineData("--program", "1")]
     [InlineData("--keep-pid", "0x0101")]

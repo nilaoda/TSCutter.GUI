@@ -32,7 +32,7 @@ public sealed class TsStreamFilterService
         {
             foreach (var pid in catalog.Pids.Keys)
             {
-                if (!IsServiceInformationPid(pid))
+                if (!IsServiceInformationPid(pid, catalog.Programs.Values))
                     continue;
                 plan.ServiceInformationPids.Add(pid);
                 plan.EffectivePids.Add(pid);
@@ -99,6 +99,7 @@ public sealed class TsStreamFilterService
                 selected.Add(program);
         selected.Sort(static (left, right) => left.ProgramNumber.CompareTo(right.ProgramNumber));
 
+        plan.ServiceInformationPids.RemoveWhere(pid => !IsServiceInformationPid(pid, tables.Programs.Values));
         plan.EffectivePids.Clear();
         plan.EffectivePids.UnionWith(plan.ExplicitPids);
         plan.EffectivePids.UnionWith(plan.ServiceInformationPids);
@@ -142,6 +143,12 @@ public sealed class TsStreamFilterService
         0x0013 or // DVB RST
         0x0014 or // DVB TDT / TOT
         0x1FFB;   // ATSC PSIP
+
+    /// <summary>
+    /// 不按 DVB 分配 PID 的录像会把这些 PID 用于节目自己的节目表和音视频；节目占用的 PID 不是服务信息。
+    /// </summary>
+    public static bool IsServiceInformationPid(int pid, IEnumerable<TsCheckProgramSummary> programs) =>
+        IsServiceInformationPid(pid) && !programs.Any(program => program.Uses(pid));
 
     /// <summary>目标与输入相同时抛出 <see cref="TsFilterErrorCode.SameFile"/>；宿主须在创建输出之前调用。</summary>
     public static void ValidateOutputPath(string sourcePath, string outputPath)
@@ -929,7 +936,7 @@ public sealed class TsStreamFilterService
                                 await WriteTableAsync(0, plan.PsiSections[0], 0, absoluteOffset);
                             payloadStart = true;
                         }
-                        else if (plan.IncludeServiceInformation && IsServiceInformationPid(pid) &&
+                        else if (plan.IncludeServiceInformation && IsServiceInformationPid(pid, tables.Programs.Values) &&
                                  plan.ServiceInformationPids.Add(pid))
                             plan.EffectivePids.Add(pid);
                     }

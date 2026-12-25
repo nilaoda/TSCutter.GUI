@@ -116,7 +116,7 @@ public partial class TsPacketViewerWindowViewModel : ViewModelBase, IModalDialog
         var settings = new OpenFileDialogSettings
         {
             Title = LocalizationManager.Instance.String_TsPacketViewer_OpenFile,
-            Filters = [new(LocalizationManager.Instance.String_TsFiles, ["ts", "m2ts", "mts", "m2t", "mpegts"])]
+            Filters = [new(LocalizationManager.Instance.String_TsFiles, VideoFileFilters.TransportStreams)]
         };
         var result = await _dialogService.ShowOpenFilesAtImportFolderAsync(this, settings);
         if (result.Any())
@@ -616,9 +616,12 @@ public partial class TsPacketViewerWindowViewModel : ViewModelBase, IModalDialog
             : long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
     }
 
-    private bool IsPsiPid(int pid) =>
-        pid <= 0x001F || pid == 0x1FFB ||
-        _session?.Catalog.Programs.Values.Any(program => program.PmtPid == pid) == true;
+    private bool IsPsiPid(int pid)
+    {
+        IEnumerable<TsCheckProgramSummary> programs = _session?.Catalog.Programs.Values ?? Enumerable.Empty<TsCheckProgramSummary>();
+        return programs.Any(program => program.PmtPid == pid) ||
+               pid is <= 0x001F or 0x1FFB && !programs.Any(program => program.Uses(pid));
+    }
 
     private CancellationTokenSource ReplaceCancellation()
     {

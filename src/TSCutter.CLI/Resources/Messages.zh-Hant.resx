@@ -774,6 +774,7 @@
   <data name="String.Edit.PmtTooLarge" xml:space="preserve"><value>編輯後節目 {0} 的 PMT 超出單一 section 的大小。</value></data>
   <data name="String.Edit.SdtTooLarge" xml:space="preserve"><value>編輯後的服務資訊超過 SDT 或描述符大小上限。</value></data>
   <data name="String.Edit.NoSdtSlots" xml:space="preserve"><value>輸入沒有可用於寫入服務資訊的 SDT 封包位置。省略 --preserve-packet-count 可使用緊湊輸出。</value></data>
+  <data name="String.Edit.SdtPidInUse" xml:space="preserve"><value>輸出中的軌道或節目表佔用了 SDT 所用的 PID 0x0011，無法寫入服務資訊。請用 --map-pid 或 --pmt-pid 換成其他 PID，例如 --map-pid 0x0011=0x0101。</value></data>
   <data name="String.Edit.EpgConflict" xml:space="preserve"><value>節目改號或刪除時，--preserve-packet-count 無法保留 EPG。請加 --drop-epg 或使用緊湊輸出。</value></data>
   <data name="String.Edit.NoPsiSlots" xml:space="preserve"><value>原 PID {0} 的封包位置不足以容納編輯後的表。請使用緊湊輸出。</value></data>
   <data name="String.Edit.SyncLost" xml:space="preserve"><value>TS 封包在位元組位置 {0} 失去同步。</value></data>

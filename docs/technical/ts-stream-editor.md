@@ -123,7 +123,7 @@ flowchart TD
 
 - Service ID 位于合法范围且不重复；
 - PID 位于可用范围；
-- 不使用 PAT、CAT、NIT、SDT、EIT、TDT/TOT、Null PID 等保留位置；
+- 不使用 PAT、CAT、NIT、SDT、EIT、TDT/TOT、Null PID 等保留位置；源节目本来就用 0x10–0x1F 传送节目表或媒体时可以保持不变；
 - 不同源 PID 不映射到同一输出 PID；
 - PMT、PCR 和 ES PID 不互相冲突；
 - 共享源 PID 在多个节目中保持一致映射。
@@ -154,6 +154,8 @@ PAT 只声明最终选择的节目，并写入：
 - 更新后的版本和 CRC。
 
 ### 9.3 SDT
+
+SDT 固定使用 PID 0x11。源节目用这个 PID 传送媒体时，其中没有可替换的 SDT；输出仍占用它时不能写入服务名称等信息，需要先把该轨道换到其他 PID。
 
 SDT 只描述选中的服务。服务名称、提供商或类型发生变化时，重建 service descriptor；其他合法描述符保持原始内容。
 

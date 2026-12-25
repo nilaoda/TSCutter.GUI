@@ -166,7 +166,7 @@ public partial class TsBatchCheckWindowViewModel : ViewModelBase, IModalDialogVi
         {
             Title = _strings.String_TsBatchCheck_Title,
             AllowMultiple = true,
-            Filters = [new(_strings.String_TsFiles, ["ts", "m2ts", "mts", "m2t", "mpegts"])]
+            Filters = [new(_strings.String_TsFiles, VideoFileFilters.TransportStreams)]
         });
         await AddFilesAsync(selected.Select(item => item.LocalPath));
     }
