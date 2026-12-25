@@ -34,6 +34,133 @@ public sealed class MediaMuxServiceTests
         }
     }
 
+    /// <summary>
+    /// TS 的音频 PES 不与帧对齐、音轨以残帧开头时，去掉残帧，其余各帧的时间与对齐的来源相同；
+    /// 直接打开文件与边剪边封装的结果一致。
+    /// </summary>
+    [FFmpeg.NativeMediaTheory("frameaccurate")]
+    [InlineData(0x101)] // AC-3
+    [InlineData(0x102)] // AAC
+    public async Task UnalignedTransportStreamAudioKeepsItsTimes(int pid)
+    {
+        using var directory = new TemporaryDirectory();
+        var service = new MediaMuxService();
+        var aligned = Path.Combine(FFmpeg.NativeTestEnvironment.FixtureDirectory("frameaccurate"), "joiner-split-ac3.ts");
+        var unaligned = Path.Combine(directory.Path, "unaligned.ts");
+        var expected = await ExportAsync(aligned, "expected.mkv", streamed: false);
+        File.WriteAllBytes(unaligned, StartAudioInsideFrame(aligned, pid));
+        foreach (var name in new[] { "file.mp4", "file.mkv", "streamed.mp4", "streamed.mkv" })
+        {
+            var actual = await ExportAsync(unaligned, name, streamed: name.StartsWith("streamed"));
+            Assert.Equal(expected.Skip(1).Select(packet => packet.Hash), actual.Select(packet => packet.Hash));
+            Assert.All(expected.Skip(1).Zip(actual), pair => Assert.InRange(pair.Second.Time - pair.First.Time, -0.002, 0.002));
+        }
+
+        // 帧头跨两个 PES 时，解复用器可能给相邻两帧相同的时间；仍能写入 MP4，最多只有这一帧晚一帧。
+        File.WriteAllBytes(unaligned, StartAudioInsideFrame(aligned, pid, splitHeader: true));
+        foreach (var name in new[] { "file.mp4", "streamed.mp4" })
+        {
+            var actual = await ExportAsync(unaligned, name, streamed: name.StartsWith("streamed"));
+            Assert.Equal(expected.Skip(1).Select(packet => packet.Hash), actual.Select(packet => packet.Hash));
+            var late = expected.Skip(1).Zip(actual).Count(pair => Math.Abs(pair.Second.Time - pair.First.Time) > 0.002);
+            Assert.InRange(late, 0, 1);
+        }
+
+        async Task<(double Time, string Hash)[]> ExportAsync(string path, string name, bool streamed)
+        {
+            var output = Path.Combine(directory.Path, name);
+            var source = await service.ProbeAsync(path);
+            var audio = source.Streams.Single(stream => stream.Pid == pid).Index;
+            if (streamed)
+                await service.ExportTransportAsync(path, output, Path.GetExtension(name)[1..], new MemoryStream(File.ReadAllBytes(path)), null, default);
+            else
+                await service.ExportAsync(new(output, Path.GetExtension(name)[1..], [Select(source, 0), Select(source, audio)]));
+            var video = Packets(output, 0)[0].Time;
+            return Packets(output, streamed ? audio : 1).Select(packet => (packet.Time - video, packet.Hash)).ToArray();
+        }
+    }
+
+    /// <summary>
+    /// 把一条音轨重新分成固定长度的 PES，从首帧中间开始，时间戳取自各 PES 中首个开始的帧。
+    /// <paramref name="splitHeader"/> 为 true 时，首个 PES 在第五帧开始两字节后结束。
+    /// </summary>
+    private static unsafe byte[] StartAudioInsideFrame(string path, int pid, bool splitHeader = false)
+    {
+        var frames = new List<(int Offset, long Pts)>();
+        var audio = new List<byte>();
+        using (var input = FormatContext.OpenInputUrl(path))
+        {
+            input.LoadStreamInfo();
+            foreach (var packet in input.ReadPackets().Where(packet => input.Streams[packet.StreamIndex].Id == pid))
+            {
+                frames.Add((audio.Count, packet.Pts));
+                AVPacket* raw = packet;
+                audio.AddRange(new ReadOnlySpan<byte>(raw->data, raw->size));
+            }
+        }
+
+        var packets = new Queue<byte[]>();
+        var length = audio.Count * 7 / (frames.Count * 2);
+        for (var start = frames[1].Offset / 2; start < audio.Count;)
+        {
+            var end = splitHeader && packets.Count == 0 ? frames[4].Offset + 2 : start + length;
+            while (!splitHeader || packets.Count > 0)
+            {
+                // 其余 PES 不在帧头中间结束。
+                if (!frames.Any(frame => end > frame.Offset && end - frame.Offset < 8))
+                    break;
+                end += 8;
+            }
+            var body = audio.Skip(start).Take(end - start).ToArray();
+            var first = frames.FirstOrDefault(frame => frame.Offset >= start && frame.Offset < end, (-1, 0));
+            start = end;
+            var header = new byte[first.Offset < 0 ? 9 : 14];
+            byte[] prefix = [0, 0, 1, 0xBD, 0, 0, 0x84, 0, 0];
+            prefix.CopyTo(header, 0);
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(4), (ushort)(header.Length - 6 + body.Length));
+            if (first.Offset >= 0)
+            {
+                (header[7], header[8], header[9]) = (0x80, 5, 0x21);
+                TsTimestampFieldCodec.WritePesTimestamp(header.AsSpan(9), first.Pts, preserveFirstMarkerBit: true);
+            }
+            var pes = header.Concat(body).ToArray();
+            for (var offset = 0; offset < pes.Length;)
+            {
+                var size = Math.Min(184, pes.Length - offset);
+                var packet = new byte[188];
+                packet.AsSpan().Fill(0xFF);
+                (packet[0], packet[1], packet[2]) = (0x47, (byte)((offset == 0 ? 0x40 : 0) | pid >> 8), (byte)pid);
+                packet[3] = (byte)((size < 184 ? 0x30 : 0x10) | packets.Count & 0x0F);
+                if (size < 184)
+                {
+                    packet[4] = (byte)(183 - size);
+                    if (size < 183)
+                        packet[5] = 0;
+                }
+                pes.AsSpan(offset, size).CopyTo(packet.AsSpan(188 - size));
+                packets.Enqueue(packet);
+                offset += size;
+            }
+        }
+
+        // 放回原来各音频包的位置；包数变多时每处多放几个。
+        var source = File.ReadAllBytes(path);
+        bool IsAudio(int offset) => ((source[offset + 1] & 0x1F) << 8 | source[offset + 2]) == pid;
+        var slots = Enumerable.Range(0, source.Length / 188).Count(index => IsAudio(index * 188));
+        var perSlot = (packets.Count + slots - 1) / slots;
+        var result = new List<byte>();
+        for (var offset = 0; offset < source.Length; offset += 188)
+        {
+            if (!IsAudio(offset))
+                result.AddRange(source.AsSpan(offset, 188));
+            else
+                for (var i = 0; i < perSlot && packets.TryDequeue(out var packet); i++)
+                    result.AddRange(packet);
+        }
+        Assert.Empty(packets);
+        return result.ToArray();
+    }
+
     [Fact]
     public void ValidationProtectsSourcesAndRescalingKeepsLongFractionalTimestamps()
     {
