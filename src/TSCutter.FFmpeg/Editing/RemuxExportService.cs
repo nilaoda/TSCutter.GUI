@@ -60,9 +60,15 @@ internal sealed unsafe class RemuxExportService
         {
             CopyContainers = ContainerFormats.Where(container => CanCopyTrack(container, raw)).ToArray(),
             IsVideoTimecode = raw->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_DATA &&
-                raw->codecpar->codec_tag == TimecodeTag && input.Streams.Any(HasTimecode)
+                raw->codecpar->codec_tag == TimecodeTag && input.Streams.Any(HasTimecode),
+            UsesSubtitleSeek = UsesSubtitleSeek(raw->codecpar)
         };
     }).ToArray();
+
+    /// <summary>文字字幕与 DVD 字幕按显示时长裁剪，需要回看。PGS 单独补齐起点的显示状态，DVB 字幕按包复制，都不用这项设置。</summary>
+    private static bool UsesSubtitleSeek(AVCodecParameters* parameters) =>
+        parameters->codec_type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
+        parameters->codec_id != AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE && !IsDvbSubtitle(parameters->codec_id);
 
     internal static string FormatName(string container) => container switch
     {
@@ -1139,18 +1145,16 @@ internal sealed unsafe class RemuxExportService
         var pgs = ReadPgsPreroll(item, token);
         var timeline = item.Segment.Settings.Disc is { Kind: DiscKind.BluRay } disc ? disc.CreateTimeline() : null;
         var activeSegment = timeline?.FindByRelativeTime((long)Math.Round(item.Start * 90_000));
-        var hasTextSubtitles = item.Streams.Any(index =>
-            item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
-            item.Input.Streams[index].Codecpar is { } subtitle && subtitle.CodecId != AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE &&
-            !IsDvbSubtitle(subtitle.CodecId));
+        AVFormatContext* source = item.Input;
+        var clipsSubtitles = item.Streams.Any(index => UsesSubtitleSeek(source->streams[index]->codecpar));
         // MOV 默认按各轨道索引分别向前定位，能保留跨起点的 mov_text 字幕。
-        // Matroska 文字字幕快速模式按公共回看范围读取；关闭后从头读取以保留长字幕。
+        // Matroska 字幕快速模式按公共回看范围读取；关闭后从头读取以保留长字幕。
         // 起点仍在回看范围内时从头读取，避免定位到首个视频关键帧后漏掉开头字幕。
         var formats = item.Input.InputFormat!.Name.Split(',');
         var isMatroska = formats.Contains("matroska");
-        var fastSubtitleSeek = hasTextSubtitles && isMatroska && item.Segment.Settings.FastSubtitleSeek &&
+        var fastSubtitleSeek = clipsSubtitles && isMatroska && item.Segment.Settings.FastSubtitleSeek &&
             item.Start - item.Segment.Settings.TimelineOriginSeconds > SubtitleReadDefaults.LookbackSeconds;
-        var scanSubtitles = hasTextSubtitles && isMatroska && !fastSubtitleSeek;
+        var scanSubtitles = clipsSubtitles && isMatroska && !fastSubtitleSeek;
         // MOV 解复用器只通知一次样本描述的切换，准备阶段的读包或定位可能已消耗这次通知。
         // 因此 Joiner 复制时重新打开文件，直接按 MP4 轨道索引读包，不再预读。
         var freshMov = item.Segment.VerifyJoinerBoundary && formats.Contains("mov");

@@ -1552,8 +1552,8 @@
     <x:String x:Key="String.LanguagePicker.Custom">自定义…</x:String>
     <x:String x:Key="String.LanguagePicker.Watermark">三字母代码</x:String>
     <x:String x:Key="String.RemuxExport.TrackUnsupported">{0} 无法保留此轨道，不会输出</x:String>
-    <x:String x:Key="String.RemuxExport.FastSubtitleSeek">快速定位 MKV 文字字幕</x:String>
-    <x:String x:Key="String.RemuxExport.FastSubtitleSeekHint">文字字幕从每段起点前约 30 秒开始读取，可能遗漏更早开始且跨越起点的文字字幕。PGS 显示状态会单独恢复。</x:String>
+    <x:String x:Key="String.RemuxExport.FastSubtitleSeek">快速定位 MKV 字幕</x:String>
+    <x:String x:Key="String.RemuxExport.FastSubtitleSeekHint">文字字幕和 DVD 图形字幕（VobSub）从每段起点前约 30 秒开始读取，可能遗漏更早开始且跨越起点的字幕。PGS 显示状态会单独恢复。</x:String>
     <x:String x:Key="String.RemuxExport.Notice">封装信息会重新写入，输出并非字节级无损。</x:String>
     <x:String x:Key="String.RemuxExport.ProcessingNotice">已开启：{0}；输出会据此改写。</x:String>
     <x:String x:Key="String.RemuxExport.BoundaryHint">关键帧剪辑不重新编码，封装信息会重写。</x:String>

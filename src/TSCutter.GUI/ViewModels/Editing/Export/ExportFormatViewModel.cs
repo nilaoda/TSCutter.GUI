@@ -334,8 +334,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
             {
                 Index = track.Index, Description = track.Description,
                 CanChange = track.Index != settings.ReferenceVideoIndex,
-                IsTextSubtitle = track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
-                    track.Codec is not ("hdmv_pgs_subtitle" or "dvd_subtitle"),
+                UsesSubtitleSeek = track.UsesSubtitleSeek,
                 IsDiscSubtitle = settings.Disc is not null && track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE,
                 IsSelected = settings.StreamIndices.Contains(track.Index),
                 CopyContainers = track.CopyContainers,

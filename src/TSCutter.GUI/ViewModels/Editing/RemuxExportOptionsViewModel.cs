@@ -20,7 +20,7 @@ public partial class RemuxExportTrackChoice : ObservableObject
     public bool CanChange { get; init; } = true;
     /// <summary>不转码即可保留此轨道的封装；为 null 时不限制（来源格式，或轨道必须输出）。</summary>
     public IReadOnlyList<string>? CopyContainers { get; init; }
-    public bool IsTextSubtitle { get; init; }
+    public bool UsesSubtitleSeek { get; init; }
     /// <summary>光盘中的字幕：导出为 M2TS 时节目表不写它的语言。</summary>
     public bool IsDiscSubtitle { get; init; }
     /// <summary>分组标题（TS 多节目时的节目名），只在每组第一条轨道上；没有分组时为空。</summary>
@@ -164,7 +164,7 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
     [ObservableProperty] private bool _fastSubtitleSeek = true;
     public List<RemuxExportTrackChoice> Tracks { get; } = [];
     private bool _isMatroskaSource;
-    public bool CanUseFastSubtitleSeek => _isMatroskaSource && Tracks.Any(track => track.IsTextSubtitle && track.IsSelected);
+    public bool CanUseFastSubtitleSeek => _isMatroskaSource && Tracks.Any(track => track.UsesSubtitleSeek && track.IsSelected);
 
     /// <summary>静音检测：由调用方提供，只在用户点击时运行（抽样解码各音轨，读取量与片长无关）。</summary>
     private Func<IReadOnlyCollection<int>, IProgress<double>, CancellationToken, Task<IReadOnlyList<AudioTrackLevel>>>? _analyzeAudio;

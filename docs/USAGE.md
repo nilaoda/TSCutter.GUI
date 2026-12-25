@@ -297,7 +297,7 @@ The following describes keyframe-mode exports. Smart cut re-encodes video near c
 
 **Keyframe-mode MP4/MKV export does not re-encode audio/video, but is not byte-for-byte lossless.** Container structures, timestamps, and metadata are rewritten, so file hashes and sizes change. Metadata fields depend on the output container. MP4 exports retaining cover art use standard metadata fields; other MP4 exports can write custom metadata. MOV keeps the original tags of video such as ProRes and DNxHD, and PCM audio. When the source video has a start timecode, the output timecode starts from the frame at the cut.
 
-Fast MKV text subtitle seeking is enabled by default and reads from about 30 seconds before each cut. Earlier text subtitles spanning the cut may be omitted; disable this option in export settings to retain them. PGS subtitles separately restore their required display state.
+Keyframe cuts of MKV files seek quickly to text and DVD bitmap (VobSub) subtitles by default, reading from about 30 seconds before each cut. Earlier subtitles spanning the cut may be omitted; disable this option in export settings to retain them. PGS subtitles separately restore their required display state.
 
 Failed or cancelled exports preserve existing destinations and remove temporary output.
 
