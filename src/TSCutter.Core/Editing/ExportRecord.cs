@@ -55,7 +55,7 @@ public enum ExportModifiers
     StuffingPacketsRemoved = 512,
     /// <summary>为完成复用器写出，校正了源包中的异常时间戳。</summary>
     TimestampsCorrected = 1024,
-    /// <summary>为音轨写入了指定的语言。</summary>
+    /// <summary>为音轨或字幕轨写入了指定的语言。</summary>
     AudioLanguageSet = 2048
 }
 

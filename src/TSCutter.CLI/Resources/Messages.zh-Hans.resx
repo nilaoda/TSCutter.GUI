@@ -343,11 +343,16 @@
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是节目 {1} 的轨道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未输出的轨道</value></data>
   <data name="String.Cut.AudioLanguageOption" xml:space="preserve"><value>为音轨写入这个语言，写作 轨道=代码，代码为 yue 这类三个字母；TS 来源的轨道写 PID，其他来源写流序号；多条音轨时重复使用。其余音轨保持原来的语言。</value></data>
-  <data name="String.Cut.InvalidAudioLanguage" xml:space="preserve"><value>--audio-language 的值“{0}”无效。请写成 轨道=代码，例如 0x0101=yue 或 1=eng：前面是 PID 或流序号，后面是三字母语言代码。</value></data>
-  <data name="String.Cut.AudioLanguageRepeated" xml:space="preserve"><value>--audio-language 为同一条音轨指定了多种语言：{0}。请只保留一种。</value></data>
+  <data name="String.Cut.SubtitleLanguageOption" xml:space="preserve"><value>为字幕轨写入这个语言，写作 轨道=代码，写法与 --audio-language 相同；多条字幕轨时重复使用。同时包含多种语言的字幕轨不能修改。</value></data>
+  <data name="String.Cut.InvalidTrackLanguage" xml:space="preserve"><value>{0} 的值“{1}”无效。请写成 轨道=代码，例如 0x0101=yue 或 1=eng：前面是 PID 或流序号，后面是三字母语言代码。</value></data>
+  <data name="String.Cut.TrackLanguageRepeated" xml:space="preserve"><value>{0} 为同一条轨道指定了多种语言：{1}。请只保留一种。</value></data>
+  <data name="String.Cut.TrackLanguageUnused" xml:space="preserve"><value>{0} {1}：输出中没有这条轨道，指定的语言没有写入。</value></data>
   <data name="String.Cut.AudioLanguageNotFound" xml:space="preserve"><value>--audio-language {0} 不是输入中的音轨。tscutter probe 列出各条轨道。</value></data>
   <data name="String.Cut.AudioLanguageReplaced" xml:space="preserve"><value>--audio-language {0}：这条音轨会被新音轨替换。新音轨的语言请写在 --dolby-e-output 或 --merge-output 中。</value></data>
   <data name="String.Cut.AudioLanguage" xml:space="preserve"><value>音轨语言</value></data>
+  <data name="String.Cut.SubtitleLanguageNotFound" xml:space="preserve"><value>--subtitle-language {0} 不是输入中的字幕轨。tscutter probe 列出各条轨道。</value></data>
+  <data name="String.Cut.SubtitleLanguageSeveral" xml:space="preserve"><value>--subtitle-language {0}：这条字幕轨按页包含多种语言，不能改成一种。</value></data>
+  <data name="String.Cut.SubtitleLanguage" xml:space="preserve"><value>字幕语言</value></data>
   <data name="String.Export.Description" xml:space="preserve"><value>导出桌面端工程（.tscut），不修改工程文件。-o 把时间线上的片段写成一个文件，与桌面端导出同一工程相同：默认是勾选的片段，也可以用 --clip 和 --name 选择。--separate 每个片段、--by-name 每个片段名称各写一个文件到 --output-dir（只用于保留片段的工程），使用的片段与 -o 相同。--queue 按保存的顺序执行导出队列，每项使用保存的来源、切点、设置和目标（--output-dir 改写到该文件夹）。时间线按工程保存的剪辑模式导出，队列按每项保存的模式执行；写出任何文件前检查全部文件的帧精确支持与目标。与工程一起移动的素材会在工程文件夹中找到，须与保存的指纹一致。某个文件失败时，已写出的文件保留。
 只给工程时，显示来源、模式、片段数、合并条目数、导出队列和带序号的时间线片段，源媒体不在也可以。--queue 不导出合并条目。
 示例：

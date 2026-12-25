@@ -29,7 +29,7 @@ public sealed class CutterProject : IJsonOnSerializing, IJsonOnDeserialized
     /// <summary>TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；按来源格式输出 TS 时为 null。从工程版本 8 开始保存。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TsExportContainer { get; set; }
-    /// <summary>TS 来源中指定了语言的音轨（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
+    /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int, string>? TsAudioLanguages { get; set; }
     public List<ProjectClip> Clips { get; set; } = [];
@@ -157,7 +157,7 @@ public sealed class ProjectQueueItem
     /// <summary>TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；输出 TS 时为 null。从工程版本 8 开始保存。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TsExportContainer { get; set; }
-    /// <summary>TS 来源中指定了语言的音轨（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
+    /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int, string>? AudioLanguages { get; set; }
     public string OutputFilePath { get; set; } = string.Empty;

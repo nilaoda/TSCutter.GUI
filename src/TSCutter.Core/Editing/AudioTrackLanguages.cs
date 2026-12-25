@@ -5,8 +5,8 @@ using System.Linq;
 namespace TSCutter.Core.Editing;
 
 /// <summary>
-/// 导出时为音轨指定的语言：键是源 PID（TS 来源）或流序号（其他来源），值是三个小写字母的语言代码。
-/// 只包含指定了语言的音轨，其余音轨保持来源的语言；没有指定时为 null。
+/// 导出时为音轨与字幕轨指定的语言：键是源 PID（TS 来源）或流序号（其他来源），值是三个小写字母的语言代码。
+/// 只包含指定了语言的轨道，其余轨道保持来源的语言；没有指定时为 null。
 /// </summary>
 public static class AudioTrackLanguages
 {

@@ -18,7 +18,7 @@ public sealed class ProjectExportReportTests : IDisposable
     private const double Start = 1, End = 3;
     private static readonly string[] Fields =
     [
-        "excluded_pids", "audio_languages", "dolby_e_pids", "dolby_e_output", "dolby_e_keep", "merge_stereo", "merge_output",
+        "excluded_pids", "audio_languages", "subtitle_languages", "dolby_e_pids", "dolby_e_output", "dolby_e_keep", "merge_stereo", "merge_output",
         "merge_keep", "audio_delay_seconds", "audio_delay_program"
     ];
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"tscutter-report-{Guid.NewGuid():N}");

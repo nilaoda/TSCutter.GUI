@@ -8,6 +8,7 @@ using FFmpeg.AutoGen.Abstractions;
 using TSCutter.Core.Editing;
 using TSCutter.Core.Media;
 using TSCutter.Core.TransportStream.Packets;
+using TSCutter.Core.TransportStream.Processing;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Editing.Export;
 using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
@@ -43,13 +44,16 @@ internal sealed record CutOutputOptions(IReadOnlyList<int>? ExcludedPids, int Au
     /// <summary>交给导出规划的轨道与音频设置。</summary>
     public ClipOutputSettings Settings => new(ExcludedPids, AudioDelayMs, AudioDelayProgramId, Rebuild, Processing)
     {
-        AudioLanguages = AudioLanguages
+        AudioLanguages = Languages
     };
 
-    /// <summary>指定了语言的音轨，键是 PID（TS 来源）或流序号（其他来源）；没有时为 null。</summary>
-    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
+    /// <summary>指定了语言的音轨与字幕轨，键是 PID（TS 来源）或流序号（其他来源）；没有时为 null。</summary>
+    public IReadOnlyDictionary<int, string>? Languages { get; init; }
 
-    /// <summary><see cref="AudioLanguages"/> 的键是 PID，摘要中按 PID 的写法列出。</summary>
+    /// <summary><see cref="Languages"/> 中的字幕轨，摘要中与音轨分开列出。</summary>
+    public IReadOnlyCollection<int> SubtitleTracks { get; init; } = [];
+
+    /// <summary><see cref="Languages"/> 的键是 PID，摘要中按 PID 的写法列出。</summary>
     public bool LanguagesByPid { get; init; }
 
     /// <summary>写出 TS 时的附加处理（起始时间归零、去除空包或纯填充包）。</summary>
@@ -67,16 +71,18 @@ internal static partial class Commands
     /// <paramref name="excludedPids"/> 中的 TS 轨道不输出，<paramref name="audioDelayMs"/> 推后或提前音频，与桌面端导出设置相同。
     /// <paramref name="dolbyE"/> 中的杜比 E 轨转码，<paramref name="merge"/> 把三条立体声音轨合并为 5.1；
     /// 两者都先经过与 tscutter audio 相同的探测，确认后才写出。输出的编码、声道布局、码率、语言与是否保留原轨可以指定，
-    /// 检查规则与桌面端的输出设置相同。<paramref name="audioLanguages"/> 为音轨写入指定的语言，键是 TS 来源的 PID 或其他来源的流序号，
-    /// 其余音轨保持来源的语言。<paramref name="processing"/> 是写出 TS 或 M2TS 时的附加处理，与桌面端设置中的同名选项相同。
+    /// 检查规则与桌面端的输出设置相同。<paramref name="audioLanguages"/> 与 <paramref name="subtitleLanguages"/> 为音轨和字幕轨写入指定的语言，
+    /// 键是 TS 来源的 PID 或其他来源的流序号，其余轨道保持来源的语言。<paramref name="processing"/> 是写出 TS 或 M2TS 时的附加处理，与桌面端设置中的同名选项相同。
     /// </summary>
     internal static async Task<int> CutAsync(CLIText text, string inputPath, string outputPath, IReadOnlyList<ManualRange> ranges,
         bool remove, string? pointsPath, bool frameAccurate, int? programId, int? videoPid, IReadOnlyList<int> excludedPids,
         int audioDelayMs, DolbyERequest dolbyE, MergeRequest? merge, TsOutputProcessing processing, string? ffmpegRoot,
         JsonObject? json, CancellationToken token, bool overwrite = false,
-        MissingTablesMode missingTables = MissingTablesMode.Auto, IReadOnlyDictionary<int, string>? audioLanguages = null)
+        MissingTablesMode missingTables = MissingTablesMode.Auto, IReadOnlyDictionary<int, string>? audioLanguages = null,
+        IReadOnlyDictionary<int, string>? subtitleLanguages = null)
     {
-        var languages = AudioTrackLanguages.Snapshot(audioLanguages);
+        IReadOnlyCollection<int> audioTracks = [.. audioLanguages?.Keys ?? []], subtitleTracks = [.. subtitleLanguages?.Keys ?? []];
+        var languagesGiven = audioTracks.Count + subtitleTracks.Count > 0;
         var rebuildRequested = dolbyE.TranscodedPids.Count > 0 || merge is not null;
         inputPath = Path.GetFullPath(inputPath);
         outputPath = Path.GetFullPath(outputPath);
@@ -146,11 +152,11 @@ internal static partial class Commands
 
             // TS 来源选择轨道或改写音频时先读取节目清单，要排除的 PID 在读取帧索引之前检查。
             Core.TransportStream.Analysis.TsCheckResult? catalog = null;
-            if (sourceTs is not null && (excludedPids.Count > 0 || languages is not null || audioDelayMs != 0 || rebuildRequested))
+            if (sourceTs is not null && (excludedPids.Count > 0 || languagesGiven || audioDelayMs != 0 || rebuildRequested))
             {
                 catalog = await ReadTsCatalogAsync(inputPath, token);
                 CheckExcludedPids(text, catalog, excludedPids, programId);
-                CheckLanguagePids(text, catalog, languages, excludedPids, programId);
+                CheckLanguagePids(text, catalog, audioTracks, subtitleTracks, excludedPids, programId);
             }
 
             // 已保存字节位置的 TS 关键帧剪辑直接按位置导出，不需要 FFmpeg；其他情况（包括探测、转码与合并音轨）都需要读取实际媒体。
@@ -185,15 +191,20 @@ internal static partial class Commands
                 CheckPcmContainer(rebuild, container, cutContainer);
             if (processing != TsOutputProcessing.None)
                 options = options with { Processing = processing };
-            if (languages is not null)
+            if (languagesGiven)
             {
                 if (sourceTs is null)
-                    CheckLanguageStreams(text, inputPath, languages);
+                    CheckLanguageStreams(text, inputPath, audioTracks, subtitleTracks);
                 // 被新音轨取代的来源不再输出。
-                foreach (var pid in languages.Keys)
+                foreach (var pid in audioTracks)
                     if (options.Rebuild?.ReplacedPids.Contains(pid) == true)
                         throw new ClipPlanException(text.String_Cut_AudioLanguageReplaced(Pid(pid)), ExitCodes.InvalidArguments);
-                options = options with { AudioLanguages = languages, LanguagesByPid = sourceTs is not null };
+                options = options with
+                {
+                    Languages = (audioLanguages ?? new Dictionary<int, string>())
+                        .Concat(subtitleLanguages ?? new Dictionary<int, string>()).ToDictionary(),
+                    SubtitleTracks = subtitleTracks, LanguagesByPid = sourceTs is not null
+                };
             }
 
             var label = Path.GetFileName(outputPath);
@@ -225,6 +236,14 @@ internal static partial class Commands
                 flacFiles = published;
             }, overwrite);
             WarnRebuildNotApplied(text, options, modifiers);
+            // 目标格式或剪辑精度不支持的轨道不输出：说明指定的语言没有写入，摘要也不列出。
+            if (sourceTs is null && options.Languages is { } requested)
+            {
+                options = options with { Languages = plan.Task.Plan!.StreamLanguages };
+                foreach (var track in requested.Keys.Where(track => options.Languages?.ContainsKey(track) != true))
+                    CLIConsole.Warning(text.String_Cut_TrackLanguageUnused(
+                        subtitleTracks.Contains(track) ? "--subtitle-language" : "--audio-language", Invariant(track)));
+            }
             WriteCutSummary(text, plan, outputPath, json, flacFiles, options);
             return ExitCodes.Success;
         }
@@ -267,26 +286,46 @@ internal static partial class Commands
         }
     }
 
-    /// <summary>读取帧索引之前检查 TS 来源中要指定语言的音轨：须是开头节目表中列出的音轨，没有被排除，指定节目时须属于该节目。</summary>
+    /// <summary>读取帧索引之前检查 TS 来源中要指定语言的轨道：须是开头节目表中列出的音轨或字幕轨，没有被排除，
+    /// 指定节目时须属于该节目；分成多种语言的字幕轨不能指定。</summary>
     private static void CheckLanguagePids(CLIText text, Core.TransportStream.Analysis.TsCheckResult catalog,
-        IReadOnlyDictionary<int, string>? languages, IReadOnlyList<int> excludedPids, int? programId)
+        IReadOnlyCollection<int> audioTracks, IReadOnlyCollection<int> subtitleTracks, IReadOnlyList<int> excludedPids, int? programId)
     {
-        foreach (var pid in languages?.Keys ?? [])
+        foreach (var pid in audioTracks)
         {
             if (!catalog.Programs.Values.Any(program => program.GetAudioPids().Contains(pid)))
                 throw new ClipPlanException(text.String_Cut_AudioLanguageNotFound(Pid(pid)), ExitCodes.InvalidInput);
             CheckRebuildPid(text, catalog, excludedPids, programId, "--audio-language", pid);
         }
+        foreach (var pid in subtitleTracks)
+        {
+            var definitions = catalog.Programs.Values.Select(program => program.StreamDefinitions.GetValueOrDefault(pid))
+                .Where(definition => definition?.IsSubtitle == true).ToArray();
+            if (definitions.Length == 0)
+                throw new ClipPlanException(text.String_Cut_SubtitleLanguageNotFound(Pid(pid)), ExitCodes.InvalidInput);
+            if (definitions.Any(definition => TsTrackLanguageDescriptor.HasSeveralLanguages(definition!.Descriptors)))
+                throw new ClipPlanException(text.String_Cut_SubtitleLanguageSeveral(Pid(pid)), ExitCodes.InvalidInput);
+            CheckRebuildPid(text, catalog, excludedPids, programId, "--subtitle-language", pid);
+        }
     }
 
-    /// <summary>其他来源按流序号指定语言，序号须对应音轨。</summary>
-    private static void CheckLanguageStreams(CLIText text, string inputPath, IReadOnlyDictionary<int, string> languages)
+    /// <summary>其他来源按流序号指定语言，序号须对应音轨或字幕轨。</summary>
+    private static void CheckLanguageStreams(CLIText text, string inputPath, IReadOnlyCollection<int> audioTracks,
+        IReadOnlyCollection<int> subtitleTracks)
     {
         using var input = MediaInputFile.Open(inputPath, () => false);
         input.LoadStreamInfo();
-        foreach (var index in languages.Keys)
-            if (index >= input.Streams.Count || input.Streams[index].Codecpar?.CodecType != AVMediaType.AVMEDIA_TYPE_AUDIO)
+        var tracks = RemuxExportService.DescribeTracks(input);
+        foreach (var index in audioTracks)
+            if (index >= tracks.Count || tracks[index].Type != AVMediaType.AVMEDIA_TYPE_AUDIO)
                 throw new ClipPlanException(text.String_Cut_AudioLanguageNotFound(Invariant(index)), ExitCodes.InvalidInput);
+        foreach (var index in subtitleTracks)
+        {
+            if (index >= tracks.Count || tracks[index].Type != AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+                throw new ClipPlanException(text.String_Cut_SubtitleLanguageNotFound(Invariant(index)), ExitCodes.InvalidInput);
+            if (!tracks[index].CanSetLanguage)
+                throw new ClipPlanException(text.String_Cut_SubtitleLanguageSeveral(Invariant(index)), ExitCodes.InvalidInput);
+        }
     }
 
     /// <summary>
@@ -534,7 +573,7 @@ internal static partial class Commands
             var settings = FrameAccurateSettings(inputPath, index, container, sourceTs, programId, options.ExcludedPids,
                 options.AudioDelayMs, TracksExcluded(text));
             if (sourceTs is null)
-                settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.AudioLanguages);
+                settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.Languages);
             var segments = new List<FrameAccurateExportSegment>();
             var intervals = remove ? KeptIntervals(removedUnion) : ranges;
             foreach (var interval in intervals)
@@ -572,7 +611,7 @@ internal static partial class Commands
                 throw new ClipPlanException(text.String_Cut_NothingLeft, ExitCodes.InvalidInput);
             var request = await PrepareFrameAccurateAsync(text, new FrameAccurateExportRequest(outputPath, segments), token);
             return new CutPlan(ClipExportTask.FrameAccurate(label, request, options.Rebuild, options.ExcludedPids, options.Processing,
-                audioLanguages: sourceTs is null ? null : options.AudioLanguages), remove, true, requested, kept,
+                audioLanguages: sourceTs is null ? null : options.Languages), remove, true, requested, kept,
                 removedApplied);
         }
 
@@ -593,7 +632,7 @@ internal static partial class Commands
             var remuxSettings = sourceTs is null
                 ? RemuxSettings(inputPath, index, container, programId, options.AudioDelayMs, TracksExcluded(text)) : null;
             if (remuxSettings is not null)
-                remuxSettings.AudioLanguages = AudioTrackLanguages.Snapshot(options.AudioLanguages);
+                remuxSettings.AudioLanguages = AudioTrackLanguages.Snapshot(options.Languages);
             foreach (var range in ranges)
             {
                 var (start, end) = Align(range);
@@ -638,7 +677,7 @@ internal static partial class Commands
         if (sourceTs is null)
         {
             var settings = RemuxSettings(inputPath, index, container, programId, options.AudioDelayMs, TracksExcluded(text));
-            settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.AudioLanguages);
+            settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.Languages);
             return new CutPlan(ClipExportTask.Remux(label, new RemuxExportRequest(outputPath, keptRanges.Select(range =>
                     ClipExportSegments.Remux(inputPath, range, settings, endExclusive: true)).ToArray()), options.Processing),
                 true, false, requested, kept, MergeSpans(removedApplied));
@@ -692,7 +731,7 @@ internal static partial class Commands
 
     /// <summary>
     /// 剪辑摘要：模式、精度、请求的区间、实际删除的区间与输出中的保留段（时间轴秒数）；
-    /// 指定了轨道选择、音轨语言或音频延迟时另列不输出的 PID、各音轨的语言、延迟与改写音频的节目，并列出写出时采用的 TS 输出处理。
+    /// 指定了轨道选择、轨道语言或音频延迟时另列不输出的 PID、各轨道的语言、延迟与改写音频的节目，并列出写出时采用的 TS 输出处理。
     /// </summary>
     private static void WriteCutSummary(CLIText text, CutPlan plan, string outputPath, JsonObject? json,
         IReadOnlyList<string> flacFiles, CutOutputOptions? options = null)
@@ -703,11 +742,8 @@ internal static partial class Commands
             json["mode"] = plan.Remove ? "remove" : "keep";
             json["precision"] = plan.FrameAccurate ? "frame-accurate" : "keyframe";
             json["excluded_pids"] = JsonNumbers(options?.ExcludedPids ?? []);
-            json["audio_languages"] = JsonRows(options?.AudioLanguages ?? new Dictionary<int, string>(), entry => new JsonObject
-            {
-                ["track"] = entry.Key,
-                ["language"] = entry.Value
-            });
+            json["audio_languages"] = LanguageRows(subtitles: false);
+            json["subtitle_languages"] = LanguageRows(subtitles: true);
             json["dolby_e_pids"] = JsonNumbers(options?.DolbyEPids ?? []);
             var dolbyTracks = options?.Rebuild?.Tracks ?? [];
             json["dolby_e_output"] = JsonRows(dolbyTracks.SelectMany(track => track.Outputs
@@ -753,8 +789,8 @@ internal static partial class Commands
         WriteTextField(text.String_Cut_Precision, plan.FrameAccurate ? text.String_Cut_PrecisionFrame : text.String_Cut_PrecisionKeyFrame);
         if (options?.ExcludedPids is { } excluded)
             WriteTextField(text.String_Cut_ExcludedPids, string.Join(' ', excluded.Select(Pid)));
-        foreach (var (track, language) in options?.AudioLanguages ?? new Dictionary<int, string>())
-            WriteTextField(text.String_Cut_AudioLanguage,
+        foreach (var (track, language) in options?.Languages ?? new Dictionary<int, string>())
+            WriteTextField(options!.SubtitleTracks.Contains(track) ? text.String_Cut_SubtitleLanguage : text.String_Cut_AudioLanguage,
                 $"{(options!.LanguagesByPid ? Pid(track) : Invariant(track))}={language}");
         if (options?.DolbyEPids is { } dolbyE)
             WriteTextField(text.String_Cut_DolbyEPids, string.Join(' ', dolbyE.Select(Pid)));
@@ -793,6 +829,13 @@ internal static partial class Commands
         WriteTextField(text.String_Merge_Output, outputPath);
         foreach (var path in flacFiles)
             WriteTextField(text.String_Cut_OutputFlac, path);
+
+        JsonArray LanguageRows(bool subtitles) => JsonRows((options?.Languages ?? new Dictionary<int, string>())
+            .Where(entry => options!.SubtitleTracks.Contains(entry.Key) == subtitles), entry => new JsonObject
+        {
+            ["track"] = entry.Key,
+            ["language"] = entry.Value
+        });
     }
 
     private static JsonObject JsonSpan(ClipSpan span) => new()

@@ -93,7 +93,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 导出任务使用的快照：TS 来源中指定了语言的音轨（PID），只含范围内会输出、且没有由新音轨取代的音轨；都保持来源的语言时为 null。
+    /// 导出任务使用的快照：TS 来源中指定了语言的轨道（PID），只含范围内会输出、且没有由新音轨取代的轨道；都保持来源的语言时为 null。
     /// 其他来源的语言在封装设置中。
     /// </summary>
     internal IReadOnlyDictionary<int, string>? AudioLanguages
@@ -110,7 +110,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     }
 
     public bool HasTrackSelection => ExcludedPids is not null;
-    /// <summary>换了封装、排除了轨道或指定了音轨语言，按钮上显示圆点。</summary>
+    /// <summary>换了封装、排除了轨道或指定了轨道语言，按钮上显示圆点。</summary>
     public bool HasCustomTs => HasTrackSelection || TsContainer is not null || AudioLanguages is not null;
 
     internal static TsOutputProcessing ConfiguredProcessing => OutputWindowViewModel.ResolveOutputProcessing();
@@ -231,7 +231,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         var grouped = tracks.GroupBy(track => track.Programs.Count > 0 ? track.Programs[0] : (int?)null)
             .OrderBy(group => group.Key is null).ThenBy(group => group.Key).ToArray();
         var replaced = plan?.ReplacedPids ?? [];
-        var languages = tracks.Select(track => track.Track.Language).Concat(tsLanguages.Values).Distinct().ToArray();
+        var languages = KnownLanguages(tracks.Select(track => track.Track), tsLanguages.Values);
         var choices = new List<RemuxExportTrackChoice>();
         foreach (var group in grouped)
         {
@@ -258,7 +258,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
                     AudioStreamIndex = track.Track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Track.Index : -1
                 };
                 // 由新音轨取代的来源，语言在杜比 E 或多轨合并的设置中。
-                if (choice.AudioStreamIndex >= 0 && !replaced.Contains(track.Pid))
+                if (track.Track.CanSetLanguage && !replaced.Contains(track.Pid))
                     choice.EnableLanguage(languages, tsLanguages.GetValueOrDefault(track.Pid));
                 choices.Add(choice);
                 header = "";
@@ -292,6 +292,10 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         NotifyTracksChanged();
     }
 
+    /// <summary>语言框中可直接选用的语言：来源各轨道的，以及已经指定的。</summary>
+    private static string[] KnownLanguages(IEnumerable<RemuxExportTrack> tracks, IEnumerable<string> chosen) =>
+        tracks.Select(track => track.Language).Where(AudioTrackLanguages.IsCode).Concat(chosen).Distinct().ToArray();
+
     private static bool SameLanguages(IReadOnlyDictionary<int, string>? first, IReadOnlyDictionary<int, string>? second) =>
         (AudioTrackLanguages.Snapshot(first) ?? []).SequenceEqual(AudioTrackLanguages.Snapshot(second) ?? []);
 
@@ -323,8 +327,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         // 光盘只写 M2TS，文件只写普通 TS。
         var processing = GetTsOutputProcessingNames(standardTs: settings.Disc is null);
         var tracks = video!.ExportTracks.Where(track => !track.IsVideoTimecode).ToArray();
-        var languages = tracks.Select(track => track.Language)
-            .Concat(settings.AudioLanguages?.Values ?? Enumerable.Empty<string>()).Distinct().ToArray();
+        var languages = KnownLanguages(tracks, settings.AudioLanguages?.Values ?? Enumerable.Empty<string>());
         dialog.Initialize(settings, tracks.Select(track =>
         {
             var choice = new RemuxExportTrackChoice
@@ -333,11 +336,12 @@ public sealed partial class ExportFormatViewModel : ObservableObject
                 CanChange = track.Index != settings.ReferenceVideoIndex,
                 IsTextSubtitle = track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
                     track.Codec is not ("hdmv_pgs_subtitle" or "dvd_subtitle"),
+                IsDiscSubtitle = settings.Disc is not null && track.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE,
                 IsSelected = settings.StreamIndices.Contains(track.Index),
                 CopyContainers = track.CopyContainers,
                 AudioStreamIndex = track.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? track.Index : -1
             };
-            if (choice.AudioStreamIndex >= 0)
+            if (track.CanSetLanguage)
                 choice.EnableLanguage(languages, settings.AudioLanguages?.GetValueOrDefault(track.Index));
             return choice;
         }), video.ClipExtension, video.ClipExtensionMatchesSource, processing.Count == 0 ? ""

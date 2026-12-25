@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Headless;
+using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
@@ -343,6 +344,113 @@ public sealed class CutCommandTests : IDisposable
         }
     }
 
+    // cut --subtitle-language：TS 的 DVB 字幕与其他来源的文字字幕，各种精度与输出格式都写入语言，字幕数据不变，摘要与音轨分开列出。
+    [NativeMediaTheory("subtitles")]
+    [InlineData("ts")]
+    [InlineData("mkv")]
+    public Task CutWritesTheLanguageOfBroadcastSubtitles(string container) => CutSubtitleLanguageAsync("subtitles", "bitmap.ts", container);
+
+    [NativeMediaTheory("remux")]
+    [InlineData("multi.mkv", "mkv")]
+    [InlineData("multi.mp4", "mp4")]
+    [InlineData("multi.mp4", "mov")]
+    public Task CutWritesTheLanguageOfTextSubtitles(string fixture, string container) => CutSubtitleLanguageAsync("remux", fixture, container);
+
+    // 智能剪辑不输出 MKV 来源的 PGS 字幕：照常剪辑，说明指定的语言没有写入，摘要不列出。
+    [NativeMediaFact("subtitles")]
+    public async Task LanguagesOfTracksLeftOutArePointedOut()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("subtitles"), "bitmap.mkv");
+        string[] arguments = ["cut", source, "-o", Out("left-out.mkv"), "--overwrite", "--range", "1:4", "--subtitle-language", "1=yue"];
+        var written = await RunAsync(arguments);
+        Assert.Equal(0, written.ExitCode);
+        Assert.DoesNotContain("--subtitle-language", written.Error);
+        var result = await RunAsync([.. arguments, "--frame-accurate"]);
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("--subtitle-language 1", result.Error);
+        Assert.Empty(JsonNode.Parse(result.Output)!["subtitle_languages"]!.AsArray());
+    }
+
+    private async Task CutSubtitleLanguageAsync(string group, string fixture, string container)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory(group), fixture);
+        int track;
+        using (var input = FormatContext.OpenInputUrl(source))
+        {
+            input.LoadStreamInfo();
+            var subtitle = Subtitle(input);
+            track = fixture.EndsWith(".ts", StringComparison.Ordinal) ? subtitle.Id : subtitle.Index;
+        }
+        string[][] modes = [["--range", "1:4"], ["--range", "1:4", "--frame-accurate"], ["--range", "2:4", "--remove"]];
+        for (var i = 0; i < modes.Length; i++)
+        {
+            var (plain, changed) = (Out($"plain-{i}.{container}"), Out($"changed-{i}.{container}"));
+            Assert.Equal(0, (await RunAsync(["cut", source, "-o", plain, .. modes[i]])).ExitCode);
+            var result = await RunAsync(["cut", source, "-o", changed, .. modes[i], "--subtitle-language", $"{track}=YUE"]);
+            Assert.True(result.ExitCode == 0, result.Error);
+            Assert.Equal("yue", Read(changed).Language);
+            Assert.NotEqual("yue", Read(plain).Language);
+            Assert.NotEmpty(Read(plain).Packets);
+            Assert.Equal(Read(plain).Packets, Read(changed).Packets);
+            var report = JsonSerializer.Deserialize<JsonElement>(result.Output);
+            Assert.Empty(report.GetProperty("audio_languages").EnumerateArray());
+            var entry = report.GetProperty("subtitle_languages").EnumerateArray().Single();
+            Assert.Equal((track, "yue"), (entry.GetProperty("track").GetInt32(), entry.GetProperty("language").GetString()));
+        }
+
+        static MediaStream Subtitle(FormatContext input) =>
+            input.Streams.First(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE);
+
+        static unsafe int Size(Packet packet) => ((AVPacket*)packet)->size;
+
+        static (string Language, (long, int)[] Packets) Read(string path)
+        {
+            using var input = FormatContext.OpenInputUrl(path);
+            input.LoadStreamInfo();
+            var subtitle = Subtitle(input);
+            return (subtitle.Metadata.TryGetValue("language", out var language) ? language : "",
+                input.ReadPackets().Where(packet => packet.StreamIndex == subtitle.Index).Select(packet => (packet.Pts, Size(packet))).ToArray());
+        }
+    }
+
+    // 工程中为字幕指定的语言写入输出，报告中列在字幕语言下。
+    [NativeMediaFact("subtitles")]
+    public async Task SavedLanguagesOfBroadcastSubtitlesAreWrittenAndListed()
+    {
+        var project = await SaveProjectAsync(Path.Combine(NativeTestEnvironment.FixtureDirectory("subtitles"), "bitmap.ts"),
+            ClipCutMode.KeyFrame, ClipListMode.Keep, "subtitle-ts",
+            value => value.TsAudioLanguages = new Dictionary<int, string> { [0x101] = "yue" }, (1, 4));
+        await ExportSubtitleLanguageAsync(project, "subtitle.ts", "[]", """[{"track":257,"language":"yue"}]""");
+    }
+
+    [NativeMediaFact("remux")]
+    public async Task SavedLanguagesOfTextSubtitlesAreWrittenAndListed()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "multi.mkv");
+        var project = await SaveProjectAsync(source, ClipCutMode.KeyFrame, ClipListMode.Keep, "subtitle-mkv", value =>
+        {
+            using var input = FormatContext.OpenInputUrl(source);
+            input.LoadStreamInfo();
+            var video = input.GetVideoStream();
+            value.RemuxSettings = ClipExportSettings.CreateRemux(input, video.Index, 0, video.TimeBase, "mkv");
+            value.RemuxSettings.AudioLanguages = new() { [2] = "cmn", [3] = "yue" };
+        }, (1, 4));
+        await ExportSubtitleLanguageAsync(project, "subtitle.mkv", """[{"track":2,"language":"cmn"}]""",
+            """[{"track":3,"language":"yue"}]""");
+    }
+
+    private async Task ExportSubtitleLanguageAsync(string project, string name, string audio, string subtitles)
+    {
+        var result = await RunAsync(["export", project, "-o", Out(name)]);
+        Assert.True(result.ExitCode == 0, result.Error);
+        var report = JsonNode.Parse(result.Output)!;
+        Assert.Equal((audio, subtitles), (report["audio_languages"]!.ToJsonString(), report["subtitle_languages"]!.ToJsonString()));
+        using var input = FormatContext.OpenInputUrl(Out(name));
+        input.LoadStreamInfo();
+        Assert.Equal("yue", input.Streams.First(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+            .Metadata.TryGetValue("language", out var language) ? language : "");
+    }
+
     // AAC 每个 PES 的帧数不同，任意接缝处的音频都不能与上一段重叠，否则 MP4 无法写出。
     [NativeMediaTheory("frameaccurate")]
     [InlineData("--remove", "2:4")]
@@ -391,6 +499,14 @@ public sealed class CutCommandTests : IDisposable
         }
         Assert.NotEqual(0, (await RunAsync(["cut", Fixture("h264.mkv"), "-o", Out("refused.mkv"), "--range", "1:3",
             "--audio-language", "0=yue"])).ExitCode);
+        // 两个选项各用于自己的轨道。
+        foreach (var (source, option) in new[]
+                 {
+                     (ts, $"--subtitle-language={pid}=yue"), (ts, "--subtitle-language=0x0999=yue"),
+                     (Fixture("h264.mkv"), "--subtitle-language=1=yue"), (Fixture("h264.mkv"), "--subtitle-language=99=yue")
+                 })
+            Assert.NotEqual(0, (await RunAsync(["cut", source, "-o", Out("refused.mkv"), "--range", "1:3", option])).ExitCode);
+        Assert.False(File.Exists(Out("refused.mkv")));
         // 同一语言写两次只算一次。
         Assert.Equal(0, (await RunAsync(["cut", ts, "-o", output, "--range", "1:3", "--audio-language", $"{pid}=yue",
             "--audio-language", $"0x{pid:X}=yue"])).ExitCode);

@@ -30,7 +30,7 @@ internal sealed record FrameAccurateExportRequest(string OutputPath, IReadOnlyLi
     public IReadOnlyCollection<int> ExcludedSourcePids { get; init; } = [];
 
     /// <summary>
-    /// TS 来源中指定了语言的音轨（PID），由复用器写出时使用；按传输包写出时，在写出的节目表中改写。其他来源在各段的设置中指定。
+    /// TS 来源中指定了语言的轨道（PID），由复用器写出时使用；按传输包写出时，在写出的节目表中改写。其他来源在各段的设置中指定。
     /// </summary>
     public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
 

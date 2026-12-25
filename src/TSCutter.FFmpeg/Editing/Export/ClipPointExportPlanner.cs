@@ -20,7 +20,7 @@ internal sealed record ClipOutputSettings(IReadOnlyList<int>? ExcludedPids, int 
 {
     public static readonly ClipOutputSettings None = new(null, 0, null, null, TsOutputProcessing.None);
 
-    /// <summary>指定了语言的音轨，键是 PID（TS 来源）或流序号（其他来源），见 <see cref="AudioTrackLanguages"/>；没有时为 null。</summary>
+    /// <summary>指定了语言的轨道，键是 PID（TS 来源）或流序号（其他来源），见 <see cref="AudioTrackLanguages"/>；没有时为 null。</summary>
     public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
 }
 

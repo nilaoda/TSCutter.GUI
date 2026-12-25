@@ -607,7 +607,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                     muxer.Complete();
                 else
                     FFmpegException.Check(FF.av_write_trailer(output));
-                var movLanguages = MovAudioLanguages.Collect(output, settings.Container);
+                var movLanguages = MovTrackLanguages.Collect(output, settings.Container);
                 if (avioWriter is not null)
                 {
                     avioWriter.Complete();
@@ -618,7 +618,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                     FFmpegException.Check(FF.avio_closep(&output->pb));
                     if (movLanguages.Count > 0)
                         using (var written = fileAccess.OpenOutput(temporary, FileMode.Open, FileAccess.ReadWrite))
-                            MovAudioLanguages.Write(written, movLanguages);
+                            MovTrackLanguages.Write(written, movLanguages);
                 }
             }
             // TS 源可能仍在录制追加；只要已读取部分仍在，就不视为来源变化。
@@ -2206,8 +2206,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                 source->id is > 0x0F and < 0x1FFF)
                 stream->id = source->id;
             RemuxExportService.CopyTrackMetadata(stream, raw->streams[index]);
-            RemuxExportService.SetAudioLanguage(stream, settings.AudioLanguages, index);
-            RemuxExportService.SetAudioLanguage(stream, transportLanguages, source->id);
+            RemuxExportService.SetTrackLanguage(stream, settings.AudioLanguages, index, settings.Container);
+            RemuxExportService.SetTrackLanguage(stream, transportLanguages, source->id, settings.Container);
             if (cover)
                 FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
             map[index] = stream->index;

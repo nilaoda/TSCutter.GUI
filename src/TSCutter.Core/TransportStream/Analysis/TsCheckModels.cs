@@ -205,6 +205,10 @@ public sealed class TsStreamDefinition
 
     public bool IsAudio => TsStreamTypes.IsAudio(ResolvedStreamType ?? StreamType, SupplementaryStreamType);
 
+    public bool IsSubtitle => StreamType is TsStreamTypes.HdmvPgsSubtitle or TsStreamTypes.HdmvTextSubtitle ||
+        SupplementaryStreamType is TsSupplementaryStreamType.DvbSubtitle or TsSupplementaryStreamType.DvbTeletext or
+            TsSupplementaryStreamType.AribCaption;
+
     internal bool CountsAsAvPayload { get; init; }
 }
 

@@ -15,7 +15,7 @@ internal sealed record ClipExportOptions(IReadOnlyList<int> ExcludedPids)
     public int? RecoveredProgramId { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
-    /// <summary>TS 来源中指定了语言的音轨（PID），见 <see cref="AudioTrackLanguages"/>；重新封装的请求在其设置中指定。</summary>
+    /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；重新封装的请求在其设置中指定。</summary>
     public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
     /// <summary>剪出的 TS 直接封装成的容器（mkv 或 mp4）；为 null 时写出 TS。只用于写出 TS 的剪辑请求。</summary>
     public string? RemuxContainer { get; init; }
@@ -31,13 +31,13 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     public bool UseRecoveredProgram { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public IReadOnlyList<int> ExcludedPids { get; init; } = [];
-    /// <summary>指定了语言的来源音轨（PID），不含由新音轨取代的来源；没有时为 null。</summary>
+    /// <summary>指定了语言的来源轨道（PID），不含由新音轨取代的来源；没有时为 null。</summary>
     public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
     /// <summary>剪出的 TS 不写入文件，直接封装成的容器；为 null 时按 <see cref="Route"/> 写出文件。</summary>
     public string? RemuxContainer { get; init; }
 
-    /// <summary>重新封装与其他来源的帧精确剪辑中，指定了语言且会输出的音轨（流序号）；没有时为 null。VOB 文件不记录语言。</summary>
+    /// <summary>重新封装与其他来源的帧精确剪辑中，指定了语言且会输出的轨道（流序号）；没有时为 null。VOB 文件不记录语言。</summary>
     public IReadOnlyDictionary<int, string>? StreamLanguages
     {
         get
@@ -51,7 +51,7 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
         }
     }
 
-    /// <summary>为音轨指定了语言时的导出标记。</summary>
+    /// <summary>指定了轨道语言时的导出标记。</summary>
     public ExportModifiers LanguageModifier => AudioLanguages is { Count: > 0 } || StreamLanguages is not null
         ? ExportModifiers.AudioLanguageSet : ExportModifiers.None;
 

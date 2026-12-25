@@ -357,20 +357,22 @@ tscutter cut recording.ts -o no-ads.mkv --range 10:20 --range 35:40 --remove --f
 
 TS 来源可写成包长相同的 TS（188 字节包为 `.ts`，192 字节包为 `.m2ts`），也可写成 `.mkv` 或 `.mp4`。MP4、MOV、MKV、WebM 等其他来源写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，目标容器须能放下来源的轨道；也可以写成 `.ts`（188 字节包），此时 TS 放不下的轨道（文字字幕、PGS 字幕、封面、附件、FLAC 和 PCM 音轨等）不输出，并在标准错误列出，视频为 AV1、VP9、VC-1 或 ProRes 时报错。这些来源不能写成 `.m2ts`。关键帧剪辑和帧精确剪辑都将剪出的 TS 直接送入 MKV 或 MP4 封装器，包括多段合并、删除后保留的区间、`--program` 和 `--exclude-pid`。排除的轨道在建立输出轨道时按 TS PID 去掉，结果与先剪成 TS 再封装该文件相同。音轨重建（`--dolby-e`、`--merge-stereo`）在剪出的 TS 送往封装器的途中完成，生成的轨道、PID 和 FLAC 文件与写成 TS 时相同。输出 MP4 时，封装器从实际剪出数据的有界包前缀恢复保留音轨中缺失的 AV3A 配置，再按原顺序写出这些包。如果配置尚未恢复、前缀已达到包数或字节数上限，命令会在内存中另外生成一遍同样的片段来查找配置，找到后立即停止，原来的片段继续封装。整个过程都不写中间 TS。帧精确剪辑需要修正视频 DTS 时，无法同时重建音轨，命令会在写出前报错。TS 工程的时间线导出沿用同样的规则。MP4、MKV 等来源的工程按上面这些来源的规则写出，包括 `.ts`。
 
-与桌面端导出设置一样，可以去掉轨道、设置音轨语言或移动音频：
+与桌面端导出设置一样，可以去掉轨道、设置音轨和字幕的语言或移动音频：
 
 ```
 tscutter probe recording.ts
 tscutter cut recording.ts -o clip.ts --range 10:20 --exclude-pid 0x0102 --exclude-pid 0x0103
 tscutter cut recording.ts -o clip.ts --range 10:20 --audio-language 0x0101=yue
+tscutter cut recording.ts -o clip.ts --range 10:20 --subtitle-language 0x0104=chi
 tscutter cut recording.ts -o clip.mkv --range 10:20 --audio-delay-ms 120
 ```
 
 - `--exclude-pid PID`（仅 TS 和 M2TS 来源，可重复，十进制或 `0x` 十六进制）不输出该轨道（默认的 `tscutter probe` 列出每条轨道的 TS PID）：去掉它的包和 PMT 中的条目；它承载节目的 PCR 时，PCR 保留在不带负载的包中。PID 须是输入开头节目表中列出的轨道，指定 `--program` 时须属于该节目；所剪的视频始终输出。同一 PID 给出多次（包括十进制和十六进制两种写法）只算一次。MP4、MKV 来源请用 `tscutter remux --track` 选择轨道。
-- `--audio-language 轨道=代码`（可重复）为该音轨写入三字母语言代码，例如 `0x0101=yue`，与桌面端导出设置中的音轨语言相同。TS 和 M2TS 来源的轨道写 PID（十进制或 `0x` 十六进制），MP4、MKV 等其他来源写流序号，`tscutter probe` 都会列出。只改变语言标记，声音原样复制，没有列出的音轨保持原来的语言。该轨道须是输入中的音轨，不能同时出现在 `--exclude-pid` 中；`--dolby-e`、`--merge-stereo` 生成的新音轨在它们自己的输出中写语言。
+- `--audio-language 轨道=代码`（可重复）为该音轨写入三字母语言代码，例如 `0x0101=yue`，与桌面端导出设置中的轨道语言相同。TS 和 M2TS 来源的轨道写 PID（十进制或 `0x` 十六进制），MP4、MKV 等其他来源写流序号，`tscutter probe` 都会列出。只改变语言标记，声音原样复制，没有列出的音轨保持原来的语言。该轨道须是输入中的音轨，不能同时出现在 `--exclude-pid` 中；`--dolby-e`、`--merge-stereo` 生成的新音轨在它们自己的输出中写语言。
+- `--subtitle-language 轨道=代码`（可重复）为该字幕轨写入语言，写法和规则与 `--audio-language` 相同，字幕数据原样复制。一条 DVB 字幕或图文电视轨道可以按页包含多种语言，这样的轨道不能改成一种，指定时报错。
 - `--audio-delay-ms N`（-5000 到 5000，正数表示声音推后）移动音频时间戳，视频不变。TS 来源移动所剪视频所属节目的音频（指定 `--program` 时为该节目）；多节目输入无法确定是哪个节目时，要求用 `--program` 指定。
 
-这些选项都适用于关键帧和帧精确剪辑、`--points` 以及各种输出格式。结果中另列 `excluded-pids`、`audio-languages`、`audio-delay-ms`，TS 来源还列出 `audio-delay-program`。
+这些选项都适用于关键帧和帧精确剪辑、`--points` 以及各种输出格式。结果中另列 `excluded-pids`、`audio-languages`、`subtitle-languages`、`audio-delay-ms`，TS 来源还列出 `audio-delay-program`。
 
 与桌面端导出一样，剪辑时可以转码杜比 E，或把三条立体声音轨合并为 5.1（仅 TS 和 M2TS 来源）：
 
@@ -455,7 +457,7 @@ tscutter export editing.tscut --queue --output-dir exports
 - `--separate` 每个片段写一个文件，文件名与桌面端每个片段导出一个文件时相同：来源文件名加片段的起止时间。
 - `--by-name` 把同名的片段合并为一个以名称命名的文件。录像中每一集的片段起相同的名称（如“第3集”）时，就是每集导出一个文件。没有名称的片段各写一个文件，命名与 `--separate` 相同。各文件按每组第一个片段在素材中的位置依次写出。
 
-格式随工程：TS 或 M2TS 来源使用桌面端导出设置中选择的格式，没有更改时与来源相同；重封装工程用保存的容器；没有保存容器的其他工程保持来源的格式，例如 MOV 来源写成 `.mov`，来源的轨道只有 MP4 或 MKV 放得下时改用 MP4 或 MKV。在桌面端导出设置中为音轨选择的语言同样写入输出，导出队列的各项也一样。同一次导出中重名的文件加 `_2`、`_3` 等后缀。与 `--queue` 相同，写出任何文件前检查全部目标，已存在的文件须加 `--overwrite`，某个文件失败时已写出的文件保留。摘要列出每个文件，JSON 报告还给出每个文件中的片段。
+格式随工程：TS 或 M2TS 来源使用桌面端导出设置中选择的格式，没有更改时与来源相同；重封装工程用保存的容器；没有保存容器的其他工程保持来源的格式，例如 MOV 来源写成 `.mov`，来源的轨道只有 MP4 或 MKV 放得下时改用 MP4 或 MKV。在桌面端导出设置中为音轨和字幕轨选择的语言同样写入输出，导出队列的各项也一样。同一次导出中重名的文件加 `_2`、`_3` 等后缀。与 `--queue` 相同，写出任何文件前检查全部目标，已存在的文件须加 `--overwrite`，某个文件失败时已写出的文件保留。摘要列出每个文件，JSON 报告还给出每个文件中的片段。
 
 `--queue` 按保存的顺序执行导出队列，各项之间不排序也不合并。只有队列的工程也可以导出。每一项使用保存时的快照（来源、切点、节目、设置和目标），所以删除模式工程的队列不会被再取反一次。默认写到各项保存的路径；`--output-dir` 把每一项写进该文件夹，保留各自的文件名。
 
@@ -870,6 +872,7 @@ claude mcp add tscutter -- tscutter mcp
 | `mode`, `precision` | `str` | keep 或 remove，以及 keyframe 或 frame-accurate |
 | `excluded_pids`, `dolby_e_pids`, `dolby_e_keep` | `int[]` | 排除、转码杜比 E、保留杜比 E 原轨的 PID |
 | `audio_languages[].track`, `.language` | `int`, `str` | 指定了语言的音轨：TS 来源的 PID 或其他来源的流序号，以及语言代码 |
+| `subtitle_languages[].track`, `.language` | `int`, `str` | 指定了语言的字幕轨，写法同上 |
 | `dolby_e_output`, `merge_output` | `obj[]` | 启用的杜比 E 和立体声合并输出配置 |
 | `dolby_e_output[].pid`, `.program` | `int` | 输入 PID、杜比 E 声道组编号 |
 | `dolby_e_output[] / merge_output[].codec`, `.layout`, `.bitrate_kbps`, `.language` | `str`, `str`, `int?`, `str?` | 编码、声道布局、码率（kbps）、语言 |
@@ -894,6 +897,7 @@ claude mcp add tscutter -- tscutter mcp
   "precision": "keyframe",
   "excluded_pids": [],
   "audio_languages": [],
+  "subtitle_languages": [],
   "dolby_e_pids": [],
   "dolby_e_output": [],
   "dolby_e_keep": [],

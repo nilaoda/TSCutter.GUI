@@ -20,7 +20,7 @@ public sealed class RemuxExportSettings
     public bool FastSubtitleSeek { get; set; } = true;
     /// <summary>音频相对视频的延迟（毫秒，正数推后），见 <see cref="AudioDelay"/>。</summary>
     public int AudioDelayMs { get; set; }
-    /// <summary>指定了语言的音轨（流序号），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
+    /// <summary>指定了语言的轨道（流序号），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<int, string>? AudioLanguages { get; set; }
     // 光盘标题随导出任务快照保留；工程中保存在来源上，读取后由 CutterProject.AttachDiscs 填回。
@@ -53,7 +53,7 @@ public sealed class FrameAccurateExportSettings
     /// <summary>音频相对视频的延迟（毫秒，正数推后），见 <see cref="AudioDelay"/>。</summary>
     public int AudioDelayMs { get; set; }
     /// <summary>
-    /// 指定了语言的音轨（流序号），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。
+    /// 指定了语言的轨道（流序号），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。
     /// TS 来源按 PID 指定，不使用这一项。
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
