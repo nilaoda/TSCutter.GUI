@@ -67,7 +67,7 @@ internal abstract record RemuxStreamMismatch
 internal enum RemuxExportError
 {
     InvalidRequest, SameFile, UnsupportedContainer, UnsupportedTrack, IncompatibleStreams,
-    InvalidBoundary, UnsafeGop, UnsafeDiscBoundary, SubtitleTiming, MissingTimestamp, NonMonotonicTimestamp, SourceChanged, NoPackets
+    InvalidBoundary, UnsafeGop, UnsafeDiscBoundary, MissingTimestamp, NonMonotonicTimestamp, SourceChanged, NoPackets
 }
 
 internal sealed class RemuxExportException(RemuxExportError code, string detail = "") : Exception(detail)

@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
@@ -1402,8 +1401,8 @@ internal sealed unsafe class RemuxExportService
                     var clippedStart = Math.Max(pts, item.Start);
                     var clippedEnd = toEof ? end : Math.Min(end, item.End);
                     if (stream->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA &&
-                        (clippedStart > pts || clippedEnd < end) && HasTimedAssEffects(raw))
-                        throw new RemuxExportException(RemuxExportError.SubtitleTiming, $"#{stream->index}");
+                        (clippedStart > pts || clippedEnd < end))
+                        ClipAssEffects(raw, clippedStart - pts, end - pts);
                     raw->pts = Ticks(clippedStart, stream->time_base);
                     raw->dts = raw->pts;
                     raw->duration = Ticks(clippedEnd - clippedStart, stream->time_base);
@@ -1735,14 +1734,12 @@ internal sealed unsafe class RemuxExportService
         }
     }
 
-    internal static bool HasTimedAssEffects(AVPacket* packet)
+    /// <summary>裁剪 ASS 字幕前改写其中的动画时间；<paramref name="cut"/> 与 <paramref name="duration"/> 是起点去掉的秒数和裁剪前的时长。</summary>
+    internal static void ClipAssEffects(AVPacket* packet, double cut, double duration)
     {
-        var fields = Encoding.UTF8.GetString(new ReadOnlySpan<byte>(packet->data, packet->size)).Split(',', 9);
-        if (fields.Length != 9) throw new RemuxExportException(RemuxExportError.UnsupportedTrack, "ASS event");
-        // 滚动、横幅效果及时序覆盖标签均相对于原始字幕事件的起止时间。
-        // 只改时间戳会改变这些效果的时序。
-        return !string.IsNullOrWhiteSpace(fields[7]) || Regex.IsMatch(fields[8],
-            @"\\(?:t|move|fad|fade|k[oft]?)(?=[(\d+\-\s])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (AssEventTiming.Clip(new ReadOnlySpan<byte>(packet->data, packet->size),
+                (long)Math.Round(cut * 1000), (long)Math.Round(duration * 1000)) is { } data)
+            ReplaceData(packet, data);
     }
 
     internal static void RewriteAssReadOrder(AVPacket* packet, long order)

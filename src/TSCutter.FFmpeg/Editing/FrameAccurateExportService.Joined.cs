@@ -85,7 +85,6 @@ internal sealed unsafe partial class FrameAccurateExportService
 
             context.AudioPatches = first.AudioPatches;
             var segments = items.Select(item => item.Segment).ToArray();
-            ValidateJoinedSubtitleCuts(context, segments, first.SourcePath);
             if (context.Nal)
                 ReadJoinedParameterSets(context, first.SourcePath, first.StartPts, token);
             context.Joined = true;
@@ -191,26 +190,6 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (stream->codecpar->codec_type is (AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or
                 AVMediaType.AVMEDIA_TYPE_SUBTITLE) && (stream->time_base.num <= 0 || stream->time_base.den <= 0))
                 throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, $"{path}: #{index} time base");
-        }
-    }
-
-    private static void ValidateJoinedSubtitleCuts(SpliceContext context, IReadOnlyList<FrameAccurateExportSegment> segments,
-        string path)
-    {
-        if (context.Input.InputFormat?.Name != "matroska,webm")
-            return;
-        var videoStart = context.Video->start_time;
-        foreach (var index in segments[0].Settings.StreamIndices)
-        {
-            AVStream* track = context.Input.Streams[index];
-            if (track->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_SUBTITLE || !IsTextSubtitle(track->codecpar->codec_id))
-                continue;
-            // 按视频定位可能漏读跨越切点的 Matroska 长字幕。无法保证完整复制时拒绝导出。
-            if (videoStart == FF.AV_NOPTS_VALUE || track->start_time == FF.AV_NOPTS_VALUE ||
-                segments.Any(segment => segment.StartPts != videoStart) ||
-                CompareTime(track->start_time, track->time_base, videoStart, context.Video->time_base) < 0)
-                throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack,
-                    $"{path}: #{index}: seek can skip a Matroska text subtitle spanning the video cut");
         }
     }
 
