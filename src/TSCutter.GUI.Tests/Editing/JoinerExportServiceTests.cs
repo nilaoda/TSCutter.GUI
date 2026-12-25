@@ -195,6 +195,45 @@ public sealed class JoinerExportServiceTests
         finally { File.Delete(output); }
     }
 
+    /// <summary>
+    /// 关键帧拼接中重新编码的片段，保留出点关键帧之后、显示更早的前导画面，但不超过选定的出点；复制的片段仍在它们之前结束。
+    /// 素材的关键帧在第 25、50、75 帧。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { "joiner-hdr10-header.mp4" })]
+    [InlineData("open-gop-flat.ts", "open-gop.ts", 75, 74, 72)]
+    [InlineData("open-gop-flat.ts", "open-gop.ts", 73, 73, 72)]
+    [InlineData("open-gop-flat.ts", "open-gop.ts", 72, 72, 72)]
+    [InlineData("joiner-hdr10-header.mp4", "hevc-hdr10.mp4", 75, 74, 72)]
+    [InlineData("joiner-hdr10-header.mp4", "hevc-hdr10.mp4", 73, 73, 72)]
+    [InlineData("joiner-hdr10-header.mp4", "hevc-hdr10.mp4", 72, 72, 72)]
+    public async Task RepairedKeyframeRangesKeepTheLeadingPicturesAtTheirEnd(string main, string patch, int end, int last, int copiedLast)
+    {
+        var container = Path.GetExtension(main)[1..];
+        JoinerEntry Entry(string name, int from, int to)
+        {
+            using var index = MediaClipIndex.Open(Fixture(name));
+            return new(Fixture(name), [Range(index, FrameAccurateExportTests.Decode(Fixture(name), out _), from, to)],
+                StreamIndices: container == "ts" ? null : [0]);
+        }
+        async Task<List<int>> Join(params JoinerEntry[] entries)
+        {
+            var output = Temporary(container);
+            try
+            {
+                var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.KeyFrame, container);
+                Assert.Equal(entries[0].SourcePath != entries[1].SourcePath, inspection.RequiresTranscode);
+                await JoinerExportService.ExportAsync(output, entries, JoinerPrecision.KeyFrame, true, approvedInspection: inspection);
+                return FrameAccurateExportTests.DecodeNumbers(output).ToList();
+            }
+            finally { File.Delete(output); }
+        }
+        var repaired = await Join(Entry(main, 0, 74), Entry(patch, 25, end));
+        Assert.Equal(Enumerable.Range(25, last - 24), repaired.TakeLast(last - 24));
+        Assert.True(repaired.Count >= last - 24 + 70);
+        var copied = await Join(Entry(patch, 0, end), Entry(patch, 25, end));
+        Assert.Equal(copiedLast, copied[^1]);
+    }
+
     [NativeMediaFact("frameaccurate", requiredFiles: new[] { "joiner-hdr10-header.mp4" })]
     public async Task Hdr10RepairPreservesConfigurationSeiOnCopiedFrames()
     {

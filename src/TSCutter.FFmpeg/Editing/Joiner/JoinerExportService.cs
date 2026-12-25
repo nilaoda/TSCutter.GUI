@@ -373,6 +373,8 @@ internal static partial class JoinerExportService
                 var range = ranges[rangeIndex];
                 var (firstFrame, last, endExclusive) = repair is null
                     ? LocateRange(index, range, precision) : repair.Ranges[entryIndex][rangeIndex];
+                if (patch)
+                    (last, endExclusive) = EncodedEnd(index, range, last, endExclusive);
                 if (!previewOnly && !tracks.Transport && tracks.Video.Codecpar?.CodecId == AVCodecID.AV_CODEC_ID_AVS3)
                     VerifyAvs3Decoding(entry.SourcePath, index.VideoIndex, firstFrame.Pts, token);
                 // 出点恰好落在下一 GOP 的起点时，预检显示该边界，避免把末帧的显示时长误报为切点偏移。
@@ -681,6 +683,19 @@ internal static partial class JoinerExportService
         return new(firstKey, index.FrameAtOrBefore(end.Pts - 1), end);
     }
 
+    /// <summary>
+    /// 出点关键帧之后可能还有显示更早的前导画面，直接复制时只能连同它们一起舍弃。重新编码可以解出这些画面，
+    /// 因此保留到选定的出点或关键帧之前。
+    /// </summary>
+    internal static (ClipFrame? Last, ClipFrame? EndExclusive) EncodedEnd(MediaClipIndex index, KeptRange range,
+        ClipFrame? last, ClipFrame? endExclusive)
+    {
+        if (endExclusive is not { EndKeyPts: { } key } || range.End is not { } marker)
+            return (last, endExclusive);
+        last = index.FrameAtOrBefore(Math.Min(key - 1, ResolveFrame(index, marker, first: false).Pts));
+        return (last, index.FrameAtOrAfter(last!.Value.Pts + 1));
+    }
+
     // 微调时可提前入点或延后出点。切点是否安全取决于它是入点还是出点，与搜索方向无关。
     internal static ClipFrame? FindKey(MediaClipIndex index, long pts, bool forward, bool forStart)
     {
@@ -692,12 +707,15 @@ internal static partial class JoinerExportService
             var after = index.KeyFrameAfter(pts);
             var useNext = forward ? (before.HevcGroupStart ?? before.Pts) < pts : after?.HevcGroupStart <= pts;
             var candidate = useNext ? after : before;
+            // 目标落在下一组的前导画面之间时，这一组的显示起点已经过去，继续向后找。
+            if (forward && candidate is { HevcGroupStart: { } start } passed && start < pts)
+                candidate = index.KeyFrameAfter(passed.Pts);
             if (candidate is not { } key)
                 return null;
             var display = key.HevcGroupStart ?? key.Pts;
             if (forward ? display < pts : display > pts)
                 return null;
-            return key with { Pts = display, HevcEndKeyPts = key.Pts == display ? null : key.Pts };
+            return key with { Pts = display, EndKeyPts = key.Pts == display ? null : key.Pts };
         }
         if (forward && before.Pts < pts)
             return index.KeyFrameAfter(pts);
@@ -707,10 +725,10 @@ internal static partial class JoinerExportService
     private static RemuxExportSegment ToRemuxSegment(MediaClipIndex index, ClipFrame first, ClipFrame? last,
         ClipFrame? endExclusive, RemuxExportSettings settings)
     {
-        var anchor = endExclusive is { HevcEndKeyPts: { } key } end ? end with { Pts = key } : endExclusive;
+        var anchor = endExclusive is { EndKeyPts: { } key } end ? end with { Pts = key } : endExclusive;
         var range = ToKeptRange(index, first, anchor);
         var segment = ClipExportSegments.Remux(index.SourcePath, range, settings, endExclusive: true)
-            with { VerifyJoinerBoundary = true, HevcDisplayEndPts = endExclusive?.HevcEndKeyPts is null ? null : endExclusive.Value.Pts };
+            with { VerifyJoinerBoundary = true, HevcDisplayEndPts = endExclusive?.EndKeyPts is null ? null : endExclusive.Value.Pts };
         if (endExclusive is not null || last is not { } finalFrame)
             return segment;
         // 明确选中视频末帧时，以该帧显示结束的时刻为出点，不延长到音频或字幕末尾。

@@ -17,7 +17,8 @@ public readonly record struct ClipFrame(long Pts, long Position, bool KeyFrame, 
     // 保留关键包在文件中的位置；GOP 的显示起点可能是稍后才解码的前导画面。
     internal TransportGopBoundary? TransportGop { get; init; }
     internal long? HevcGroupStart { get; init; }
-    internal long? HevcEndKeyPts { get; init; }
+    // 用作出点且显示时间已提前到前导画面时，关键帧本身的显示时间。
+    internal long? EndKeyPts { get; init; }
     internal long? RecoveredHevcPesPosition { get; init; }
     internal long TransportPosition => RecoveredHevcPesPosition ?? Position;
 }
@@ -244,7 +245,7 @@ public sealed class MediaClipIndex : IDisposable
         {
             var display = DisplayBoundary(frame);
             if ((forward ? display >= pts : display <= pts) && IsTransportJoinBoundary(frame, forward: forStart))
-                return frame with { Pts = display };
+                return frame with { Pts = display, EndKeyPts = forStart || display == frame.Pts ? null : frame.Pts };
             if (forward)
                 candidate = KeyFrameAfter(frame.Pts);
             else

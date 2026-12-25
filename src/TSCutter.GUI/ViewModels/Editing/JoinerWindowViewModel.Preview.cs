@@ -199,7 +199,7 @@ public sealed partial class JoinerWindowViewModel
                 var index = source.Index;
                 ClipFrame? target;
                 if (draft.Precision == JoinerPrecision.KeyFrame)
-                    target = StepKeyBoundary(index, range, before, forward);
+                    target = StepKeyBoundary(index, range, before, forward, before && IsEncoded(cut));
                 else
                 {
                     var marker = before ? range.End : range.Start;
@@ -257,7 +257,10 @@ public sealed partial class JoinerWindowViewModel
             return image;
         }
 
-        private static ClipFrame? StepKeyBoundary(MediaClipIndex index, KeptRange range, bool before, bool forward)
+        private bool IsEncoded(JoinerCutPreview cut) => seam.Draft.Inspection.Notices.OfType<JoinerVideoPatchNotice>()
+            .Any(notice => notice.EntryIndex == cut.EntryIndex && notice.RangeIndex == cut.RangeIndex);
+
+        private static ClipFrame? StepKeyBoundary(MediaClipIndex index, KeptRange range, bool before, bool forward, bool encoded)
         {
             var actual = JoinerExportService.LocateRange(index, range, JoinerPrecision.KeyFrame);
             var direction = forward ? 1 : -1;
@@ -285,7 +288,8 @@ public sealed partial class JoinerWindowViewModel
             }
             if (end.Pts <= actual.First.Pts || index.IsTransportStream && end.TransportPosition <= actual.First.TransportPosition)
                 return null;
-            return index.FrameAtOrBefore(end.Pts - 1);
+            // 重新编码的片段可以保留关键帧之后、显示更早的前导画面。
+            return index.FrameAtOrBefore((encoded ? end.EndKeyPts ?? end.Pts : end.Pts) - 1);
         }
 
         private SeamImage CaptureFrame((MediaClipIndex Index, FrameSnapshotReader Reader) source,
@@ -293,7 +297,10 @@ public sealed partial class JoinerWindowViewModel
         {
             var index = source.Index;
             var actual = JoinerExportService.LocateRange(index, range, seam.Draft.Precision);
-            var kept = before ? actual.Last ?? LastFrame(index) : actual.First;
+            var last = actual.Last;
+            if (before && IsEncoded(seam.Before))
+                (last, _) = JoinerExportService.EncodedEnd(index, range, last, actual.EndExclusive);
+            var kept = before ? last ?? LastFrame(index) : actual.First;
             var marker = before ? range.End : range.Start;
             var frame = showMarkers && marker is { } saved ? JoinerExportService.ResolveFrame(index, saved, first: !before) : kept;
             var image = source.Reader.Capture(frame, new(SnapshotImageFormat.Png, Width: 400));
