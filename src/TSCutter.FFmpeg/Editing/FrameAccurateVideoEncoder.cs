@@ -345,6 +345,10 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         Set(options, "profile", chroma422 ? "main422-10" : tenBit ? "main10" : "main");
         // 关闭 SAO：高画质下 SAO 会抹平细节与颗粒。
         var parameters = "bframes=0:keyint=-1:min-keyint=1:scenecut=0:open-gop=0:repeat-headers=1:info=0:log-level=error:no-sao=1";
+        // 预读和并行编码的画面都要整帧保存，4K 时按默认设置占用约 3 GB 内存；x265 申请不到内存时会直接崩溃。
+        // 重编码段很短，减少这两项几乎不影响画质和速度。
+        if ((long)source->width * source->height > 1920 * 1088)
+            parameters += ":frame-threads=2:rc-lookahead=10";
         if (source->level > 0 && HevcLevelLimits(source->level, highTier) is { } baseLimits)
         {
             // 表 A.9 的 CpbBrVclFactor：Main/Main 10 为 1000，Main 4:2:2 10 为 1667。

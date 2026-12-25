@@ -168,7 +168,7 @@ flowchart TD
 | 源格式 | 编码器 | 主要参数 | 说明 |
 | --- | --- | --- | --- |
 | H.264 | libx264 | slow、CRF 10，档次与像素格式沿用源（含 High 4:2:2 / 10 位） | 使用与源不同的 SPS/PPS 编号 |
-| HEVC | libx265 | medium、CRF 14、关闭 SAO；4:2:2 用 Main 4:2:2 10 档次 | 4K 用 slow 太慢 |
+| HEVC | libx265 | medium、CRF 14、关闭 SAO；4:2:2 用 Main 4:2:2 10 档次；大于 1080p 时预读 10 帧、同时编码 2 帧 | 4K 用 slow 太慢，预读和并行帧数多时内存占用过高 |
 | MPEG-2 | mpeg2video | qscale 3、非线性量化、RD 宏块决策、trellis；档次、级别与像素格式沿用源（含 4:2:2） | 按原码率编码画质明显不足 |
 | AV1 | libsvtav1（预设 8、CRF 16），没有时用 libaom-av1（实时模式、cpu-used 7、CRF 12） | 按分辨率分块、行级多线程 | libaom 质量模式 4K 约每秒 3 帧，实时模式约 20 帧 |
 | VP9 | libvpx-vp9 | 实时模式、cpu-used 7、CRF 12、不用替代参考帧 | 4K 约每秒 50 帧，PSNR 约 52 dB；质量模式每秒只有几帧 |
