@@ -1386,6 +1386,7 @@
     <x:String x:Key="String.TsRemux.Error.InvalidLanguage">Language code “{0}” must be a three-letter ISO 639 code.</x:String>
     <x:String x:Key="String.TsRemux.Error.Encrypted">Service {0} contains scrambled media packets and cannot be safely remuxed while preserving all conditional-access data.</x:String>
     <x:String x:Key="String.TsRemux.Error.PreserveMetadata">The source has no SDT packet slots, so new service metadata cannot be added while preserving the exact packet count. Use compact output or disable the new metadata fields.</x:String>
+    <x:String x:Key="String.TsRemux.Error.SdtPidInUse">A track or program table in the output uses PID 0x0011, which the SDT needs, so the service metadata cannot be written. Change that PID, for example to 0x0101, or disable the new metadata fields.</x:String>
     <x:String x:Key="String.TsRemux.Error.PreserveEpg">Preserving both the exact packet count and EPG requires keeping every original Service ID. Disable EPG preservation, use compact output, or restore the original service selection and IDs.</x:String>
     <x:String x:Key="String.TsRemux.Error.PreservePsiSlots">PID {0} does not provide enough consecutive source packet slots for the rebuilt PSI section. Use compact output.</x:String>
     <x:String x:Key="String.TsRemux.Error.MissingProgram">The source program {0} is no longer available.</x:String>

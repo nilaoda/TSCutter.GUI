@@ -29,7 +29,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     private HashSet<int> uncheckedPids = [];
     // TS 来源中指定了语言的音轨。
     private Dictionary<int, string> tsLanguages = [];
-    // TS 换成的封装；保持来源格式时为 null。与轨道选择一样随文件恢复默认。
+    // TS 换成的封装；保持来源格式时为 null，来源是 TP、TRP 而输出 .ts 文件时为 ts。与轨道选择一样随文件恢复默认。
     private string? tsContainer;
     // 当前轨道选择所属的文件；切换预览轨道会重新打开同一文件，此时保留选择。
     private string? tracksSourcePath;
@@ -63,6 +63,13 @@ public sealed partial class ExportFormatViewModel : ObservableObject
     /// <summary>当前 TS 导出换成的封装；保持来源格式、来源不是 TS 或所选封装放不下预览视频时为 null。</summary>
     internal string? TsContainer => IsTsTrackExport && !export.Context.IsEditingJoinerEntry && tsContainer is { } container &&
                                          TsRemuxContainers.Contains(container) ? container : null;
+
+    /// <summary>来源格式的扩展名；TP、TRP 与 TS 内容相同，默认保持来源的扩展名。</summary>
+    private string SourceExtension => RemuxContainers.FileExtension(export.Context.Video?.ClipExtension ?? "ts", export.Context.VideoPath);
+
+    /// <summary>来源是 TP、TRP，选择输出 .ts 文件；内容与保持来源格式相同。</summary>
+    private bool UsesTsExtension => IsTsTrackExport && !export.Context.IsEditingJoinerEntry && tsContainer == "ts" &&
+                                    SourceExtension is "tp" or "trp";
 
     /// <summary>“导出设置”入口：选择封装与轨道。</summary>
     public bool IsAvailable => !export.Context.IsEditingJoinerEntry && (IsRemux || IsTsTrackExport);
@@ -111,7 +118,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
 
     public bool HasTrackSelection => ExcludedPids is not null;
     /// <summary>换了封装、排除了轨道或指定了轨道语言，按钮上显示圆点。</summary>
-    public bool HasCustomTs => HasTrackSelection || TsContainer is not null || AudioLanguages is not null;
+    public bool HasCustomTs => HasTrackSelection || TsContainer is not null || UsesTsExtension || AudioLanguages is not null;
 
     internal static TsOutputProcessing ConfiguredProcessing => OutputWindowViewModel.ResolveOutputProcessing();
 
@@ -147,7 +154,8 @@ public sealed partial class ExportFormatViewModel : ObservableObject
             var summary = excluded == 0
                 ? string.Format(LocalizationManager.Instance.String_TsTracks_SummaryAll, total)
                 : string.Format(LocalizationManager.Instance.String_TsTracks_Summary, total - excluded, total);
-            return string.Join(" · ", [summary, .. languages, .. GetTsOutputProcessingNames(IsStandardTs)]);
+            string[] extension = UsesTsExtension ? ["TS"] : [];
+            return string.Join(" · ", [.. extension, summary, .. languages, .. GetTsOutputProcessingNames(IsStandardTs)]);
         }
     }
 
@@ -266,17 +274,17 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         }
         var dialog = dialogs.CreateViewModel<RemuxExportOptionsViewModel>();
         var processing = GetTsOutputProcessingNames(IsStandardTs);
-        dialog.InitializeTs(video.ClipExtension, choices, export.CutMode.UsesFrameAccurate, processing.Count == 0 ? ""
+        dialog.InitializeTs(SourceExtension, choices, export.CutMode.UsesFrameAccurate, processing.Count == 0 ? ""
             : string.Format(LocalizationManager.Instance.String_TsTracks_ProcessingNotice, string.Join(" · ", processing)),
-            TsRemuxContainers, TsContainer);
+            TsRemuxContainers, UsesTsExtension ? "ts" : TsContainer);
         dialog.EnableSilenceDetection(AnalyzeAudioTracks(video, export.Context.VideoPath));
         await dialogs.ShowDialogAsync(export.Context, dialog);
         if (dialog.DialogResult != true || !ReferenceEquals(video, export.Context.Video))
             return;
         var before = ExcludedPids ?? [];
-        var containerBefore = TsContainer;
+        var extensionBefore = Extension;
         var languagesBefore = AudioLanguages;
-        tsContainer = dialog.TsExportContainer;
+        tsContainer = dialog.IsSourceFormat ? null : dialog.Container;
         // 范围之外（其他节目）的选择保持不变。
         var scope = tracks.Select(track => track.Pid).ToHashSet();
         uncheckedPids.RemoveWhere(scope.Contains);
@@ -286,7 +294,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
             tsLanguages.Remove(track.Index);
         foreach (var (pid, language) in dialog.SelectedLanguages())
             tsLanguages[pid] = language;
-        if (containerBefore != TsContainer || !before.SequenceEqual(ExcludedPids ?? []) ||
+        if (extensionBefore != Extension || !before.SequenceEqual(ExcludedPids ?? []) ||
             !SameLanguages(languagesBefore, AudioLanguages))
             export.Invalidate();
         NotifyTracksChanged();
@@ -363,7 +371,7 @@ public sealed partial class ExportFormatViewModel : ObservableObject
             SilentTrackDetector.Analyze(path, video.Disc, video.TsSyncOffset, indices, progress, token), token);
 
     /// <summary>输出文件的扩展名，不含点。</summary>
-    internal string Extension => Remux?.Container ?? TsContainer ?? export.Context.Video?.ClipExtension ?? "ts";
+    internal string Extension => Remux?.Container ?? TsContainer ?? (UsesTsExtension ? "ts" : SourceExtension);
 
     /// <summary>更换视频后恢复默认的封装设置，或采用工程中保存的设置。</summary>
     internal void SetRemux(RemuxExportSettings? settings) => remux = settings;

@@ -24,7 +24,9 @@ internal static class TsScramblingProbe
             extension.Equals(".m2ts", StringComparison.OrdinalIgnoreCase) ||
             extension.Equals(".mts", StringComparison.OrdinalIgnoreCase) ||
             extension.Equals(".m2t", StringComparison.OrdinalIgnoreCase) ||
-            extension.Equals(".mpegts", StringComparison.OrdinalIgnoreCase);
+            extension.Equals(".mpegts", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".tp", StringComparison.OrdinalIgnoreCase) ||
+            extension.Equals(".trp", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool HasScrambledPayload(string path) =>

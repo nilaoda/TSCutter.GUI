@@ -217,7 +217,7 @@ public sealed partial class JoinerWindowViewModel : ViewModelBase
             {
                 Title = Strings.String_Joiner_AddFiles, AllowMultiple = true,
                 Filters = [new(Strings.String_MediaMux_MediaFiles,
-                    ["ts", "m2ts", "mts", "m2t", "mpegts", "mp4", "mkv", "mov", "webm", "m4v", "3gp"]),
+                    ["ts", "m2ts", "mts", "m2t", "mpegts", "tp", "trp", "mp4", "mkv", "mov", "webm", "m4v", "3gp"]),
                     new(Strings.String_AllFiles, "*")]
             });
             if (resetRevision == _queue.ResetRevision)
@@ -458,7 +458,7 @@ public sealed partial class JoinerWindowViewModel : ViewModelBase
 
             var fileAccess = MediaFileAccess.Current;
             var mayOverwrite = fileAccess.TryConsumeOverwrite(output) || !fileAccess.IsRestricted;
-            if (!Path.GetExtension(output).Equals("." + container, StringComparison.OrdinalIgnoreCase))
+            if (RemuxContainers.OfFile(output) != container)
             {
                 HasError = true;
                 StatusText = Strings.String_MediaMux_ExtensionMismatch;
@@ -545,12 +545,13 @@ public sealed partial class JoinerWindowViewModel : ViewModelBase
                 return null;
             token.ThrowIfCancellationRequested();
 
+            var extension = RemuxContainers.FileExtension(container, source);
             var file = await _dialogs.ShowSaveFileAtExportFolderAsync(this, new SaveFileDialogSettings
             {
                 Title = Strings.String_Joiner_ChooseOutput,
-                SuggestedFileName = Path.GetFileNameWithoutExtension(source) + "_joined." + container,
-                DefaultExtension = container,
-                Filters = [new(container.ToUpperInvariant(), [container])]
+                SuggestedFileName = Path.GetFileNameWithoutExtension(source) + "_joined." + extension,
+                DefaultExtension = extension,
+                Filters = [new(extension.ToUpperInvariant(), [extension])]
             }, Path.GetDirectoryName(source));
             return file?.Path?.LocalPath;
         }

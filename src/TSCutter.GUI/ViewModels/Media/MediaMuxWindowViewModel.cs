@@ -241,7 +241,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
         var files = await _dialogs.ShowOpenFilesAtImportFolderAsync(this, new OpenFileDialogSettings
         {
             Title = Strings.String_MediaMux_AddFiles, AllowMultiple = true,
-            Filters = [new(Strings.String_MediaMux_MediaFiles, ["mkv", "mp4", "mov", "m4v", "ts", "m2ts", "mts", "aac", "ac3", "eac3", "dts", "flac", "wav", "mp3", "m4a", "srt", "ass", "ssa", "sup", "mks"]),
+            Filters = [new(Strings.String_MediaMux_MediaFiles, ["mkv", "mp4", "mov", "m4v", "ts", "m2ts", "mts", "tp", "trp", "aac", "ac3", "eac3", "dts", "flac", "wav", "mp3", "m4a", "srt", "ass", "ssa", "sup", "mks"]),
                 new(Strings.String_MediaMux_AllFiles, "*")]
         });
         await AddPathsAsync(files.Select(file => file.LocalPath));

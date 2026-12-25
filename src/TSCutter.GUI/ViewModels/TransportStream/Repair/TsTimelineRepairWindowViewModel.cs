@@ -191,8 +191,8 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
         {
             Title = LocalizationManager.Instance.String_TsTimelineRepair_Output_Title,
             SuggestedFileName = Path.GetFileName(OutputPath),
-            Filters = [new(LocalizationManager.Instance.String_TsFiles, ["ts"])],
-            DefaultExtension = "ts"
+            Filters = [new(LocalizationManager.Instance.String_TsFiles, [RemuxContainers.FileExtension("ts", FilePath)])],
+            DefaultExtension = RemuxContainers.FileExtension("ts", FilePath)
         }, Path.GetDirectoryName(string.IsNullOrWhiteSpace(OutputPath) ? FilePath : OutputPath));
         if (selected?.Path is not null)
             OutputPath = selected.Path.LocalPath;
@@ -422,9 +422,10 @@ public partial class TsTimelineRepairWindowViewModel : ViewModelBase, IModalDial
     {
         var directory = MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(sourcePath)!;
         var name = Path.GetFileNameWithoutExtension(sourcePath);
-        var candidate = Path.Combine(directory, name + "_timeline_fixed.ts");
+        var extension = RemuxContainers.FileExtension("ts", sourcePath);
+        var candidate = Path.Combine(directory, $"{name}_timeline_fixed.{extension}");
         for (var suffix = 2; File.Exists(candidate); suffix++)
-            candidate = Path.Combine(directory, $"{name}_timeline_fixed_{suffix}.ts");
+            candidate = Path.Combine(directory, $"{name}_timeline_fixed_{suffix}.{extension}");
         return candidate;
     }
 

@@ -380,7 +380,7 @@ internal sealed unsafe class RemuxExportService
             throw new RemuxExportException(RemuxExportError.InvalidRequest);
         var container = request.Segments[0].Settings.Container;
         var extension = Path.GetExtension(request.OutputPath);
-        if (!extension.Equals("." + container, StringComparison.OrdinalIgnoreCase))
+        if (RemuxContainers.OfFile(request.OutputPath) != container)
             throw new RemuxExportException(RemuxExportError.UnsupportedContainer, extension);
         foreach (var item in request.Segments)
         {

@@ -165,6 +165,9 @@ public sealed class TsCheckProgramSummary
     public Dictionary<int, byte> Streams { get; } = [];
     public Dictionary<int, TsStreamDefinition> StreamDefinitions { get; } = [];
 
+    /// <summary>该 PID 是本节目的 PMT、PCR 或 PMT 列出的流。</summary>
+    public bool Uses(int pid) => pid == PmtPid || pid == PcrPid && pid != 0x1FFF || StreamDefinitions.ContainsKey(pid);
+
     /// <summary>当前 PMT 中的视频流 PID，按数值排序。</summary>
     public int[] GetVideoPids() =>
         StreamDefinitions.Where(item => item.Value.IsVideo).Select(item => item.Key).Order().ToArray();

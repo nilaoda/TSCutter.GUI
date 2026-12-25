@@ -42,7 +42,7 @@ internal sealed partial class TsRemuxEngine
 
         void RegisterPid(int sourcePid, int outputPid)
         {
-            ValidateOutputPid(outputPid);
+            ValidateOutputPid(sourcePid, outputPid);
             if (sourcePidMap.TryGetValue(sourcePid, out var existingOutput) && existingOutput != outputPid)
                 throw new TsRemuxException(TsRemuxErrorCode.DuplicatePid, FormatPid(outputPid));
             if (targetPidSources.TryGetValue(outputPid, out var existingSource) && existingSource != sourcePid)
@@ -173,7 +173,11 @@ internal sealed partial class TsRemuxEngine
                     program.SourceService?.FreeCaMode ?? false)).ToArray());
         }
 
-        var injectSdtAfterPat = needsSdt && !catalog.Pids.ContainsKey(0x0011);
+        // 节目自己占用 SDT 的 PID 时，源中没有可替换的 SDT；输出仍占用时无法再写 SDT。
+        if (needsSdt && (targetPidSources.ContainsKey(0x0011) || sourcePmtPids.Contains(0x0011)))
+            throw new TsRemuxException(TsRemuxErrorCode.ServiceInformationPidInUse);
+        var injectSdtAfterPat = needsSdt && !(catalog.Pids.ContainsKey(0x0011) &&
+            TsStreamFilterService.IsServiceInformationPid(0x0011, catalog.Programs.Values));
         if (injectSdtAfterPat && configuration.OutputMode == TsRemuxOutputMode.PreservePacketCount)
             throw new TsRemuxException(TsRemuxErrorCode.MetadataRequiresServiceInformationSlots);
         var preserveEitPackets = configuration.OutputMode == TsRemuxOutputMode.PreservePacketCount &&
@@ -356,6 +360,10 @@ internal sealed partial class TsRemuxEngine
                 item => new SectionSlotState(item.Value))
             : null;
         var sourceTables = new SourceTableMonitor(plan);
+        var sourcePrograms = plan.Catalog.Programs.Values;
+        var mediaOnSdtPid = sourcePrograms.Any(program => program.PmtPid != 0x0011 && program.Uses(0x0011));
+        var mediaOnEitPid = sourcePrograms.Any(program => program.Uses(0x0012));
+        var mediaOnClockPid = sourcePrograms.Any(program => program.Uses(0x0014));
         var stopwatch = Stopwatch.StartNew();
         var lastProgressTicks = 0L;
         var buffered = 0;
@@ -535,7 +543,8 @@ internal sealed partial class TsRemuxEngine
                         sourceTables.Observe(packet, info.Pid, bytesProcessed + offset);
 
                         var wrote = false;
-                        if (plan.StaticSectionsBySourcePid.TryGetValue(info.Pid, out var staticSection))
+                        if ((info.Pid != 0x0011 || !mediaOnSdtPid) &&
+                            plan.StaticSectionsBySourcePid.TryGetValue(info.Pid, out var staticSection))
                         {
                             var targetPid = info.Pid == 0
                                 ? 0
@@ -558,12 +567,12 @@ internal sealed partial class TsRemuxEngine
                                 wrote = true;
                             }
                         }
-                        else if (info.Pid == 0x0012 && plan.PreserveEitPackets)
+                        else if (info.Pid == 0x0012 && !mediaOnEitPid && plan.PreserveEitPackets)
                         {
                             await WritePacketAsync(inputBuffer, offset).ConfigureAwait(false);
                             wrote = true;
                         }
-                        else if (info.Pid == 0x0012 && eitAssembler is not null && eitState is not null)
+                        else if (info.Pid == 0x0012 && !mediaOnEitPid && eitAssembler is not null && eitState is not null)
                         {
                             if (info.HasPayload)
                             {
@@ -583,7 +592,7 @@ internal sealed partial class TsRemuxEngine
                                 wrote = eitState.WroteSection;
                             }
                         }
-                        else if (info.Pid == 0x0014)
+                        else if (info.Pid == 0x0014 && !mediaOnClockPid)
                         {
                             await WritePacketAsync(inputBuffer, offset).ConfigureAwait(false);
                             wrote = true;
@@ -836,9 +845,13 @@ internal sealed partial class TsRemuxEngine
 
     internal static bool IsEditablePid(int pid) => pid is >= 0x0020 and <= 0x1FFE;
 
-    private static void ValidateOutputPid(int pid)
+    /// <summary>可作为修改对象的源 PID：不按 DVB 分配 PID 的录像会使用 0x0010–0x001F。</summary>
+    internal static bool IsProgramPid(int pid) => pid is >= 0x0010 and <= 0x1FFE;
+
+    // 源中已在使用的保留 PID 可以保持不变，但不能把其他 PID 改到保留范围。
+    private static void ValidateOutputPid(int sourcePid, int pid)
     {
-        if (!IsEditablePid(pid))
+        if (!IsEditablePid(pid) && !(pid == sourcePid && IsProgramPid(pid)))
             throw new TsRemuxException(TsRemuxErrorCode.InvalidPid, FormatPid(pid));
     }
 

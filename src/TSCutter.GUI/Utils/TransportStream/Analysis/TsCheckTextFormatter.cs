@@ -224,7 +224,7 @@ public sealed class TsCheckTextFormatter
         if (pid == 0x1FFF)
             return Strings.String_TsCheck_Pid_Null;
 
-        // 固定系统 PID 即使当前不深度解析其 section，也应按标准用途标识，避免误报为“未识别”。
+        // 固定系统 PID 即使当前不深度解析其 section，也应按标准用途标识，避免误报为“未识别”；节目自己使用的按节目内容标识。
         var wellKnownPid = pid switch
         {
             0x0001 => Strings.String_TsCheck_Pid_Cat,
@@ -246,7 +246,7 @@ public sealed class TsCheckTextFormatter
             0x1FFB => Strings.String_TsCheck_Pid_AtscPsip,
             _ => null
         };
-        if (wellKnownPid is not null)
+        if (wellKnownPid is not null && programNumber is null && streamType is null && !isPcrPid && !isPmtPid)
             return wellKnownPid;
 
         var program = programNumber is { } number

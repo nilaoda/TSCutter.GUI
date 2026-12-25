@@ -302,9 +302,9 @@ public partial class TsFilterWindowViewModel : ViewModelBase, IModalDialogViewMo
         var settings = new SaveFileDialogSettings
         {
             Title = LocalizationManager.Instance.String_TsFilter_SaveTitle,
-            SuggestedFileName = Path.GetFileNameWithoutExtension(FilePath) + "_filtered.ts",
-            Filters = [new(LocalizationManager.Instance.String_TsFiles, ["ts"])],
-            DefaultExtension = "ts"
+            SuggestedFileName = Path.GetFileNameWithoutExtension(FilePath) + "_filtered." + RemuxContainers.FileExtension("ts", FilePath),
+            Filters = [new(LocalizationManager.Instance.String_TsFiles, [RemuxContainers.FileExtension("ts", FilePath)])],
+            DefaultExtension = RemuxContainers.FileExtension("ts", FilePath)
         };
         var selected = await _dialogService.ShowSaveFileAtExportFolderAsync(this, settings, Path.GetDirectoryName(FilePath));
         if (selected?.Path is null)

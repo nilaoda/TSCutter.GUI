@@ -40,6 +40,22 @@ public sealed class ClipOutputNamingTests
     }
 
     [Theory]
+    [InlineData("Recording.tp", "ts", "tp")]
+    [InlineData("Recording.TRP", "ts", "trp")]
+    [InlineData("Recording.tp", "mkv", "mkv")]
+    [InlineData("Recording.ts", "ts", "ts")]
+    [InlineData("Recording.m2t", "ts", "ts")]
+    [InlineData("Recording.mts", "m2ts", "m2ts")]
+    [InlineData(null, "ts", "ts")]
+    public void TpSourcesKeepTheirExtension(string? source, string container, string expected)
+    {
+        var extension = RemuxContainers.FileExtension(container, source);
+        Assert.Equal(expected, extension);
+        Assert.Equal(container, RemuxContainers.OfFile("out." + extension));
+        Assert.EndsWith("." + expected, ClipOutputNaming.Generate("{source}_{index}", "Recording.ts", "", 1, 0, 1, extension));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("{unknown}")]
     [InlineData("{0}")]

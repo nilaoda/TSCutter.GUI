@@ -571,8 +571,9 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         var payload = packet[payloadOffset..];
         if (!transportError &&
             (pid == 0 || state.Summary.IsPmtPid ||
-             (_options.IncludeServiceMetadata && pid == 0x0011) ||
-             (pid == TsDvbTimeTableParser.Pid && HasFeature(TsStreamAnalyzeFeatures.BroadcastClock))))
+             !state.Summary.StreamType.HasValue &&
+             ((_options.IncludeServiceMetadata && pid == 0x0011) ||
+              (pid == TsDvbTimeTableParser.Pid && HasFeature(TsStreamAnalyzeFeatures.BroadcastClock)))))
             ProcessPsi(pid, payload, payloadStart, fileOffset);
 
         // PAT/PMT 解析时已登记到 PID 状态，逐包路由直接读取，避免重复查字典。

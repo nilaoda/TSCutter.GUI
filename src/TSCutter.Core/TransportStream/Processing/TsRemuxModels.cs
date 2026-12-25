@@ -64,6 +64,8 @@ public enum TsRemuxErrorCode
     PmtTooLarge,
     SdtTooLarge,
     MetadataRequiresServiceInformationSlots,
+    /// <summary>输出中有轨道或节目表占用 SDT 的 PID，无法写入节目名称等服务信息。</summary>
+    ServiceInformationPidInUse,
     PreserveEpgRequiresUnchangedServices,
     InsufficientPsiPacketSlots,
     InvalidTransferCharacteristic,

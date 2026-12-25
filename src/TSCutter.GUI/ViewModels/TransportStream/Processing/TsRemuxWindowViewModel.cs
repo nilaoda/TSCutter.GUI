@@ -517,9 +517,9 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
         var settings = new SaveFileDialogSettings
         {
             Title = LocalizationManager.Instance.String_TsRemux_SaveTitle,
-            SuggestedFileName = Path.GetFileNameWithoutExtension(FilePath) + "_remux.ts",
-            Filters = [new(LocalizationManager.Instance.String_TsFiles, ["ts"])],
-            DefaultExtension = "ts"
+            SuggestedFileName = Path.GetFileNameWithoutExtension(FilePath) + "_remux." + RemuxContainers.FileExtension("ts", FilePath),
+            Filters = [new(LocalizationManager.Instance.String_TsFiles, [RemuxContainers.FileExtension("ts", FilePath)])],
+            DefaultExtension = RemuxContainers.FileExtension("ts", FilePath)
         };
         var selected = await _dialogService.ShowSaveFileAtExportFolderAsync(this, settings, Path.GetDirectoryName(FilePath));
         if (selected?.Path is null)
@@ -689,6 +689,7 @@ public partial class TsRemuxWindowViewModel : ViewModelBase, IModalDialogViewMod
             TsRemuxErrorCode.TransferCharacteristicRewriteFailed => strings.String_TsRemux_Error_TransferCharacteristicRewriteFailed,
             TsRemuxErrorCode.EncryptedServiceUnsupported => strings.String_TsRemux_Error_Encrypted,
             TsRemuxErrorCode.MetadataRequiresServiceInformationSlots => strings.String_TsRemux_Error_PreserveMetadata,
+            TsRemuxErrorCode.ServiceInformationPidInUse => strings.String_TsRemux_Error_SdtPidInUse,
             TsRemuxErrorCode.PreserveEpgRequiresUnchangedServices => strings.String_TsRemux_Error_PreserveEpg,
             TsRemuxErrorCode.InsufficientPsiPacketSlots => strings.String_TsRemux_Error_PreservePsiSlots,
             TsRemuxErrorCode.MissingProgram => strings.String_TsRemux_Error_MissingProgram,

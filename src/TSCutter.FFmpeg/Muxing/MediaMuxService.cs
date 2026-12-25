@@ -260,7 +260,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     {
         if (!Containers.Contains(request.Container) || request.Tracks.Count is 0 or > 256 ||
             string.IsNullOrWhiteSpace(request.OutputPath) ||
-            !Path.GetExtension(request.OutputPath).Equals("." + request.Container, StringComparison.OrdinalIgnoreCase))
+            RemuxContainers.OfFile(request.OutputPath) != request.Container)
             throw new MediaMuxException(MediaMuxError.InvalidRequest);
         var selectedStreams = new Dictionary<string, HashSet<int>>(MediaFileUtil.PathComparer);
         foreach (var track in request.Tracks)

@@ -371,6 +371,27 @@ public sealed class TsContainerExportTests
         Assert.False(dialog.IsSourceFormat);
     }
 
+    /// <summary>TS 来源的格式列表：来源扩展名是 TP、TRP 时默认保持，并可改为 TS；其他来源不列出它们。</summary>
+    [Theory]
+    [InlineData("tp", "tp,ts,mp4,mkv")]
+    [InlineData("trp", "trp,ts,mp4,mkv")]
+    [InlineData("ts", "ts,mp4,mkv")]
+    [InlineData("m2ts", "m2ts,mp4,mkv")]
+    public void OnlyTpSourcesListTheirExtension(string source, string expected)
+    {
+        var dialog = new RemuxExportOptionsViewModel();
+        dialog.InitializeTs(source, [], false, "", ["mp4", "mkv"]);
+        Assert.Equal(expected.Split(','), dialog.Containers);
+        Assert.True(dialog is { IsSourceFormat: true, IsTsOutput: true, TsExportContainer: null } && dialog.Container == source);
+        if (source is not ("tp" or "trp"))
+            return;
+        // 改为 TS 只换扩展名，仍是原包导出。
+        dialog.Container = "ts";
+        Assert.True(dialog is { IsSourceFormat: false, IsTsOutput: true, IsTsRemux: false, TsExportContainer: null });
+        dialog.Container = "mkv";
+        Assert.True(dialog is { IsTsOutput: false, TsExportContainer: "mkv" });
+    }
+
     /// <summary>给指定 PID 的若干个包加上传输错误标志，返回按整包计的长度。</summary>
     private static long MarkTransportErrors(string path, int pid, int count)
     {
@@ -383,7 +404,7 @@ public sealed class TsContainerExportTests
         return data.Length / 188 * 188;
     }
 
-    private static async Task RunAsync(RemoveModeWorkflowTests.MemoryConfiguration configuration,
+    internal static async Task RunAsync(RemoveModeWorkflowTests.MemoryConfiguration configuration,
         Func<RemoveModeWorkflowTests.MemoryConfiguration, Task> action)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));

@@ -1386,6 +1386,7 @@
     <x:String x:Key="String.TsRemux.Error.InvalidLanguage">語言代碼「{0}」必須是三字母 ISO 639 代碼。</x:String>
     <x:String x:Key="String.TsRemux.Error.Encrypted">節目 {0} 包含實際加擾的媒體資料，目前無法安全保留完整的條件接收資訊。</x:String>
     <x:String x:Key="String.TsRemux.Error.PreserveMetadata">來源檔案沒有 SDT 封包槽，保持精確封包數量時無法新增節目中繼資料。請改用緊湊輸出，或關閉新增的中繼資料欄位。</x:String>
+    <x:String x:Key="String.TsRemux.Error.SdtPidInUse">輸出中的軌道或節目表佔用了 SDT 所用的 PID 0x0011，無法寫入節目中繼資料。請把該 PID 改成其他值（例如 0x0101），或關閉新增的中繼資料欄位。</x:String>
     <x:String x:Key="String.TsRemux.Error.PreserveEpg">同時保持精確封包數量和 EPG 時，必須保留全部原始 Service ID。請關閉 EPG 保留、改用緊湊輸出，或還原原有節目選擇與 Service ID。</x:String>
     <x:String x:Key="String.TsRemux.Error.PreservePsiSlots">PID {0} 沒有足夠的連續來源封包槽容納重建後的 PSI section，請改用緊湊輸出。</x:String>
     <x:String x:Key="String.TsRemux.Error.MissingProgram">來源節目 {0} 已無法使用。</x:String>

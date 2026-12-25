@@ -149,7 +149,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         bool preparedProgramTables = false, CancellationToken cancellationToken = default, Stream? target = null,
         int? nativeJoinPcrPid = null)
     {
-        this.nativeJoinPcrPid = nativeJoinPcrPid is >= 0x20 and < 0x1FFF ? nativeJoinPcrPid : null;
+        this.nativeJoinPcrPid = nativeJoinPcrPid is >= 0x10 and < 0x1FFF ? nativeJoinPcrPid : null;
         this.filter = filter;
         this.initialTables = initialTables;
         skipTableLocate = filter is not null && preparedProgramTables;
