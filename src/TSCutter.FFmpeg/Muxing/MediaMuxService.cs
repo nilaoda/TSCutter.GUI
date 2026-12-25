@@ -573,6 +573,12 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                     if (state.Track.Stream.Type != AVMediaType.AVMEDIA_TYPE_SUBTITLE ||
                         TrimSubtitleToOutputRange(packet, request.Container == "mp4", state.EndTicks))
                     {
+                        // TS 音频的帧头跨两个 PES 时，解复用器把后一个 PES 的时间戳同时给了这一帧和下一帧。
+                        // MP4 等格式不接受相同的时间，后一帧延后一个单位，不影响之后的各帧。
+                        if (muxer is null && state.Track.Stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO && packet->dts == state.LastDts &&
+                            packet->dts != FF.AV_NOPTS_VALUE && packet->pts == packet->dts &&
+                            (output->oformat->flags & ffmpeg.AVFMT_TS_NONSTRICT) == 0)
+                            packet->pts = ++packet->dts;
                         if (packet->dts != FF.AV_NOPTS_VALUE && state.LastDts != FF.AV_NOPTS_VALUE && packet->dts < state.LastDts)
                             throw new MediaMuxException(MediaMuxError.NonMonotonicTimestamp, state.Label);
                         state.LastDts = packet->dts;
@@ -697,6 +703,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         public bool Finished { get; set; }
         public long LastDts { get; set; } = FF.AV_NOPTS_VALUE;
         public long NextDts { get; set; } = FF.AV_NOPTS_VALUE;
+        /// <summary>TS 音轨以残帧开头，正在修正首个 PES 中各帧的时间。</summary>
+        public bool ShiftsFirstPes { get; set; }
         public string Label { get; } = $"{track.Source.Name} #{track.Stream.Index} · {track.Stream.Codec}";
     }
 
@@ -721,6 +729,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         public IReadOnlySet<int> EmptyAudio { get; private set; } = new HashSet<int>();
         private readonly Dictionary<int, AVCodecID> completedCodecs = [];
         private bool hasTimedTracks;
+        private bool isTransportStream;
         public bool SubtitlesOnly => Source.Streams.All(stream => stream.Type is AVMediaType.AVMEDIA_TYPE_SUBTITLE or AVMediaType.AVMEDIA_TYPE_ATTACHMENT);
 
         public void Open()
@@ -769,6 +778,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         public void Initialize()
         {
             hasTimedTracks = Tracks.Values.Any(state => state.Track.Stream.IsTimed);
+            isTransportStream = Input.InputFormat?.Name == "mpegts";
             AVFormatContext* input = Input;
             for (var index = 0; index < input->nb_streams; index++)
             {
@@ -830,6 +840,12 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                     if (raw->pts == FF.AV_NOPTS_VALUE && raw->dts == FF.AV_NOPTS_VALUE && state.NextDts != FF.AV_NOPTS_VALUE)
                         raw->pts = raw->dts = state.NextDts;
                 }
+                if (isTransportStream && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO &&
+                    !AlignAudio(state, raw, stream->codecpar))
+                {
+                    Packet.Unref();
+                    continue;
+                }
                 if (raw->pts == FF.AV_NOPTS_VALUE)
                     throw new MediaMuxException(MediaMuxError.MissingTimestamp, state.Label);
                 if (raw->dts == FF.AV_NOPTS_VALUE)
@@ -854,6 +870,57 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 HasPacket = true;
                 return;
             }
+        }
+
+        /// <summary>
+        /// 修正 TS 音频帧的时间，返回 false 时丢弃该包。PES 可以从一帧的中间开始，它的时间戳属于其中第一个完整帧，
+        /// 解复用器却给了开头的残帧，使这个 PES 中的各帧都晚一帧。音轨以残帧开头时丢弃它，其后各帧从 PES 的时间戳起接续，
+        /// 直到下一个 PES。同一 PES 中的帧首尾相接，解复用器没有推进时间时也从上一帧的结束时间接续。
+        /// </summary>
+        private static bool AlignAudio(OutputTrack state, AVPacket* packet, AVCodecParameters* codec)
+        {
+            // 剪辑末尾可能只剩 ADTS 帧头的前几个字节，封装器无法处理。
+            if (codec->codec_id == AVCodecID.AV_CODEC_ID_AAC && packet->size < 7)
+                return false;
+            // 残帧可能被拆成几个包；其所在的 PES 中没有新的帧开始时不带时间戳。
+            if ((state.NextDts == FF.AV_NOPTS_VALUE || state.ShiftsFirstPes && packet->pos < 0) &&
+                StartsInsideFrame(new ReadOnlySpan<byte>(packet->data, packet->size), codec))
+            {
+                if (state.NextDts == FF.AV_NOPTS_VALUE && packet->pts != FF.AV_NOPTS_VALUE)
+                {
+                    state.ShiftsFirstPes = true;
+                    state.NextDts = packet->pts;
+                }
+                return false;
+            }
+            if (packet->pts == FF.AV_NOPTS_VALUE || state.NextDts == FF.AV_NOPTS_VALUE)
+                return true;
+            // 只有每个 PES 的首帧带有位置和自己的时间戳。
+            if (packet->pos >= 0 || packet->duration <= 0)
+                state.ShiftsFirstPes = false;
+            else if (state.ShiftsFirstPes || packet->pts + packet->duration / 2 < state.NextDts)
+                packet->pts = packet->dts = state.NextDts;
+            return true;
+        }
+
+        // 只判断解析器会把残帧单独拆成一个包的编码；LATM 的残帧与第一帧在同一个包中，时间正确。
+        private static bool StartsInsideFrame(ReadOnlySpan<byte> data, AVCodecParameters* codec) => data.Length >= 2 && codec->codec_id switch
+        {
+            AVCodecID.AV_CODEC_ID_AC3 or AVCodecID.AV_CODEC_ID_EAC3 => (data[0], data[1]) is not ((0x0B, 0x77) or (0x77, 0x0B)),
+            AVCodecID.AV_CODEC_ID_AAC => data[0] != 0xFF || (data[1] & 0xF6) != 0xF0,
+            AVCodecID.AV_CODEC_ID_MP2 or AVCodecID.AV_CODEC_ID_MP3 => !ContainsMpegAudioFrame(data, codec->sample_rate),
+            _ => false
+        };
+
+        // MPEG 音频的残帧通常与第一帧在同一个包中，此时时间正确；残帧里恰好有形似帧头的数据时才会被单独拆出，
+        // 因此按层和采样率排除这种假帧头。数据出现得晚的音轨可能尚未分清第 II、III 层，两者都接受。
+        private static bool ContainsMpegAudioFrame(ReadOnlySpan<byte> data, int expectedRate)
+        {
+            for (var offset = 0; offset + 4 <= data.Length; offset++)
+                if (TsClipMergeAudioFrames.ReadMpegAudioFrameLength(data[offset..], out var rate, out var layer) is > 0 and var length &&
+                    length <= data.Length - offset && layer != 3 && (expectedRate <= 0 || rate == expectedRate))
+                    return true;
+            return false;
         }
 
         public void Dispose()
