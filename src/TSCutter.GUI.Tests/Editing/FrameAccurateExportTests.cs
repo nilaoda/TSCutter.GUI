@@ -278,6 +278,39 @@ public sealed class FrameAccurateExportTests
         Assert.Equal(expectMastering, mastering);
     }
 
+    /// <summary>MPEG-2 按固定量化编码，每帧都要带上起始量化值，否则编码器从 0 起逐级重编整帧。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public unsafe void Mpeg2FramesCarryTheStartingQuantizer()
+    {
+        using var input = FormatContext.OpenInputUrl(Fixture("mpeg2.ts"));
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
+        decoder.FillParameters(new CodecParameters(stream->codecpar));
+        FFmpegException.Check(FF.avcodec_open2(decoder, FF.avcodec_find_decoder(stream->codecpar->codec_id), null));
+        using var frame = new Frame();
+        AVFrame* raw = frame;
+        FrameAccurateVideoEncoder? encoder = null;
+        var encoded = 0;
+        try
+        {
+            foreach (var packet in input.ReadPackets().Where(packet => packet.StreamIndex == stream->index).Take(20))
+            {
+                FFmpegException.Check(FF.avcodec_send_packet(decoder, packet));
+                if (FF.avcodec_receive_frame(decoder, frame) < 0)
+                    continue;
+                encoder ??= FrameAccurateVideoEncoder.Open(stream, 0, hevc: false, highTier: false,
+                    FrameAccurateExportService.FieldOrder(raw), 0);
+                raw->pts = encoded++;
+                raw->quality = 0;
+                encoder.Send(raw, _ => { });
+                Assert.Equal(ffmpeg.FF_QP2LAMBDA, raw->quality);
+            }
+        }
+        finally { encoder?.Dispose(); }
+        Assert.True(encoded > 0);
+    }
+
     /// <summary>首个解码画面的传输特性、像素格式，以及是否带有母版显示元数据。</summary>
     private static unsafe (AVColorTransferCharacteristic Transfer, AVPixelFormat Format, bool Mastering) FirstFrameHdr(string path)
     {
