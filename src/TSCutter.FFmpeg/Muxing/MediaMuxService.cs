@@ -312,6 +312,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         AVIOInterruptCB_callback interrupt = _ => token.IsCancellationRequested ? 1 : 0;
         fileAccess.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!, $".tscutter-mux-{Guid.NewGuid():N}.tmp");
+        using var record = TemporaryOutputLog.Record(temporary);
         var temporaryOwned = false;
         try
         {

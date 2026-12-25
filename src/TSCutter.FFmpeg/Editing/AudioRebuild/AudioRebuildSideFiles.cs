@@ -9,7 +9,7 @@ namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 internal sealed class AudioRebuildSideFiles(string outputPath, bool hostTracksOwnership = false,
     Func<string>? temporaryDirectory = null)
 {
-    private readonly Queue<(string Temporary, string Final, OutputFileOwnership? Ownership)> _pending = [];
+    private readonly Queue<(string Temporary, string Final, OutputFileOwnership? Ownership, IDisposable? Record)> _pending = [];
     private readonly List<OutputFileOwnership?> _publishedOwnership = [];
     private readonly List<string> _published = [];
 
@@ -26,7 +26,7 @@ internal sealed class AudioRebuildSideFiles(string outputPath, bool hostTracksOw
         var temporary = Path.Combine(directory, $".tscutter-{Guid.NewGuid():N}.flac.tmp");
         using var reserved = access.OpenOutput(temporary, FileMode.CreateNew);
         var ownership = hostTracksOwnership ? null : OutputFileOwnership.Capture(temporary, reserved.SafeFileHandle);
-        _pending.Enqueue((temporary, final, ownership));
+        _pending.Enqueue((temporary, final, ownership, TemporaryOutputLog.Record(temporary)));
         return temporary;
     }
 
@@ -37,6 +37,7 @@ internal sealed class AudioRebuildSideFiles(string outputPath, bool hostTracksOw
             token.ThrowIfCancellationRequested();
             MediaFileAccessHost.Current.PublishOutput(file.Temporary, file.Final, overwrite: false);
             _pending.Dequeue();
+            file.Record?.Dispose();
             _published.Add(file.Final);
             _publishedOwnership.Add(file.Ownership);
         }
@@ -52,7 +53,10 @@ internal sealed class AudioRebuildSideFiles(string outputPath, bool hostTracksOw
     public void Discard()
     {
         while (_pending.TryDequeue(out var file))
+        {
             Discard(file.Temporary, file.Ownership);
+            file.Record?.Dispose();
+        }
         for (var index = 0; index < _publishedOwnership.Count; index++)
             Discard(_published[index], _publishedOwnership[index]);
         _publishedOwnership.Clear();

@@ -25,6 +25,7 @@ internal sealed class ExportOutputOwnership(IMediaFileAccess inner, Action<strin
     private readonly ConcurrentDictionary<string, OutputFileOwnership> _owned = new(MediaFileUtil.PathComparer);
     private readonly ConcurrentDictionary<string, byte> _takenOver = new(MediaFileUtil.PathComparer);
     private string? _intermediateDirectory;
+    private IDisposable? _intermediateRecord;
 
     /// <summary>当前在 <see cref="ClipExportRunner"/> 中生效的规则；不在其中运行时为 null。</summary>
     public static ExportOutputOwnership? Current => MediaFileAccessHost.Current as ExportOutputOwnership;
@@ -141,6 +142,7 @@ internal sealed class ExportOutputOwnership(IMediaFileAccess inner, Action<strin
             return path;
         }
         PrivateOutputDirectory.Create(path);
+        _intermediateRecord = TemporaryOutputLog.Record(path);
         return _intermediateDirectory = path;
     }
 
@@ -152,6 +154,8 @@ internal sealed class ExportOutputOwnership(IMediaFileAccess inner, Action<strin
             CleanUp(path);
         if (!PrivateOutputDirectory.TryRemoveEmpty(directory))
             retained(directory);
+        _intermediateRecord?.Dispose();
+        _intermediateRecord = null;
         _intermediateDirectory = null;
     }
 

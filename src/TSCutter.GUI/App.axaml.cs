@@ -11,6 +11,7 @@ using Classic.CommonControls.Dialogs;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
+using TSCutter.Core.IO;
 using TSCutter.GUI.Converters;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
@@ -183,6 +184,8 @@ public partial class App : Application
 
         // Clean copies left behind by an earlier update, then report its result.
         UpdateService.CleanupStaleTempFiles();
+        // 上次导出时崩溃或被强制结束，会在输出目录中留下未写完的临时文件。
+        TemporaryOutputLog.CleanUpOnce();
         _ = ShowPendingUpdateResultAsync();
 
         // 后台静默检查更新
