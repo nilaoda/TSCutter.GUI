@@ -2169,7 +2169,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 AVMediaType.AVMEDIA_TYPE_SUBTITLE => IsTextSubtitle(source->codecpar->codec_id) ||
                     settings.Container is "ts" or "m2ts" && source->codecpar->codec_id is
                         AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-                    IsDiscSubtitle(settings.Disc, settings.Container, source->codecpar->codec_id),
+                    IsBitmapSubtitle(settings.Disc, settings.Container, source->codecpar->codec_id),
                 AVMediaType.AVMEDIA_TYPE_ATTACHMENT => settings.Container == "mkv",
                 _ => false
             };
@@ -2273,14 +2273,15 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     /// <summary>
-    /// 光盘的位图字幕：DVD 字幕写入 VOB 与 MKV，每个字幕包是完整的位图与显示时间，按包复制（起点之前开始显示的不输出）；
-    /// 蓝光 PGS 写入 M2TS 与 MKV，显示集合会复用之前的对象，片段起点补写当时的显示状态，见 <see cref="ReadPgsStart"/>。
+    /// 能写出的 PGS 与 DVD 位图字幕：光盘的 DVD 字幕写入 VOB 与 MKV，蓝光 PGS 写入 M2TS 与 MKV；MKV 等文件的两种字幕只写入 MKV。
+    /// PGS 的显示集合会复用之前的对象，片段起点补写当时的显示状态，见 <see cref="ReadPgsStart"/>。
+    /// DVD 字幕每个包是完整的位图与显示时间：光盘按包复制（起点之前开始显示的不输出），文件来源裁剪到选择范围。
     /// </summary>
-    internal static bool IsDiscSubtitle(DiscInput? disc, string container, AVCodecID codec) => disc?.Kind switch
+    internal static bool IsBitmapSubtitle(DiscInput? disc, string container, AVCodecID codec) => disc?.Kind switch
     {
         DiscKind.Dvd => codec == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE && container is "vob" or "mkv",
         DiscKind.BluRay => codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE && container is "m2ts" or "mkv",
-        _ => false
+        _ => container == "mkv" && codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
     };
 
     /// <summary>
@@ -2935,7 +2936,11 @@ internal sealed unsafe partial class FrameAccurateExportService
                 ? AVDiscard.AVDISCARD_DEFAULT : AVDiscard.AVDISCARD_ALL;
         }
         // TS 的音频可能先于视频写入文件，定位时向前预留余量，早于起点的包会被丢弃。
-        var preroll = isTs ? context.Ticks(1) : context.AudioPatches.Count > 0 ? context.Ticks(0.25) : 0;
+        // 文件中的 DVD 字幕要裁剪到选择范围，向前回看以读到起点处仍在显示的字幕，范围与封装导出相同。
+        var clipsDvdSubtitles = settings.Disc is null && settings.StreamIndices.Any(index =>
+            rawInput->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
+        var preroll = clipsDvdSubtitles ? context.Ticks(SubtitleReadDefaults.LookbackSeconds)
+            : isTs ? context.Ticks(1) : context.AudioPatches.Count > 0 ? context.Ticks(0.25) : 0;
         context.SeekVideo(plan.DecodeStartPts - preroll);
         FF.avcodec_flush_buffers(decoder);
         var phase = Phase.WaitStart;
@@ -3369,6 +3374,11 @@ internal sealed unsafe partial class FrameAccurateExportService
                 packet->pts = packet->dts = clipStart;
                 packet->duration = Math.Max(0, clipEnd - clipStart);
             }
+            else if (clipsDvdSubtitles && stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE)
+            {
+                if (!ClipDvdSubtitle(packet, timeBase))
+                    return;
+            }
             else if (startsBefore && !pgs.ContainsKey(packet->stream_index))
             {
                 // 首个保留的 LATM 帧可能沿用切点前的 StreamMuxConfig。
@@ -3395,6 +3405,10 @@ internal sealed unsafe partial class FrameAccurateExportService
                     }
                     if (!pgsSetKept.Contains(packet->stream_index))
                         return;
+                    if (PgsSubtitlePacket.Decompress(new ReadOnlySpan<byte>(packet->data, packet->size)) is { } decoded)
+                        RemuxExportService.ReplaceData(packet, decoded);
+                    if (packet->duration > 0 && plan.EndExclusive != long.MaxValue)
+                        packet->duration = Math.Min(packet->duration, Rescale(plan.EndExclusive, videoTimeBase, timeBase) - packet->pts);
                     pgsState.State.Read(new ReadOnlySpan<byte>(packet->data, packet->size));
                 }
                 catch (RemuxExportException exception)
@@ -3422,6 +3436,33 @@ internal sealed unsafe partial class FrameAccurateExportService
             var sourcePosition = packet->pos;
             packet->pos = -1;
             writer.Write(packet, outputIndex, strict: !subtitle, sourcePosition);
+        }
+
+        // 把 DVD 字幕的显示时间裁剪到选择范围，规则与封装导出相同；范围内不显示时返回 false。
+        bool ClipDvdSubtitle(AVPacket* packet, AVRational timeBase)
+        {
+            static double Seconds(long ticks, AVRational unit) => ticks * (double)unit.num / unit.den;
+            // 保留到文件末尾时裁剪到文件结束；文件没有时长或时长偏短时，至少保留到字幕包自己的结束时间。
+            var end = plan.EndExclusive == long.MaxValue
+                ? Math.Max((Math.Max(0, rawInput->start_time) + rawInput->duration) / (double)FF.AV_TIME_BASE,
+                    Seconds(packet->pts + packet->duration, timeBase))
+                : Seconds(plan.EndExclusive, videoTimeBase);
+            VobSubtitlePacket.Clipped? clipped;
+            try
+            {
+                clipped = VobSubtitlePacket.Clip(new ReadOnlySpan<byte>(packet->data, packet->size),
+                    Seconds(packet->pts, timeBase), Seconds(plan.StartPts, videoTimeBase), end);
+            }
+            catch (InvalidDataException)
+            {
+                throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, $"#{packet->stream_index}");
+            }
+            if (clipped is null)
+                return false;
+            RemuxExportService.ReplaceData(packet, clipped.Bytes);
+            packet->pts = packet->dts = (long)Math.Round(clipped.Start * timeBase.den / timeBase.num);
+            packet->duration = (long)Math.Round(clipped.Duration * timeBase.den / timeBase.num);
+            return true;
         }
 
         // 编码器在收到首帧时打开，HEVC 的 HDR10 静态元数据可能只在画面的 SEI 中。

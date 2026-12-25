@@ -12,6 +12,7 @@ using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.GUI.Tests.Editing;
 
@@ -208,6 +209,193 @@ public sealed class RemuxPgsTests
             return true;
         }, CancellationToken.None);
     }
+
+    /// <summary>MKV 来源的智能剪辑：每段显示的字幕与原片同一时刻相同，接缝处不延续上一段的字幕；拼接两个文件时相同。</summary>
+    [RemuxExportFact]
+    public async Task MatroskaSmartCutsShowTheSamePictures()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            var directory = Directory.CreateTempSubdirectory("tscutter-pgs-smart-").FullName;
+            try
+            {
+                var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "bitmap.mkv");
+                var copy = Path.Combine(directory, "copy.mkv");
+                File.Copy(source, copy);
+                using var originalVideo = OpenVideo(source);
+                using var original = Load(source, originalVideo);
+                using var index = MediaClipIndex.Open(source);
+                var length = originalVideo.GetVideoDurationInSeconds();
+                FrameAccurateExportSettings settings;
+                using (var input = FormatContext.OpenInputUrl(source))
+                {
+                    input.LoadStreamInfo();
+                    var remux = ClipExportSettings.CreateRemux(input, index.VideoIndex, index.OriginPts, index.TimeBase, "mkv");
+                    settings = ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, remux, "mkv");
+                    Assert.Equal([0, 1, 2], settings.StreamIndices.Order());
+                    remux.Container = "mp4";
+                    Assert.DoesNotContain(2, ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, remux, "mp4").StreamIndices);
+                }
+                foreach (var joined in new[] { false, true })
+                foreach (var ranges in new (double Start, double? End)[][]
+                         {
+                             [(2.2, 2.8)], [(3.52, 4.6)], [(5.2, null)], [(0, 2.88), (3.52, 5.6)], [(2.2, 2.8), (6.2, 7.4), (3.2, 3.8)]
+                         })
+                {
+                    var output = Path.Combine(directory, "smart.mkv");
+                    var segments = ranges.Select((range, i) => new FrameAccurateExportSegment(joined && i % 2 == 1 ? copy : source,
+                        index.ToPts(range.Start), range.End is { } end ? index.ToPts(end) : null, settings, EndExclusive: range.End is not null));
+                    await new FrameAccurateExportService().ExportAsync(new(output, segments.ToArray()) { IsOrdinaryJoiner = joined });
+                    using (var video = OpenVideo(output))
+                    using (var subtitles = Load(output, video))
+                    {
+                        var position = 0d;
+                        foreach (var (start, end) in ranges)
+                        {
+                            var stop = end ?? length;
+                            for (var time = 0.02; time < stop - start; time += 0.2)
+                            {
+                                using var expected = original.Render(start + time, new PixelSize(320, 180));
+                                using var actual = subtitles.Render(position + time, new PixelSize(320, 180));
+                                Assert.True(Signature(expected) == Signature(actual), $"{joined} {string.Join(" ", ranges)}: {start + time:F2}");
+                            }
+                            position += stop - start;
+                        }
+                    }
+                    File.Delete(output);
+                }
+            }
+            finally { Directory.Delete(directory, recursive: true); }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// MKV 来源的 DVD 字幕：起点处仍在显示的保留剩余时间，跨越终点的在终点结束。素材在 1 秒处显示 4 秒的字幕，
+    /// 起点前隔着多个关键帧。直播式写出的 MKV 不记录时长，保留到末尾时同样输出。
+    /// </summary>
+    [NativeMediaTheory("remux")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MatroskaSmartCutsClipDvdSubtitles(bool live)
+    {
+        var directory = Directory.CreateTempSubdirectory("tscutter-dvd-subtitles-").FullName;
+        try
+        {
+            var source = Path.Combine(directory, "source.mkv");
+            var output = Path.Combine(directory, "smart.mkv");
+            var stop = (ushort)Math.Round(4 * 90_000 / 1024.0);
+            // 长度与控制段位置、一字节图形数据、显示（日期 0）和停止两组控制。
+            WriteSubtitle(source, AVCodecID.AV_CODEC_ID_DVD_SUBTITLE,
+                [0, 17, 0, 5, 0xFF, 0, 0, 0, 11, 1, 0xFF, (byte)(stop >> 8), (byte)stop, 0, 11, 2, 0xFF], 1000, 4000, live);
+            var settings = new FrameAccurateExportSettings { Container = "mkv", VideoIndex = 0, StreamIndices = [0, 1] };
+            using var index = MediaClipIndex.Open(source);
+            FrameAccurateExportSegment Clip(double start, double? end) => new(source, index.ToPts(start),
+                end is { } value ? index.ToPts(value) : null, settings, EndExclusive: end is not null);
+            await new FrameAccurateExportService().ExportAsync(new(output, [Clip(4.52, 6), Clip(0.52, 2), Clip(6, 7), Clip(2.52, null)]));
+            using var input = FormatContext.OpenInputUrl(output);
+            input.LoadStreamInfo();
+            var subtitles = ReadTimes(input, 1);
+            // 显示控制的时间单位约 11 毫秒，写入的结束时间会取整到该单位。
+            Assert.Collection(subtitles, first => Near(0, 480, first), second => Near(1960, 1000, second), third => Near(3960, 2480, third));
+
+            static void Near(long pts, long duration, (long Pts, long Duration) actual)
+            {
+                Assert.InRange(actual.Pts, pts - 1, pts + 1);
+                Assert.InRange(actual.Duration, duration - 15, duration + 15);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    /// <summary>PGS 包带有显示时长时，跨越片段终点的部分不计入，否则输出的总时长会变长。</summary>
+    [RemuxExportFact]
+    public async Task MatroskaSmartCutsEndPgsDurationsWithTheClip()
+    {
+        var directory = Directory.CreateTempSubdirectory("tscutter-pgs-duration-").FullName;
+        try
+        {
+            var source = Path.Combine(directory, "source.mkv");
+            var output = Path.Combine(directory, "smart.mkv");
+            byte[] displaySet = [0x16, 0, 11, 1, 64, 0, 180, 0x10, 0, 0, 0x80, 0, 0, 0, 0x80, 0, 0];
+            WriteSubtitle(source, AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE, displaySet, 1000, 4000);
+            using var index = MediaClipIndex.Open(source);
+            await new FrameAccurateExportService().ExportAsync(new(output, [new(source, index.ToPts(0.52), index.ToPts(2),
+                new FrameAccurateExportSettings { Container = "mkv", VideoIndex = 0, StreamIndices = [0, 1] }, EndExclusive: true)]));
+            using var input = FormatContext.OpenInputUrl(output);
+            input.LoadStreamInfo();
+            Assert.Equal((480L, 1000L), ReadTimes(input, 1)[0]);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static unsafe List<(long Pts, long Duration)> ReadTimes(FormatContext input, int index)
+    {
+        var result = new List<(long, long)>();
+        foreach (var packet in input.ReadPackets())
+        {
+            AVPacket* raw = packet;
+            if (raw->stream_index == index)
+                result.Add((raw->pts, raw->duration));
+        }
+        return result;
+    }
+
+    // 用素材的画面和一个字幕包写出 MKV，时间单位为毫秒。
+    private static unsafe void WriteSubtitle(string path, AVCodecID codec, byte[] data, long pts, long duration, bool live = false)
+    {
+        using var input = FormatContext.OpenInputUrl(Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "bitmap.mkv"));
+        input.LoadStreamInfo();
+        AVFormatContext* output = null;
+        FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, "matroska", path));
+        try
+        {
+            var picture = FF.avformat_new_stream(output, null);
+            FFmpegException.Check(FF.avcodec_parameters_copy(picture->codecpar, ((AVStream*)input.Streams[0])->codecpar));
+            var subtitle = FF.avformat_new_stream(output, null);
+            subtitle->codecpar->codec_type = AVMediaType.AVMEDIA_TYPE_SUBTITLE;
+            subtitle->codecpar->codec_id = codec;
+            FFmpegException.Check(FF.avio_open2(&output->pb, path, 2, null, null));
+            if (live)
+                FFmpegException.Check(FF.av_opt_set(output->priv_data, "live", "1", 0));
+            FFmpegException.Check(FF.avformat_write_header(output, null));
+            var written = false;
+            foreach (var packet in input.ReadPackets())
+            {
+                AVPacket* raw = packet;
+                if (raw->stream_index != 0)
+                    continue;
+                if (!written && raw->pts >= pts)
+                {
+                    written = true;
+                    using var added = new Packet();
+                    AVPacket* target = added;
+                    FFmpegException.Check(FF.av_new_packet(target, data.Length));
+                    data.CopyTo(new Span<byte>(target->data, target->size));
+                    target->stream_index = 1;
+                    target->pts = target->dts = pts;
+                    target->duration = duration;
+                    FFmpegException.Check(FF.av_interleaved_write_frame(output, target));
+                }
+                FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+            }
+            FFmpegException.Check(FF.av_write_trailer(output));
+        }
+        finally
+        {
+            FF.avio_closep(&output->pb);
+            FF.avformat_free_context(output);
+        }
+    }
+
+    // 与分类起始值共用枚举值的编码，显示编码自己的名称。
+    [Theory]
+    [InlineData(AVCodecID.AV_CODEC_ID_DVD_SUBTITLE, "DVD_SUBTITLE")]
+    [InlineData(AVCodecID.AV_CODEC_ID_PCM_S16LE, "PCM_S16LE")]
+    [InlineData(AVCodecID.AV_CODEC_ID_TTF, "TTF")]
+    [InlineData(AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE, "HDMV_PGS_SUBTITLE")]
+    public void CodecsSharingAnEnumValueKeepTheirOwnName(AVCodecID id, string name) => Assert.Equal(name, CodecNames.Get(id));
 
     [Fact]
     public void ZlibPgsRestoresTheSameDisplaySetWithoutChangingGraphics()

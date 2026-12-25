@@ -1360,13 +1360,7 @@ internal sealed unsafe class RemuxExportService
                         pts, item.Start, item.End);
                     if (clipped is null)
                         continue;
-                    using var replacement = new Packet();
-                    AVPacket* target = replacement;
-                    FFmpegException.Check(FF.av_new_packet(target, clipped.Bytes.Length));
-                    FFmpegException.Check(FF.av_packet_copy_props(target, raw));
-                    clipped.Bytes.CopyTo(new Span<byte>(target->data, target->size));
-                    FF.av_packet_unref(raw);
-                    FF.av_packet_move_ref(raw, target);
+                    ReplaceData(raw, clipped.Bytes);
                     raw->pts = Ticks(clipped.Start, stream->time_base);
                     raw->dts = raw->pts;
                     raw->duration = Ticks(clipped.Duration, stream->time_base);
@@ -1389,15 +1383,7 @@ internal sealed unsafe class RemuxExportService
                     if (!pgsSetKept[index])
                         continue;
                     if (PgsSubtitlePacket.Decompress(new ReadOnlySpan<byte>(raw->data, raw->size)) is { } decoded)
-                    {
-                        using var replacement = new Packet();
-                        AVPacket* target = replacement;
-                        FFmpegException.Check(FF.av_new_packet(target, decoded.Length));
-                        FFmpegException.Check(FF.av_packet_copy_props(target, raw));
-                        decoded.CopyTo(new Span<byte>(target->data, target->size));
-                        FF.av_packet_unref(raw);
-                        FF.av_packet_move_ref(raw, target);
-                    }
+                        ReplaceData(raw, decoded);
                     state.State.Read(new ReadOnlySpan<byte>(raw->data, raw->size));
                     // 同一集合内各段的 PTS 不单调，沿用源 DTS 作为解码顺序（不晚于 PTS）。
                     raw->dts = Math.Min(raw->dts, raw->pts);
@@ -1621,6 +1607,18 @@ internal sealed unsafe class RemuxExportService
                 throw new RemuxExportException(RemuxExportError.UnsupportedTrack, "PGS preroll");
             lookback *= 4;
         }
+    }
+
+    /// <summary>换掉包的数据，时间戳等属性不变。</summary>
+    internal static void ReplaceData(AVPacket* packet, byte[] data)
+    {
+        using var replacement = new Packet();
+        AVPacket* target = replacement;
+        FFmpegException.Check(FF.av_new_packet(target, data.Length));
+        FFmpegException.Check(FF.av_packet_copy_props(target, packet));
+        data.CopyTo(new Span<byte>(target->data, target->size));
+        FF.av_packet_unref(packet);
+        FF.av_packet_move_ref(packet, target);
     }
 
     /// <summary>包以 PCS 开头（先解开 Matroska 的 zlib 封装）；损坏的压缩数据与读取显示状态时一样按不支持的字幕处理。</summary>

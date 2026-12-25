@@ -79,7 +79,7 @@ internal static class ClipCutPlanning
             ? RemuxSettings(inputPath, index, container, programId, 0, (_, tracks) => excluded.AddRange(tracks),
                 streamIndices) : null;
         var settings = ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, remux, container, null, excludedPids);
-        if (remux is not null && container == "ts")
+        if (remux is not null)
             excluded.AddRange(DescribeTracks(input, remux.StreamIndices.Except(settings.StreamIndices)));
         if (excluded.Count > 0)
             tracksExcluded?.Invoke(container, excluded);

@@ -46,7 +46,7 @@ public static class ClipExportSettings
                 container == "ts" && RemuxExportService.CanCopyTrack(container, stream),
             AVMediaType.AVMEDIA_TYPE_SUBTITLE => FrameAccurateExportService.IsTextSubtitle(stream.Codecpar.CodecId) && !ts ||
                 ts && stream.Codecpar.CodecId is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-                FrameAccurateExportService.IsDiscSubtitle(disc, container, stream.Codecpar.CodecId),
+                FrameAccurateExportService.IsBitmapSubtitle(disc, container, stream.Codecpar.CodecId),
             AVMediaType.AVMEDIA_TYPE_ATTACHMENT => container == "mkv",
             _ => false
         } && (remux is not null || excludedPids?.Contains(stream.Id) != true)).Select(stream => stream.Index).ToList();

@@ -94,7 +94,14 @@ public static class CodecNames
     // 媒体信息显示编码名称，不把绑定枚举的原生前缀暴露给用户。
     public static string Get(AVCodecID id)
     {
-        var value = id.ToString();
+        // 这几个编码与分类起始值（FIRST_AUDIO 等）共用同一枚举值，转成文字时可能得到后者。
+        var value = id switch
+        {
+            AVCodecID.AV_CODEC_ID_PCM_S16LE => nameof(AVCodecID.AV_CODEC_ID_PCM_S16LE),
+            AVCodecID.AV_CODEC_ID_DVD_SUBTITLE => nameof(AVCodecID.AV_CODEC_ID_DVD_SUBTITLE),
+            AVCodecID.AV_CODEC_ID_TTF => nameof(AVCodecID.AV_CODEC_ID_TTF),
+            _ => id.ToString()
+        };
         const string prefix = "AV_CODEC_ID_";
         return value.StartsWith(prefix, StringComparison.Ordinal) ? value[prefix.Length..] : value;
     }
