@@ -84,7 +84,7 @@ public sealed class MediaMuxServiceTests
     /// 把一条音轨重新分成固定长度的 PES，从首帧中间开始，时间戳取自各 PES 中首个开始的帧。
     /// <paramref name="splitHeader"/> 为 true 时，首个 PES 在第五帧开始两字节后结束。
     /// </summary>
-    private static unsafe byte[] StartAudioInsideFrame(string path, int pid, bool splitHeader = false)
+    internal static unsafe byte[] StartAudioInsideFrame(string path, int pid, bool splitHeader = false)
     {
         var frames = new List<(int Offset, long Pts)>();
         var audio = new List<byte>();

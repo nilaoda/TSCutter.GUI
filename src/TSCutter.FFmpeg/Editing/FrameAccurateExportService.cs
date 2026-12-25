@@ -477,7 +477,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                         MediaPids(rawInput, settings.StreamIndices), tables, hevc,
                         (request.VideoTarget?.Codec ?? video->codecpar->codec_id) == AVCodecID.AV_CODEC_ID_H264,
                         checkSession, filter, initialTables,
-                        recoveredCatalog is not null, token, transport, nativeOnly && program != null ? program->pcr_pid : null);
+                        recoveredCatalog is not null, token, transport, nativeOnly && program != null ? program->pcr_pid : null,
+                        AudioPids(rawInput));
                     temporaryOwned = transport is null;
                 }
                 catch
@@ -1004,6 +1005,15 @@ internal sealed unsafe partial class FrameAccurateExportService
     private static FormatContext OpenInput(string path, DiscInput? disc, CancellationToken token, double? dvdAnchor) => disc is null
         ? InterruptibleInputFormatContext.Open(path, () => token.IsCancellationRequested)
         : InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested, dvdAnchor);
+
+    private static List<int> AudioPids(AVFormatContext* input)
+    {
+        var pids = new List<int>();
+        for (var index = 0; index < input->nb_streams; index++)
+            if (input->streams[index]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                pids.Add(input->streams[index]->id);
+        return pids;
+    }
 
     /// <summary>所选音视频与字幕流的 PID（mpegts 解复用器中 AVStream.id 即 PID，不含封面）。</summary>
     private static List<int> MediaPids(AVFormatContext* input, IEnumerable<int> indices)
