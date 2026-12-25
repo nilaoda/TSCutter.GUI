@@ -52,6 +52,14 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         // 开始写出时记下首个访问单元的时间戳，随后释放各访问单元的数据。
         public long FirstPts = long.MinValue;
         public long FirstDts = long.MinValue;
+        // 保留的首帧、末帧是解复用器从本 PES 读出的第几帧（从 1 起）。
+        public int FirstKept;
+        public int LastKept;
+        // 音频帧跨 PES 时按源文件的 PES 边界取好的负载，以及末帧留给下一个 PES 的字节数。
+        public byte[]? Aligned;
+        public int Spill;
+        public byte[]? LastFrame;
+        public byte StreamId;
     }
 
     private enum Mode { Drop, Source, Replace, Slot }
@@ -99,6 +107,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     private readonly ExportTsCheckSession? checkSession;
     private readonly int videoPid;
     private readonly HashSet<int> pesPids;
+    private readonly HashSet<int> audioPids;
     private readonly HashSet<int> tablePids;
     private readonly int? nativeJoinPcrPid;
     private byte[]? leadingPcr;
@@ -143,12 +152,14 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     /// <param name="preparedProgramTables">节目过滤的写入器已按显式恢复的切点节目表建立，首段直接使用它。</param>
     /// <param name="cancellationToken">本次导出的取消令牌，用于节目过滤在切点前的回读。</param>
     /// <param name="target">不经节目过滤时写入的流；为 null 时新建 <paramref name="outputPath"/>。</param>
+    /// <param name="audioPids">音轨的 PID，切点处按帧处理跨 PES 的数据。</param>
     public FrameAccurateTsOutput(string sourcePath, string outputPath, TsPacketLayout layout, int videoPid,
         IEnumerable<int> pesPids, IEnumerable<int> tablePids, bool hevc, bool h264, ExportTsCheckSession? checkSession,
         TsServiceFilterService.OutputContext? filter = null, IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null,
         bool preparedProgramTables = false, CancellationToken cancellationToken = default, Stream? target = null,
-        int? nativeJoinPcrPid = null)
+        int? nativeJoinPcrPid = null, IEnumerable<int>? audioPids = null)
     {
+        this.audioPids = [.. audioPids ?? []];
         this.nativeJoinPcrPid = nativeJoinPcrPid is >= 0x10 and < 0x1FFF ? nativeJoinPcrPid : null;
         this.filter = filter;
         this.initialTables = initialTables;
@@ -300,6 +311,9 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         var record = Find(position);
         if (rebuildAudio)
             joinAudioPids.Add(record.Pid);
+        if (record.Pieces.Count == 0)
+            record.FirstKept = record.Demuxed;
+        record.LastKept = record.Demuxed;
         record.Pieces.Add(new Piece(data.ToArray(), pts, dts, !rebuildAudio));
         keptAhead[record.Pid] = Math.Max(keptAhead.GetValueOrDefault(record.Pid, -1), position);
         Pump();
@@ -536,6 +550,13 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         }
         if (state.Mode == Mode.Replace && state.Payload is { } payload && state.PayloadOffset < payload.Length)
             InsertRemainder(pid, state);
+        if (audioPids.Contains(pid) && !joinAudioPids.Contains(pid))
+        {
+            if (mode != Mode.Drop)
+                mode = AlignFrames(record, mode, state.OpenKept, body);
+            else if (state is { OpenKept: true, Record: { } last })
+                FinishLastFrame(pid, state, last);
+        }
         // 上一个 PES 已写完：不再需要它的记录。
         if (state.Record is { } done)
             records.Remove(done.Position);
@@ -556,6 +577,8 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         {
             record.FirstPts = record.Pieces[0].Pts;
             record.FirstDts = record.Pieces[0].Dts;
+            if (audioPids.Contains(pid))
+                record.LastFrame = record.Pieces[^1].Data;
             record.Pieces.Clear();
         }
         if (slot && videoOrder.TryPeek(out var queued) && queued.Encoded is { } assigned)
@@ -565,6 +588,84 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             state.Mode = Mode.Slot;
         }
         return true;
+    }
+
+    /// <summary>
+    /// 音频帧可以跨两个 PES，保留的 PES 之间按源文件的边界衔接：前一个 PES 只写跨越帧的前半截，后一个 PES 以后半截开头。
+    /// 片段的首个 PES（<paramref name="continues"/> 为 false）不写已舍弃的上一帧的后半截。
+    /// 只有首个 PES 和舍弃了部分帧的 PES 需要核对源数据；找不到对应数据时保持原来的写法。
+    /// </summary>
+    private Mode AlignFrames(PesRecord record, Mode mode, bool continues, ReadOnlySpan<byte> body)
+    {
+        if (TryReadPesHeader(body, out var header))
+            record.StreamId = header[3];
+        if (record.Pieces.Count == 0 || mode == Mode.Source && continues)
+            return mode;
+        var source = ReadPesPayload(record);
+        // 源文件丢包时，解复用器会用后一个 PES 的数据补足残缺的帧；PES 以帧头开始就没有上一帧的后半截。
+        if (mode == Mode.Source && record.Pieces.Exists(piece => source.AsSpan().StartsWith(piece.Data.AsSpan(0, Math.Min(2, piece.Data.Length)))))
+            return mode;
+        var frames = JoinPieces(record);
+        var complete = record.LastKept == record.Demuxed;
+        if (Locate(source, frames, record.Pieces[^1].Data.Length, complete) is not { } offset || mode == Mode.Source && offset == 0)
+            return mode;
+        if (offset < 0 && !continues && record.Pieces.Count > 1)
+        {
+            // 帧头前几个字节在已舍弃的 PES 中，PES 的时间戳属于下一帧：从下一帧开始。
+            offset += record.Pieces[0].Data.Length;
+            frames = frames[record.Pieces[0].Data.Length..];
+            record.Pieces.RemoveAt(0);
+            record.FirstKept++;
+        }
+        var end = offset + frames.Length;
+        record.Spill = Math.Max(0, end - source.Length);
+        var from = continues && record.FirstKept == 1 ? 0 : offset;
+        record.Aligned = from < 0 ? frames[..^record.Spill] : source[from..(complete ? source.Length : end)];
+        return Mode.Replace;
+    }
+
+    // 帧头跨 PES 时，解复用器把该帧算在后一个 PES；前一个 PES 末尾最多留下这么多字节。
+    private const int SplitHeader = 6;
+
+    // 末帧属于本 PES 时，至少有这么多字节的帧头在其中。
+    private const int MinFrameStart = 2;
+
+    /// <summary>
+    /// 数据在 PES 负载中的起始位置：数据从上一个 PES 开始时为负数，也可以延续到下一个 PES。
+    /// <paramref name="toEnd"/> 表示数据之后没有其他完整的帧，应延续到负载末尾，且长度为 <paramref name="lastFrame"/> 的末帧在负载中开始。
+    /// </summary>
+    private static int? Locate(ReadOnlySpan<byte> source, ReadOnlySpan<byte> data, int lastFrame, bool toEnd)
+    {
+        var contained = source.Length - data.Length;
+        var last = toEnd ? contained + lastFrame - MinFrameStart : contained;
+        for (var offset = toEnd ? Math.Max(0, contained) - SplitHeader : -SplitHeader; offset <= Math.Min(last, source.Length - 1); offset++)
+        {
+            var inside = source[Math.Max(0, offset)..];
+            var rest = data[Math.Min(data.Length, Math.Max(0, -offset))..];
+            var count = Math.Min(inside.Length, rest.Length);
+            if (count > 0 && inside[..count].SequenceEqual(rest[..count]))
+                return offset;
+        }
+        return null;
+    }
+
+    /// <summary>片段在一个音频 PES 之后结束，其末帧延续到不保留的 PES 时，把余下的数据写成不带时间戳的 PES。</summary>
+    private void FinishLastFrame(int pid, PidState state, PesRecord record)
+    {
+        if (record.LastFrame is not { } frame || record.LastKept < record.Demuxed)
+            return;
+        var spill = record.Spill;
+        if (spill == 0 && state.Mode == Mode.Source)
+        {
+            var source = ReadPesPayload(record);
+            if (Locate(source, frame, frame.Length, toEnd: true) is { } offset)
+                spill = Math.Max(0, offset + frame.Length - source.Length);
+        }
+        if (spill == 0)
+            return;
+        state.Payload = [0, 0, 1, record.StreamId, (byte)((spill + 3) >> 8), (byte)(spill + 3), 0x80, 0, 0, .. frame.AsSpan(frame.Length - spill)];
+        state.PayloadOffset = 0;
+        InsertRemainder(pid, state);
     }
 
     private static Mode Classify(PesRecord record)
@@ -966,9 +1067,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     /// </summary>
     private byte[] BuildReplacedPes(PesRecord record, ReadOnlySpan<byte> body, long position)
     {
-        var dataLength = 0;
-        foreach (var piece in record.Pieces)
-            dataLength += piece.Data.Length;
+        var data = record.Aligned ?? JoinPieces(record);
         if (!TryReadPesHeader(body, out var sourceHeader))
             throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, "PES header");
         var header = sourceHeader.ToArray();
@@ -977,7 +1076,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             WriteTimestamp(header.AsSpan(9), record.Pieces[0].Pts);
         if (flags == 3)
             WriteTimestamp(header.AsSpan(14), record.Pieces[0].Dts);
-        var result = new byte[header.Length + dataLength];
+        var result = new byte[header.Length + data.Length];
         var declared = (header[4] << 8) | header[5];
         if (joinAudioPids.Contains(record.Pid))
         {
@@ -990,14 +1089,21 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         }
         else if (declared != 0)
         {
-            var updated = declared + result.Length - MeasurePes(position, record.Pid);
+            var updated = declared + result.Length - ReadPes(position, record.Pid).Length;
             if (updated is <= 0 or > 0xFFFF)
                 updated = 0;
             header[4] = (byte)(updated >> 8);
             header[5] = (byte)updated;
         }
         header.CopyTo(result, 0);
-        var offset = header.Length;
+        data.CopyTo(result, header.Length);
+        return result;
+    }
+
+    private static byte[] JoinPieces(PesRecord record)
+    {
+        var result = new byte[record.Pieces.Sum(piece => piece.Data.Length)];
+        var offset = 0;
         foreach (var piece in record.Pieces)
         {
             piece.Data.CopyTo(result, offset);
@@ -1006,10 +1112,16 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         return result;
     }
 
-    /// <summary>源文件中从 position 开始的 PES 在传输包中实际携带的字节数（到该 PID 的下一个 PES 起点为止）。</summary>
-    private int MeasurePes(long position, int pid)
+    private byte[] ReadPesPayload(PesRecord record)
     {
-        var total = 0;
+        var data = ReadPes(record.Position, record.Pid);
+        return data.Length < 9 ? [] : data[Math.Min(data.Length, 9 + data[8])..];
+    }
+
+    /// <summary>源文件中从 position 开始的 PES 在传输包中实际携带的数据（到该 PID 的下一个 PES 起点为止）。</summary>
+    private byte[] ReadPes(long position, int pid)
+    {
+        var data = new List<byte>();
         var buffer = new byte[layout.PacketSize];
         Span<byte> previousPayload = stackalloc byte[Body];
         using var reader = new FileStream(source.Name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -1030,9 +1142,9 @@ internal sealed class FrameAccurateTsOutput : IDisposable
                 break;
             body.CopyTo(previousPayload);
             first = false;
-            total += Body - PayloadStart(body);
+            data.AddRange(body[PayloadStart(body)..]);
         }
-        return total;
+        return [.. data];
     }
 
     /// <summary>重编码画面的 PES：H.264/HEVC 缺少访问单元分隔符时补上（TS 要求），视频 PES 不声明长度。</summary>
