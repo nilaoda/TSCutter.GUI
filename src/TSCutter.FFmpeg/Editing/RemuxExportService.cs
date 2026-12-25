@@ -163,6 +163,7 @@ internal sealed unsafe class RemuxExportService
         access.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!,
             $".tscutter-{Guid.NewGuid():N}.tmp");
+        using var record = TemporaryOutputLog.Record(temporary);
         // TS 与 M2TS 输出按顺序写出，可通过自定义 AVIO 写回调把封装器生成的最终字节交给检测会话；
         // MP4/MKV/VOB 的输出管线需要回写，不接入 TS 检测。
         var temporaryOwned = false;

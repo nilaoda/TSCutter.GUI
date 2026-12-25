@@ -276,6 +276,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         fileAccess.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!,
             $".tscutter-{Guid.NewGuid():N}.tmp");
+        // 只取数据流时不写出文件。
+        using var record = transport is null ? TemporaryOutputLog.Record(temporary) : null;
         var temporaryOwned = false;
         AVIOInterruptCB_callback interrupt = _ => token.IsCancellationRequested ? 1 : 0;
         AVFormatContext* output = null;

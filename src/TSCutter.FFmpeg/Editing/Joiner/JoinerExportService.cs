@@ -163,6 +163,7 @@ internal static partial class JoinerExportService
         // 各导出后端只写入本任务的临时文件。全部检查通过后才替换用户确认的目标文件。
         var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
         var staging = Path.Combine(directory, $".tscutter-join-{Guid.NewGuid():N}.{container}");
+        using var record = TemporaryOutputLog.Record(staging);
         var ready = false;
         var lastPercent = 0.0;
         var lastReport = 0L;

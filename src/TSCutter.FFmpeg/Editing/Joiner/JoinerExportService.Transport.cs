@@ -209,8 +209,10 @@ internal static partial class JoinerExportService
         var access = MediaFileAccessHost.Current;
         var directory = Path.GetDirectoryName(Path.GetFullPath(outputPath))!;
         var temporary = Path.Combine(directory, $".tscutter-{Guid.NewGuid():N}.tmp");
+        using var record = TemporaryOutputLog.Record(temporary);
         var owned = false;
         var scratchPath = temporary + ".range";
+        using var scratchRecord = plan.Reinterleave ? TemporaryOutputLog.Record(scratchPath) : null;
         var scratchOwned = false;
         try
         {
