@@ -56,7 +56,7 @@
                                                            FontSize="12" Classes.silent="{Binding IsSilent}" />
                                             </StackPanel>
                                         </CheckBox>
-                                        <!-- 音轨的输出语言，默认保持来源的语言。 -->
+                                        <!-- 音轨与字幕轨的输出语言，默认保持来源的语言。 -->
                                         <controls:LanguagePicker Grid.Column="1" Width="136" Margin="0,2" VerticalAlignment="Center"
                                                                  Language="{Binding Language, Mode=TwoWay}" KnownLanguages="{Binding KnownLanguages}"
                                                                  EmptyText="{DynamicResource String.RemuxExport.LanguageKeep}"

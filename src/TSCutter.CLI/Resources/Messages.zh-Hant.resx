@@ -343,11 +343,16 @@
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是節目 {1} 的軌道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未輸出的軌道</value></data>
   <data name="String.Cut.AudioLanguageOption" xml:space="preserve"><value>為音軌寫入這個語言，寫作 軌道=代碼，代碼為 yue 這類三個字母；TS 來源的軌道寫 PID，其他來源寫串流序號；多條音軌時重複使用。其餘音軌保持原來的語言。</value></data>
-  <data name="String.Cut.InvalidAudioLanguage" xml:space="preserve"><value>--audio-language 的值「{0}」無效。請寫成 軌道=代碼，例如 0x0101=yue 或 1=eng：前面是 PID 或串流序號，後面是三字母語言代碼。</value></data>
-  <data name="String.Cut.AudioLanguageRepeated" xml:space="preserve"><value>--audio-language 為同一條音軌指定了多種語言：{0}。請只保留一種。</value></data>
+  <data name="String.Cut.SubtitleLanguageOption" xml:space="preserve"><value>為字幕軌寫入這個語言，寫作 軌道=代碼，寫法與 --audio-language 相同；多條字幕軌時重複使用。同時包含多種語言的字幕軌不能修改。</value></data>
+  <data name="String.Cut.InvalidTrackLanguage" xml:space="preserve"><value>{0} 的值「{1}」無效。請寫成 軌道=代碼，例如 0x0101=yue 或 1=eng：前面是 PID 或串流序號，後面是三字母語言代碼。</value></data>
+  <data name="String.Cut.TrackLanguageRepeated" xml:space="preserve"><value>{0} 為同一條軌道指定了多種語言：{1}。請只保留一種。</value></data>
+  <data name="String.Cut.TrackLanguageUnused" xml:space="preserve"><value>{0} {1}：輸出中沒有這條軌道，指定的語言沒有寫入。</value></data>
   <data name="String.Cut.AudioLanguageNotFound" xml:space="preserve"><value>--audio-language {0} 不是輸入中的音軌。tscutter probe 列出各條軌道。</value></data>
   <data name="String.Cut.AudioLanguageReplaced" xml:space="preserve"><value>--audio-language {0}：這條音軌會被新音軌取代。新音軌的語言請寫在 --dolby-e-output 或 --merge-output 中。</value></data>
   <data name="String.Cut.AudioLanguage" xml:space="preserve"><value>音軌語言</value></data>
+  <data name="String.Cut.SubtitleLanguageNotFound" xml:space="preserve"><value>--subtitle-language {0} 不是輸入中的字幕軌。tscutter probe 列出各條軌道。</value></data>
+  <data name="String.Cut.SubtitleLanguageSeveral" xml:space="preserve"><value>--subtitle-language {0}：這條字幕軌按頁包含多種語言，不能改成一種。</value></data>
+  <data name="String.Cut.SubtitleLanguage" xml:space="preserve"><value>字幕語言</value></data>
   <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上的片段寫成一個檔案，與桌面端匯出同一專案相同：預設是勾選的片段，也可以用 --clip 和 --name 選擇。--separate 每個片段、--by-name 每個片段名稱各寫一個檔案到 --output-dir（只用於保留片段的專案），使用的片段與 -o 相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。時間軸按專案儲存的剪輯模式匯出，佇列按每項儲存的模式執行；寫出任何檔案前檢查全部檔案的影格精確支援與目標。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。某個檔案失敗時，已寫出的檔案保留。
 只提供專案時，顯示來源、模式、片段數、合併項目數、匯出佇列和帶序號的時間軸片段，來源媒體不在也可以。--queue 不匯出合併項目。
 範例：

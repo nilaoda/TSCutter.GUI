@@ -21,7 +21,7 @@ internal static class ClipTransportRemuxer
     /// 重新写出同一剪辑，只用于查找出现得较晚的音轨参数与 AV3A 配置，找到后即取消；为 null 时只在已缓存的开头寻找。
     /// </param>
     /// <param name="replacedPids">写出时被新音轨取代的来源 PID，不能按源文件的内容补全参数。</param>
-    /// <param name="audioLanguages">指定了语言的来源音轨（PID），见 <see cref="AudioTrackLanguages"/>。</param>
+    /// <param name="audioLanguages">指定了语言的来源轨道（PID），见 <see cref="AudioTrackLanguages"/>。</param>
     /// <returns>封装结果与写出方报告的导出标记。</returns>
     public static async Task<(MediaMuxResult Mux, ExportModifiers Written)> RunAsync(string sourcePath, string outputPath,
         string container, Func<Stream, PgsClipSubtitles?, CancellationToken, Task<ExportModifiers>> write,

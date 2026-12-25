@@ -46,9 +46,26 @@ public sealed class AudioLanguageExportTests : IDisposable
     [InlineData("7F02 0600", "7F02 0600 0A04 79756500")]
     // 末尾不完整的数据留在最后。
     [InlineData("0A04 63686900 05FF41", "0A04 79756500 05FF41")]
+    // DVB 字幕与图文电视改写每一页的语言，保留类型与页号，不另加语言描述符。
+    [InlineData("5201 01 5910 656E6710 00010001 656E6720 00020002", "5201 01 5910 79756510 00010001 79756520 00020002")]
+    [InlineData("560A 656E670900 656E671088", "560A 7975650900 7975651088")]
     public void DescriptorsKeepEverythingButTheLanguage(string before, string expected) =>
         Assert.Equal(expected.Replace(" ", ""),
-            Convert.ToHexString(TsAudioLanguageDescriptor.Set(Convert.FromHexString(before.Replace(" ", "")), "yue")));
+            Convert.ToHexString(TsTrackLanguageDescriptor.Set(Convert.FromHexString(before.Replace(" ", "")), "yue")));
+
+    /// <summary>字幕轨按页包含多种语言时不能改成一种；各页语言相同，或没有语言时可以。</summary>
+    [Theory]
+    [InlineData("5910 656E6710 00010001 66726510 00020002", "eng,fre", false)]
+    [InlineData("560A 656E670900 6672651088", "eng,fre", false)]
+    [InlineData("5201 01 560A 656E670900 656E671088", "eng,eng", true)]
+    [InlineData("5908 656E6710 00010001", "eng", true)]
+    [InlineData("", "", true)]
+    public void SubtitlesWithSeveralLanguagesAreLeftAlone(string descriptors, string language, bool settable)
+    {
+        Assert.Equal(!settable, TsTrackLanguageDescriptor.HasSeveralLanguages(Convert.FromHexString(descriptors.Replace(" ", ""))));
+        Assert.Equal(settable, new RemuxExportTrack(1, "", AVMediaType.AVMEDIA_TYPE_SUBTITLE, language, "", 0).CanSetLanguage);
+        Assert.False(new RemuxExportTrack(1, "", AVMediaType.AVMEDIA_TYPE_VIDEO, language, "", 0).CanSetLanguage);
+    }
 
     /// <summary>
     /// TS 来源的每条导出路径都写入指定的语言。写出 TS 时只有节目表与未指定语言的输出不同；导出记录标明改动，不再称为字节复制。
@@ -332,9 +349,9 @@ public sealed class AudioLanguageExportTests : IDisposable
         Assert.False(AudioTrackLanguages.IsValid(new Dictionary<int, string> { [-1] = "yue" }));
     }
 
-    /// <summary>导出设置窗口：只有音轨显示语言，默认保持原样；输出 VOB 时不显示，来源中少见的语言也列出。</summary>
+    /// <summary>导出设置窗口：能指定语言的轨道显示语言，默认保持原样；输出 VOB 时不显示，来源中少见的语言也列出。</summary>
     [Fact]
-    public Task TheDialogOffersLanguagesForAudioOnly() => RunAsync(_ =>
+    public Task TheDialogOffersLanguagesWhereTheyCanBeWritten() => RunAsync(_ =>
     {
         var video = new RemuxExportTrackChoice { Index = 0, IsSelected = true, CanChange = false, Description = "video" };
         var first = new RemuxExportTrackChoice { Index = 1, IsSelected = true, Description = "first", AudioStreamIndex = 1 };
@@ -388,6 +405,17 @@ public sealed class AudioLanguageExportTests : IDisposable
         }
         // 窗口关闭后仍保留选择。
         Assert.Equal("yue", first.Language);
+        // 蓝光字幕写成 M2TS 时不带语言，不提供选择，也不带入设置；改回 MKV 时恢复。
+        var subtitle = new RemuxExportTrackChoice { Index = 1, IsSelected = true, IsDiscSubtitle = true };
+        subtitle.EnableLanguage([], "yue");
+        var discDialog = new RemuxExportOptionsViewModel();
+        discDialog.Initialize(settings, [subtitle], "m2ts", matchesFile: true);
+        discDialog.Container = "m2ts";
+        Assert.False(subtitle.CanSetLanguage);
+        Assert.Null(discDialog.Apply(settings).AudioLanguages);
+        discDialog.Container = "mkv";
+        Assert.True(subtitle.CanSetLanguage);
+        Assert.Equal(new Dictionary<int, string> { [1] = "yue" }, discDialog.Apply(settings).AudioLanguages);
         return Task.CompletedTask;
     });
 

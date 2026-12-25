@@ -1546,9 +1546,9 @@
     <x:String x:Key="String.RemuxExport.Container">输出封装</x:String>
     <x:String x:Key="String.RemuxExport.Tracks">保留轨道</x:String>
     <x:String x:Key="String.RemuxExport.TrackHint">保持原顺序 · 当前视频必选</x:String>
-    <x:String x:Key="String.RemuxExport.Language">音轨语言</x:String>
+    <x:String x:Key="String.RemuxExport.Language">轨道语言</x:String>
     <x:String x:Key="String.RemuxExport.LanguageKeep">保持原样</x:String>
-    <x:String x:Key="String.RemuxExport.LanguageTip">为这条音轨写入的语言。&#10;默认保持原样，不改动来源中的语言。&#10;需要其他语言时选“自定义…”，填写三字母代码后按回车。</x:String>
+    <x:String x:Key="String.RemuxExport.LanguageTip">为这条轨道写入的语言。&#10;默认保持原样，不改动来源中的语言。&#10;需要其他语言时选“自定义…”，填写三字母代码后按回车。</x:String>
     <x:String x:Key="String.LanguagePicker.Custom">自定义…</x:String>
     <x:String x:Key="String.LanguagePicker.Watermark">三字母代码</x:String>
     <x:String x:Key="String.RemuxExport.TrackUnsupported">{0} 无法保留此轨道，不会输出</x:String>
@@ -2178,7 +2178,7 @@
     <x:String x:Key="String.Export_Tag_ProgramOnly">仅当前节目</x:String>
     <x:String x:Key="String.Export_Tag_TablesSupplemented">补充节目表</x:String>
     <x:String x:Key="String.Export_Tag_TracksSelected">已选轨道</x:String>
-    <x:String x:Key="String.Export_Tag_AudioLanguageSet">已设音轨语言</x:String>
+    <x:String x:Key="String.Export_Tag_AudioLanguageSet">已设轨道语言</x:String>
     <x:String x:Key="String.Export_Tag_AudioDelay">音频延迟 {0} ms</x:String>
     <!-- TS 导出的轨道选择 -->
     <x:String x:Key="String.TsTracks.SameAsSource">与源文件相同</x:String>
@@ -2197,7 +2197,7 @@
     <x:String x:Key="String.TsTracks.ProcessingTip">起始时间归零会整体平移时间戳，让文件从 0 开始。&#10;去除空包会删去 PID 0x1FFF 的包。&#10;去除纯填充包会删去普通 TS 中整包只有填充字节的包。</x:String>
     <x:String x:Key="String.TsTracks.FrameAccurateHint">智能剪辑只输出预览视频所在节目。</x:String>
     <x:String x:Key="String.TsTracks.SummaryAll">输出全部 {0} 条轨道</x:String>
-    <x:String x:Key="String.TsTracks.SummaryLanguages">{0} 条音轨改了语言</x:String>
+    <x:String x:Key="String.TsTracks.SummaryLanguages">{0} 条轨道改了语言</x:String>
     <x:String x:Key="String.TsTracks.Summary">输出 {0}/{1} 条轨道 · 改写节目表</x:String>
     <x:String x:Key="String.SilenceDetect.Button">检测静音轨道</x:String>
     <x:String x:Key="String.SilenceDetect.Tip">在全片均匀抽取 12 段（每段 1.5 秒）解码各音轨，&#10;峰值低于 −60 dBFS 的音轨视为静音并取消勾选，&#10;需要时可以再勾上；&#10;杜比 E 按声道组分别检测，全部静音才取消勾选。&#10;只在片中某一段才有声音的音轨可能被误判。</x:String>

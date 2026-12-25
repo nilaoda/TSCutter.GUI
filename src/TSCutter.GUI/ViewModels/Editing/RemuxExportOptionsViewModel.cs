@@ -21,6 +21,8 @@ public partial class RemuxExportTrackChoice : ObservableObject
     /// <summary>不转码即可保留此轨道的封装；为 null 时不限制（来源格式，或轨道必须输出）。</summary>
     public IReadOnlyList<string>? CopyContainers { get; init; }
     public bool IsTextSubtitle { get; init; }
+    /// <summary>光盘中的字幕：导出为 M2TS 时节目表不写它的语言。</summary>
+    public bool IsDiscSubtitle { get; init; }
     /// <summary>分组标题（TS 多节目时的节目名），只在每组第一条轨道上；没有分组时为空。</summary>
     public string GroupHeader { get; init; } = "";
     public bool HasGroupHeader => GroupHeader.Length > 0;
@@ -28,17 +30,18 @@ public partial class RemuxExportTrackChoice : ObservableObject
     public int AudioStreamIndex { get; init; } = -1;
     [ObservableProperty] private bool _isSelected;
 
-    /// <summary>来源各轨道与已保存设置中的语言，便于用于其他音轨。</summary>
+    /// <summary>来源各轨道与已保存设置中的语言，便于用于其他轨道。</summary>
     public IReadOnlyList<string> KnownLanguages { get; private set; } = [];
-    /// <summary>为音轨指定的语言代码；保持来源的语言时为空。</summary>
+    /// <summary>为轨道指定的语言代码；保持来源的语言时为空。</summary>
     [ObservableProperty] private string _language = "";
-    /// <summary>可以指定语言：不是音轨，或语言由音轨重建设置决定时为 false。</summary>
+    /// <summary>可以指定语言的音轨或字幕轨；语言由音轨重建设置决定时为 false。</summary>
     internal bool HasLanguage { get; private set; }
-    /// <summary>所选封装能写入语言（VOB 的语言记录在光盘的 IFO 中，文件本身不含）。</summary>
+    /// <summary>所选封装能写入语言（VOB 的语言记录在光盘的 IFO 中，文件本身不含；光盘字幕写成 M2TS 时不带语言）。</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSetLanguage))]
     private bool _containerHoldsLanguage = true;
     public bool CanSetLanguage => ContainerHoldsLanguage && HasLanguage;
+    internal bool DropsLanguage { get; private set; }
 
     /// <param name="language">已指定的语言；保持来源的语言时为 null。</param>
     internal void EnableLanguage(IReadOnlyList<string> knownLanguages, string? language)
@@ -77,7 +80,8 @@ public partial class RemuxExportTrackChoice : ObservableObject
     /// <param name="container">所选封装；为 null 表示保持来源格式。</param>
     internal void UpdateContainer(string? container)
     {
-        ContainerHoldsLanguage = container != "vob";
+        DropsLanguage = IsDiscSubtitle && container == "m2ts";
+        ContainerHoldsLanguage = container != "vob" && !DropsLanguage;
         var supported = container is null || !CanChange || CopyContainers is null || CopyContainers.Contains(container);
         if (supported && IsUnsupported)
         {
@@ -325,8 +329,8 @@ public partial class RemuxExportOptionsViewModel : ViewModelBase, IModalDialogVi
     /// <summary>窗口以其他方式关闭（标题栏关闭按钮）时停止检测。</summary>
     internal void StopSilenceDetection() => _detection?.Cancel();
 
-    /// <summary>指定了语言的音轨，键是轨道的 <see cref="RemuxExportTrackChoice.Index"/>；没有输出的轨道也保留选择。</summary>
-    internal Dictionary<int, string> SelectedLanguages() => Tracks.Where(track => track.Language.Length > 0)
+    /// <summary>指定了语言的轨道，键是轨道的 <see cref="RemuxExportTrackChoice.Index"/>；没有输出的轨道也保留选择。</summary>
+    internal Dictionary<int, string> SelectedLanguages() => Tracks.Where(track => track.Language.Length > 0 && !track.DropsLanguage)
         .ToDictionary(track => track.Index, track => track.Language);
 
     internal RemuxExportSettings Apply(RemuxExportSettings source)

@@ -76,8 +76,8 @@ internal sealed partial class CLICommands
         return parsed && pid is >= 0 and <= 0x1FFE;
     }
 
-    /// <summary>为音轨指定的语言，写作 轨道=代码：轨道是 TS 来源的 PID 或其他来源的流序号，写法与 PID 相同；代码是三个字母，转为小写。</summary>
-    internal static bool TryParseAudioLanguage(string value, out (int Track, string Code) entry)
+    /// <summary>为音轨或字幕轨指定的语言，写作 轨道=代码：轨道是 TS 来源的 PID 或其他来源的流序号，写法与 PID 相同；代码是三个字母，转为小写。</summary>
+    internal static bool TryParseTrackLanguage(string value, out (int Track, string Code) entry)
     {
         entry = default;
         var separator = value.IndexOf('=');

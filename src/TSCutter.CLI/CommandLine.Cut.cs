@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.CommandLine;
 using System.Linq;
 using TSCutter.Core.Media;
@@ -51,8 +52,16 @@ internal sealed partial class CLICommands
             Arity = ArgumentArity.ZeroOrMore
         };
         cut.Options.Add(cutAudioLanguages);
-        _checks.Add(cutAudioLanguages, (value => TryParseAudioLanguage(value, out _) ? null
-            : text.String_Cut_InvalidAudioLanguage(value), false, true));
+        var cutSubtitleLanguages = new Option<string[]>("--subtitle-language")
+        {
+            Description = text.String_Cut_SubtitleLanguageOption,
+            HelpName = "track=code",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutSubtitleLanguages);
+        foreach (var option in new[] { cutAudioLanguages, cutSubtitleLanguages })
+            _checks.Add(option, (value => TryParseTrackLanguage(value, out _) ? null
+                : text.String_Cut_InvalidTrackLanguage(option.Name, value), false, true));
         var cutAudioDelay = AddValueOption(cut, "--audio-delay-ms", text.String_Cut_AudioDelayOption, "ms",
             value => TryParseAudioDelay(value, out _) ? null
                 : text.String_Merge_InvalidAudioDelay(value, -MaximumAudioDelayMs, MaximumAudioDelayMs));
@@ -109,7 +118,7 @@ internal sealed partial class CLICommands
         _sectionedHelp.Add(cut);
         GroupOptions(OptionGroup.Output, cutOutput, cutOverwrite);
         GroupOptions(OptionGroup.Range, cutRanges, cutRemove, cutPoints, cutFrameAccurate);
-        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids, cutAudioLanguages);
+        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids, cutAudioLanguages, cutSubtitleLanguages);
         GroupOptions(OptionGroup.AudioDelay, cutAudioDelay);
         GroupOptions(OptionGroup.DolbyE, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep);
         GroupOptions(OptionGroup.StereoMerge, cutMerge, cutMergeUnverified, cutMergeOutput, cutMergeKeep);
@@ -119,14 +128,15 @@ internal sealed partial class CLICommands
         _commandChecks.Add(cut, result =>
         {
             if (OutputRequiredFor(result, cutOutput, [cutRanges, cutPoints, cutRemove, cutFrameAccurate, cutProgram, cutVideoPid,
-                    cutExcludedPids, cutAudioLanguages, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
+                    cutExcludedPids, cutAudioLanguages, cutSubtitleLanguages, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
                     cutMergeOutput, cutMergeKeep, ..cutProcessing, cutMissingTables, cutOverwrite]) is { } missing)
                 return missing;
             if (!Given(result, cutOutput))
                 return null;
-            // 同一音轨只能有一种语言；写法不同（十进制、十六进制）而结果相同时只算一次。
-            if (ReadAudioLanguages(result).GroupBy(entry => entry.Track).FirstOrDefault(track => track.Distinct().Count() > 1) is { } repeated)
-                return text.String_Cut_AudioLanguageRepeated(string.Join(", ", repeated.Distinct().Select(entry => entry.Code)));
+            // 同一轨道只能有一种语言；写法不同（十进制、十六进制）而结果相同时只算一次。
+            foreach (var option in new[] { cutAudioLanguages, cutSubtitleLanguages })
+                if (ReadLanguages(result, option).GroupBy(entry => entry.Track).FirstOrDefault(track => track.Distinct().Count() > 1) is { } repeated)
+                    return text.String_Cut_TrackLanguageRepeated(option.Name, string.Join(", ", repeated.Distinct().Select(entry => entry.Code)));
             // 强制合并只用于明确给出的映射：auto 本身就以分析结论为准。
             if (result.GetValue(cutMergeUnverified) && result.GetValue(cutMerge) is null or "auto")
                 return text.String_Cut_MergeUnverifiedNeedsMapping;
@@ -166,12 +176,15 @@ internal sealed partial class CLICommands
                 },
                 ReadProcessing(result, cutProcessing), result.GetValue(cutFFmpegRoot), JsonResult, token,
                 result.GetValue(cutOverwrite), ReadMissingTables(result, cutMissingTables),
-                ReadAudioLanguages(result).Distinct().ToDictionary(entry => entry.Track, entry => entry.Code))
+                LanguagesByTrack(result, cutAudioLanguages), LanguagesByTrack(result, cutSubtitleLanguages))
             : Commands.DescribeInputAsync(text, result.GetValue(cutInput)!, InputView.Material, result.GetValue(cutFFmpegRoot),
                 JsonResult, token));
 
-        (int Track, string Code)[] ReadAudioLanguages(ParseResult result) => (result.GetValue(cutAudioLanguages) ?? [])
-            .Select(value => TryParseAudioLanguage(value, out var entry) ? entry : default).ToArray();
+        static (int Track, string Code)[] ReadLanguages(ParseResult result, Option<string[]> option) => (result.GetValue(option) ?? [])
+            .Select(value => TryParseTrackLanguage(value, out var entry) ? entry : default).ToArray();
+
+        static Dictionary<int, string> LanguagesByTrack(ParseResult result, Option<string[]> option) =>
+            ReadLanguages(result, option).Distinct().ToDictionary(entry => entry.Track, entry => entry.Code);
 
         DolbyERequest ReadDolbyE(ParseResult result) => new(
             (result.GetValue(cutDolbyE) ?? []).Select(value => TryParsePid(value, out var pid) ? pid : -1).ToArray(),

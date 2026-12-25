@@ -281,10 +281,7 @@ internal static partial class Commands
     private static (string Key, string Label) DescribeEditStream(CLIText text, TsStreamDefinition definition) =>
         definition.IsVideo ? ("video", text.String_Probe_TypeVideo)
                     : definition.IsAudio ? ("audio", text.String_Probe_TypeAudio)
-                    : definition.StreamType is TsStreamTypes.HdmvPgsSubtitle or TsStreamTypes.HdmvTextSubtitle ||
-                      definition.SupplementaryStreamType is TsSupplementaryStreamType.DvbSubtitle
-                          or TsSupplementaryStreamType.DvbTeletext or TsSupplementaryStreamType.AribCaption
-                        ? ("subtitle", text.String_Probe_TypeSubtitle) : ("data", text.String_Probe_TypeData);
+                    : definition.IsSubtitle ? ("subtitle", text.String_Probe_TypeSubtitle) : ("data", text.String_Probe_TypeData);
 
     private static string EditError(CLIText text, TsRemuxException error) => error.Code switch
     {

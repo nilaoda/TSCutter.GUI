@@ -10,7 +10,7 @@ namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 public sealed class AudioRebuildFailedException(Exception inner) : Exception(inner.Message, inner);
 
 /// <summary>
-/// 在导出期间接入写出时的音轨重建（杜比 E 转码、多轨合并）、轨道删除、音轨语言与 TS 输出处理，桌面端与命令行共用。
+/// 在导出期间接入写出时的音轨重建（杜比 E 转码、多轨合并）、轨道删除、轨道语言与 TS 输出处理，桌面端与命令行共用。
 /// 都不需要时直接导出；需要时导出服务经 <see cref="TsOutputFile"/> 打开的 TS 输出改为重组流，
 /// 调用方可接管独立 FLAC 文件的发布与清理，使其与最终输出一并完成。
 /// </summary>

@@ -1546,9 +1546,9 @@
     <x:String x:Key="String.RemuxExport.Container">輸出封裝</x:String>
     <x:String x:Key="String.RemuxExport.Tracks">保留軌道</x:String>
     <x:String x:Key="String.RemuxExport.TrackHint">維持原順序 · 目前視訊必選</x:String>
-    <x:String x:Key="String.RemuxExport.Language">音軌語言</x:String>
+    <x:String x:Key="String.RemuxExport.Language">軌道語言</x:String>
     <x:String x:Key="String.RemuxExport.LanguageKeep">維持原樣</x:String>
-    <x:String x:Key="String.RemuxExport.LanguageTip">為這條音軌寫入的語言。&#10;預設維持原樣，不更動來源中的語言。&#10;需要其他語言時選「自訂…」，填寫三字母代碼後按 Enter。</x:String>
+    <x:String x:Key="String.RemuxExport.LanguageTip">為這條軌道寫入的語言。&#10;預設維持原樣，不更動來源中的語言。&#10;需要其他語言時選「自訂…」，填寫三字母代碼後按 Enter。</x:String>
     <x:String x:Key="String.LanguagePicker.Custom">自訂…</x:String>
     <x:String x:Key="String.LanguagePicker.Watermark">三字母代碼</x:String>
     <x:String x:Key="String.RemuxExport.TrackUnsupported">{0} 無法保留此軌道，不會輸出</x:String>
@@ -2178,7 +2178,7 @@
     <x:String x:Key="String.Export_Tag_ProgramOnly">僅目前節目</x:String>
     <x:String x:Key="String.Export_Tag_TablesSupplemented">補充節目表</x:String>
     <x:String x:Key="String.Export_Tag_TracksSelected">已選軌道</x:String>
-    <x:String x:Key="String.Export_Tag_AudioLanguageSet">已設音軌語言</x:String>
+    <x:String x:Key="String.Export_Tag_AudioLanguageSet">已設軌道語言</x:String>
     <x:String x:Key="String.Export_Tag_AudioDelay">音訊延遲 {0} ms</x:String>
     <!-- TS 导出的轨道选择 -->
     <x:String x:Key="String.TsTracks.SameAsSource">與來源檔案相同</x:String>
@@ -2197,7 +2197,7 @@
     <x:String x:Key="String.TsTracks.ProcessingTip">起始時間歸零會整體平移時間戳記，讓檔案從 0 開始。&#10;去除空封包會刪去 PID 0x1FFF 的封包。&#10;去除純填充封包會刪去一般 TS 中整個封包只有填充位元組的封包。</x:String>
     <x:String x:Key="String.TsTracks.FrameAccurateHint">智慧剪輯只輸出預覽視訊所在節目。</x:String>
     <x:String x:Key="String.TsTracks.SummaryAll">輸出全部 {0} 條軌道</x:String>
-    <x:String x:Key="String.TsTracks.SummaryLanguages">{0} 條音軌改了語言</x:String>
+    <x:String x:Key="String.TsTracks.SummaryLanguages">{0} 條軌道改了語言</x:String>
     <x:String x:Key="String.TsTracks.Summary">輸出 {0}/{1} 條軌道 · 改寫節目表</x:String>
     <x:String x:Key="String.SilenceDetect.Button">偵測靜音軌道</x:String>
     <x:String x:Key="String.SilenceDetect.Tip">在全片平均抽取 12 段（每段 1.5 秒）解碼各音軌，&#10;峰值低於 −60 dBFS 的音軌視為靜音並取消勾選，&#10;需要時可以再勾選；&#10;杜比 E 依聲道組分別偵測，全部靜音才取消勾選。&#10;只在片中某一段才有聲音的音軌可能被誤判。</x:String>

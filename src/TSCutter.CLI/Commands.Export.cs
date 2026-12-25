@@ -4,10 +4,12 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FFmpeg.AutoGen.Abstractions;
 using TSCutter.Core.Editing;
 using TSCutter.Core.IO;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.FFmpeg.Media;
 using System.Text.Json.Nodes;
 
 namespace TSCutter.CLI;
@@ -101,6 +103,8 @@ internal static partial class Commands
             }, overwrite);
             var applied = AppliedOptions(project, plans[0].Applied!,
                 options.AppliedAudioDelay(project.AudioDelayMs, project.AudioDelayEnabled));
+            if (applied.Languages is not null)
+                applied = applied with { SubtitleTracks = await ReadSubtitleTracksAsync(project, applied.LanguagesByPid, token) };
             WarnRebuildNotApplied(text, applied, modifiers);
             if (json is not null)
                 json["project"] = projectPath;
@@ -125,7 +129,7 @@ internal static partial class Commands
     }
 
     /// <summary>
-    /// 工程导出实际采用的轨道与音频设置，供摘要列出。延迟作用于预览视频所在的节目；MP4、MKV 等来源没有节目，音轨语言按流序号列出。
+    /// 工程导出实际采用的轨道与音频设置，供摘要列出。延迟作用于预览视频所在的节目；MP4、MKV 等来源没有节目，轨道语言按流序号列出。
     /// </summary>
     private static CutOutputOptions AppliedOptions(CutterProject project, ClipExportPlan plan, int audioDelayMs)
     {
@@ -135,9 +139,24 @@ internal static partial class Commands
         {
             Rebuild = plan.AudioRebuild,
             DolbyEPids = tracks.Count > 0 ? tracks.Select(track => track.Pid).ToArray() : null,
-            AudioLanguages = plan.AudioLanguages ?? plan.StreamLanguages,
+            Languages = plan.AudioLanguages ?? plan.StreamLanguages,
             LanguagesByPid = plan.AudioLanguages is not null
         };
+    }
+
+    /// <summary>工程来源中的字幕轨，用于在摘要中把字幕语言与音轨语言分开列出：TS 来源是 PID，其他来源是流序号。</summary>
+    private static async Task<IReadOnlyCollection<int>> ReadSubtitleTracksAsync(CutterProject project, bool byPid, CancellationToken token)
+    {
+        var source = project.Source!.Path;
+        if (byPid)
+            return (await ClipCutPlanning.ReadTsCatalogAsync(source, token)).Programs.Values.SelectMany(program => program.StreamDefinitions)
+                .Where(entry => entry.Value.IsSubtitle).Select(entry => entry.Key).ToHashSet();
+        using var input = project.RemuxSettings?.Disc is { } disc
+            ? InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested)
+            : MediaInputFile.Open(source, () => token.IsCancellationRequested);
+        input.LoadStreamInfo();
+        return input.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE)
+            .Select(stream => stream.Index).ToHashSet();
     }
 
     /// <summary>

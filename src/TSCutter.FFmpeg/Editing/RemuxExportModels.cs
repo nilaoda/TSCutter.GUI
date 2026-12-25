@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
 using FFmpeg.AutoGen.Abstractions;
 
@@ -35,6 +36,11 @@ internal sealed record RemuxExportTrack(int Index, string Codec, AVMediaType Typ
     public IReadOnlyList<string> CopyContainers { get; init; } = [];
     /// <summary>MOV、MP4 的时间码轨道，起始时间码已记入视频轨道，导出时随视频写出，不作为单独的轨道选择。</summary>
     public bool IsVideoTimecode { get; init; }
+    /// <summary>
+    /// 导出时可以指定语言：音轨，或只有一种语言的字幕轨。图文电视与 DVB 字幕的一条轨道可以按页分成多种语言，改成一种会标错。
+    /// </summary>
+    public bool CanSetLanguage => Type == AVMediaType.AVMEDIA_TYPE_AUDIO ||
+        Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE && Language.Split(',').Distinct().Count() == 1;
 }
 
 /// <summary>
