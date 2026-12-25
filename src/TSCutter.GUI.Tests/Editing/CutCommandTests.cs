@@ -356,20 +356,31 @@ public sealed class CutCommandTests : IDisposable
     [InlineData("multi.mp4", "mov")]
     public Task CutWritesTheLanguageOfTextSubtitles(string fixture, string container) => CutSubtitleLanguageAsync("remux", fixture, container);
 
-    // 智能剪辑不输出 MKV 来源的 PGS 字幕：照常剪辑，说明指定的语言没有写入，摘要不列出。
+    // PGS 字幕可以写入 MKV，两种剪辑精度都能指定语言。MP4 放不下，智能剪辑时说明这条轨道不输出、指定的语言没有写入，摘要不列出。
     [NativeMediaFact("subtitles")]
     public async Task LanguagesOfTracksLeftOutArePointedOut()
     {
         var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("subtitles"), "bitmap.mkv");
-        string[] arguments = ["cut", source, "-o", Out("left-out.mkv"), "--overwrite", "--range", "1:4", "--subtitle-language", "1=yue"];
-        var written = await RunAsync(arguments);
-        Assert.Equal(0, written.ExitCode);
-        Assert.DoesNotContain("--subtitle-language", written.Error);
-        var result = await RunAsync([.. arguments, "--frame-accurate"]);
+        Task<(int ExitCode, string Output, string Error)> Cut(string output, params string[] precision) =>
+            RunAsync(["cut", source, "-o", output, "--overwrite", "--range", "1:4", "--subtitle-language", "1=yue", .. precision]);
+        foreach (string[] precision in new string[][] { [], ["--frame-accurate"] })
+        {
+            var written = await Cut(Out("bitmap.mkv"), precision);
+            Assert.Equal(0, written.ExitCode);
+            Assert.DoesNotContain("--subtitle-language", written.Error);
+            using var input = FormatContext.OpenInputUrl(Out("bitmap.mkv"));
+            input.LoadStreamInfo();
+            Assert.True(Subtitle(input).Metadata.TryGetValue("language", out var language) && language == "yue");
+        }
+        var result = await Cut(Out("left-out.mp4"), "--frame-accurate");
         Assert.Equal(0, result.ExitCode);
+        Assert.Contains("hdmv_pgs", result.Error, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("--subtitle-language 1", result.Error);
         Assert.Empty(JsonNode.Parse(result.Output)!["subtitle_languages"]!.AsArray());
     }
+
+    private static MediaStream Subtitle(FormatContext input) =>
+        input.Streams.First(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE);
 
     private async Task CutSubtitleLanguageAsync(string group, string fixture, string container)
     {
@@ -397,9 +408,6 @@ public sealed class CutCommandTests : IDisposable
             var entry = report.GetProperty("subtitle_languages").EnumerateArray().Single();
             Assert.Equal((track, "yue"), (entry.GetProperty("track").GetInt32(), entry.GetProperty("language").GetString()));
         }
-
-        static MediaStream Subtitle(FormatContext input) =>
-            input.Streams.First(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE);
 
         static unsafe int Size(Packet packet) => ((AVPacket*)packet)->size;
 
