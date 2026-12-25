@@ -444,7 +444,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
 
     /// <summary>
     /// MPEG-2 只有标准帧率，时间基取帧率倒数（调用方按帧序号送入）。单个闭合 GOP，序列头随首个 I 帧输出。
-    /// FFmpeg 的 MPEG-2 编码器只编 I/P 帧，在原码流声明的码率下画质明显不如广播编码器，因此按固定量化（qscale 3）编码，
+    /// FFmpeg 的 MPEG-2 编码器只编 I/P 帧，在原码流声明的码率下画质明显不如广播编码器，因此按固定量化编码：从最细的 qscale 1 起，超出 VBV 时编码器逐级加粗，
     /// 码率上限取切点附近实际码率的 2 倍与原码流声明上限中的较大者（DVD 等低码率片源基本停在原声明上限），且不超过档次/级别上限；
     /// VBV 缓冲沿用原码流声明值。重编码段的序列头参数与复制段不同，写出时在切换处插入 sequence_end_code 开始新序列。
     /// 级别未知时退回原码流声明的 VBV 参数。
@@ -464,6 +464,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         context->time_base = new AVRational { num = rate.den, den = rate.num };
         // mpeg2video 的 GOP 上限为 600 帧；超过时插入新的闭合 GOP。
         context->gop_size = 600;
+        context->thread_count = 0;
         context->flags |= AV_CODEC_FLAG_CLOSED_GOP;
         context->profile = source->profile;
         context->level = source->level;
@@ -482,7 +483,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         if (Mpeg2LevelLimits(source->profile, source->level) is { } limits)
         {
             context->flags |= AV_CODEC_FLAG_QSCALE;
-            context->global_quality = 3 * FF_QP2LAMBDA;
+            context->global_quality = FF_QP2LAMBDA;
             var cap = sourceBitrate > 0 ? Math.Max(2 * sourceBitrate, maxRate) : maxRate > 0 ? 2 * maxRate : limits.MaxRate;
             context->rc_max_rate = Math.Min(limits.MaxRate, cap);
             context->rc_buffer_size = buffer > 0 ? (int)Math.Min(limits.Buffer, buffer) : limits.Buffer;
@@ -679,6 +680,9 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             // 解码帧带有原始画面类型，必须清除，否则编码器会照搬原 GOP 结构。
             frame->pict_type = forceKey ? AVPictureType.AV_PICTURE_TYPE_I : AVPictureType.AV_PICTURE_TYPE_NONE;
             frame->flags &= ~FF.AV_FRAME_FLAG_KEY;
+            // 固定量化编码以帧上的质量值为起点；为 0 时编码器从 0 逐级加粗，每一级都重编整帧，非常慢。
+            if ((context->flags & AV_CODEC_FLAG_QSCALE) != 0)
+                frame->quality = context->global_quality;
         }
         var result = FF.avcodec_send_frame(context, frame);
         if (result < 0)
