@@ -36,6 +36,8 @@ internal sealed record RemuxExportTrack(int Index, string Codec, AVMediaType Typ
     public IReadOnlyList<string> CopyContainers { get; init; } = [];
     /// <summary>MOV、MP4 的时间码轨道，起始时间码已记入视频轨道，导出时随视频写出，不作为单独的轨道选择。</summary>
     public bool IsVideoTimecode { get; init; }
+    /// <summary>从 MKV 导出时按“快速定位字幕”的设置回看的字幕，见 <see cref="RemuxExportService.UsesSubtitleSeek"/>。</summary>
+    public bool UsesSubtitleSeek { get; init; }
     /// <summary>
     /// 导出时可以指定语言：音轨，或只有一种语言的字幕轨。图文电视与 DVB 字幕的一条轨道可以按页分成多种语言，改成一种会标错。
     /// </summary>

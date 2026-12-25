@@ -1,16 +1,24 @@
 using Avalonia;
 using Avalonia.Headless;
 using System.IO.Compression;
+using System.Reflection;
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
+using HanumanInstitute.MvvmDialogs;
+using HanumanInstitute.MvvmDialogs.Avalonia;
+using Splat;
 using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.Utils.Media;
+using TSCutter.GUI.ViewModels;
+using TSCutter.GUI.ViewModels.Editing;
 using Xunit;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
@@ -387,6 +395,73 @@ public sealed class RemuxPgsTests
             FF.avio_closep(&output->pb);
             FF.avformat_free_context(output);
         }
+    }
+
+    /// <summary>导出设置只在所选字幕会用到“快速定位”时显示这个选项：PGS 不用，文字字幕和 DVD 字幕使用。</summary>
+    [NativeMediaTheory("remux")]
+    [InlineData(AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE, false)]
+    [InlineData(AVCodecID.AV_CODEC_ID_DVD_SUBTITLE, true)]
+    [InlineData(AVCodecID.AV_CODEC_ID_SUBRIP, true)]
+    public async Task ExportSettingsOfferSubtitleSeekingOnlyWhenItIsUsed(AVCodecID codec, bool offered)
+    {
+        var directory = Directory.CreateTempSubdirectory("tscutter-subtitle-seek-").FullName;
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        try
+        {
+            await session.Dispatch<bool>(async () =>
+            {
+                using var resolver = new ModernDependencyResolver();
+                using var scope = resolver.WithResolver();
+                var localization = new LocalizationService();
+                localization.SwitchLanguage("en-US");
+                Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+                var source = Path.Combine(directory, "source.mkv");
+                WriteSubtitle(source, codec, [0x31], 1000, 1000);
+                var manager = DispatchProxy.Create<IDialogManager, OptionsDialogs>();
+                var vm = new MainWindowViewModel(new DialogService(manager,
+                    viewModelFactory: type => Activator.CreateInstance(type)!), new MemoryConfiguration()) { VideoPath = source };
+                try
+                {
+                    Assert.True(await (Task<bool>)typeof(MainWindowViewModel)
+                        .GetMethod("LoadVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, [null])!);
+                    await vm.ExportSettings.Format.ConfigureCommand.ExecuteAsync(null);
+                    var options = Assert.IsType<RemuxExportOptionsViewModel>(((OptionsDialogs)manager).Options);
+                    Assert.True(options.Tracks.Single(track => track.Index == 1).IsSelected);
+                    Assert.Equal(offered, options.CanUseFastSubtitleSeek);
+                }
+                finally { vm.Close(); }
+                // 后台取帧结束后才释放文件。
+                for (var attempt = 0; ; attempt++)
+                {
+                    try { File.Delete(source); break; }
+                    catch (IOException) when (attempt < 100) { await Task.Delay(50); }
+                }
+                return true;
+            }, CancellationToken.None);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    public class OptionsDialogs : DispatchProxy
+    {
+        internal RemuxExportOptionsViewModel? Options { get; private set; }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name != "ShowDialogAsync")
+                throw new NotSupportedException(method.ToString());
+            Options = (RemuxExportOptionsViewModel)args![1]!;
+            return Task.FromResult<bool?>(false);
+        }
+    }
+
+    private sealed class MemoryConfiguration : IConfigurationService
+    {
+        public AppConfig CurrentConfig { get; } = new() { PreferHardwareDecoding = false };
+        public void Load() { }
+        public void Save() { }
+        public void ApplyTheme(string theme) { }
+        public void ApplyLanguage(string language) { }
     }
 
     // 与分类起始值共用枚举值的编码，显示编码自己的名称。

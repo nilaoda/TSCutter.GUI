@@ -1552,8 +1552,8 @@
     <x:String x:Key="String.LanguagePicker.Custom">Custom…</x:String>
     <x:String x:Key="String.LanguagePicker.Watermark">3-letter code</x:String>
     <x:String x:Key="String.RemuxExport.TrackUnsupported">{0} cannot hold this track; it is left out</x:String>
-    <x:String x:Key="String.RemuxExport.FastSubtitleSeek">Fast MKV text subtitle seeking</x:String>
-    <x:String x:Key="String.RemuxExport.FastSubtitleSeekHint">Read text subtitles from about 30 seconds before each cut. Earlier text spanning the cut may be omitted. PGS display state is restored separately.</x:String>
+    <x:String x:Key="String.RemuxExport.FastSubtitleSeek">Fast MKV subtitle seeking</x:String>
+    <x:String x:Key="String.RemuxExport.FastSubtitleSeekHint">Read text and DVD bitmap (VobSub) subtitles from about 30 seconds before each cut. Earlier subtitles spanning the cut may be omitted. PGS display state is restored separately.</x:String>
     <x:String x:Key="String.RemuxExport.Notice">Container data is rewritten; output is not byte-for-byte lossless.</x:String>
     <x:String x:Key="String.RemuxExport.ProcessingNotice">Enabled: {0}. The output is rewritten accordingly.</x:String>
     <x:String x:Key="String.RemuxExport.BoundaryHint">Keyframe cuts are not re-encoded; container data is rewritten.</x:String>
