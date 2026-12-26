@@ -39,8 +39,11 @@ public sealed class RemoteExportWorkflowTests
     [InlineData(true)]
     public async Task SeparateExportsUseTheAssignedFolderAndAvoidExistingNames(bool restricted)
     {
-        var root = Directory.CreateTempSubdirectory("tscutter-remote-exports-");
+        // 受限模式按规范路径比对；临时目录的上级可能是符号链接，先取得实际路径。
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(
+            Directory.CreateTempSubdirectory("tscutter-remote-exports-").FullName));
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        var access = MediaFileAccess.Current;
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -54,7 +57,6 @@ public sealed class RemoteExportWorkflowTests
                 using var scope = resolver.WithResolver();
                 var locale = new LocalizationService();
                 Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
-                var access = MediaFileAccess.Current;
                 if (restricted)
                     MediaFileAccess.ConfigureForProcess(new MediaFileAccess(new MediaWorkspace(input, output), error => error.ToString()));
                 var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -212,12 +214,15 @@ public sealed class RemoteExportWorkflowTests
                     DialogFolderMemory.Shared = folderMemory;
                     lifetime.MainWindow = null;
                     owner.Close();
-                    MediaFileAccess.ConfigureForProcess(access);
                 }
                 return true;
             }, CancellationToken.None);
         }
-        finally { root.Delete(recursive: true); }
+        finally
+        {
+            MediaFileAccess.ConfigureForProcess(access);
+            root.Delete(recursive: true);
+        }
     }
 
     [NativeMediaTheory("remux")]
