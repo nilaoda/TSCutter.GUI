@@ -24,6 +24,7 @@ public unsafe class FormatContext : SafeHandle
     private Packet? returnedPacket;
     private TsHevcTimestampRecovery?[]? timestampRecovery;
     private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
+    private AviPacketReader? aviPackets;
     private Dictionary<int, CompletedAudio>? completedAudio;
     private bool readingPackets;
     private AVFormatContext* Raw => (AVFormatContext*)handle;
@@ -51,6 +52,7 @@ public unsafe class FormatContext : SafeHandle
             Raw->probesize = Math.Max(Raw->probesize, TsStreamAnalyzeOptions.StandardProbeBytes);
         FFmpegException.Check(FF.avformat_find_stream_info(Raw, null));
         CompleteStreamInfo();
+        aviPackets ??= AviPacketReader.Create(this);
         var streams = new MediaStream[Raw->nb_streams];
         for (var i = 0; i < streams.Length; i++) streams[i] = new MediaStream(Raw->streams[i]);
         Streams = streams;
@@ -65,6 +67,8 @@ public unsafe class FormatContext : SafeHandle
     public virtual void SeekFrame(long timestamp, int streamIndex, AVSEEK_FLAG flags = AVSEEK_FLAG.Backward)
     {
         ResetPacketAnchors();
+        if (aviPackets is not null && (flags & AVSEEK_FLAG.Byte) == 0)
+            timestamp = aviPackets.SeekTarget(timestamp, streamIndex);
         FFmpegException.Check(FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags));
     }
 
@@ -138,6 +142,7 @@ public unsafe class FormatContext : SafeHandle
     internal void ResetPacketAnchors()
     {
         returnedPacket?.Unref();
+        aviPackets?.Reset();
         if (completedAudio is not null)
             foreach (var completed in completedAudio.Values)
                 completed.Expected = FF.AV_NOPTS_VALUE;
@@ -172,7 +177,7 @@ public unsafe class FormatContext : SafeHandle
 
     public virtual int ReadPacket(Packet packet)
     {
-        var result = FF.av_read_frame(Raw, packet);
+        var result = aviPackets?.Read(packet) ?? FF.av_read_frame(Raw, packet);
         RecoveredHevcPesPosition = null;
         if (result >= 0 && timestampRecovery is not null && (uint)packet.StreamIndex < timestampRecovery.Length &&
             timestampRecovery[packet.StreamIndex] is { } recovery)
@@ -213,6 +218,7 @@ public unsafe class FormatContext : SafeHandle
     {
         reusablePacket?.Dispose();
         returnedPacket?.Dispose();
+        aviPackets?.Dispose();
         if (completedAudio is not null)
             foreach (var completed in completedAudio.Values)
             {

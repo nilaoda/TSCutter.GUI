@@ -286,7 +286,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (isMpegTs)
             PreviewStreamUtil.DiscardScrambledStreams(inFc, tsEvidence);
         CanBinaryClip = isMpegTs && tsProbe.IsSupportedTransportStream;
-        CanRemuxClip = Disc is not null || RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
+        CanRemuxClip = Disc is not null || RemuxExportService.CanExport(inFc!);
         if (CanRemuxClip)
         {
             ExportTracks = RemuxExportService.DescribeTracks(inFc);

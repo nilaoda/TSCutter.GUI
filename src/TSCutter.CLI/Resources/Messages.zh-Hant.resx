@@ -8,6 +8,7 @@
   <data name="String.App.ExitCodes" xml:space="preserve"><value>結束碼：0 成功，1 參數錯誤，2 檔案錯誤，3 輸入或範圍無效或無法透過修復改善，4 檢測到錯誤，5 FFmpeg 執行庫無法使用，130 已取消。</value></data>
   <data name="String.Common.Cancelled" xml:space="preserve"><value>已取消。</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>檔案錯誤：{0}</value></data>
+  <data name="String.Common.DecoderUnavailable" xml:space="preserve"><value>沒有可用的解碼器：{0}。</value></data>
   <data name="String.Common.SourceShortened" xml:space="preserve"><value>讀取期間來源檔案變短。</value></data>
   <data name="String.Common.SameFile" xml:space="preserve"><value>輸出檔案不能與輸入檔案相同。</value></data>
   <data name="String.Common.OutputExists" xml:space="preserve"><value>輸出已存在（加上 --overwrite 可取代）：{0}</value></data>

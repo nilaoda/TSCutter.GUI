@@ -341,7 +341,8 @@ internal static partial class McpTools
         if (source.TsExtension is not null)
             AddMcpBroadcastInfo(result, path, index, token);
         if (source.Container is null)
-            result["cut_precision_note"] = "This file cannot be cut by TSCutter (only TS, M2TS, MP4, MOV, M4V, MKV and WebM are supported).";
+            result["cut_precision_note"] = "This file cannot be cut by TSCutter (only TS, M2TS, MP4, MOV, M4V, MKV, WebM and AVI are supported, " +
+                                           "and some old AVI codecs cannot be written to any output format).";
         else if (support != FrameAccurateSupport.Supported)
             result["cut_precision_note"] =
                 $"Only keyframe cuts are possible ({SupportText(support)}). " +

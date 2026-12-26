@@ -513,7 +513,7 @@ internal static partial class JoinerExportService
     {
         var format = input.InputFormat?.Name;
         var transport = format == "mpegts";
-        if (!transport && !RemuxExportService.IsSupportedInput(format))
+        if (!transport && !RemuxExportService.CanExport(input))
             throw WithJoinerError(new NotSupportedException($"{entry.SourcePath}: unsupported input format '{format}'."),
                 JoinerExportError.InputContainer, entry.SourcePath);
         if (transport != (container == "ts"))
