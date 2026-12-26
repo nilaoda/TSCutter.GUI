@@ -69,6 +69,53 @@ public sealed class FrameAccurateProgramTableTests
         Assert.Equal(0, analysis.TotalErrorCount + analysis.TotalWarningCount);
     }
 
+    /// <summary>
+    /// 切点与它之前的关键帧之间，或这个关键帧前面紧挨着有节目表：写出时会读到并写在开头，不算缺少。切点可以就是关键帧。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(188, 77, false)]
+    [InlineData(192, 77, false)]
+    [InlineData(188, 77, true)]
+    [InlineData(192, 77, true)]
+    [InlineData(188, 60, true)]
+    [InlineData(192, 60, true)]
+    public async Task TablesReadBeforeTheCutAreNotMissing(int stride, int cut, bool rightBeforeKeyframe)
+    {
+        using var sparse = SparseSource(stride);
+        var source = File.ReadAllBytes(sparse.Source);
+        var layout = new TsPacketLayout(stride, stride == 192 ? 4 : 0);
+        var videoPid = stride == 192 ? 0x1011 : 0x100;
+        var tables = new MemoryStream();
+        var insert = 0;
+        for (int offset = 0, pictures = -1, keyframes = 0; offset < source.Length && insert == 0; offset += stride)
+        {
+            var packet = layout.GetPacketBody(source.AsSpan(), offset);
+            var pid = (packet[1] & 31) << 8 | packet[2];
+            if (pid == 0 || pid == (stride == 192 ? 0x100 : 0x1000))
+                tables.Write(source.AsSpan(offset, stride));
+            if (pid != videoPid || (packet[1] & 0x40) == 0)
+                continue;
+            // 第三个关键帧（第 60 帧）本身，或它之后的第 8 个画面。
+            if ((packet[3] & 0x20) != 0 && packet[4] > 0 && (packet[5] & 0x40) != 0 && ++keyframes == 3)
+                pictures = 0;
+            else if (pictures >= 0)
+                pictures++;
+            if (pictures == (rightBeforeKeyframe ? 0 : 8))
+                insert = offset;
+        }
+        Assert.Equal(2 * stride, tables.Length);
+        using var files = new TableProbeData.Files([.. source[..insert], .. tables.ToArray(), .. source[insert..]]);
+        var output = Path.ChangeExtension(files.Output, stride == 192 ? "m2ts" : "ts");
+        var frames = FrameAccurateExportTests.DecodeFrames(files.Source);
+        var settings = FrameAccurateExportTests.Settings(files.Source);
+        settings.Container = stride == 192 ? "m2ts" : "ts";
+        var request = new FrameAccurateExportRequest(output, [new(files.Source, frames[cut], frames[^23], settings)]);
+        var service = new FrameAccurateExportService();
+        Assert.False((await service.PrepareAsync(request, default)).MissingProgramTables);
+        await service.ExportAsync(request);
+        Assert.True(HasTablesAtStart(output, stride));
+    }
+
     [NativeMediaTheory("frameaccurate")]
     [InlineData("single", (int)ProgramTablesChoice.Cancel)]
     [InlineData("single", (int)ProgramTablesChoice.Keep)]
@@ -134,6 +181,184 @@ public sealed class FrameAccurateProgramTableTests
                 ExportRecordRegistryTests.AssertRegistered(registry, Assert.Single(vm.Outcomes), expected);
             }
         });
+    }
+
+    /// <summary>
+    /// 节目表在起点之后较远才出现：会改写数据的导出不询问，直接在开头补上；其余包不变。明确要求原样导出时不补。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(188, "frame")]
+    [InlineData(192, "frame")]
+    [InlineData(188, "merge")]
+    [InlineData(192, "merge")]
+    [InlineData(188, "delay")]
+    [InlineData(188, "tracks")]
+    public async Task LateTablesAreAddedToOutputsThatAreRewritten(int stride, string kind)
+    {
+        using var files = SparseSource(stride, repeatTables: true, gapBytes: 2 * 1024 * 1024);
+        var job = LateTableJob(files, stride, kind);
+        Assert.Empty(await new ClipExportPreflight().FindMissingProgramTablesAsync([job], false, null, null, default));
+        var modifiers = await job.ExecuteAsync(new ClipExportProgress(), default);
+        Assert.True(modifiers.HasFlag(ExportModifiers.TablesSupplemented));
+        Assert.True(HasTablesAtStart(job.OutputPath, stride));
+        var kept = job.WithOutputPath(Path.Combine(files.DirectoryPath, "kept" + Path.GetExtension(job.OutputPath)))
+            .WithProgramTables(ProgramTablesChoice.Keep, null);
+        modifiers = await kept.ExecuteAsync(new ClipExportProgress(), default);
+        Assert.False(modifiers.HasFlag(ExportModifiers.TablesSupplemented));
+        Assert.False(HasTablesAtStart(kept.OutputPath, stride));
+        Assert.Equal(PacketsWithoutTables(kept.OutputPath, stride), PacketsWithoutTables(job.OutputPath, stride));
+        var analysis = await new TsStreamAnalyzer().AnalyzeAsync(job.OutputPath);
+        Assert.Equal(0, analysis.TotalErrorCount + analysis.TotalWarningCount);
+    }
+
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(188, "frame")]
+    [InlineData(192, "frame")]
+    [InlineData(188, "merge")]
+    [InlineData(188, "delay")]
+    [InlineData(188, "tracks")]
+    public async Task TablesNearTheStartLeaveTheOutputUnchanged(int stride, string kind)
+    {
+        using var files = SparseSource(stride, repeatTables: true, gapBytes: 256 * 1024);
+        var job = LateTableJob(files, stride, kind);
+        var modifiers = await job.ExecuteAsync(new ClipExportProgress(), default);
+        Assert.False(modifiers.HasFlag(ExportModifiers.TablesSupplemented));
+        var kept = job.WithOutputPath(Path.Combine(files.DirectoryPath, "kept" + Path.GetExtension(job.OutputPath)))
+            .WithProgramTables(ProgramTablesChoice.Keep, null);
+        await kept.ExecuteAsync(new ClipExportProgress(), default);
+        Assert.Equal(File.ReadAllBytes(kept.OutputPath), File.ReadAllBytes(job.OutputPath));
+    }
+
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(188)]
+    [InlineData(192)]
+    public async Task PlainKeyframeCopyStaysByteIdenticalWhenTablesComeLate(int stride)
+    {
+        using var files = SparseSource(stride, repeatTables: true, gapBytes: 2 * 1024 * 1024);
+        var job = LateTableJob(files, stride, "copy");
+        Assert.Equal(ClipExportRoute.Copy, job.Plan.Route);
+        Assert.Equal(ExportModifiers.None, await job.ExecuteAsync(new ClipExportProgress(), default));
+        Assert.Equal(File.ReadAllBytes(files.Source)[(100 * stride)..], File.ReadAllBytes(job.OutputPath));
+    }
+
+    /// <summary>删轨道的单段导出同样从切点前面紧挨着的节目表开始，不另外补充。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task RewrittenSingleExportStartsAtTheTablesRightBeforeTheCut()
+    {
+        using var sparse = SparseSource(188, repeatTables: true, gapBytes: 2 * 1024 * 1024);
+        var source = File.ReadAllBytes(sparse.Source);
+        var tables = Enumerable.Range(0, source.Length / 188).Select(index => source.AsSpan(index * 188, 188).ToArray())
+            .Where(packet => ((packet[1] & 31) << 8 | packet[2]) is 0 or 0x1000).Take(2).SelectMany(packet => packet).ToArray();
+        using var files = new TableProbeData.Files([.. source[..(98 * 188)], .. tables, .. source[(98 * 188)..]]);
+        var job = LateTableJob(files, 188, "tracks");
+        Assert.Equal(ExportModifiers.TracksSelected, await job.ExecuteAsync(new ClipExportProgress(), default));
+        Assert.True(HasTablesAtStart(job.OutputPath, 188));
+        var analysis = await new TsStreamAnalyzer().AnalyzeAsync(job.OutputPath);
+        Assert.Equal(0, analysis.TotalErrorCount + analysis.TotalWarningCount);
+    }
+
+    /// <summary>桌面端：来得较晚的节目表不询问；设置为自动补充时直接补上并记录，关闭时原样写出。</summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("frame", true)]
+    [InlineData("frame", false)]
+    [InlineData("merge", true)]
+    [InlineData("merge", false)]
+    public async Task DesktopSettingControlsLateTables(string kind, bool automatic)
+    {
+        using var files = SparseSource(188, repeatTables: true, gapBytes: 2 * 1024 * 1024);
+        var job = LateTableJob(files, 188, kind);
+        await RunAsync(async registry =>
+        {
+            var vm = new OutputWindowViewModel
+            {
+                ConfirmProgramTableWarningAsync = (_, _) => throw new InvalidOperationException("Unexpected warning")
+            };
+            if (job.Plan.FrameAccurate is { } frameAccurate)
+                vm.SetFrameAccurateTask(frameAccurate, "");
+            else
+                vm.SetMergeTask(job.Plan.Transport!);
+            await vm.OutputCommand.ExecuteAsync(null);
+            Assert.Null(vm.Exception);
+            Assert.Equal(automatic, HasTablesAtStart(files.Output, 188));
+            ExportRecordRegistryTests.AssertRegistered(registry, Assert.Single(vm.Outcomes),
+                automatic ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
+        }, automatic);
+    }
+
+    /// <summary>桌面端：单段删去轨道时在写出时才补上节目表，改用合并写出，进度仍随写出更新。</summary>
+    [Fact]
+    public async Task DesktopProgressFollowsTablesAddedWhileWriting()
+    {
+        byte[] tables = [.. TableProbeData.Section(0, TableProbeData.Pat()), .. TableProbeData.Section(0x1000, TableProbeData.Pmt())];
+        byte[] padding = [.. Enumerable.Range(0, 2 * 1024 * 1024 / 188).SelectMany(_ => TableProbeData.Padding())];
+        using var files = new TableProbeData.Files([.. tables, .. padding, .. tables]);
+        await RunAsync(async registry =>
+        {
+            var vm = new OutputWindowViewModel
+            {
+                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 4 * 188,
+                EndPosition = new FileInfo(files.Source).Length, ExcludedPids = [0x101],
+                ConfirmProgramTableWarningAsync = (_, _) => throw new InvalidOperationException("Unexpected warning")
+            };
+            var speeds = new List<double>();
+            vm.PropertyChanged += (_, change) =>
+            {
+                if (change.PropertyName == nameof(vm.Speed))
+                    speeds.Add(vm.Speed);
+            };
+            await vm.OutputCommand.ExecuteAsync(null);
+            Assert.Null(vm.Exception);
+            Assert.True(Assert.Single(vm.Outcomes).Modifiers.HasFlag(ExportModifiers.TablesSupplemented));
+            Assert.Contains(speeds, speed => speed > 0);
+        }, automatic: true);
+    }
+
+    private static ClipExportJob LateTableJob(TableProbeData.Files files, int stride, string kind)
+    {
+        var output = Path.ChangeExtension(files.Output, stride == 192 ? "m2ts" : "ts");
+        if (kind == "frame")
+        {
+            var frames = FrameAccurateExportTests.DecodeFrames(files.Source);
+            var settings = FrameAccurateExportTests.Settings(files.Source);
+            settings.Container = stride == 192 ? "m2ts" : "ts";
+            return ClipExportJob.Create(new FrameAccurateExportRequest(output,
+                [new(files.Source, frames[17], frames[^23], settings)]), new ClipExportOptions([]));
+        }
+        var length = new FileInfo(files.Source).Length;
+        var request = new TsClipMergeRequest
+        {
+            SourcePath = files.Source, OutputPath = output, AudioOffset90k = kind == "delay" ? 9000 : 0,
+            VideoPid = stride == 192 ? 0x1011 : 0x100, AudioPids = [stride == 192 ? 0x1100 : 0x101],
+            Ranges = kind == "merge"
+                ? [new(100 * stride, 1000 * stride, 0, 1), new(1200 * stride, length, 1, 2)]
+                : [new(100 * stride, length, 0, 1)]
+        };
+        return ClipExportJob.Create(request, new ClipExportOptions(kind == "tracks" ? [0x101] : [])
+        {
+            CombineSegments = kind == "merge"
+        });
+    }
+
+    private static bool HasTablesAtStart(string path, int stride)
+    {
+        using var stream = File.OpenRead(path);
+        return TsExportProgramTableProbe.HasTables(stream, [(0, 4L * stride)],
+            new TsPacketLayout(stride, stride == 192 ? 4 : 0), default);
+    }
+
+    private static byte[] PacketsWithoutTables(string path, int stride)
+    {
+        var data = File.ReadAllBytes(path);
+        var layout = new TsPacketLayout(stride, stride == 192 ? 4 : 0);
+        using var kept = new MemoryStream();
+        for (var offset = 0; offset < data.Length; offset += stride)
+        {
+            var packet = layout.GetPacketBody(data.AsSpan(), offset);
+            var pid = (packet[1] & 31) << 8 | packet[2];
+            if (pid != 0 && pid != (stride == 192 ? 0x100 : 0x1000))
+                kept.Write(data.AsSpan(offset, stride));
+        }
+        return kept.ToArray();
     }
 
     [NativeMediaTheory("frameaccurate")]
@@ -267,7 +492,8 @@ public sealed class FrameAccurateProgramTableTests
         }
     }
 
-    private static async Task RunAsync(Func<ExportRecordRegistry, Task> action)
+    /// <param name="automatic">设置中的“自动补充节目表”。关闭时缺少节目表会先询问。</param>
+    private static async Task RunAsync(Func<ExportRecordRegistry, Task> action, bool automatic = false)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch<bool>(async () =>
@@ -277,6 +503,9 @@ public sealed class FrameAccurateProgramTableTests
             var locale = new LocalizationService();
             locale.SwitchLanguage("zh-CN");
             Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var configuration = new RemoveModeWorkflowTests.MemoryConfiguration();
+            configuration.CurrentConfig.TsSupplementTables = automatic;
+            Locator.CurrentMutable.RegisterConstant<IConfigurationService>(configuration);
             var registry = new ExportRecordRegistry();
             Locator.CurrentMutable.RegisterConstant(registry);
             await action(registry);
@@ -284,7 +513,8 @@ public sealed class FrameAccurateProgramTableTests
         }, CancellationToken.None);
     }
 
-    private static TableProbeData.Files SparseSource(int stride, bool repeatTables = false, string? fixtureName = null)
+    private static TableProbeData.Files SparseSource(int stride, bool repeatTables = false, string? fixtureName = null,
+        int gapBytes = 5 * 1024 * 1024)
     {
         var source = File.ReadAllBytes(Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"),
             fixtureName ?? (stride == 192 ? "h264.m2ts" : "h264.ts")));
@@ -301,11 +531,11 @@ public sealed class FrameAccurateProgramTableTests
         Assert.Equal(2, first.Count);
         if (!repeatTables)
             return new(source);
-        // 片段前 4 MiB 内无表，后续仍有源表，用于检查补表后的连续计数。
+        // 间隔之前无表，后续仍有源表，用于检查补表后的连续计数。
         var middle = source.Length / stride / 2 * stride;
         using var sparse = new MemoryStream();
         sparse.Write(source.AsSpan(0, middle));
-        for (var count = 0; count < 5 * 1024 * 1024 / stride; count++)
+        for (var count = 0; count < gapBytes / stride; count++)
         {
             sparse.Write(source.AsSpan(middle, layout.PrefixSize));
             sparse.Write(TableProbeData.Padding());

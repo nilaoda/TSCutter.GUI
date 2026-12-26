@@ -268,7 +268,8 @@ internal static partial class Commands
     /// 补充节目表时把切点附近的 PAT/PMT 补到输出开头；仅导出当前节目时只写出该节目并重建节目表；
     /// 选择停止，或所选方式在这份素材上不可用时，报告并且不写出任何文件。
     /// 自动处理时选这份素材可用的方式（先补充，再仅导出当前节目，都不行时原样导出），并在标准错误上说明。
-    /// 节目表完整时不做任何改动。
+    /// 节目表完整时不做任何改动。节目表来得较晚、但还不算缺少时，会改写数据的导出自行在开头补上，不提示；
+    /// 指定原样导出时也不补。
     /// <paramref name="currentProgram"/> 是剪辑视频所在的节目（帧精确剪辑由导出准备确定）。
     /// 批量导出（<paramref name="batch"/>）与桌面端相同，单项读取出错时不中止整批：尚未确认缺表时跳过检查并提示，
     /// 该项的错误留给导出时报告；已确认缺表但查找节目表出错时按找不回节目表处理。
@@ -283,7 +284,7 @@ internal static partial class Commands
             batch, null, (_, exception) => CLIConsole.Warning(text.String_Export_TablesCheckSkipped(name, exception.Message)),
             token).ConfigureAwait(false);
         if (found.Count == 0)
-            return task;
+            return mode == MissingTablesMode.Keep ? KeepTables() : task;
         var recovery = found[0].Recovery;
         if (mode == MissingTablesMode.Auto)
         {
@@ -299,7 +300,7 @@ internal static partial class Commands
         {
             case MissingTablesMode.Keep:
                 CLIConsole.Warning($"{text.String_Cut_TablesMissing(name)} {MissingTablesHint(text, recovery)}");
-                return task;
+                return KeepTables();
             case MissingTablesMode.Stop:
                 throw new ClipPlanException($"{text.String_Cut_TablesMissingStopped(name)} {MissingTablesHint(text, recovery)}",
                     ExitCodes.InvalidInput);
@@ -312,6 +313,8 @@ internal static partial class Commands
         }
         var choice = mode == MissingTablesMode.Supplement ? ProgramTablesChoice.Supplement : ProgramTablesChoice.CurrentProgram;
         return task.WithJob(job.WithProgramTables(choice, recovery));
+
+        ClipExportTask KeepTables() => task.WithJob(job.WithProgramTables(ProgramTablesChoice.Keep, null));
     }
 
     /// <summary>

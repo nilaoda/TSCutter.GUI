@@ -564,7 +564,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         new(excluded ?? [])
         {
             IsRawByteRange = IsRawByteRange, AudioRebuild = rebuild, OutputProcessing = _outputProcessing,
-            RemuxContainer = remuxContainer, AudioLanguages = audioLanguages
+            RemuxContainer = remuxContainer, AudioLanguages = audioLanguages, KeepsSourceTables = !supplementsTables
         };
 
     private ClipExportOptions ExportOptions(BatchTask task) =>
@@ -616,11 +616,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     {
         if (job.Plan.FrameAccurate is not null && timestampNormalizationApprovedSources.Contains(job.Plan.SourcePath))
             job = job.WithNormalizedTimestamps();
-        // 只处理检查时发现缺表的输出。
-        return programTableChoice is ProgramTablesChoice.Supplement or ProgramTablesChoice.CurrentProgram &&
-               WarningFor(job.OutputPath) is { } warning
-            ? job.WithProgramTables(programTableChoice, warning.Recovery)
-            : job;
+        return ApplyProgramTables(job);
     }
 
     private async Task ExecuteExportAsync(ClipExportJob job, ExportTsCheckSession? session)
@@ -722,6 +718,12 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         static double TimeLeft(double speed, long total, long processed) =>
             speed > 0 ? Math.Max(0, total - processed) / speed : 0;
 
+        Progress<TsClipMergeProgress> MergeProgress() => new(value =>
+        {
+            if (IsCurrent())
+                Update(value.Percent, value.BytesPerSecond, TimeLeft(value.BytesPerSecond, value.TotalBytes, value.BytesProcessed));
+        });
+
         switch (route)
         {
             case ClipExportRoute.FrameAccurate:
@@ -739,11 +741,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
                         Update(value.Percent, value.BytesPerSecond, value.RemainingSeconds);
                 }) };
             case ClipExportRoute.Merge:
-                return new() { Merge = new Progress<TsClipMergeProgress>(value =>
-                {
-                    if (IsCurrent())
-                        Update(value.Percent, value.BytesPerSecond, TimeLeft(value.BytesPerSecond, value.TotalBytes, value.BytesProcessed));
-                }) };
+                return new() { Merge = MergeProgress() };
             case ClipExportRoute.Program:
                 return new() { Program = new Progress<TsFilterProgress>(value =>
                 {
@@ -764,7 +762,8 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         });
         var lastReport = Stopwatch.GetTimestamp();
         long pendingBytes = 0;
-        return new() { Copy = (percent, bytesCopied) =>
+        // 写出时才补上节目表的单段导出改用合并写出。
+        return new() { Merge = MergeProgress(), Copy = (percent, bytesCopied) =>
         {
             pendingBytes += bytesCopied;
             var now = Stopwatch.GetTimestamp();

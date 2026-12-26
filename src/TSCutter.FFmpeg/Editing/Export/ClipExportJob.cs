@@ -81,14 +81,14 @@ internal sealed class ClipExportJob
 
     /// <summary>
     /// 按 <paramref name="choice"/> 处理缺少的节目表后的导出项（<paramref name="recovery"/> 是切点附近找到的节目表）；
-    /// 原样导出时返回本项，所选方式不可用时抛出异常。
+    /// 原样导出时完全沿用来源的节目表，所选方式不可用时抛出异常。
     /// </summary>
     public ClipExportJob WithProgramTables(ProgramTablesChoice choice, TsProgramTableRecovery? recovery)
     {
         switch (choice)
         {
             case ProgramTablesChoice.Keep:
-                return this;
+                return Replan(Options with { KeepsSourceTables = true }, null);
             case ProgramTablesChoice.Supplement when recovery is { CanSupplement: true }:
                 return Replan(Options with { AddProgramTables = true }, recovery);
             case ProgramTablesChoice.CurrentProgram when recovery is { CanExportCurrentProgram: true }:
@@ -106,7 +106,27 @@ internal sealed class ClipExportJob
     {
         if (Tables is not null || !DependsOnSourceTables)
             return this;
-        var recovery = await new ClipExportPreflight().RecoverTablesForRemuxAsync(this, token).ConfigureAwait(false);
+        var recovery = await new ClipExportPreflight().RecoverTablesAsync(this, token).ConfigureAwait(false);
+        return recovery is { CanSupplement: true } ? WithProgramTables(ProgramTablesChoice.Supplement, recovery) : this;
+    }
+
+    /// <summary>
+    /// 写出 TS 时使用的导出项，处理在起点之后较远才出现的节目表；不需要处理时返回本项。
+    /// 单段复制的切点前面紧挨着节目表时改从那里开始，不论是否要求原样导出，因为输出仍是来源中连续的一段。
+    /// 其余在切点附近能找到时补在开头；逐字节复制的单段导出不补，要求原样导出时也不补。
+    /// 帧精确剪辑在写出时检查，见 <see cref="FrameAccurateExportService.SupplementsLateTables"/>。
+    /// </summary>
+    private async Task<ClipExportJob> WithEarlyTablesAsync(CancellationToken token)
+    {
+        if (Tables is not null || !ChecksProgramTables || Plan.Route == ClipExportRoute.FrameAccurate)
+            return this;
+        var preflight = new ClipExportPreflight();
+        var distance = Plan.CopiesSourceBytes ? TsExportProgramTableProbe.MaximumProbeBytes : TsExportProgramTableProbe.LateTableBytes;
+        if (await preflight.FindTablesBeforeCutAsync(this, token, distance).ConfigureAwait(false) is { } start)
+            return WithStart(start);
+        if (Options.KeepsSourceTables || Plan.CopiesSourceBytes)
+            return this;
+        var recovery = await preflight.RecoverTablesAsync(this, token, distance).ConfigureAwait(false);
         return recovery is { CanSupplement: true } ? WithProgramTables(ProgramTablesChoice.Supplement, recovery) : this;
     }
 
@@ -126,12 +146,18 @@ internal sealed class ClipExportJob
             _frameAccurate is { } frameAccurate ? frameAccurate with { OutputPath = outputPath } : null,
             Options, Tables) { CurrentProgramId = CurrentProgramId };
 
-    private ClipExportJob Replan(ClipExportOptions options, TsProgramTableRecovery tables) =>
+    private ClipExportJob Replan(ClipExportOptions options, TsProgramTableRecovery? tables) =>
         new(_transport, _remux, _frameAccurate, options, tables) { CurrentProgramId = CurrentProgramId };
 
-    private static TsClipMergeRequest CopyWithOutput(TsClipMergeRequest request, string outputPath) => new()
+    /// <summary>单段复制改从 <paramref name="start"/> 开始，终点不变。</summary>
+    private ClipExportJob WithStart(long start) =>
+        new(CopyWithOutput(_transport!, OutputPath, [_transport!.Ranges[0] with { StartPosition = start }]), null, null,
+            Options, Tables) { CurrentProgramId = CurrentProgramId };
+
+    private static TsClipMergeRequest CopyWithOutput(TsClipMergeRequest request, string outputPath,
+        IReadOnlyList<TsClipMergeRange>? ranges = null) => new()
     {
-        SourcePath = request.SourcePath, OutputPath = outputPath, Ranges = request.Ranges, ProgramId = request.ProgramId,
+        SourcePath = request.SourcePath, OutputPath = outputPath, Ranges = ranges ?? request.Ranges, ProgramId = request.ProgramId,
         VideoPid = request.VideoPid, AudioPids = request.AudioPids, AudioOffset90k = request.AudioOffset90k,
         AudioDelayProgramId = request.AudioDelayProgramId
     };
@@ -140,8 +166,12 @@ internal sealed class ClipExportJob
     public async Task<ExportModifiers> ExecuteAsync(ClipExportProgress progress, CancellationToken token,
         ExportTsCheckSession? check = null, AudioRebuildSideFiles? sideFiles = null)
     {
-        var job = Plan.RemuxContainer is null ? this : await WithTablesForRemuxAsync(token).ConfigureAwait(false);
-        return await ClipExportExecutor.ExecuteAsync(job.Plan, progress, token, check, job.Tables, sideFiles).ConfigureAwait(false);
+        var job = Plan.RemuxContainer is null ? await WithEarlyTablesAsync(token).ConfigureAwait(false)
+            : await WithTablesForRemuxAsync(token).ConfigureAwait(false);
+        var modifiers = await ClipExportExecutor.ExecuteAsync(job.Plan, progress, token, check, job.Tables, sideFiles)
+            .ConfigureAwait(false);
+        return Tables is null && job.Tables is not null && Plan.RemuxContainer is null
+            ? modifiers | ExportModifiers.TablesSupplemented : modifiers;
     }
 
     /// <summary>不经文件，把剪辑 TS 顺序写入 <paramref name="transport"/>；只用于 <see cref="ClipExportPlan.CanWriteTransport"/> 的导出。</summary>

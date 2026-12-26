@@ -77,6 +77,8 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
     [ObservableProperty]
     private bool _tsCheckOnExport;
     [ObservableProperty]
+    private bool _tsSupplementTables;
+    [ObservableProperty]
     private bool _tsZeroStartTime;
     [ObservableProperty]
     private bool _tsRemoveNullPackets;
@@ -257,6 +259,7 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         EnableSdrToneMapping = _configService.CurrentConfig.EnableSdrToneMapping;
         ShowTimelineSegments = _configService.CurrentConfig.ShowTimelineSegments;
         TsCheckOnExport = _configService.CurrentConfig.TsCheckOnExport;
+        TsSupplementTables = _configService.CurrentConfig.TsSupplementTables;
         TsZeroStartTime = _configService.CurrentConfig.TsZeroStartTime;
         TsRemoveNullPackets = _configService.CurrentConfig.TsRemoveNullPackets;
         TsRemoveStuffingPackets = _configService.CurrentConfig.TsRemoveStuffingPackets;
@@ -437,6 +440,7 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         _configService.CurrentConfig.EnableSdrToneMapping = EnableSdrToneMapping;
         _configService.CurrentConfig.ShowTimelineSegments = ShowTimelineSegments;
         _configService.CurrentConfig.TsCheckOnExport = TsCheckOnExport;
+        _configService.CurrentConfig.TsSupplementTables = TsSupplementTables;
         _configService.CurrentConfig.TsZeroStartTime = TsZeroStartTime;
         _configService.CurrentConfig.TsRemoveNullPackets = TsRemoveNullPackets;
         _configService.CurrentConfig.TsRemoveStuffingPackets = TsRemoveStuffingPackets;

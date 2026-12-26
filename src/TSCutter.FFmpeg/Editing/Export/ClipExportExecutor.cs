@@ -100,8 +100,10 @@ internal static class ClipExportExecutor
         switch (plan.Route)
         {
             case ClipExportRoute.FrameAccurate:
-                return await new FrameAccurateExportService { SubtitleLookback = progress.SubtitleLookback }.ExportAsync(
-                    plan.FrameAccurate!, progress.FrameAccurate,
+                return await new FrameAccurateExportService
+                {
+                    SubtitleLookback = progress.SubtitleLookback, SupplementsLateTables = plan.ProducesTs && !plan.KeepsSourceTables
+                }.ExportAsync(plan.FrameAccurate!, progress.FrameAccurate,
                     token, check, tables, plan.UseRecoveredProgram, transport,
                     subtitles is null ? null : subtitles.BeginSegmentAt).ConfigureAwait(false);
             case ClipExportRoute.Remux:

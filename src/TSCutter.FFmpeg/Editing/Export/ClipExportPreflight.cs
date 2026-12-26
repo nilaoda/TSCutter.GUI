@@ -75,23 +75,49 @@ internal sealed class ClipExportPreflight
         return missing;
     }
 
-    /// <summary>剪辑起点附近缺少节目表时返回第一个片段的起点与当前节目；节目表完整或这类导出不检查时返回 null。</summary>
+    /// <summary>
+    /// 剪辑起点附近缺少节目表时返回第一个片段的起点与当前节目；节目表完整、可以改从切点前面的节目表开始复制，
+    /// 或这类导出不检查时返回 null。
+    /// </summary>
     private async Task<(long Position, int? Program)?> FindMissingCutAsync(ClipExportJob job, CancellationToken token)
     {
-        if (!job.ChecksProgramTables)
+        if (!job.ChecksProgramTables || await FindCutWithoutTablesAsync(job, token).ConfigureAwait(false) is not { } cut)
             return null;
-        return await FindCutWithoutTablesAsync(job, token).ConfigureAwait(false);
+        return job.Plan.Route == ClipExportRoute.Copy && await TsExportProgramTableProbe.FindTablesBeforeAsync(
+            job.Plan.SourcePath, cut.Position, token).ConfigureAwait(false) is not null ? null : cut;
     }
 
     /// <summary>
-    /// 剪出的 TS 送去封装前，起点附近缺少节目表时在切点前后查找；节目表完整、找不到或读取出错时返回 null，
-    /// 读取错误留给导出时报告。
+    /// 单段复制的起点后 <paramref name="probeBytes"/> 字节内缺少节目表、而切点前面紧挨着完整的一组时，返回这组节目表的位置：
+    /// 从那里开始复制，输出仍是来源中连续的一段，不需要补充。其他情况或读取出错时返回 null。
     /// </summary>
-    internal async Task<TsProgramTableRecovery?> RecoverTablesForRemuxAsync(ClipExportJob job, CancellationToken token)
+    internal async Task<long?> FindTablesBeforeCutAsync(ClipExportJob job, CancellationToken token, int probeBytes)
+    {
+        if (job.Plan.Route != ClipExportRoute.Copy)
+            return null;
+        try
+        {
+            return await FindCutWithoutTablesAsync(job, token, probeBytes).ConfigureAwait(false) is { } cut
+                ? await TsExportProgramTableProbe.FindTablesBeforeAsync(job.Plan.SourcePath, cut.Position, token)
+                    .ConfigureAwait(false)
+                : null;
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested && IsItemReadError(exception))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 写出之前，起点后的 <paramref name="probeBytes"/> 字节内缺少节目表时在切点前后查找；节目表完整、找不到或读取出错时
+    /// 返回 null，读取错误留给导出时报告。
+    /// </summary>
+    internal async Task<TsProgramTableRecovery?> RecoverTablesAsync(ClipExportJob job, CancellationToken token,
+        int probeBytes = TsExportProgramTableProbe.MaximumProbeBytes)
     {
         try
         {
-            return await FindCutWithoutTablesAsync(job, token).ConfigureAwait(false) is { } cut
+            return await FindCutWithoutTablesAsync(job, token, probeBytes).ConfigureAwait(false) is { } cut
                 ? await TsExportProgramTableProbe.InspectNearCutAsync(job.Plan.SourcePath, cut.Position, cut.Program, token)
                     .ConfigureAwait(false)
                 : null;
@@ -102,7 +128,9 @@ internal sealed class ClipExportPreflight
         }
     }
 
-    private async Task<(long Position, int? Program)?> FindCutWithoutTablesAsync(ClipExportJob job, CancellationToken token)
+    /// <param name="probeBytes">只用于 TS 剪辑请求；帧精确剪辑的准备固定检查 <see cref="TsExportProgramTableProbe.MaximumProbeBytes"/>。</param>
+    private async Task<(long Position, int? Program)?> FindCutWithoutTablesAsync(ClipExportJob job, CancellationToken token,
+        int probeBytes = TsExportProgramTableProbe.MaximumProbeBytes)
     {
         var plan = job.Plan;
         if (plan.Route == ClipExportRoute.FrameAccurate)
@@ -117,11 +145,11 @@ internal sealed class ClipExportPreflight
             // 单片段按原字节复制。录制中途丢字节后，两个有效切点之间可能相差非整包。
             var range = request.Ranges[0];
             if (await TsExportProgramTableProbe.HasTablesAsync(request.SourcePath, range.StartPosition,
-                    range.EndPosition, token).ConfigureAwait(false))
+                    range.EndPosition, token, probeBytes).ConfigureAwait(false))
                 return null;
             return (range.StartPosition, request.AudioDelayProgramId ?? job.CurrentProgramId);
         }
-        if (await TsExportProgramTableProbe.HasTablesAsync(request, token).ConfigureAwait(false))
+        if (await TsExportProgramTableProbe.HasTablesAsync(request, token, probeBytes).ConfigureAwait(false))
             return null;
         // 与写出时相同的排序、合并与包对齐规则确定第一个片段的起点。
         await using var input = MediaFileUtil.OpenRead(request.SourcePath);

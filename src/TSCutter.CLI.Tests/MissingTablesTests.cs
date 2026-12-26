@@ -104,6 +104,50 @@ public sealed class MissingTablesTests : IDisposable
     }
 
     /// <summary>
+    /// 节目表在起点之后约 2 MiB 才出现：智能剪辑直接补在开头，不提示；指定 keep 时原样写出。
+    /// 关键帧单段导出不论怎样设置都逐字节复制。
+    /// </summary>
+    [FFmpegMediaFact]
+    public async Task LateTablesAreAddedUnlessTheSourceTablesAreKept()
+    {
+        LoadFFmpeg();
+        var source = Output("late.ts");
+        WriteSourceWithLateTables(source);
+        foreach (var frameAccurate in new[] { false, true })
+        {
+            var outputs = new List<string>();
+            foreach (var mode in new[] { "auto", "keep" })
+            {
+                var output = Output($"late-{mode}-{frameAccurate}.ts");
+                var result = await RunAsync(ExitCodes.Success, ["cut", source, "--range", frameAccurate ? "4.2:" : "4:", "-o", output,
+                    .. frameAccurate ? new[] { "--frame-accurate" } : [], "--missing-tables", mode]);
+                Assert.DoesNotContain("program tables", result.Error);
+                outputs.Add(output);
+
+                var points = Output($"late-{frameAccurate}.tscutpoints");
+                var written = await CallAsync("write_clip_points", new
+                {
+                    path = source, output = points, precision = frameAccurate ? "frame" : "keyframe",
+                    clips = new[] { new { start = frameAccurate ? 4.2 : 4 } }, overwrite = true
+                });
+                Assert.True(written.IsError != true, Text(written));
+                output = Output($"late-mcp-{mode}-{frameAccurate}.ts");
+                var exported = await CallAsync("export", new { file = points, output, missing_tables = mode });
+                Assert.True(exported.IsError != true, Text(exported));
+                Assert.DoesNotContain("program tables", Text(exported));
+                outputs.Add(output);
+            }
+            foreach (var output in outputs)
+            {
+                var first = FirstPids(output, 4);
+                Assert.Equal(frameAccurate && output.Contains("auto"), first.Contains(0) && first.Contains(PmtPid));
+            }
+            if (!frameAccurate)
+                Assert.All(outputs, output => Assert.Equal(File.ReadAllBytes(outputs[0]), File.ReadAllBytes(output)));
+        }
+    }
+
+    /// <summary>
     /// 与桌面端批量导出相同：某一项检查节目表时读取出错，只提示跳过该项的检查并保留原任务，错误留给导出时报告；
     /// 单个导出时照常报告错误。
     /// </summary>
@@ -238,6 +282,46 @@ public sealed class MissingTablesTests : IDisposable
             .. frameAccurate ? new[] { "--frame-accurate" } : [], .. args]);
     }
 
+    /// <summary>
+    /// 切点前面紧挨着节目表、下一组很远：关键帧单段从前面的节目表开始复制，仍是来源中连续的一段；
+    /// 不论怎样设置都不提示，也不补充。
+    /// </summary>
+    [FFmpegMediaFact]
+    public async Task TablesRightBeforeTheCutAreCopiedInsteadOfAdded()
+    {
+        LoadFFmpeg();
+        var plain = Output("plain.ts");
+        await RunAsync(ExitCodes.Success, "cut", FFmpegMediaFactAttribute.Sample, "--range", "4:", "-o", plain);
+        var original = File.ReadAllBytes(FFmpegMediaFactAttribute.Sample);
+        var cut = original.AsSpan().IndexOf(File.ReadAllBytes(plain).AsSpan(0, 188 * 8));
+        var source = Output("before.ts");
+        WriteSourceWithLateTables(source, 3 * 1024 * 1024);
+        var late = File.ReadAllBytes(source);
+        var tables = Enumerable.Range(0, original.Length / 188).Select(index => original.AsSpan(index * 188, 188).ToArray())
+            .Where(packet => ((packet[1] & 0x1f) << 8 | packet[2]) is 0 or PmtPid).Take(2).SelectMany(packet => packet).ToArray();
+        byte[] data = [.. late[..cut], .. tables, .. late[cut..]];
+        File.WriteAllBytes(source, data);
+        var points = Output("before.tscutpoints");
+        var written = await CallAsync("write_clip_points", new
+        {
+            path = source, output = points, precision = "keyframe", clips = new[] { new { start = 4 } }
+        });
+        Assert.True(written.IsError != true, Text(written));
+        foreach (var mode in new[] { "auto", "keep", "stop" })
+        {
+            var output = Output($"before-{mode}.ts");
+            var result = await RunAsync(ExitCodes.Success, "cut", source, "--range", "4:", "-o", output, "--missing-tables", mode);
+            Assert.DoesNotContain("program tables", result.Error);
+            Assert.Equal(data[cut..], File.ReadAllBytes(output));
+
+            output = Output($"before-mcp-{mode}.ts");
+            var exported = await CallAsync("export", new { file = points, output, missing_tables = mode });
+            Assert.True(exported.IsError != true, Text(exported));
+            Assert.DoesNotContain("program tables", Text(exported));
+            Assert.Equal(data[cut..], File.ReadAllBytes(output));
+        }
+    }
+
     /// <summary>复制素材，开头 64 KiB 之后的 PAT（PID 0）与 PMT 包改为空包，其余包不变。</summary>
     private static void WriteSourceWithoutLaterTables(string path)
     {
@@ -253,6 +337,23 @@ public sealed class MissingTablesTests : IDisposable
             data[offset + 3] = 0x10;
         }
         File.WriteAllBytes(path, data);
+    }
+
+    /// <summary>开头 64 KiB 到约 5.5 秒之间没有 PAT 与 PMT，其后先是 <paramref name="gapBytes"/> 字节的空包，再恢复原来的节目表。</summary>
+    private static void WriteSourceWithLateTables(string path, int gapBytes = 2 * 1024 * 1024)
+    {
+        WriteSourceWithoutLaterTables(path);
+        var sparse = File.ReadAllBytes(path);
+        var original = File.ReadAllBytes(FFmpegMediaFactAttribute.Sample);
+        const int middle = 1700 * 188;
+        var padding = new byte[188];
+        padding.AsSpan().Fill(0xff);
+        (padding[0], padding[1], padding[3]) = (0x47, 0x1f, 0x10);
+        using var output = File.Create(path);
+        output.Write(sparse.AsSpan(0, middle));
+        for (var count = 0; count < gapBytes / 188; count++)
+            output.Write(padding);
+        output.Write(original.AsSpan(middle));
     }
 
     private static List<int> FirstPids(string path, int count)
