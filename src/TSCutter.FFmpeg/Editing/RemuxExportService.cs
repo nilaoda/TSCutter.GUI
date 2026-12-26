@@ -256,6 +256,7 @@ internal sealed unsafe class RemuxExportService
                     if (!first.Streams.Any(index => first.Input.Streams[index].IsAttachedPicture))
                         FFmpegException.Check(FF.av_dict_set(&options, "movflags", "+use_metadata_tags", 0));
                     FFmpegException.Check(FF.av_dict_set(&options, "use_editlist", "1", 0));
+                    KeepMillisecondTimescale(output, &options);
                 }
                 if (first.Segment.Settings.Container == "m2ts")
                 {
@@ -955,6 +956,39 @@ internal sealed unsafe class RemuxExportService
         if (rate.num > 0 && rate.den > 0 && StartTimecode.Shift(timecode, seconds, rate.num / (double)rate.den) is { } shifted)
             FFmpegException.Check(FF.av_dict_set(&target->metadata, key, shifted, 0));
     }
+
+    /// <summary>
+    /// 视频来自毫秒时间基的文件（MKV、WebM 等）时，MP4 的时间刻度也用毫秒。恒定帧率的画面在这类文件中按毫秒取整，
+    /// 相邻两帧的间隔会差一格；复用器默认把小于 10000 的刻度成倍放大，一格变成十几格，文件就被识别为可变帧率。
+    /// 这个选项对全部视频轨生效，所以各视频轨都适合时才设置。时间码轨的刻度与视频轨相同，毫秒不能准确表示
+    /// 它的帧时长，带时间码时不设置。
+    /// </summary>
+    internal static void KeepMillisecondTimescale(AVFormatContext* output, AVDictionary** options)
+    {
+        if (HasTimecode(output->metadata))
+            return;
+        var found = false;
+        for (var i = 0; i < output->nb_streams; i++)
+        {
+            var stream = output->streams[i];
+            if (stream->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO || (stream->disposition & 1024) != 0)
+                continue;
+            if (!SuitsMilliseconds(stream) || HasTimecode(stream->metadata))
+                return;
+            found = true;
+        }
+        if (found)
+            FFmpegException.Check(FF.av_dict_set(options, "video_track_timescale", "1000", 0));
+
+        static bool HasTimecode(AVDictionary* metadata) => FF.av_dict_get(metadata, "timecode", null, 0) != null;
+    }
+
+    /// <summary>
+    /// 毫秒时间基且每秒不超过 100 帧。帧率更高时，1 毫秒的误差超过帧间隔的一成，仍会被识别为可变帧率；
+    /// 拼接时上一段最后一帧的时长内要放下后一段预滚的 DTS，毫秒刻度也可能不够。
+    /// </summary>
+    internal static bool SuitsMilliseconds(AVStream* stream) => stream->time_base.num == 1 && stream->time_base.den == 1000 &&
+        stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.num <= 100L * stream->avg_frame_rate.den;
 
     // Matroska 会把 AAC 的 initial_padding 写成全轨 CodecDelay。若原始预滚已丢弃，不能再跳过第一包真实音频。
     internal static void RemoveCopiedMatroskaAudioPriming(AVCodecParameters* codecParameters)
