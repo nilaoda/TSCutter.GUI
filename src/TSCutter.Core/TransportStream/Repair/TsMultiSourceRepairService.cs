@@ -5048,6 +5048,10 @@ public sealed partial class TsMultiSourceRepairService
         return index == suffix.Count;
     }
 
+    /// <summary>从菁彩声的 9 字节帧头计算帧长。</summary>
+    internal static bool TryGetAv3aFrameLength(ReadOnlySpan<byte> header, out int frameLength) =>
+        AudioFrameTracker.TryGetAv3aFrameLength(header, out frameLength);
+
     private sealed class AudioFrameTracker(TsRepairElementaryKind kind)
     {
         private const int RequiredConfirmedFrames = 2;
@@ -5246,7 +5250,7 @@ public sealed partial class TsMultiSourceRepairService
             return frameLength >= 7;
         }
 
-        private static bool TryGetAv3aFrameLength(ReadOnlySpan<byte> header, out int frameLength)
+        internal static bool TryGetAv3aFrameLength(ReadOnlySpan<byte> header, out int frameLength)
         {
             frameLength = 0;
             var bitOffset = 0;
