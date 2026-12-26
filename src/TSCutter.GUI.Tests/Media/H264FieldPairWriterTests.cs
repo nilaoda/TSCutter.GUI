@@ -1,0 +1,390 @@
+using System.Security.Cryptography;
+using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Media;
+using TSCutter.GUI.Tests.Editing;
+using TSCutter.GUI.Tests.FFmpeg;
+using TSCutter.GUI.Utils.Media;
+using Xunit;
+using FF = TSCutter.FFmpeg.NativeMethods;
+
+namespace TSCutter.GUI.Tests.Media;
+
+/// <summary>
+/// H.264 场编码的录像写成 MP4、MKV 时一帧一个样本：两场分成两个样本会使记录的帧率加倍，
+/// 与重编码的整帧接在一起时成为可变帧率。其他画面类型与编码的样本不变。
+/// </summary>
+public sealed class H264FieldPairWriterTests
+{
+    private const string FieldCoded = "field-pair-pes.ts";
+    private static string Fixture(string name) => Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), name);
+
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    public async Task TransportStreamExportsWriteOneSamplePerFrame(string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Fixture(FieldCoded);
+        var output = Path.Combine(directory.Path, "out." + container);
+        var frames = FrameAccurateExportTests.DecodeFrames(source);
+
+        // 关键帧剪辑边剪边封装，媒体混流直接打开文件。
+        await RemuxAsync(source);
+        Check(output, Enumerable.Range(0, 75));
+        await MuxAsync(source, output, container);
+        Check(output, Enumerable.Range(0, 75));
+
+        // 智能剪辑先写成 TS 再封装：首尾重新编码为整帧，中间复制场编码画面。
+        var clip = Path.Combine(directory.Path, "clip.ts");
+        await SmartCutAsync(source, clip, frames[10], frames[60], "ts");
+        await RemuxAsync(clip);
+        Check(output, Enumerable.Range(10, 51));
+
+        Task RemuxAsync(string path) =>
+            new MediaMuxService().ExportTransportAsync(path, output, container, new MemoryStream(File.ReadAllBytes(path)), null, default);
+    }
+
+    /// <summary>来源的 MP4、MKV 已是一场一个样本时，再次导出同样合并。</summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    public async Task SourcesWithOneFieldPerSampleAreJoined(string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Path.Combine(directory.Path, "fields." + container);
+        var output = Path.Combine(directory.Path, "out." + container);
+        WriteFieldSamples(Fixture(FieldCoded), source);
+        Assert.Equal(150, Samples(source).Count);
+        var frames = FrameAccurateExportTests.DecodeFrames(source);
+
+        await SmartCutAsync(source, output, frames[10], frames[60], container);
+        Check(output, Enumerable.Range(10, 51));
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(output, [new(source, 0, null, new RemuxExportSettings
+        {
+            Container = container, ReferenceVideoIndex = 0, TimelineOriginSeconds = 0, StreamIndices = [0]
+        })]));
+        Check(output, Enumerable.Range(0, 75));
+        await MuxAsync(source, output, container);
+        Check(output, Enumerable.Range(0, 75));
+
+        using var index = MediaClipIndex.Open(source);
+        JoinerEntry[] entries = [new(source, [Range(25, 49)]), new(source, [Range(0, 24)])];
+        var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.KeyFrame, container);
+        await JoinerExportService.ExportAsync(output, entries, JoinerPrecision.KeyFrame, inspection.RequiresTranscode, approvedInspection: inspection);
+        Check(output, Enumerable.Range(25, 25).Concat(Enumerable.Range(0, 25)));
+
+        KeptRange Range(int first, int last) =>
+            new(new(index.Seconds(frames[first]), frames[first], -1), new KeptBoundary(index.Seconds(frames[last]), frames[last], -1));
+    }
+
+    /// <summary>
+    /// 两场同在一个样本、除开头外只有普通 I 帧（开放 GOP 的广播录像导出成 MP4、MKV 后就是这样）：智能剪辑仍能在 I 帧处衔接，
+    /// I 帧的第二场是 P 切片，不影响判断；重新导出后画面与顺序不变。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    public async Task JoinedFieldsAreSplicedAtOrdinaryIntraPictures(string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Path.Combine(directory.Path, "joined." + container);
+        var output = Path.Combine(directory.Path, "out." + container);
+        WriteFieldSamples(Fixture(FieldCoded), source, joined: true, convert: OrdinaryIntraPictures());
+        Assert.Equal(75, Samples(source).Count);
+        var frames = FrameAccurateExportTests.DecodeFrames(source);
+        await SmartCutAsync(source, output, frames[10], frames[60], container);
+        Check(output, Enumerable.Range(10, 51));
+        // 起点就是普通 I 帧：没有重新编码的画面，从 I 帧开始原样复制。
+        await SmartCutAsync(source, output, frames[25], frames[70], container, encodes: false);
+        Check(output, Enumerable.Range(25, 46));
+    }
+
+    /// <summary>切片前有很长的 SEI 时照样配对：切片头的位置逐场移动，依次落在包开头 4 KB 之内、跨过边界和之后。</summary>
+    [NativeMediaFact("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    public void FieldsAreJoinedWhereverTheSliceHeaderStarts()
+    {
+        using var directory = new TemporaryDirectory();
+        var output = Path.Combine(directory.Path, "out.mkv");
+        var field = 0;
+        WriteFieldSamples(Fixture(FieldCoded), output, joined: true, convert: data =>
+        {
+            var slice = VideoBitstream.SplitNals(data, 0).First(range => (data[range][0] & 0x1F) is 1 or 5).Start.Value - 4;
+            // user_data_unregistered：每 255 字节一个长度字节，内容不为 0，不需要防竞争字节。
+            var target = 4096 - 60 + field++;
+            var payload = target - slice - 7;
+            while (payload + payload / 255 > target - slice - 7)
+                payload--;
+            byte[] sei = [0, 0, 0, 1, 6, 5, .. Enumerable.Repeat((byte)255, payload / 255), (byte)(payload % 255),
+                .. Enumerable.Repeat((byte)0x55, payload), 0x80];
+            return [.. data[..slice], .. sei, .. data[slice..]];
+        });
+        Assert.Equal(75, Samples(output).Count);
+        Assert.Equal(Enumerable.Range(0, 75), FrameAccurateExportTests.DecodeNumbers(output));
+    }
+
+    /// <summary>
+    /// 把第一帧之后的 IDR 改为普通 I 帧：去掉 idr_pic_id，参考标记改为滑动窗口，此后各帧的 frame_num 连续编号。
+    /// 素材的显示顺序由 frame_num 决定（POC 类型 2），画面数据不变。
+    /// </summary>
+    private static Func<byte[], byte[]> OrdinaryIntraPictures()
+    {
+        var sets = new H264Splice.ParameterSets();
+        List<H264Splice.Mmco> mmco = [];
+        var field = 0;
+        return data =>
+        {
+            var frame = field++ / 2;
+            using var output = new MemoryStream();
+            foreach (var range in VideoBitstream.SplitNals(data, 0))
+            {
+                var nal = data[range];
+                output.Write([0, 0, 0, 1]);
+                sets.Add(nal);
+                if (frame == 0 || (nal[0] & 0x1F) is not (1 or 5))
+                {
+                    output.Write(nal);
+                    continue;
+                }
+                var rbsp = new byte[nal.Length];
+                var length = H264Splice.Unescape(nal.AsSpan(1), rbsp);
+                Assert.True(H264Splice.TryParseSlice(rbsp.AsSpan(0, length), nal[0], sets, mmco, out var header));
+                var number = frame % header.Sps.MaxFrameNum;
+                var rewritten = new byte[length + 64];
+                int size;
+                if (header.NalType == 1)
+                    size = H264Splice.RewriteSlice(rbsp.AsSpan(0, length), header, number, false, 0, null, rewritten);
+                else
+                {
+                    var end = length * 8;
+                    while ((rbsp[(end - 1) / 8] >> (7 - (end - 1) % 8) & 1) == 0)
+                        end--;
+                    var writer = new H264Splice.BitWriter(rewritten);
+                    writer.CopyBits(rbsp, 0, header.FrameNumBit);
+                    writer.WriteBits((uint)number, header.Sps.Log2MaxFrameNum);
+                    var flags = header.FrameNumBit + header.Sps.Log2MaxFrameNum;
+                    writer.CopyBits(rbsp, flags, header.AfterFieldBit - flags);
+                    writer.CopyBits(rbsp, header.AfterIdrBit, header.MarkingStart - header.AfterIdrBit);
+                    writer.WriteBits(0, 1);
+                    writer.CopyBits(rbsp, header.MarkingEnd, end - header.MarkingEnd);
+                    while (writer.Position % 8 != 0)
+                        writer.WriteBits(0, 1);
+                    size = writer.Position / 8;
+                }
+                var escaped = new byte[H264Splice.MaxEscapedLength(size)];
+                output.WriteByte((byte)(nal[0] & 0xE0 | 1));
+                output.Write(escaped, 0, H264Splice.Escape(rewritten.AsSpan(0, size), escaped));
+            }
+            return output.ToArray();
+        };
+    }
+
+    /// <summary>录像断开处只剩一场时单独成为样本，不与后面另一帧的场接在一起，此后各帧照常配对。</summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    public async Task UnpairedFieldStaysOnItsOwn(string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Fixture(FieldCoded);
+        var data = File.ReadAllBytes(source);
+        long[] positions;
+        using (var input = FormatContext.OpenInputUrl(source))
+        {
+            input.LoadStreamInfo();
+            positions = input.ReadPackets().Where(packet => (packet.Flags & ffmpeg.AV_PKT_FLAG_KEY) != 0).Select(packet => packet.Position).ToArray();
+        }
+        // 第二个关键帧只留下第一场开头的几个 TS 包，之后接上第三个关键帧。
+        var broken = Path.Combine(directory.Path, "broken.ts");
+        File.WriteAllBytes(broken, [.. data[..(int)(positions[1] + 188 * 4)], .. data[(int)positions[2]..]]);
+        var output = Path.Combine(directory.Path, "out." + container);
+        await new MediaMuxService().ExportTransportAsync(broken, output, container, new MemoryStream(File.ReadAllBytes(broken)), null, default);
+        Assert.Equal(25 + 1 + 25, Samples(output).Count);
+        var numbers = FrameAccurateExportTests.Decode(output, out _).Select(frame => frame.Number).ToArray();
+        Assert.Equal(Enumerable.Range(0, 25), numbers[..25]);
+        Assert.Equal(Enumerable.Range(50, 25), numbers[^25..]);
+    }
+
+    /// <summary>录像中途由逐行变为场编码：码流中换了参数集之后开始配对，此前的画面不变。</summary>
+    [NativeMediaFact("frameaccurate", requiredFiles: new[] { "h264.ts", FieldCoded })]
+    public void FieldsAreJoinedAfterTheStreamTurnsInterlaced()
+    {
+        using var directory = new TemporaryDirectory();
+        var output = Path.Combine(directory.Path, "out.mkv");
+        WriteFieldSamples(Fixture(FieldCoded), output, Fixture("h264.ts"), 20, joined: true);
+        var samples = Samples(output);
+        Assert.Equal(20 + 75, samples.Count);
+        // 逐行画面间隔 20 毫秒，此后一帧两场共 40 毫秒。
+        Assert.All(samples.Zip(samples.Skip(1)).Select((pair, index) => (Step: pair.Second.Pts - pair.First.Pts, index)),
+            item => Assert.Equal(item.index < 20 ? 0.02 : 0.04, item.Step, 6));
+    }
+
+    /// <summary>逐行、MBAFF 的 H.264 与其他编码：样本与来源的包一一对应，画面数据与时间不变。</summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("h264.mp4")]
+    [InlineData("h264.mkv")]
+    [InlineData("h264.ts")]
+    [InlineData("interlaced.ts")]
+    [InlineData("gradual-refresh-mbaff.ts")]
+    [InlineData("hevc-cra.ts")]
+    [InlineData("mpeg2.ts")]
+    public async Task OtherPicturesKeepTheirSamples(string name)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Fixture(name);
+        var media = await new MediaMuxService().ProbeAsync(source);
+        var video = media.Streams.First(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO);
+        var output = Path.Combine(directory.Path, "out.mkv");
+        await new MediaMuxService().ExportAsync(new(output, "mkv", [new(media, video, "eng", "", 0, true, false)]));
+        var expected = Samples(source);
+        var actual = Samples(output);
+        Assert.Equal(expected.Select(sample => sample.Key), actual.Select(sample => sample.Key));
+        Assert.All(expected.Zip(actual), pair =>
+            Assert.Equal(pair.First.Pts - expected[0].Pts, pair.Second.Pts - actual[0].Pts, 0.0021));
+        Assert.Equal(Pictures(source), Pictures(output));
+    }
+
+    private static async Task SmartCutAsync(string source, string output, long start, long end, string container, bool encodes = true)
+    {
+        var settings = FrameAccurateExportTests.Settings(source);
+        settings.Container = container;
+        var service = new FrameAccurateExportService();
+        await service.ExportAsync(new FrameAccurateExportRequest(output, [new FrameAccurateExportSegment(source, start, end, settings)]));
+        var report = Assert.Single(service.Reports);
+        Assert.Equal(encodes, report.EncodedFrames > 0);
+        Assert.True(report.CopiedPackets > 0);
+    }
+
+    private static async Task MuxAsync(string source, string output, string container)
+    {
+        var media = await new MediaMuxService().ProbeAsync(source);
+        await new MediaMuxService().ExportAsync(new(output, container, [new(media, media.Streams[0], "eng", "", 0, true, false)]));
+    }
+
+    /// <summary>输出的画面与顺序正确，每帧一个样本，间隔固定，末帧显示完整的一帧；MKV 的时间基为毫秒，40 毫秒没有取整误差。</summary>
+    private static void Check(string output, IEnumerable<int> numbers)
+    {
+        var expected = numbers.ToArray();
+        Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(output));
+        var samples = Samples(output);
+        Assert.Equal(expected.Length, samples.Count);
+        Assert.All(samples.Zip(samples.Skip(1)), pair => Assert.Equal(0.04, pair.Second.Dts - pair.First.Dts, 6));
+        Assert.Equal(0.04, samples[^1].Duration, 6);
+        File.Delete(output);
+    }
+
+    /// <summary>
+    /// 把每个包（一场）按 20 毫秒的间隔写成一个样本；给出 <paramref name="leading"/> 时先写它开头的若干包，参数集也取自它。
+    /// <paramref name="joined"/> 为 true 时经 <see cref="H264FieldPairWriter"/> 写出；<paramref name="convert"/> 改写每个包的数据。
+    /// </summary>
+    private static unsafe void WriteFieldSamples(string source, string target, string? leading = null, int leadingCount = 0,
+        bool joined = false, Func<byte[], byte[]>? convert = null)
+    {
+        using var first = FormatContext.OpenInputUrl(leading ?? source);
+        first.LoadStreamInfo();
+        AVStream* video = first.GetVideoStream();
+        AVFormatContext* output = null;
+        FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, null!, target));
+        try
+        {
+            var stream = FF.avformat_new_stream(output, null);
+            FFmpegException.Check(FF.avcodec_parameters_copy(stream->codecpar, video->codecpar));
+            stream->codecpar->codec_tag = 0;
+            var milliseconds = new AVRational { num = 1, den = 1000 };
+            stream->time_base = milliseconds;
+            // MKV 按帧率写默认时长，读取时即为每个样本的时长。
+            stream->avg_frame_rate = new AVRational { num = joined ? 25 : 50, den = 1 };
+            FFmpegException.Check(FF.avio_open2(&output->pb, target, 2, null, null));
+            FFmpegException.Check(FF.avformat_write_header(output, null));
+            using var writer = new H264FieldPairWriter(output, joined ? "mkv" : "ts");
+            var field = 0L;
+            if (leading is not null)
+            {
+                foreach (var packet in first.ReadPackets().Where(packet => packet.StreamIndex == video->index).Take(leadingCount))
+                    Write(packet);
+                using var input = FormatContext.OpenInputUrl(source);
+                input.LoadStreamInfo();
+                foreach (var packet in input.ReadPackets())
+                    Write(packet);
+            }
+            else
+                foreach (var packet in first.ReadPackets())
+                    Write(packet);
+            writer.Flush();
+            FFmpegException.Check(FF.av_write_trailer(output));
+
+            void Write(AVPacket* raw)
+            {
+                using var converted = new Packet();
+                if (convert is not null)
+                {
+                    var data = convert(new ReadOnlySpan<byte>(raw->data, raw->size).ToArray());
+                    AVPacket* replacement = converted;
+                    FFmpegException.Check(FF.av_new_packet(replacement, data.Length));
+                    FFmpegException.Check(FF.av_packet_copy_props(replacement, raw));
+                    data.CopyTo(new Span<byte>(replacement->data, data.Length));
+                    raw = replacement;
+                }
+                raw->pts = raw->dts = MediaTime.Rescale(20 * field++, milliseconds, stream->time_base);
+                raw->duration = MediaTime.Rescale(20, milliseconds, stream->time_base);
+                raw->stream_index = 0;
+                raw->pos = -1;
+                writer.Write(raw);
+            }
+        }
+        finally
+        {
+            FF.avio_closep(&output->pb);
+            FF.avformat_free_context(output);
+        }
+    }
+
+    private sealed record Sample(double Pts, double Dts, double Duration, bool Key);
+
+    private static unsafe List<Sample> Samples(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        var unit = stream->time_base.num / (double)stream->time_base.den;
+        var result = new List<Sample>();
+        foreach (var packet in input.ReadPackets())
+        {
+            AVPacket* raw = packet;
+            if (raw->stream_index == stream->index)
+                result.Add(new(raw->pts * unit, raw->dts * unit, raw->duration * unit, (raw->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0));
+        }
+        return result;
+    }
+
+    /// <summary>每个样本中各切片数据的哈希，与封装使用起始码还是长度前缀无关。</summary>
+    private static unsafe List<string> Pictures(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        var codec = stream->codecpar->codec_id;
+        var hevc = codec == AVCodecID.AV_CODEC_ID_HEVC;
+        var lengthSize = codec == AVCodecID.AV_CODEC_ID_MPEG2VIDEO ? 0 : VideoBitstream.ReadParameterSets(
+            new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size), hevc, []);
+        var result = new List<string>();
+        foreach (var packet in input.ReadPackets())
+        {
+            if (packet.StreamIndex != stream->index)
+                continue;
+            AVPacket* raw = packet;
+            var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var range in VideoBitstream.EnumerateNals(data, lengthSize))
+                hash.AppendData(data[range]);
+            result.Add(Convert.ToHexString(hash.GetHashAndReset()));
+        }
+        return result;
+    }
+
+    private sealed class TemporaryDirectory : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "tscutter-field-test-" + Guid.NewGuid().ToString("N"));
+        public TemporaryDirectory() => Directory.CreateDirectory(Path);
+        public void Dispose() => Directory.Delete(Path, true);
+    }
+}

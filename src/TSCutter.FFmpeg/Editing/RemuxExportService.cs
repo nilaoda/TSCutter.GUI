@@ -157,6 +157,7 @@ internal sealed unsafe class RemuxExportService
         AVFormatContext* output = null;
         M2tsAvioWriteContext? avioWriter = null;
         IVideoPacketConverter?[] converters = [];
+        H264FieldPairWriter? writer = null;
         TransportStreamMuxer? muxer = null;
         AVIOInterruptCB_callback interrupt = _ => token.IsCancellationRequested ? 1 : 0;
         var access = MediaFileAccessHost.Current;
@@ -280,6 +281,7 @@ internal sealed unsafe class RemuxExportService
             double offset = 0;
             long bytes = 0;
             var subtitleOrder = new long[first.Streams.Length];
+            writer = new H264FieldPairWriter(output, first.Segment.Settings.Container);
             for (var segmentIndex = 0; segmentIndex < prepared.Count; segmentIndex++)
             {
                 var item = prepared[segmentIndex];
@@ -289,7 +291,7 @@ internal sealed unsafe class RemuxExportService
                 // 写出起点之后的数据包时读取已经结束；跨越起点的字幕可能很早就写出，时间为 0，不算。
                 using var notice = SubtitleLookbackNotice.Begin(item.Streams.Any(index =>
                     item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE) ? lookback : null);
-                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, muxer, token, (time, size) =>
+                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, muxer, writer, token, (time, size) =>
                 {
                     if (time > 0)
                         notice?.Dispose();
@@ -367,6 +369,7 @@ internal sealed unsafe class RemuxExportService
             }
             foreach (var converter in converters)
                 converter?.Dispose();
+            writer?.Dispose();
             foreach (var item in prepared) item.Input.Dispose();
             if (temporaryOwned)
                 access.DiscardOutput(temporary);
@@ -1140,6 +1143,7 @@ internal sealed unsafe class RemuxExportService
 
     private static double CopyPackets(AVFormatContext* output, PreparedSegment item, double offset, long[] lastDts,
         bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, IVideoPacketConverter?[] converters, TransportStreamMuxer? muxer,
+        H264FieldPairWriter writer,
         CancellationToken token, Action<double, int> report, JoinerTranscodeService? normalizer)
     {
         var pgs = ReadPgsPreroll(item, token);
@@ -1488,7 +1492,7 @@ internal sealed unsafe class RemuxExportService
             if (muxer is not null)
                 Mux(muxer, converted);
             else
-                FFmpegException.Check(FF.av_interleaved_write_frame(output, converted));
+                writer.Write(converted);
             packetsWritten[index]++;
             needsTimestampBoundaryCheck[index] = false;
             // DVD 的短 GOP 可能在下一关键包之后才输出前导画面，始终读到显示时间更晚的画面为止。
@@ -1504,6 +1508,7 @@ internal sealed unsafe class RemuxExportService
             }
             report(Math.Clamp(pts - item.Start, 0, item.End - item.Start), size);
         }
+        writer.Flush();
         for (var i = 0; i < item.Streams.Length; i++)
         {
             var stream = rawInput->streams[item.Streams[i]];
