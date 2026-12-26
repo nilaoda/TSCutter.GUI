@@ -241,23 +241,31 @@ public sealed class KeyFrameStripParallelTests
         }, CancellationToken.None);
     }
 
-    /// <summary>FFmpeg 自带的 AV1 解码器只能配合硬件加速；软解候选中它排在 libdav1d/libaom-av1 之后。</summary>
+    /// <summary>AV1 软解候选先用 libdav1d；FFmpeg 自带的 AV1 解码器只能配合硬件加速，排在最后。其他编码保持倒序。</summary>
     [NativeMediaFact]
     public void HardwareOnlyAv1DecoderIsTriedLastForSoftwareDecoding()
     {
         var decoders = Codec.FindDecoders(AVCodecID.AV_CODEC_ID_AV1).Where(decoder => !decoder.Name.Contains('_')).ToList();
         Assert.All(decoders, decoder => Assert.Equal(decoder.Name == "av1", decoder.RequiresHardwareAcceleration));
         Assert.All(Codec.FindDecoders(AVCodecID.AV_CODEC_ID_H264), decoder => Assert.False(decoder.RequiresHardwareAcceleration));
-        // 不打开文件，只检查候选顺序：原有的倒序中 FFmpeg 自带的 av1 排在最前，修正后必须排到最后。
+        // 不打开文件，只检查候选顺序。
         var video = new VideoInstance("unused.mp4");
-        typeof(VideoInstance).GetField("softwareDecoders", Private)!.SetValue(video, decoders);
-        var candidates = ((IEnumerable<Codec>)typeof(VideoInstance).GetProperty("SoftwareDecoderCandidates", Private)!
-            .GetValue(video)!).Select(decoder => decoder.Name).ToList();
+        List<string> Candidates(IReadOnlyList<Codec> available)
+        {
+            typeof(VideoInstance).GetField("softwareDecoders", Private)!.SetValue(video, available.ToList());
+            return ((IEnumerable<Codec>)typeof(VideoInstance).GetProperty("SoftwareDecoderCandidates", Private)!
+                .GetValue(video)!).Select(decoder => decoder.Name).ToList();
+        }
+        var candidates = Candidates(decoders);
         Assert.Equal(decoders.Count, candidates.Count);
         if (decoders.Any(decoder => decoder.Name == "av1"))
             Assert.Equal("av1", candidates[^1]);
         if (decoders.Count > 1)
             Assert.NotEqual("av1", candidates[0]);
+        if (decoders.Any(decoder => decoder.Name == "libdav1d"))
+            Assert.Equal("libdav1d", candidates[0]);
+        var vp9 = Codec.FindDecoders(AVCodecID.AV_CODEC_ID_VP9);
+        Assert.Equal(vp9.Select(decoder => decoder.Name).Reverse(), Candidates(vp9));
     }
 
     private static async Task<KeyFrameStripRange> ReadAsync(KeyFrameStripService service, double target, int count,
