@@ -189,6 +189,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private bool firstFrameTimestampResolved;
     private long maxPts;
     private long currentKeyFramePts;
+    private bool hasDecodedFrame;
     private long keyFrameGap;
     private long lastSeekPts;
     private long recoveryPrerollPts;
@@ -720,7 +721,17 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 try
                 {
                     replacement.LoadStreamInfo();
-                    replacement.SeekFrame(pts, videoStreamIndex, flag);
+                    try
+                    {
+                        replacement.SeekFrame(pts, videoStreamIndex, flag);
+                    }
+                    catch (FFmpegException)
+                    {
+                        // 标题结尾附近及之后不能向后定位，改从结尾之前读起。
+                        activeReadDeadline!.ThrowIfInterrupted();
+                        flag = AVSEEK_FLAG.Backward;
+                        replacement.SeekFrame(Math.Min(pts, maxPts), videoStreamIndex, flag);
+                    }
                 }
                 catch
                 {
@@ -730,6 +741,13 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 inFc.Dispose();
                 inFc = replacement;
                 inVideoStream = inFc.Streams[videoStreamIndex];
+            }
+            catch (FFmpegException) when (Disc is null)
+            {
+                // 晚于最后一个关键帧的位置，MP4、MKV 等格式向后找不到关键帧就会失败：改取另一方向最近的关键帧。
+                activeReadDeadline!.ThrowIfInterrupted();
+                flag ^= AVSEEK_FLAG.Backward;
+                inFc.SeekFrame(pts, videoStreamIndex, flag);
             }
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(pts, flag);
@@ -991,7 +1009,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 cancellationToken,
                 maxWidth,
                 maxHeight,
-                requireForwardAfterAnchor: isNavigation && count > 0 && Disc?.Kind == DiscKind.Dvd);
+                requireForwardAfterAnchor: isNavigation && count > 0 && Disc?.Kind == DiscKind.Dvd,
+                stepAnchorPts: isNavigation && count > 0 && hasDecodedFrame ? anchorPts : null);
         }
         catch (HardwareDecodeException exception)
         {
@@ -1095,6 +1114,36 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         throw new InvalidOperationException("Unable to locate the previous keyframe.");
     }
 
+    /// <summary>
+    /// 往后跳读到了文件尾：从锚点重新向后数，取其后第 <paramref name="count"/> 个关键帧，不足时取最后一个；
+    /// 锚点之后没有关键帧时取锚点处或之前最近的一个。选中的关键帧无法单独解码时返回 null。
+    /// </summary>
+    private DecodeResult? DecodeFollowingKeyFrame(int count, long anchorPts, CancellationToken token)
+    {
+        long? selected = null;
+        var scanMode = isSearchScan;
+        try
+        {
+            isSearchScan = true;
+            // 与精确定位相同，提前预读：TS 可能落到目标之后。
+            Seek(anchorPts - Math.Max(1, keyFrameGap * 2), AVSEEK_FLAG.Backward);
+            while (count > 0 && DecodeNextSearchFrame(320, 180, token) is { } frame)
+            {
+                frame.BitmapLease?.Dispose();
+                if (frame.BitmapLease is null)
+                    frame.Bitmap?.Dispose();
+                frame.GpuFrame?.Dispose();
+                if (frame.FramePts <= selected)
+                    continue;
+                selected = frame.FramePts;
+                if (selected > anchorPts)
+                    count--;
+            }
+        }
+        finally { isSearchScan = scanMode; }
+        return DecodeKeyFrameAtPts(selected ?? anchorPts, token);
+    }
+
     private DecodeResult DecodeWithFullPacketFallback(
         int count, long anchorPts, bool isNavigation,
         CancellationToken cancellationToken, int maxWidth, int maxHeight,
@@ -1140,7 +1189,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 cancellationToken: cancellationToken,
                 maxWidth: maxWidth,
                 maxHeight: maxHeight,
-                requireForwardAfterAnchor: count >= 0);
+                requireForwardAfterAnchor: count >= 0,
+                stepAnchorPts: isNavigation && count > 0 && hasDecodedFrame ? anchorPts : null);
         }
     }
 
@@ -1152,7 +1202,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         CancellationToken cancellationToken,
         int maxWidth,
         int maxHeight,
-        bool requireForwardAfterAnchor = false)
+        bool requireForwardAfterAnchor = false,
+        long? stepAnchorPts = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var failureCount = 0;
@@ -1174,7 +1225,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (applyInitialSeek && count > 1)
         {
             var targetPts = Math.Min(maxPts, currentKeyFramePts + gap * count - gap / 2);
+            // DVD 不能定位到标题结尾，超出时直接从锚点往后数。
+            if (targetPts == maxPts && Disc?.Kind == DiscKind.Dvd && stepAnchorPts is { } anchor
+                && DecodeFollowingKeyFrame(count, anchor, cancellationToken) is { } lastKeyFrame)
+                return lastKeyFrame;
             Seek(targetPts);
+        }
+
+        // 上次取到画面后，解码器中可能还有已解出的后续关键帧，先取完再读新的包，否则会漏掉它们。
+        while (DecodePacket(null, cancellationToken, maxWidth, maxHeight, receiveOnly: true) is { } pending)
+        {
+            if (AcceptOrDispose(pending))
+                return pending;
         }
 
         foreach (var packet in inFc.ReadPackets())
@@ -1196,23 +1258,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             // PositionInFile = packet.Position;
             // Console.WriteLine($"Current packet positon: {packet.Position}");
 
-            var result = DecodeKeyFramePacket(packet, cancellationToken, maxWidth, maxHeight);
+            var result = DecodeKeyFramePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
             if (result != null)
             {
-                if (IsDecodedFrameAtRequestedSide(
-                        backward,
-                        requireForwardAfterAnchor,
-                        currentKeyFramePts,
-                        anchorPts))
-                {
+                if (AcceptOrDispose(result))
                     return result;
-                }
-
-                Console.WriteLine($"Skip[SameOrLaterFrame] keyFrame: {currentKeyFramePts}, anchorPts: {anchorPts}");
-                result.BitmapLease?.Dispose();
-                if (result.BitmapLease is null)
-                    result.Bitmap?.Dispose();
-                result.GpuFrame?.Dispose();
                 if (backward)
                     break;
                 continue;
@@ -1232,21 +1282,23 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         }
 
         activeReadDeadline?.ThrowIfInterrupted();
-        var delayedResult = DecodePacket(null, cancellationToken, maxWidth, maxHeight);
-        if (delayedResult is not null)
+        // 文件尾可能还有几个关键帧没有输出，取第一个合适的，其余留给下次。
+        for (var delayed = DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
+             delayed is not null; delayed = DecodePacket(null, cancellationToken, maxWidth, maxHeight, receiveOnly: true))
         {
-            if (IsDecodedFrameAtRequestedSide(backward, requireForwardAfterAnchor, currentKeyFramePts, anchorPts))
-                return delayedResult;
-            delayedResult.BitmapLease?.Dispose();
-            if (delayedResult.BitmapLease is null) delayedResult.Bitmap?.Dispose();
-            delayedResult.GpuFrame?.Dispose();
+            if (AcceptOrDispose(delayed))
+                return delayed;
         }
+        var endSeekPts = lastSeekPts;
+        if (stepAnchorPts is { } stepAnchor && DecodeFollowingKeyFrame(count, stepAnchor, cancellationToken) is { } following)
+            return following;
         // 没找到合适的关键帧，稍微向前 seek 后重试。
-        if (!AudioMode && lastSeekPts - 1000 < SeekFloorPts)
+        if (!AudioMode && endSeekPts - 1000 < SeekFloorPts)
             throw new Exception("Decode Failed!");
 
-        var retryStep = backward ? keyFrameGap : keyFrameGap / 2;
-        var retryPts = lastSeekPts - retryStep;
+        // 片尾可能有很长一段没有关键帧：多次重试仍未遇到时逐渐加大步长。
+        var retryStep = backward ? keyFrameGap : (keyFrameGap / 2) << (retryCount / 16);
+        var retryPts = endSeekPts - retryStep;
         // 向前跳的目标落在时间戳跳变的空白里时，按时间重试只会一直落回跳变之后，直到报解码失败：
         // 改为定位到跳变之前的最后一个关键帧，即不晚于目标的关键帧。
         if (backward && FindKeyPacketBeforeGap(retryPts, cancellationToken) is { } beforeGap)
@@ -1262,6 +1314,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             maxWidth: maxWidth,
             maxHeight: maxHeight,
             requireForwardAfterAnchor: requireForwardAfterAnchor);
+
+        bool AcceptOrDispose(DecodeResult result)
+        {
+            if (IsDecodedFrameAtRequestedSide(backward, requireForwardAfterAnchor, currentKeyFramePts, anchorPts))
+                return true;
+            Console.WriteLine($"Skip[SameOrLaterFrame] keyFrame: {currentKeyFramePts}, anchorPts: {anchorPts}");
+            result.BitmapLease?.Dispose();
+            if (result.BitmapLease is null)
+                result.Bitmap?.Dispose();
+            result.GpuFrame?.Dispose();
+            return false;
+        }
     }
 
     internal static long ResolveHardwareFallbackSeekPts(
@@ -1779,6 +1843,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 if (exactFrameFilter is { } filter && !filter(pts))
                     continue;
                 currentKeyFramePts = pts;
+                hasDecodedFrame = true;
                 if (!isSearchScan)
                     Console.WriteLine($"Current keyFrame: {pts}");
                 // 延迟输出的帧不一定属于本次输入包；来源未知时保留 -1，避免剪错位置。

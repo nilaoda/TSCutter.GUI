@@ -69,7 +69,11 @@ public unsafe class FormatContext : SafeHandle
         ResetPacketAnchors();
         if (aviPackets is not null && (flags & AVSEEK_FLAG.Byte) == 0)
             timestamp = aviPackets.SeekTarget(timestamp, streamIndex);
-        FFmpegException.Check(FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags));
+        var result = FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags);
+        // 目标早于首个关键帧时，FLV 会定位失败，其他格式则落到首个关键帧：改为向后取，结果与其他格式相同。
+        if (result < 0 && (flags & AVSEEK_FLAG.Backward) != 0 && InputFormat?.Name is "flv" or "live_flv")
+            result = FF.av_seek_frame(Raw, streamIndex, timestamp, (int)(flags & ~AVSEEK_FLAG.Backward));
+        FFmpegException.Check(result);
     }
 
     /// <summary>由外部补全参数的音轨。</summary>

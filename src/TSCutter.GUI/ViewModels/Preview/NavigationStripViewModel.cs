@@ -186,7 +186,7 @@ public sealed partial class NavigationStripViewModel : ObservableObject
                         break;
                 }
                 else
-                    await preview.DrawNextFrameAsync(count, clampAtEnd: true);
+                    await preview.DrawNextFrameAsync(count);
             }
         }
         finally
@@ -215,7 +215,7 @@ public sealed partial class NavigationStripViewModel : ObservableObject
         await preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(target));
         var moved = seconds > 0 ? preview.Frame.Pts > before : preview.Frame.Pts < before;
         if (!moved)
-            await preview.DrawNextFrameAsync(Math.Sign(seconds), clampAtEnd: true);
+            await preview.DrawNextFrameAsync(Math.Sign(seconds));
         return preview.Frame.Pts != before;
     }
 

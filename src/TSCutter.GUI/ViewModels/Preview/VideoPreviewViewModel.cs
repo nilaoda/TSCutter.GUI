@@ -357,7 +357,7 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
     [RelayCommand]
     private async Task Next20GopClickAsync() => await DrawNextFrameAsync(20);
 
-    public async Task DrawNextFrameAsync(int count = 1, bool clampAtEnd = false)
+    public async Task DrawNextFrameAsync(int count = 1)
     {
         // 预览成片时按接缝移动，不逐个关键帧走进不输出的部分。
         if (!IsInitialized || IsDecoding || ResultPreview.IsActive) return;
@@ -366,7 +366,7 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
             Strip.KeyFrames.PreviewStep(count);
         try
         {
-            await RunDecodeAsync(() => DrawNextFrameCoreAsync(count, clampAtEnd: clampAtEnd));
+            await RunDecodeAsync(() => DrawNextFrameCoreAsync(count));
         }
         finally
         {
@@ -375,14 +375,13 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
         }
     }
 
-    internal async Task DrawNextFrameCoreAsync(int count = 1, bool propagateFailure = false, bool clampAtEnd = false)
+    internal async Task DrawNextFrameCoreAsync(int count = 1, bool propagateFailure = false)
     {
         try
         {
             DecodeCost = 0;
             var stopwatch = Stopwatch.StartNew();
             var instance = Video!;
-            var anchorPts = Frame.Pts;
             DecodeResult decodeResult;
             if (IsPlaybackFrame)
             {
@@ -402,13 +401,6 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
             }
             else
                 decodeResult = await instance.DecodeNextFrameAsync(count);
-            // 超出片尾后解码器可能回退到更早的关键帧；滚轮应停在最后关键帧，避免回跳。
-            if (clampAtEnd && count > 0 && decodeResult.FramePts <= anchorPts && ReferenceEquals(instance, Video))
-            {
-                DisposeResult(decodeResult);
-                decodeResult = await instance.DecodeKeyFrameAtOrBeforePtsAsync(instance.SecondsToPts(DurationMax))
-                    ?? throw new InvalidOperationException(LocalizationManager.Instance.String_Navigate_FrameStepFailed);
-            }
             if (!ReferenceEquals(instance, Video))
             {
                 DisposeResult(decodeResult);
