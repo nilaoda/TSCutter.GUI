@@ -17,6 +17,16 @@ public readonly unsafe struct Codec
     /// 软解应优先使用 libdav1d/libaom-av1，只有别无选择时才尝试它。
     /// </summary>
     public bool RequiresHardwareAcceleration => raw->id == AVCodecID.AV_CODEC_ID_AV1 && Name == "av1";
+    /// <summary>
+    /// 软解候选的先后，数值小的先试：AV1 先用 libdav1d，再用较慢的 libaom-av1，必须配合硬件加速的解码器最后；
+    /// 其他编码的候选数值相同，稳定排序后保持调用方原有的顺序。
+    /// </summary>
+    public int SoftwareDecodingOrder => raw->id != AVCodecID.AV_CODEC_ID_AV1 ? 1 : Name switch
+    {
+        "libdav1d" => 0,
+        "av1" => 2,
+        _ => 1
+    };
     public static implicit operator AVCodec*(Codec codec) => codec.raw;
     public static Codec FindDecoderById(AVCodecID id)
     {

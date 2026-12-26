@@ -79,7 +79,8 @@ class GraphicsSdkTests(unittest.TestCase):
             self.save(sdk, manifest)
             ffmpeg = root / "ffmpeg"
             (ffmpeg / "lib").mkdir(parents=True)
-            for name in ("fontconfig", "freetype", "expat"):
+            # FFmpeg 自带的 zlib 符号带前缀，图形库仍要链接系统的 libz。
+            for name in ("fontconfig", "freetype", "expat", "z"):
                 (ffmpeg / "lib" / f"lib{name}.a").touch()
             system = root / "musl-system-libs"
             system.mkdir()

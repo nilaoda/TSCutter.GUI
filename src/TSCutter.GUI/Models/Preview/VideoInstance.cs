@@ -471,9 +471,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         lock (decoderSync) IsHardwareDecodingAvailable = false;
     }
 
-    /// <summary>软解候选顺序：保持原有的倒序优先级，只把必须配合硬件加速的解码器放到最后。</summary>
+    /// <summary>软解候选顺序：保持原有的倒序优先级，只有 AV1 按 <see cref="Codec.SoftwareDecodingOrder"/> 调整。</summary>
     private IEnumerable<Codec> SoftwareDecoderCandidates => softwareDecoders.AsEnumerable().Reverse()
-        .OrderBy(codec => codec.RequiresHardwareAcceleration);
+        .OrderBy(codec => codec.SoftwareDecodingOrder);
 
     private bool TryOpenSoftwareDecoder(bool fullPacketDecoding = false)
     {

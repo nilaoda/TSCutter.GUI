@@ -26,6 +26,22 @@ CLI_SECTIONS = [
     "libaom 3.15.3/LICENSE",
     "libaom 3.15.3/PATENTS",
     "Opus 1.6.1/COPYING",
+    "libaom 3.15.3; SVT-AV1 4.3.0/third_party/fastfeat/LICENSE",
+    "libaom 3.15.3; SVT-AV1 4.3.0: vector",
+    "SVT-AV1 4.3.0/LICENSE.md",
+    "SVT-AV1 4.3.0/LICENSE-BSD2.md",
+    "SVT-AV1 4.3.0/PATENTS.md",
+    "dav1d 1.5.5/COPYING",
+    "LAME 4.1",
+    "uavs3d/COPYING",
+    "davs2-10bit/COPYING",
+    "zlib 1.3.2/LICENSE",
+]
+# 硬件编解码接口；全静态的 Linux 版不含硬件编解码，不附带。
+CLI_HARDWARE_SECTIONS = [
+    "NVIDIA codec headers 12.1.14.1",
+    "AMD AMF headers 1.5.3/LICENSE.txt",
+    "Intel libvpl 2.18.0/LICENSE",
 ]
 # Linux 版另外静态链入 Fontconfig、Expat 和 OpenSSL；musl 的许可在 .NET 运行时的第三方声明中。
 CLI_LINUX_SECTIONS = [
@@ -81,7 +97,7 @@ def pick_sections(path, titles):
 
 def cli_notices(repository, linux):
     sections = pick_sections(repository / "THIRD_PARTY_LICENSES.txt",
-                             CLI_SECTIONS + (CLI_LINUX_SECTIONS if linux else []))
+                             CLI_SECTIONS + (CLI_LINUX_SECTIONS if linux else CLI_HARDWARE_SECTIONS))
     if linux:
         sections += pick_sections(repository / "tools/musl-static/THIRD_PARTY_LICENSES.txt", CLI_LINUX_MUSL_SECTIONS)
     # 命令行自带的段落全部附带。
