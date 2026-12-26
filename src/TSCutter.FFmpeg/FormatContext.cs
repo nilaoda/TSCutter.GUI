@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.Core.TransportStream.Analysis;
+using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
 using TSCutter.Core.TransportStream.Packets;
 
@@ -26,6 +27,8 @@ public unsafe class FormatContext : SafeHandle
     private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
     private AviPacketReader? aviPackets;
     private Dictionary<int, CompletedAudio>? completedAudio;
+    private long[]? checkedDts;
+    private bool readingFlv;
     private bool readingPackets;
     private AVFormatContext* Raw => (AVFormatContext*)handle;
     public IReadOnlyList<MediaStream> Streams { get; private set; } = [];
@@ -35,6 +38,7 @@ public unsafe class FormatContext : SafeHandle
     public AVIOContext* Pb => Raw->pb;
     public InputFormatInfo? InputFormat => Raw->iformat == null ? null
         : new InputFormatInfo(Marshal.PtrToStringUTF8((IntPtr)Raw->iformat->name) ?? "");
+    internal bool IsFlv => InputFormat?.Name is "flv" or "live_flv";
 
     public static FormatContext OpenInputUrl(string path)
         => Media.MediaInputFile.Open(path, static () => false);
@@ -51,6 +55,9 @@ public unsafe class FormatContext : SafeHandle
         if (Raw->nb_programs == 0 && InputFormat?.Name == "mpegts")
             Raw->probesize = Math.Max(Raw->probesize, TsStreamAnalyzeOptions.StandardProbeBytes);
         FFmpegException.Check(FF.avformat_find_stream_info(Raw, null));
+        readingFlv = IsFlv;
+        for (var i = 0; readingFlv && i < Raw->nb_streams; i++)
+            ClearInvalidMatrix(Raw->streams[i]);
         CompleteStreamInfo();
         aviPackets ??= AviPacketReader.Create(this);
         var streams = new MediaStream[Raw->nb_streams];
@@ -71,7 +78,7 @@ public unsafe class FormatContext : SafeHandle
             timestamp = aviPackets.SeekTarget(timestamp, streamIndex);
         var result = FF.av_seek_frame(Raw, streamIndex, timestamp, (int)flags);
         // 目标早于首个关键帧时，FLV 会定位失败，其他格式则落到首个关键帧：改为向后取，结果与其他格式相同。
-        if (result < 0 && (flags & AVSEEK_FLAG.Backward) != 0 && InputFormat?.Name is "flv" or "live_flv")
+        if (result < 0 && (flags & AVSEEK_FLAG.Backward) != 0 && IsFlv)
             result = FF.av_seek_frame(Raw, streamIndex, timestamp, (int)(flags & ~AVSEEK_FLAG.Backward));
         FFmpegException.Check(result);
     }
@@ -143,8 +150,69 @@ public unsafe class FormatContext : SafeHandle
         return (long)Math.Round(samples * (double)timeBase.den / ((double)rates[frame[2] >> 2 & 15] * timeBase.num));
     }
 
+    /// <summary>
+    /// 之后读到的时间戳往回退时抛出 <see cref="SourceTimestampException"/>，编码配置改变时抛出
+    /// <see cref="SourceConfigurationException"/>。用于导出 FLV：直播断流重连后时间戳可能重新开始，照常读取会写出时间来回跳的文件。
+    /// 其他格式不检查。
+    /// </summary>
+    internal void RequireContinuousTimestamps()
+    {
+        if (IsFlv)
+            checkedDts = [];
+    }
+
+    /// <summary>
+    /// FLV 的颜色信息没有写矩阵时，解复用器给出 0，即 RGB。YUV 画面不可能使用它，按未标明处理；
+    /// 否则画面颜色会算错，重新编码的画面也会带上错误的标记。
+    /// </summary>
+    private static void ClearInvalidMatrix(AVStream* stream)
+    {
+        var parameters = stream->codecpar;
+        if (parameters->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO || parameters->color_space != AVColorSpace.AVCOL_SPC_RGB)
+            return;
+        var format = FF.av_pix_fmt_desc_get((AVPixelFormat)parameters->format);
+        if (format != null && (format->flags & ffmpeg.AV_PIX_FMT_FLAG_RGB) == 0)
+            parameters->color_space = AVColorSpace.AVCOL_SPC_UNSPECIFIED;
+    }
+
+    /// <summary>
+    /// 直播录像会反复写入编码配置，解复用器每次都附在下一个包上。与已有的配置相同时去掉：MKV 封装器收到后会改写文件头，写坏音轨信息。
+    /// 不同时说明画面或声音的参数中途改变，导出时停止。
+    /// </summary>
+    private void CheckConfiguration(AVPacket* packet)
+    {
+        if (packet->side_data_elems != 1 || packet->side_data[0].type != AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA)
+            return;
+        var parameters = Raw->streams[packet->stream_index]->codecpar;
+        if (new ReadOnlySpan<byte>(packet->side_data[0].data, (int)packet->side_data[0].size).SequenceEqual(
+                new ReadOnlySpan<byte>(parameters->extradata, parameters->extradata_size)))
+            FF.av_packet_side_data_free(&packet->side_data, &packet->side_data_elems);
+        else if (checkedDts is not null)
+            throw new SourceConfigurationException((packet->dts - Math.Max(0, Raw->start_time / 1000)) / 1000.0);
+    }
+
+    private void CheckTimestamp(AVPacket* packet)
+    {
+        if (packet->dts == FF.AV_NOPTS_VALUE)
+            return;
+        // 读包时可能新增轨道。
+        if (packet->stream_index >= checkedDts!.Length)
+        {
+            var known = checkedDts.Length;
+            Array.Resize(ref checkedDts, packet->stream_index + 1);
+            Array.Fill(checkedDts, FF.AV_NOPTS_VALUE, known, checkedDts.Length - known);
+        }
+        ref var last = ref checkedDts[packet->stream_index];
+        // FLV 的时间单位是毫秒；几十毫秒以内的抖动不影响使用。
+        if (last != FF.AV_NOPTS_VALUE && packet->dts < last - 100)
+            throw new SourceTimestampException((last - Math.Max(0, Raw->start_time / 1000)) / 1000.0);
+        last = packet->dts;
+    }
+
     internal void ResetPacketAnchors()
     {
+        if (checkedDts is not null)
+            Array.Fill(checkedDts, FF.AV_NOPTS_VALUE);
         returnedPacket?.Unref();
         aviPackets?.Reset();
         if (completedAudio is not null)
@@ -194,6 +262,20 @@ public unsafe class FormatContext : SafeHandle
             fieldTimestampRecovery[packet.StreamIndex]?.Observe(packet);
         if (result >= 0 && completedAudio is not null)
             RestoreCompletedAudio(packet);
+        if (result >= 0 && readingFlv)
+        {
+            // 录制被中断时，末尾的包只有一部分数据，解复用器仍会给出：按文件到此结束处理。
+            if ((packet.Flags & ffmpeg.AV_PKT_FLAG_CORRUPT) != 0)
+            {
+                packet.Unref();
+                return FF.AVERROR_EOF;
+            }
+            // 回到文件开头会再次读到颜色信息。
+            ClearInvalidMatrix(Raw->streams[packet.StreamIndex]);
+            CheckConfiguration(packet);
+        }
+        if (result >= 0 && checkedDts is not null)
+            CheckTimestamp(packet);
         return result;
     }
 

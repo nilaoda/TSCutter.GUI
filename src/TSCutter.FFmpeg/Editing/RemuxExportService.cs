@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.Media;
 using TSCutter.FFmpeg.Muxing;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
@@ -40,14 +41,14 @@ internal sealed unsafe class RemuxExportService
         }, token);
 
     internal static bool IsSupportedInput(string? name) => name is not null &&
-        name.Split(',').Any(format => format is "mov" or "matroska" or "avi");
+        name.Split(',').Any(format => format is "mov" or "matroska" or "avi" or "flv" or "live_flv");
 
     /// <summary>
-    /// 能否剪辑并导出。AVI 中的部分旧编码（如 WMV 8、DV）没有一种输出格式放得下，这类文件只能预览；
+    /// 能否剪辑并导出。AVI、FLV 中的部分旧编码（如 WMV 8、DV、Sorenson H.263）没有一种输出格式放得下，这类文件只能预览；
     /// 其他格式的轨道在导出时逐条检查。
     /// </summary>
     internal static bool CanExport(FormatContext input) => IsSupportedInput(input.InputFormat?.Name) &&
-        (input.InputFormat?.Name != "avi" || input.Streams.Any(stream =>
+        (input.InputFormat?.Name != "avi" && !input.IsFlv || input.Streams.Any(stream =>
             stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO &&
             (CanCopyTrack("mkv", stream) || CanCopyTrack("mp4", stream) || CanCopyTrack("ts", stream))));
 
@@ -181,6 +182,8 @@ internal sealed unsafe class RemuxExportService
         var useCustomAvio = checkSession is not null && transportStream;
         try
         {
+            foreach (var path in request.Segments.Where(segment => segment.Settings.Disc is null).Select(segment => segment.SourcePath).Distinct())
+                SourceTimestampException.ThrowIfRestarted(path, token);
             foreach (var segment in request.Segments)
             {
                 token.ThrowIfCancellationRequested();
@@ -447,9 +450,12 @@ internal sealed unsafe class RemuxExportService
                 raw = input;
                 reference = raw->streams[segment.Settings.ReferenceVideoIndex];
             }
+            // FLV 没有记录时长时，解复用器用末尾标签的时间戳代替，它已经包含起点。
+            var flvEnd = input.IsFlv && FlvTimestampUtil.TryReadFinalTimestamp(segment.SourcePath, token.ThrowIfCancellationRequested) is { } last &&
+                (raw->duration <= 0 || raw->duration == last * 1000) ? last / 1000.0 : (double?)null;
             var sourceEnd = segment.Settings.Disc is { } disc
                 ? disc.Duration.TotalSeconds + segment.Settings.TimelineOriginSeconds
-                : StreamEnd(raw, reference, segment.Settings.TimelineOriginSeconds);
+                : flvEnd ?? StreamEnd(raw, reference, segment.Settings.TimelineOriginSeconds);
             var requestedStart = segment.StartSeconds + segment.Settings.TimelineOriginSeconds;
             var requestedEnd = segment.EndSeconds is { } end ? end + segment.Settings.TimelineOriginSeconds : sourceEnd;
             if (segment.ExactTranscodedVideo)
@@ -466,7 +472,7 @@ internal sealed unsafe class RemuxExportService
                     var selected = raw->streams[index];
                     if ((selected->disposition & 1024) == 0 && selected->codecpar->codec_type is
                         AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or AVMediaType.AVMEDIA_TYPE_SUBTITLE)
-                        requestedEnd = Math.Max(requestedEnd, StreamEnd(raw, selected, segment.Settings.TimelineOriginSeconds));
+                        requestedEnd = Math.Max(requestedEnd, flvEnd ?? StreamEnd(raw, selected, segment.Settings.TimelineOriginSeconds));
                 }
             }
             // Matroska 不一定提供视频流时长。明确选中末帧时，使用 Joiner 探测到的显示终点，不用容器估算值校验。
@@ -1808,11 +1814,15 @@ internal sealed unsafe class RemuxExportService
     }
 
     // DVD 的所有定位都回到锚点（见 DvdExportAnchor），锚点同时覆盖字幕的回看范围。
-    private static FormatContext OpenInput(RemuxExportSegment segment, CancellationToken token, double? dvdAnchor = null) =>
-        segment.Settings.Disc is { } disc
-            ? InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested,
-                disc.Kind == DiscKind.Dvd ? dvdAnchor ?? DvdExportAnchor.For(segment.StartSeconds) : null)
-            : InterruptibleInputFormatContext.Open(segment.SourcePath, () => token.IsCancellationRequested);
+    private static FormatContext OpenInput(RemuxExportSegment segment, CancellationToken token, double? dvdAnchor = null)
+    {
+        if (segment.Settings.Disc is { } disc)
+            return InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested,
+                disc.Kind == DiscKind.Dvd ? dvdAnchor ?? DvdExportAnchor.For(segment.StartSeconds) : null);
+        var input = InterruptibleInputFormatContext.Open(segment.SourcePath, () => token.IsCancellationRequested);
+        input.RequireContinuousTimestamps();
+        return input;
+    }
 
     /// <summary>来源文件的大小与修改时间；光盘目录记录其中的光盘文件，镜像与普通文件记录文件本身。</summary>
     internal static SourceStamp[] CaptureSource(string path, DiscInput? disc)

@@ -18,6 +18,10 @@ internal static class ExportErrorText
             return Format(remuxException);
         if (exception is FrameAccurateExportException frameAccurateException)
             return Format(frameAccurateException);
+        if (exception is SourceTimestampException timestamps)
+            return string.Format(strings.String_FlvTimestampRestart, CommonUtil.FormatSeconds(timestamps.Seconds));
+        if (exception is SourceConfigurationException change)
+            return string.Format(strings.String_FlvConfigurationChange, CommonUtil.FormatSeconds(change.Seconds));
         if (exception is MediaMuxException { Code: MediaMuxError.InvalidRequest })
             return strings.String_RemuxExport_Error_Container;
         if (exception is MediaMuxException or MediaMuxFailureException)

@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.Media;
 
 namespace TSCutter.FFmpeg.Editing;
 
@@ -68,6 +70,25 @@ internal enum RemuxExportError
 {
     InvalidRequest, SameFile, UnsupportedContainer, UnsupportedTrack, IncompatibleStreams,
     InvalidBoundary, UnsafeGop, UnsafeDiscBoundary, MissingTimestamp, NonMonotonicTimestamp, SourceChanged, NoPackets
+}
+
+/// <summary>来源的时间戳中途重新开始，时间与画面不再对应，不能剪辑。<paramref name="seconds"/> 是重新开始之前的时间。</summary>
+internal sealed class SourceTimestampException(double seconds) : Exception($"The source timestamps start over after {seconds:F3} s.")
+{
+    public double Seconds { get; } = seconds;
+
+    /// <summary>来源是 FLV 且时间戳中途重新开始时抛出。</summary>
+    public static void ThrowIfRestarted(string path, CancellationToken token)
+    {
+        if (FlvTimestampUtil.FindRestart(path, token.ThrowIfCancellationRequested) is { } seconds)
+            throw new SourceTimestampException(seconds);
+    }
+}
+
+/// <summary>片段跨过了画面或声音参数改变的位置，例如直播中途切换了分辨率。<paramref name="seconds"/> 是改变的时间。</summary>
+internal sealed class SourceConfigurationException(double seconds) : Exception($"The codec configuration changes at {seconds:F3} s.")
+{
+    public double Seconds { get; } = seconds;
 }
 
 internal sealed class RemuxExportException(RemuxExportError code, string detail = "") : Exception(detail)

@@ -297,6 +297,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         var sourceLength = source?.Length ?? 0;
         var sourceModified = source?.LastWriteTimeUtc ?? default;
         var discSource = disc is null ? null : RemuxExportService.CaptureSource(sourcePath, disc);
+        if (disc is null)
+            SourceTimestampException.ThrowIfRestarted(sourcePath, token);
         var fileAccess = MediaFileAccessHost.Current;
         fileAccess.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!,
@@ -1029,9 +1031,14 @@ internal sealed unsafe partial class FrameAccurateExportService
         }).ToArray();
     }
 
-    private static FormatContext OpenInput(string path, DiscInput? disc, CancellationToken token, double? dvdAnchor) => disc is null
-        ? InterruptibleInputFormatContext.Open(path, () => token.IsCancellationRequested)
-        : InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested, dvdAnchor);
+    private static FormatContext OpenInput(string path, DiscInput? disc, CancellationToken token, double? dvdAnchor)
+    {
+        if (disc is not null)
+            return InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested, dvdAnchor);
+        var input = InterruptibleInputFormatContext.Open(path, () => token.IsCancellationRequested);
+        input.RequireContinuousTimestamps();
+        return input;
+    }
 
     private static List<int> AudioPids(AVFormatContext* input)
     {
@@ -2066,11 +2073,18 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// </summary>
     private long PreviousFramePts(SpliceContext context, long pts, CancellationToken token)
     {
-        var (packets, _, _, _) = ScanAround(context, pts, pts, token);
-        var previous = packets.Where(packet => !packet.SecondField && packet.Pts < pts)
-            .Select(packet => packet.Pts).DefaultIfEmpty(long.MinValue).Max();
-        return previous != long.MinValue ? previous
-            : throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, pts.ToString());
+        // FLV 在时间戳空档内定位会落到空档之后，读到的第一帧就是 pts：改从更早处读取。
+        var start = context.Video->start_time == FF.AV_NOPTS_VALUE ? 0 : context.Video->start_time;
+        for (var distance = 0L; ; distance = Math.Max(context.Ticks(ScanMarginSeconds), distance * 2))
+        {
+            var (packets, _, _, _) = ScanAround(context, pts - distance, pts, token);
+            var previous = packets.Where(packet => !packet.SecondField && packet.Pts < pts)
+                .Select(packet => packet.Pts).DefaultIfEmpty(long.MinValue).Max();
+            if (previous != long.MinValue)
+                return previous;
+            if (!context.Input.IsFlv || pts - distance <= start)
+                throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, pts.ToString());
+        }
     }
 
     /// <summary>

@@ -40,7 +40,7 @@ internal static partial class McpTools
     private const int ClipThumbnailHeight = 90;
     private const int ClipThumbnailQuality = 80;
 
-    /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 类文件按重封装剪辑，保持原格式（AVI 写成 MKV）。</summary>
+    /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 类文件按重封装剪辑，保持原格式（AVI、FLV 写成 MKV）。</summary>
     internal static ClipSourceKind ClipSourceOf(string inputPath, MediaClipIndex index, CancellationToken token)
     {
         var layout = TsPacketLayout.Detect(inputPath, token);
@@ -89,8 +89,8 @@ internal static partial class McpTools
             throw new InvalidDataException("At least one clip is required.");
         var source = ClipSourceOf(inputPath, index, token);
         if (source.Container is null)
-            throw new InvalidDataException("This file cannot be cut: only TS, M2TS, MP4, MOV, M4V, MKV, WebM and AVI sources are supported, " +
-                                           "and some old AVI codecs cannot be written to any output format.");
+            throw new InvalidDataException("This file cannot be cut: only TS, M2TS, MP4, MOV, M4V, MKV, WebM, AVI and FLV sources are supported, " +
+                                           "and some old AVI and FLV codecs cannot be written to any output format.");
         if (frameAccurate && FrameAccurateSupportOf(inputPath, index, source, token) != FrameAccurateSupport.Supported)
             throw new InvalidDataException("Frame-accurate cutting is not supported for this file; use keyframe precision.");
 

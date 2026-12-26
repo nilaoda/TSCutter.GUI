@@ -7,7 +7,11 @@ using TSCutter.Core.Media;
 namespace TSCutter.FFmpeg.Editing.Joiner;
 
 internal sealed record JoinerSourceInfo(string Container, JoinerPrecision DefaultPrecision, double Duration,
-    string VideoCodec, int Width, int Height, double FrameRate, (string Codec, int Channels)[] Audio);
+    string VideoCodec, int Width, int Height, double FrameRate, (string Codec, int Channels)[] Audio)
+{
+    /// <summary>来源文件的格式，仅用于显示。<see cref="Container"/> 是默认输出格式，AVI、FLV 的两者不同。</summary>
+    internal string SourceFormat { get; init; } = Container;
+}
 
 internal static partial class JoinerExportService
 {
@@ -17,7 +21,7 @@ internal static partial class JoinerExportService
         {
             using var input = Open(entry, token);
             var format = input.InputFormat?.Name;
-            var container = format == "mpegts" ? "ts" : format?.Split(',').Any(name => name is "matroska" or "avi") == true ? "mkv" : "mp4";
+            var container = format == "mpegts" ? "ts" : format?.Split(',').Any(name => name is "matroska" or "avi" or "flv" or "live_flv") == true ? "mkv" : "mp4";
             var tracks = SelectTracks(input, entry, container);
             var video = tracks.Video;
             var codec = video.Codecpar!;
@@ -35,6 +39,9 @@ internal static partial class JoinerExportService
                 .Where(track => track.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
                 .Select(track => (track.CodecName, track.ChLayout.nb_channels)).ToArray();
             return new JoinerSourceInfo(container, supported ? JoinerPrecision.FrameAccurate : JoinerPrecision.KeyFrame,
-                duration.Seconds, codec.CodecName, codec.Width, codec.Height, fps, audio);
+                duration.Seconds, codec.CodecName, codec.Width, codec.Height, fps, audio)
+            {
+                SourceFormat = format switch { "avi" => "avi", "flv" or "live_flv" => "flv", _ => container }
+            };
         }, token);
 }

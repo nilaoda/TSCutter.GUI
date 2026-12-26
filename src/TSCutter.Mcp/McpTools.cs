@@ -341,8 +341,11 @@ internal static partial class McpTools
         if (source.TsExtension is not null)
             AddMcpBroadcastInfo(result, path, index, token);
         if (source.Container is null)
-            result["cut_precision_note"] = "This file cannot be cut by TSCutter (only TS, M2TS, MP4, MOV, M4V, MKV, WebM and AVI are supported, " +
-                                           "and some old AVI codecs cannot be written to any output format).";
+            result["cut_precision_note"] = "This file cannot be cut by TSCutter (only TS, M2TS, MP4, MOV, M4V, MKV, WebM, AVI and FLV are supported, " +
+                                           "and some old AVI and FLV codecs cannot be written to any output format).";
+        else if (FlvTimestampUtil.FindRestart(path, token.ThrowIfCancellationRequested) is { } restart)
+            result["cut_precision_note"] = $"The timestamps in this FLV start over after {restart:F3} s (usually a live stream that reconnected), " +
+                                           "so times are unreliable and every export will fail. Repair its timestamps first.";
         else if (support != FrameAccurateSupport.Supported)
             result["cut_precision_note"] =
                 $"Only keyframe cuts are possible ({SupportText(support)}). " +

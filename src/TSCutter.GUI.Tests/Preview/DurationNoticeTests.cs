@@ -8,6 +8,7 @@ using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
+using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
 using Xunit;
 
@@ -47,6 +48,38 @@ public sealed class DurationNoticeTests
             await vm.CloseVideoClickCommand.ExecuteAsync(null);
             Assert.False(vm.DurationNotice.IsVisible);
         });
+    }
+
+    /// <summary>FLV 的时间戳中途重新开始时提示，没有修复按钮；正常的 FLV 不提示。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task RestartedFlvTimestampsAreReported()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.mp4");
+        var directory = Directory.CreateTempSubdirectory("tscutter-duration-notice-");
+        try
+        {
+            var (normal, restarted) = (Path.Combine(directory.FullName, "normal.flv"), Path.Combine(directory.FullName, "restarted.flv"));
+            FlvTestFile.Write(source, normal);
+            FlvTestFile.Write(source, restarted, [0, 0]);
+            await RunAsync(async vm =>
+            {
+                await OpenAsync(vm, restarted);
+                Assert.True(vm.DurationNotice.IsVisible);
+                Assert.False(vm.DurationNotice.CanRepair);
+                Assert.Contains("0:00:1", vm.DurationNotice.Text);
+                // 导出时的说明与提示相同。
+                var error = new SourceTimestampException(12);
+                Assert.Contains("00:00:12", ExportErrorText.Format(error));
+                Assert.Equal(ExportErrorText.Format(error), JoinerText.FormatError(error));
+                var change = new SourceConfigurationException(15);
+                Assert.Contains("00:00:15", ExportErrorText.Format(change));
+                Assert.Equal(ExportErrorText.Format(change), JoinerText.FormatError(change));
+                await OpenAsync(vm, normal);
+                Assert.False(vm.DurationNotice.IsVisible);
+                Assert.Empty(vm.DurationNotice.Text);
+            });
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     /// <summary>MP4、MKV 等不是 TS 的文件不启动检查，按实际格式而不是扩展名判断。</summary>
