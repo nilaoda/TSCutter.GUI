@@ -1296,7 +1296,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// 画面的显示时间取第一场；规划中的画面边界、终点与时长都按画面计算。
     /// </summary>
     private readonly record struct VideoPacket(long Pts, long Dts, long Duration, bool RandomAccess, bool Key, bool Open,
-        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false, long Position = -1);
+        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false, long Position = -1, bool Corrupt = false);
 
     /// <summary>
     /// 衔接点：GroupStart 为该 GOP（含前导画面）最早的显示时间；开放 GOP 的复制只能从 I 帧本身的显示时间开始。
@@ -1319,6 +1319,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         public bool DropLeading { get; init; }
         /// <summary>开放 GOP 的尾段：从该包起在复制的同时送入解码器，供前导画面参考。</summary>
         public long? TailWarmupPts { get; init; }
+        /// <summary>尾段有画面因录像丢失或损坏而解不出来：跳过这些画面，尾段从能解码的画面开始。</summary>
+        public bool TailLosesPictures { get; init; }
         /// <summary>复制起点为场对时其第二场的 PTS：与 I 场一起暂存，头段解码前导画面时同样需要。</summary>
         public long? CopyStartPairPts { get; init; }
         /// <summary>复制起点是逐行刷新码流的恢复点：头段画面代替复制区开头所参考的画面（H.264 头段改写到源参数集上）。</summary>
@@ -1331,7 +1333,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             Math.Max(0, (EndExclusive == long.MaxValue ? streamEnd : EndExclusive) - StartPts) * (double)timeBase.num / timeBase.den;
     }
 
-    private SegmentPlan Plan(SpliceContext context, long start, long? end, CancellationToken token)
+    private SegmentPlan Plan(SpliceContext context, long start, long? end, CancellationToken token, bool startChecked = false)
     {
         var limit = context.Ticks(MaxReencodeSeconds);
         // 起点：从起点所在 GOP 的 IDR 开始解码；起点之后首个可衔接 IDR 作为复制起点。
@@ -1381,6 +1383,15 @@ internal sealed unsafe partial class FrameAccurateExportService
         // 距离按实际画面计算：信号中断造成的时间戳跳变不算在内。
         if (k0 < 0 || Content(context, head, head[k0].Pts, start) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint);
+        // 录像丢失或损坏画面后，引用它的画面解不出来：改从起点之后第一个能解码的画面开始，都解不出来时即为复制起点。
+        var headEnd = k1 >= 0 ? head[k1].Pts : end ?? head.Max(packet => packet.Pts);
+        if (!startChecked && (k1 < 0 || copyDisplayStart != start) && MayLosePictures(context, head, k0, headEnd))
+        {
+            if (DecodablePictures(context, head, k0, start, headEnd, token) is not [var first, ..] || first > end)
+                throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, start.ToString());
+            if (first != start)
+                return Plan(context, first, end, token, startChecked: true);
+        }
         long? pairPts = k1 >= 0 && k1 + 1 < head.Count && head[k1 + 1].SecondField ? head[k1 + 1].Pts : null;
         if (k1 < 0 || end is { } bound && copyDisplayStart > bound)
         {
@@ -1417,6 +1428,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         bool tailEof;
         long tailDisplayStart = 0;
         long? warmup = null;
+        // 时间戳跳变时，定位到跳变之内仍会读到跳变之后，向前的步长须逐次加倍才能越过。
+        var tailStep = context.Ticks(ScanMarginSeconds);
         while (true)
         {
             var rejected = RejectedCount(context);
@@ -1431,7 +1444,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                 }
             if (k2 < 0 && RejectedCount(context) > rejected && tailSeek > copyStart)
             {
-                tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - context.Ticks(ScanMarginSeconds));
+                tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - tailStep);
+                tailStep *= 2;
                 continue;
             }
             if (k2 < 0)
@@ -1449,7 +1463,8 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
             if (tailSeek <= copyStart)
                 throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "end");
-            tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - context.Ticks(ScanMarginSeconds));
+            tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - tailStep);
+            tailStep *= 2;
         }
         // 扫描停在随机访问点上，其前导画面还没有读到。head 可能恰好停在终点之后的这个点上，tail 则已读过终点之后的整个 GOP。
         var endExclusive = EndExclusive(context, tail, endPts);
@@ -1483,12 +1498,91 @@ internal sealed unsafe partial class FrameAccurateExportService
             throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "gradual refresh end");
         if (Content(context, tail, tailDisplayStart, endPts + 1) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.ReencodeTooLong);
+        var tailLoses = false;
+        var tailDecode = warmup is { } warm ? tail.FindIndex(packet => packet.Pts == warm) : k2;
+        if (MayLosePictures(context, tail, tailDecode, endPts))
+        {
+            var decodable = DecodablePictures(context, tail, tailDecode, tailDisplayStart, endPts, token).Count;
+            tailLoses = decodable < tail.Count(packet => packet.Pts >= tailDisplayStart && packet.Pts <= endPts);
+            // 随机访问点前后的画面不相连时，从它单独解码能得到更多画面，不预热。
+            if (tailLoses && warmup is not null && DecodablePictures(context, tail, k2, tailDisplayStart, endPts, token).Count > decodable)
+                warmup = null;
+        }
         // 尾段首帧使用尾段 IDR 的原始 DTS，晚于复制区最后一个包。
         return new SegmentPlan(start, end, endExclusive, decodeStart, copyStart, copyDisplayStart, tail[k2].Pts, false,
             tail[k2].Pts, tailDisplayStart, headDelta, tailDisplayStart - tail[k2].Dts, firstDts, head[k1].Dts)
         {
-            DropLeading = dropLeading, CopyStartPairPts = pairPts, TailWarmupPts = warmup, Refresh = refresh
+            DropLeading = dropLeading, CopyStartPairPts = pairPts, TailWarmupPts = warmup, Refresh = refresh, TailLosesPictures = tailLoses
         };
+    }
+
+    /// <summary>
+    /// HEVC 录像从 packets[from] 起解码到显示时间 last，可能有画面解不出来：显示时间有缺口（画面丢失），或有数据包标为损坏。
+    /// HEVC 解码器不输出参考画面缺失的画面，其他编码照常输出。跨文件拼接由调用方核对起止画面，不作处理。
+    /// </summary>
+    private static bool MayLosePictures(SpliceContext context, List<VideoPacket> packets, int from, long last)
+    {
+        if (!context.Hevc || context.Joined || context.NativeJoin || context.PatchTarget is not null)
+            return false;
+        // 解复用器的损坏标记可能落在损坏画面的前一个包上。
+        var end = packets.FindLastIndex(packet => packet.Pts <= last);
+        for (var i = Math.Max(0, from - 1); i <= end; i++)
+            if (packets[i].Corrupt)
+                return true;
+        var limit = FrameDuration(context) * 7 / 4;
+        long? previous = null;
+        foreach (var pts in packets.Skip(from).Select(packet => packet.Pts).Where(pts => pts >= packets[from].Pts && pts <= last).Order())
+        {
+            if (pts - previous > limit)
+                return true;
+            previous = pts;
+        }
+        return false;
+    }
+
+    /// <summary>从 packets[from] 起解码，返回显示时间在 [start, last] 内能解码的画面，按显示时间排列。</summary>
+    private static List<long> DecodablePictures(SpliceContext context, List<VideoPacket> packets, int from, long start, long last,
+        CancellationToken token)
+    {
+        var decoder = context.Decoder ?? throw new InvalidOperationException("Verification decoder is not ready.");
+        // 前导画面在随机访问点之后解码，按解码顺序读到其中最后一个显示不晚于 last 的包。
+        var remaining = packets.FindLastIndex(packet => packet.Pts <= last) - from + 1;
+        var pictures = new List<long>();
+        using var frame = new Frame();
+        try
+        {
+            // TS 定位不精确，与导出时相同地向前预留余量，再按 PTS 找到解码起点。
+            context.SeekVideo(packets[from].Pts - (context.Input.InputFormat?.Name == "mpegts" ? context.Ticks(1) : 0));
+            var started = false;
+            foreach (var packet in context.Input.ReadPackets())
+            {
+                token.ThrowIfCancellationRequested();
+                if (packet.StreamIndex != context.Video->index || packet.Pts == FF.AV_NOPTS_VALUE ||
+                    !started && packet.Pts != packets[from].Pts)
+                    continue;
+                started = true;
+                Decode(packet);
+                if (--remaining <= 0)
+                    break;
+            }
+            Decode(null);
+        }
+        finally { FF.avcodec_flush_buffers(decoder); }
+        pictures.Sort();
+        return pictures;
+
+        void Decode(Packet? packet)
+        {
+            FF.avcodec_send_packet(decoder, packet);
+            while (FF.avcodec_receive_frame(decoder, frame) >= 0)
+            {
+                AVFrame* raw = frame;
+                var pts = raw->pts != FF.AV_NOPTS_VALUE ? raw->pts : raw->best_effort_timestamp;
+                if (pts >= start && pts <= last)
+                    pictures.Add(pts);
+                frame.Unref();
+            }
+        }
     }
 
     /// <summary>逐行刷新衔接时头段画面数的上限（H.264 参考帧数的上限），扫描时据此确认足够远的衔接点。</summary>
@@ -2049,7 +2143,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                         H264Splice.ReadPicture(data, context.LengthSize, context.H264Sets, context.Scratch) is { } picture)
                         secondField = H264Splice.IsSecondField(picture, ref firstField);
                     packets.Add(new VideoPacket(p->pts, p->dts, p->duration, idr, (p->flags & 1) != 0, open, candidate,
-                        secondField, p->size, refresh, sourcePosition));
+                        secondField, p->size, refresh, sourcePosition, (p->flags & ffmpeg.AV_PKT_FLAG_CORRUPT) != 0));
                     if (!secondField && p->pts > target)
                         after++;
                     if (p->pts > target && Confirmed(context, packets, confirmAfter ?? target) || after * frame > limit)
@@ -3624,7 +3718,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                     pendingDurations[encodedPts[^1]] = pts - encodedPts[^1];
                     DrainEncoded();
                 }
-                else if (pts != lower)
+                else if (pts != lower && !(phase == Phase.Tail && plan.TailLosesPictures))
                     throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, lower.ToString());
                 CheckSelectedFrame(pts);
                 encodedPts.Add(pts);
@@ -3694,7 +3788,15 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (!encoderActive)
                 return;
             if (encoder is null || encodedPts.Count == 0)
+            {
+                // 尾段的画面都解不出来：片段止于复制区。
+                if (phase == Phase.Tail && plan.TailLosesPictures)
+                {
+                    encoderActive = false;
+                    return;
+                }
                 throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, plan.StartPts.ToString());
+            }
             pendingDurations[encodedPts[^1]] = Math.Max(1, endExclusive - encodedPts[^1]);
             encoder.Send(null, WriteEncoded);
             encoder.Dispose();

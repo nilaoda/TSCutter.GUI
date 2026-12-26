@@ -2045,6 +2045,141 @@ public sealed class FrameAccurateExportTests
     }
 
     /// <summary>
+    /// HEVC 录像丢失参考画面后，后面的画面虽在文件中却解不出来：起点选在这些画面上时，从之后第一个能解码的画面开始；
+    /// 终点附近解不出来的画面不影响导出。输出的画面与直接解码来源得到的相同，音频与画面仍然对齐。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(28, 120, false)]
+    [InlineData(29, 60, false)]
+    [InlineData(33, 120, false)]
+    [InlineData(48, 120, false)]
+    [InlineData(49, 74, false)]
+    [InlineData(10, 36, false)]
+    [InlineData(10, 48, false)]
+    [InlineData(10, 49, false)]
+    [InlineData(10, 52, false)]
+    [InlineData(48, 52, false)]
+    [InlineData(29, 60, true)]
+    [InlineData(33, 120, true)]
+    [InlineData(10, 36, true)]
+    [InlineData(10, 49, true)]
+    [InlineData(10, 52, true)]
+    [InlineData(48, 52, true)]
+    public async Task CutsAtUndecodablePictures(int start, int end, bool corrupt)
+    {
+        var damaged = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            // 编号 30 的参考画面整个丢失，或切片头损坏并标为传输错误（显示时间没有缺口），
+            // 到下一个关键帧（编号 50）之前引用它的画面都解不出来。
+            var frames = DecodeFrames(Fixture("hevc-cra.ts"));
+            if (corrupt)
+                CorruptPicture(Fixture("hevc-cra.ts"), damaged, frames[30]);
+            else
+                RemovePackets(Fixture("hevc-cra.ts"), damaged, frames[30], null);
+            var decodable = Decode(damaged, out _, explode: false).Select(frame => frame.Number).ToList();
+            Assert.DoesNotContain(29, decodable);
+
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [new(damaged, frames[start], frames[end], Settings(damaged))]));
+
+            Assert.Equal(decodable.Where(number => number >= start && number <= end),
+                Decode(output, out _, explode: false).Select(frame => frame.Number));
+            AssertTimestamps(output);
+        }
+        finally { File.Delete(damaged); File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 时间戳跳变之后的第一个关键帧属于开放 GOP 时，它的前导画面解不出来，从前导画面开始的片段改从关键帧开始；
+    /// 终点在跳变之后的第一个 GOP 内时，该 GOP 从关键帧单独解码。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(3, 160)]
+    [InlineData(40, 150)]
+    [InlineData(149, 190)]
+    [InlineData(149, 160)]
+    public async Task CutsAroundOpenGroupAfterClockJump(int start, int end)
+    {
+        var damaged = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            // 去掉编号 50 至 149 的关键帧与画面，编号 150 的关键帧紧接在编号 48 的画面之后，编号 149 是它的前导画面。
+            const long jump = 60 * 90000;
+            var frames = DecodeFrames(Fixture("hevc-cra.ts"));
+            RemovePackets(Fixture("hevc-cra.ts"), damaged, frames[50], frames[150], jump);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [new(damaged, start < 50 ? frames[start] : frames[start] + jump, frames[end] + jump, Settings(damaged))]),
+                cancellationToken: timeout.Token);
+
+            Assert.Equal(Enumerable.Range(start, end - start + 1).Where(number => number is < 49 or > 149),
+                Decode(output, out _, explode: false).Select(frame => frame.Number));
+            AssertTimestamps(output, alignedStart: false);
+        }
+        finally { File.Delete(damaged); File.Delete(output); }
+    }
+
+    /// <summary>复制 TS，破坏 HEVC 画面 pts 的切片头，并给所在的传输包置传输错误标志。</summary>
+    private static void CorruptPicture(string source, string target, long pts)
+    {
+        var data = File.ReadAllBytes(source);
+        var found = false;
+        for (var offset = 0; offset < data.Length && !found; offset += 188)
+        {
+            var packet = data.AsSpan(offset, 188);
+            if (!TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out _) ||
+                TsTimestampFieldCodec.ReadPesTimestamp(packet.Slice(ptsOffset, 5)) != pts)
+                continue;
+            for (var i = ptsOffset; i < packet.Length - 16 && !found; i++)
+                if (packet[i..].StartsWith((ReadOnlySpan<byte>)[0, 0, 1]) && (packet[i + 3] >> 1 & 0x3F) < 32)
+                {
+                    packet.Slice(i + 5, 9).Fill(0xFF);
+                    packet[1] |= 0x80;
+                    found = true;
+                }
+        }
+        Assert.True(found, "没有找到画面的切片头。");
+        File.WriteAllBytes(target, data);
+    }
+
+    /// <summary>
+    /// 复制 TS：end 为 null 时只去掉画面 first 的全部视频包；否则去掉画面 first 起、画面 end 之前的全部传输包，
+    /// 之后的 PCR、PTS、DTS 加上 jump，模拟拼接留下的时钟跳变。
+    /// </summary>
+    private static void RemovePackets(string source, string target, long first, long? end, long jump = 0)
+    {
+        var video = 0;
+        var removing = false;
+        var removed = false;
+        var result = new List<byte>();
+        foreach (var packet in File.ReadAllBytes(source).Chunk(188))
+        {
+            var pid = (packet[1] & 0x1F) << 8 | packet[2];
+            if (TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out _) &&
+                (video == 0 && packet.AsSpan(0, ptsOffset).IndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xE0]) >= 0 || pid == video))
+            {
+                video = pid;
+                var pts = TsTimestampFieldCodec.ReadPesTimestamp(packet.AsSpan(ptsOffset, 5));
+                removing = pts == first || end is not null && removing && pts != end;
+                removed |= removing;
+            }
+            if (removing && (end is not null || pid == video))
+                continue;
+            if (removed && jump != 0)
+            {
+                TsTimestampFieldCodec.RewritePcr(packet, jump);
+                TsTimestampFieldCodec.RewritePesTimestamps(packet, jump);
+            }
+            result.AddRange(packet);
+        }
+        File.WriteAllBytes(target, [.. result]);
+    }
+
+    /// <summary>
     /// 接收中断的录制（信号丢失）：中断前最后一个 PES 不完整、时间戳向前跳变、恢复后从 GOP 中间开始（参考帧缺失）。
     /// 跨越中断、在中断前结束、从中断后第一个可解码画面开始，都能导出：输出画面与源文件连续解码得到的画面一一对应
     /// （按显示时间排列后帧号相同、时间间隔相同，原时间线中的跳变保留）。重编码时长按实际画面计算，
