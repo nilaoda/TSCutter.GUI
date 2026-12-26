@@ -107,9 +107,15 @@ Once set, the audio selector gains a "Merged 5.1 (downmix preview)" entry: playb
 
 With either option on, the output is no longer byte-identical to the source, the export is no longer labelled a "TS byte copy", and the TS check during export covers the processed data.
 
+### Add missing program tables automatically
+
+Program tables (PAT/PMT) describe the tracks in a TS file, and some players cannot open a clip that has none near its start. TS/M2TS exports add the tables found near the cut to the start by default. Audio and video data stay unchanged, and the export record shows "Program tables added".
+
+To decide each time, turn off **Add missing program tables automatically** in **Tools → Settings → Export**; you are then asked when tables are missing. You are always asked when tables for every program cannot be found.
+
 ### Export types
 
-Export records and the result window label each export by what was actually done: output that is only copied is a "TS byte copy", and a single-clip export with any change is a "TS packet export", with tags listing changes such as current program only, patched program tables, selected tracks, track language set, audio delay, Dolby E transcoding, merged 5.1, start time zeroed and null packets removed.
+Export records and the result window label each export by what was actually done: output that is only copied is a "TS byte copy", and a single-clip export with any change is a "TS packet export", with tags listing changes such as current program only, program tables added, selected tracks, track language set, audio delay, Dolby E transcoding, merged 5.1, start time zeroed and null packets removed.
 
 ## Choosing clips to export
 
