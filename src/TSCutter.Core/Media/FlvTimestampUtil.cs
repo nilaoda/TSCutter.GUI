@@ -9,6 +9,8 @@ public static class FlvTimestampUtil
 {
     private const int MiB = 1024 * 1024;
     private const int MaximumTailBytes = 64 * MiB;
+    private const int RestartSamples = 64;
+    private const int SampleBytes = 64 * 1024;
 
     // 对照 FFmpeg 从尾部标签推算出的 duration，或补足录制中断导致的未知时长。
     // 尾部不完整时按需扩大搜索范围，最多 64 MiB；失败时沿用解复用器结果。
@@ -32,6 +34,89 @@ public static class FlvTimestampUtil
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         return null;
+    }
+
+    /// <summary>
+    /// 直播断流重连后，有的录制工具让时间戳从头开始或退回一段。在文件中均匀抽查标签，后面的时间戳明显早于前面时，
+    /// 返回回退之前的时间（秒，从文件开头算起）。不是 FLV、没有发现或读取失败时返回 null；退回的幅度小于抽查间隔时可能查不到。
+    /// </summary>
+    public static double? FindRestart(string path, Action checkInterrupted)
+    {
+        try
+        {
+            using var input = MediaFileUtil.OpenRead(path, bufferSize: 1);
+            Span<byte> header = stackalloc byte[9];
+            if (input.ReadAtLeast(header, header.Length, throwOnEndOfStream: false) < header.Length ||
+                !header[..3].SequenceEqual("FLV"u8) || header[3] != 1)
+                return null;
+            var start = BinaryPrimitives.ReadUInt32BigEndian(header[5..]) + 4L;
+            var length = input.Length;
+            var buffer = new byte[SampleBytes];
+            long? origin = null;
+            // 声音与画面分开比较：两者在文件中交错存放，间隔可能超过一秒。
+            Span<long> latest = stackalloc long[2];
+            for (var sample = 0; sample <= RestartSamples; sample++)
+            {
+                // 最后一次取文件末尾的标签。
+                var tag = sample == RestartSamples
+                    ? ReadCompleteTail(input, (uint)(start - 4), length, checkInterrupted) is { } final
+                        ? (latest[0] == 0 || latest[1] != 0 && latest[1] < latest[0] ? 1 : 0, final) : null
+                    : FindMediaTag(input, start + (length - start) / RestartSamples * sample,
+                        start + (length - start) / RestartSamples * (sample + 1), buffer, checkInterrupted);
+                if (tag is not var (track, timestamp))
+                    continue;
+                if (timestamp < latest[track] - 1000)
+                    return (Math.Max(latest[0], latest[1]) - origin.GetValueOrDefault()) / 1000.0;
+                latest[track] = Math.Max(latest[track], timestamp);
+                origin ??= timestamp;
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
+    }
+
+    /// <summary>
+    /// 从 position 起、到 limit 之前的第一个音视频数据标签：声音为 0，画面为 1，以及时间戳。
+    /// 编码配置等标签的时间戳可能固定为 0，不取。
+    /// </summary>
+    private static (int Track, long Timestamp)? FindMediaTag(FileStream input, long position, long limit, byte[] buffer, Action checkInterrupted)
+    {
+        Span<byte> footer = stackalloc byte[4];
+        while (position < limit)
+        {
+            checkInterrupted();
+            input.Position = position;
+            var count = input.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+            var block = buffer.AsSpan(0, count);
+            for (var index = 0; index + 13 <= count && position + index < limit; index++)
+            {
+                var tag = block[index..];
+                if (tag[0] is not (8 or 9) || ReadUInt24(tag[8..]) != 0 || !IsMediaData(tag[0], tag[11], tag[12]))
+                    continue;
+                var size = ReadUInt24(tag[1..]) + 11;
+                if (position + index + size + 4 > input.Length)
+                    continue;
+                // 标签之后重复记录它的长度，与头部一致才是真正的标签。
+                ReadAt(input, block, position, position + index + size, footer);
+                if (BinaryPrimitives.ReadUInt32BigEndian(footer) == size)
+                    return (tag[0] - 8, ReadTimestamp(tag));
+            }
+            if (count < buffer.Length)
+                return null;
+            position += count - 12;
+        }
+        return null;
+    }
+
+    /// <summary>按载荷的前两个字节区分画面、声音数据与编码配置、序列结束标记。</summary>
+    private static bool IsMediaData(byte type, byte first, byte second)
+    {
+        if (type == 8)
+            return (first >> 4) switch { 9 => (first & 15) is 1 or 3, 10 => second != 0, _ => true };
+        if ((first & 0x80) != 0)
+            return (first & 15) is 1 or 3;
+        return (first & 15) is not (7 or 12 or 13) || second == 1;
     }
 
     private static long? ReadCompleteTail(FileStream input, uint dataOffset, long end, Action checkInterrupted)

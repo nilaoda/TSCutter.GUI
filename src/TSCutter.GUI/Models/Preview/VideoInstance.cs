@@ -100,6 +100,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     internal long TsSyncOffset { get; private set; } = -1;
     internal TsPacketLayout PacketLayout { get; private set; }
     public bool CanRemuxClip { get; private set; }
+    internal bool IsFlv => inFc?.IsFlv == true;
     public bool CanClip => CanBinaryClip || CanRemuxClip;
     internal string ClipExtension => Disc is { } disc
         ? disc.Kind == DiscKind.Dvd ? "vob" : "m2ts"
@@ -369,8 +370,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         firstFrameTimestampResolved = true;
         firstKeyFramePts = firstPts;
         FirstKeyFrameSeconds = discTimeline is null ? 0 : Math.Max(0, firstPts * timeBase.num / (double)timeBase.den);
-        var isFlv = inFc.InputFormat?.Name is "flv" or "live_flv";
-        if (isFlv && inVideoStream.Duration <= 0)
+        if (IsFlv && inVideoStream.Duration <= 0)
         {
             var endTimestamp = RunReadOperation(
                 () => FlvTimestampUtil.TryReadFinalTimestamp(videoPath, () => activeReadDeadline!.ThrowIfInterrupted()),
@@ -702,7 +702,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         RunReadOperation(() =>
         {
             // FLV 及 EOF 重试从目标之前的关键帧开始，避免向前定位找不到帧。
-            if (flag == 0 && inFc.InputFormat?.Name is "flv" or "live_flv")
+            if (flag == 0 && IsFlv)
                 flag = AVSEEK_FLAG.Backward;
             Console.WriteLine($"lastSeekPts: {lastSeekPts}, targetPts: {pts}, flag: {flag}");
             lastSeekPts = pts;

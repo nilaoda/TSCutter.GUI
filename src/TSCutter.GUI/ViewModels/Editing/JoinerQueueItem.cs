@@ -74,7 +74,7 @@ public sealed partial class JoinerQueueItem : ObservableObject
                 video += $"  {info.FrameRate:0.###} fps";
             var audio = info.Audio.Select(track => track.Channels > 0
                 ? string.Format(Strings.String_Joiner_AudioChannels, track.Codec, track.Channels) : track.Codec);
-            return string.Join("  ·  ", audio.Prepend(video).Prepend(info.Container.ToUpperInvariant()));
+            return string.Join("  ·  ", audio.Prepend(video).Prepend(info.SourceFormat.ToUpperInvariant()));
         }
     }
 

@@ -71,7 +71,7 @@ Keyframe-mode MP4/MKV exports rewrite the container and timestamps. Smart cut su
 | **ES Extractor / Raw Stream Cutter** | Extract elementary streams or original byte and packet ranges. |
 | **Binary Merge** | Join segments in order and remove matching overlaps. |
 
-Cut TS/M2TS, remux MP4/MOV, MKV/WebM and AVI, and preview other video formats supported by FFmpeg. Supported TS packet sizes vary by tool; see the [user guide](docs/USAGE.md#ts-tools-and-packet-layouts).
+Cut TS/M2TS, remux MP4/MOV, MKV/WebM, AVI and FLV, and preview other video formats supported by FFmpeg. Supported TS packet sizes vary by tool; see the [user guide](docs/USAGE.md#ts-tools-and-packet-layouts).
 
 ## Get started
 

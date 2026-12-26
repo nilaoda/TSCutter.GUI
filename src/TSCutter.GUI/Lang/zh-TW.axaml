@@ -2248,6 +2248,8 @@
     <x:String x:Key="String.DurationNotice.Text">時長顯示為 {0}，可能不對，依內容估算約 {1}。錄製中途時鐘跳變會造成這種情況。</x:String>
     <x:String x:Key="String.DurationNotice.Dismiss">忽略</x:String>
     <x:String x:Key="String.DurationNotice.DismissToolTip">關閉這則提示，下次開啟此檔案時仍會檢查。</x:String>
+    <x:String x:Key="String.FlvTimestampRestart">這個 FLV 的時間戳在約 {0} 處重新開始，多為直播斷線重連造成。時長和跳轉位置不準，不能剪輯匯出；請先修復時間戳，例如使用錄播軟體的 FLV 修復功能。</x:String>
+    <x:String x:Key="String.FlvConfigurationChange">這個 FLV 的畫面或聲音參數在約 {0} 處改變，例如直播中途切換了解析度，不能剪輯跨過這裡的片段。請讓片段在此之前結束；之後的畫面可能顯示不正常。</x:String>
     <x:String x:Key="String.WebUi.Running">遠端剪輯執行中，此視窗暫停編輯</x:String>
     <x:String x:Key="String.WebUi.Manage">管理</x:String>
     <x:String x:Key="String.WebUi.ExitAndStop">結束並停止</x:String>

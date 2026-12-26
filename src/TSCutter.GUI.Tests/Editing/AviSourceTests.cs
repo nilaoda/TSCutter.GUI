@@ -221,7 +221,7 @@ public sealed class AviSourceTests : IDisposable
             new KeptBoundary(index.Seconds(original[last].Pts), original[last].Pts, -1));
         JoinerEntry[] entries = [new(source, [Range(50, 99)]), new(source, [Range(0, 74)])];
         var info = await JoinerExportService.ProbeSourceAsync(entries[0]);
-        Assert.Equal(("mkv", JoinerPrecision.KeyFrame), (info.Container, info.DefaultPrecision));
+        Assert.Equal(("mkv", "avi", JoinerPrecision.KeyFrame), (info.Container, info.SourceFormat, info.DefaultPrecision));
         var joined = Path.Combine(_directory, "joined.mkv");
         var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.KeyFrame, "mkv");
         Assert.False(inspection.RequiresTranscode);

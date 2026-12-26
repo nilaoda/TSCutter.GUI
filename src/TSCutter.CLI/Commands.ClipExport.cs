@@ -190,6 +190,8 @@ internal static partial class Commands
             ? ExitCodes.FileError : ExitCodes.InvalidInput),
         ProjectSourceChangedException changed => (text.String_Export_SourceMismatch(changed.SourcePath), ExitCodes.InvalidInput),
         DecoderUnavailableException decoder => (text.String_Common_DecoderUnavailable(CodecNames.Get(decoder.CodecId)), ExitCodes.InvalidInput),
+        SourceTimestampException timestamps => (text.String_Common_TimestampRestart(TsCheckEvent.FormatTime(timestamps.Seconds)), ExitCodes.InvalidInput),
+        SourceConfigurationException change => (text.String_Common_ConfigurationChange(TsCheckEvent.FormatTime(change.Seconds)), ExitCodes.InvalidInput),
         FFmpegException ffmpeg => (text.String_Export_ExportFailed(ffmpeg.Message), ExitCodes.InvalidInput),
         _ => null
     };

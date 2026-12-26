@@ -127,6 +127,7 @@ internal static class JoinerText
             IOException => Log(exception, Strings.String_Joiner_Error_FileAccess),
             FrameAccurateExportException frame => Log(frame, FormatFrameAccurateError(frame)),
             RemuxExportException remux => Log(remux, FormatRemuxError(remux)),
+            SourceTimestampException or SourceConfigurationException => ExportErrorText.Format(exception),
             TsClipMergeException merge => FormatMergeError(merge),
             MediaReadTimeoutException => Strings.String_MediaReadTimeout,
             IncompleteMatroskaSeekException => Strings.String_Matroska_SeekFailed,

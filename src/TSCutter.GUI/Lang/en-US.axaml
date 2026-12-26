@@ -2248,6 +2248,8 @@
     <x:String x:Key="String.DurationNotice.Text">The duration shows {0}, which may be wrong; the content suggests about {1}. A clock jump during recording can cause this.</x:String>
     <x:String x:Key="String.DurationNotice.Dismiss">Dismiss</x:String>
     <x:String x:Key="String.DurationNotice.DismissToolTip">Closes this notice. The file is checked again the next time it is opened.</x:String>
+    <x:String x:Key="String.FlvTimestampRestart">The timestamps in this FLV start over at about {0}, usually because a live stream reconnected. The duration and positions are unreliable, so the file cannot be cut. Repair the timestamps first, for example with the FLV repair feature of your recording software.</x:String>
+    <x:String x:Key="String.FlvConfigurationChange">The video or audio settings of this FLV change at about {0}, for example because the live stream switched resolution, so a clip cannot span that point. End the clip before it; pictures after it may not display correctly.</x:String>
     <x:String x:Key="String.WebUi.Running">Remote editing is running. Editing in this window is paused.</x:String>
     <x:String x:Key="String.WebUi.Manage">Manage</x:String>
     <x:String x:Key="String.WebUi.ExitAndStop">Quit and stop</x:String>

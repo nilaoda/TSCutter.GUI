@@ -9,6 +9,8 @@
   <data name="String.Common.Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>File error: {0}</value></data>
   <data name="String.Common.DecoderUnavailable" xml:space="preserve"><value>No usable decoder is available for {0}.</value></data>
+  <data name="String.Common.TimestampRestart" xml:space="preserve"><value>The timestamps in this FLV start over after {0}, usually because a live stream reconnected, so the file cannot be cut. Repair the timestamps first.</value></data>
+  <data name="String.Common.ConfigurationChange" xml:space="preserve"><value>The video or audio settings of this FLV change at {0}, for example because the live stream switched resolution, so a clip cannot span that point. End the clip before it.</value></data>
   <data name="String.Common.SourceShortened" xml:space="preserve"><value>The source file became shorter while it was being read.</value></data>
   <data name="String.Common.SameFile" xml:space="preserve"><value>The output must be a different file from the input.</value></data>
   <data name="String.Common.OutputExists" xml:space="preserve"><value>The output already exists (add --overwrite to replace it): {0}</value></data>

@@ -9,6 +9,8 @@
   <data name="String.Common.Cancelled" xml:space="preserve"><value>已取消。</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>檔案錯誤：{0}</value></data>
   <data name="String.Common.DecoderUnavailable" xml:space="preserve"><value>沒有可用的解碼器：{0}。</value></data>
+  <data name="String.Common.TimestampRestart" xml:space="preserve"><value>這個 FLV 的時間戳在 {0} 之後重新開始，多為直播斷線重連造成，不能剪輯。請先修復時間戳。</value></data>
+  <data name="String.Common.ConfigurationChange" xml:space="preserve"><value>這個 FLV 的畫面或聲音參數在 {0} 處改變，例如直播中途切換了解析度，不能剪輯跨過這裡的片段。請讓片段在此之前結束。</value></data>
   <data name="String.Common.SourceShortened" xml:space="preserve"><value>讀取期間來源檔案變短。</value></data>
   <data name="String.Common.SameFile" xml:space="preserve"><value>輸出檔案不能與輸入檔案相同。</value></data>
   <data name="String.Common.OutputExists" xml:space="preserve"><value>輸出已存在（加上 --overwrite 可取代）：{0}</value></data>

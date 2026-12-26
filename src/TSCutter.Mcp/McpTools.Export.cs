@@ -536,6 +536,10 @@ internal static partial class McpTools
         }} (track: {(failure.Track.Length == 0 ? "-" : failure.Track)}): " +
                                              (failure.Diagnostic.Length == 0 ? failure.Message
                                                  : failure.Diagnostic.ReplaceLineEndings(" ").Trim()),
+        SourceTimestampException timestamps => $"The timestamps in this FLV start over after {timestamps.Seconds:F3} s (usually a live " +
+                                              "stream that reconnected), so it cannot be cut. Repair its timestamps first.",
+        SourceConfigurationException change => $"The video or audio settings of this FLV change at {change.Seconds:F3} s (for example, the live " +
+                                               "stream switched resolution), so a clip cannot span that point. End the clip before it.",
         FFmpegException ffmpeg => $"The export failed: {ffmpeg.Message}",
         IOException or UnauthorizedAccessException or InvalidDataException => exception.Message,
         _ => null

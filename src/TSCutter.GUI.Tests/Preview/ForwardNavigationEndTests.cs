@@ -1,6 +1,4 @@
 using Avalonia.Headless;
-using FFmpeg.AutoGen.Abstractions;
-using TSCutter.FFmpeg;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Discs;
 using TSCutter.GUI.Tests.Discs;
@@ -44,7 +42,7 @@ public sealed class ForwardNavigationEndTests
         var path = Path.Combine(Path.GetTempPath(), $"tscutter-end-{Guid.NewGuid():N}.flv");
         try
         {
-            WriteFlv(Fixture("keyframes", "fixed.mp4"), path);
+            FlvTestFile.Write(Fixture("keyframes", "fixed.mp4"), path);
             await VerifyAsync(path);
         }
         finally { File.Delete(path); }
@@ -127,40 +125,6 @@ public sealed class ForwardNavigationEndTests
                 Assert.Equal(keys[^1], Release(await video.DecodeAtTimeAsync(TimeSpan.FromSeconds(seconds))));
             return true;
         }, CancellationToken.None);
-    }
-
-    /// <summary>把 MP4 的 H.264 视频原样写成 FLV：FLV 的视频标签与 MP4 一样保存 avcC 和带长度前缀的 NAL。</summary>
-    private static unsafe void WriteFlv(string source, string target)
-    {
-        using var input = FormatContext.OpenInputUrl(source);
-        input.LoadStreamInfo();
-        AVStream* video = input.GetVideoStream();
-        var parameters = video->codecpar;
-        using var output = File.Create(target);
-        output.Write([(byte)'F', (byte)'L', (byte)'V', 1, 1, 0, 0, 0, 9, 0, 0, 0, 0]);
-        WriteTag(0, true, 0, 0, new ReadOnlySpan<byte>(parameters->extradata, parameters->extradata_size));
-        foreach (var packet in input.ReadPackets())
-        {
-            AVPacket* raw = packet;
-            if (raw->stream_index != video->index)
-                continue;
-            var dts = Milliseconds(raw->dts);
-            WriteTag(dts, (raw->flags & 1) != 0, 1, Milliseconds(raw->pts) - dts, new ReadOnlySpan<byte>(raw->data, raw->size));
-        }
-
-        // 视频有重排序，MP4 的首个解码时间早于 0：整体后移，保证 FLV 的时间不为负。
-        int Milliseconds(long value) => (int)Math.Round((value - video->start_time) * 1000.0 * video->time_base.num / video->time_base.den) + 200;
-
-        void WriteTag(int time, bool key, byte type, int offset, ReadOnlySpan<byte> data)
-        {
-            var size = data.Length + 5;
-            output.Write([9, (byte)(size >> 16), (byte)(size >> 8), (byte)size,
-                (byte)(time >> 16), (byte)(time >> 8), (byte)time, (byte)(time >> 24), 0, 0, 0,
-                (byte)(key ? 0x17 : 0x27), type, (byte)(offset >> 16), (byte)(offset >> 8), (byte)offset]);
-            output.Write(data);
-            size += 11;
-            output.Write([(byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size]);
-        }
     }
 
     private static string Fixture(string group, string name) => Path.Combine(NativeTestEnvironment.FixtureDirectory(group), name);

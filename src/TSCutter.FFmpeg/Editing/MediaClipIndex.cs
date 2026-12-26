@@ -329,7 +329,7 @@ public sealed class MediaClipIndex : IDisposable
     private double ResolveDuration(MediaStream video)
     {
         var duration = TimelineDuration.Resolve(video.Duration, TimeBase.num, TimeBase.den, input.Duration).Seconds;
-        if (FormatName is not ("flv" or "live_flv") || video.Duration > 0 ||
+        if (!input.IsFlv || video.Duration > 0 ||
             FlvTimestampUtil.TryReadFinalTimestamp(path, token.ThrowIfCancellationRequested) is not { } end)
             return duration;
         return (input.Duration <= 0 || input.Duration == end * 1000) && OriginPts >= 0 &&
