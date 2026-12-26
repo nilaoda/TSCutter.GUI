@@ -609,6 +609,12 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         var complete = record.LastKept == record.Demuxed;
         if (Locate(source, frames, record.Pieces[^1].Data.Length, complete) is not { } offset || mode == Mode.Source && offset == 0)
             return mode;
+        // 上一个 PES 丢了末尾时，本 PES 开头的数据被用来补足残缺的帧，读出的首帧从帧中间开始：改从源数据中的帧头开始。
+        int? headerOffset = offset > 0 && record.FirstKept == 1 &&
+            !TsClipMergeAudioFrames.StartsWithFrameHeader(record.Pieces[0].Data) &&
+            TsClipMergeAudioFrames.FirstFrameStart(source) is { } start && start < offset ? start : null;
+        if (mode == Mode.Source && headerOffset == 0)
+            return mode;
         if (offset < 0 && !continues && record.Pieces.Count > 1)
         {
             // 帧头前几个字节在已舍弃的 PES 中，PES 的时间戳属于下一帧：从下一帧开始。
@@ -619,7 +625,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         }
         var end = offset + frames.Length;
         record.Spill = Math.Max(0, end - source.Length);
-        var from = continues && record.FirstKept == 1 ? 0 : offset;
+        var from = continues && record.FirstKept == 1 ? 0 : headerOffset ?? offset;
         record.Aligned = from < 0 ? frames[..^record.Spill] : source[from..(complete ? source.Length : end)];
         return Mode.Replace;
     }
