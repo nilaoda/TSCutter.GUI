@@ -2205,6 +2205,43 @@ public sealed class FrameAccurateExportTests
     }
 
     /// <summary>
+    /// 开放 GOP 合并多段：前一段在下一个关键帧之前的任意画面结束，接缝两侧仍相隔一帧，音频时间保持递增。
+    /// 关键帧之后才读到的前导画面显示在关键帧之前，终点的下一帧要连同这些画面一起判断。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("open-gop.ts", 46, 51)]
+    [InlineData("open-gop-flat.mp4", 46, 51)]
+    [InlineData("hevc-cra.mp4", 46, 51)]
+    [InlineData("hevc-cra.mkv", 46, 51)]
+    [InlineData("mpeg2.ts", 43, 49)]
+    public async Task JoinsClipsEndingBeforeOpenGroupWithoutPause(string name, int firstEnd, int lastEnd)
+    {
+        var source = Fixture(name);
+        var frames = DecodeFrames(source);
+        var settings = Settings(source);
+        for (var end = firstEnd; end <= lastEnd; end++)
+        {
+            var output = Temporary(name);
+            try
+            {
+                await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [
+                    new FrameAccurateExportSegment(source, frames[20], frames[end], settings.Snapshot()),
+                    new FrameAccurateExportSegment(source, frames[130], frames[150], settings.Snapshot())
+                ]));
+                var decoded = Decode(output, out _, explode: false);
+                Assert.Equal(Enumerable.Range(20, end - 19).Concat(Enumerable.Range(130, 21)), decoded.Select(frame => frame.Number));
+                AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+                var tick = Seconds(output, 1);
+                for (var i = 1; i < decoded.Count; i++)
+                    Assert.True(Math.Abs((decoded[i].Pts - decoded[i - 1].Pts) * tick - 0.04) < 0.0015,
+                        $"end {end}: {(decoded[i].Pts - decoded[i - 1].Pts) * tick:F3}s before frame {decoded[i].Number}");
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
+    /// <summary>
     /// HEVC 开放 GOP（与常见 4K 广播一致，除开头外没有 IDR）：关键帧是 CRA，其后的 RASL 前导画面参考上一 GOP。
     /// 复制区从 CRA 开始，RASL 丢弃并随片头重新编码，CRA 改写为 BLA；尾段的 RASL 从上一个 CRA 起预热解码后重新编码。
     /// 严格模式解码无错误、帧号连续，不沿用探测延迟的解码也不丢帧；确有复制区，输出中有改写出的 BLA。
