@@ -459,6 +459,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 if (request.Container == "mp4")
                 {
                     FFmpegException.Check(FF.av_dict_set(&options, "use_editlist", "1", 0));
+                    RemuxExportService.KeepMillisecondTimescale(output, &options);
                     if (request.FastStart)
                         FFmpegException.Check(FF.av_dict_set(&options, "movflags", "+faststart", 0));
                 }

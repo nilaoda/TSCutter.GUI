@@ -418,7 +418,8 @@ internal sealed unsafe partial class FrameAccurateExportService
             var maps = new Dictionary<SpliceContext, StreamMap> { [context] = map };
             if (joined)
             {
-                if (settings.Container == "mp4")
+                // 全部来源都适合毫秒刻度时沿用毫秒，见 RemuxExportService.KeepMillisecondTimescale。
+                if (settings.Container == "mp4" && !prepared.All(item => RemuxExportService.SuitsMilliseconds(item.Context.Video)))
                     output->streams[map.VideoOutput]->time_base = JoinedVideoTimeBase;
                 foreach (var item in prepared.DistinctBy(item => item.Context).Skip(1))
                     maps.Add(item.Context, CreateJoinedMap(item, settings, map));
@@ -699,6 +700,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (RemuxContainers.IsMp4Family(settings.Container))
             {
                 FFmpegException.Check(FF.av_dict_set(&options, "use_editlist", "1", 0));
+                RemuxExportService.KeepMillisecondTimescale(output, &options);
                 // MOV 仅在 FF_COMPLIANCE_UNOFFICIAL 模式下写入 dvcC/dvvC。
                 if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(input->streams[settings.VideoIndex]->codecpar) != null)
                     output->strict_std_compliance = -1;
