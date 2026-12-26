@@ -156,6 +156,72 @@ public sealed class H264SpliceTests
         Assert.Equal(2, Parse(next, sets, out _, out _).FrameNum);
     }
 
+    /// <summary>两场同在一个包（MP4、MKV 的一帧一个样本）与分成两个包时，改写结果逐字节相同；前导画面两场的 MMCO 都要检查。</summary>
+    [Fact]
+    public void RewritesFieldsInOnePacketLikeSeparatePackets()
+    {
+        var sps = Nal(0x67, Sps);
+        var pps = Nal(0x68, Pps);
+        byte[][] intra = [Nal(0x61, Slice(7, 10, bottom: false, poc: 24)),
+            Nal(0x41, Slice(5, 10, bottom: true, poc: 25, l0: 1, modification: [(0, 0)]))];
+        byte[][] leadingReference = [Nal(0x21, Slice(6, 11, bottom: false, poc: 20, l0: 1, l1: 1, reference: true)),
+            Nal(0x21, Slice(6, 11, bottom: true, poc: 21, l0: 1, l1: 1, reference: true, mmco: [(1, 4)]))];
+        byte[][] leading = [Nal(0x01, Slice(6, 12, bottom: false, poc: 18, l0: 1, l1: 1)),
+            Nal(0x01, Slice(6, 12, bottom: true, poc: 19, l0: 1, l1: 1))];
+        byte[][] predicted = [Nal(0x41, Slice(5, 12, bottom: false, poc: 32, modification: [(0, 3), (0, 0)])),
+            Nal(0x41, Slice(5, 12, bottom: true, poc: 33, modification: [(0, 3), (1, 2)]))];
+        byte[][] later = [Nal(0x21, Slice(6, 13, bottom: false, poc: 28, l0: 1, l1: 1, reference: true)),
+            Nal(0x21, Slice(6, 13, bottom: true, poc: 29, l0: 1, l1: 1, reference: true))];
+
+        Assert.Equal(Run(joined: false), Run(joined: true));
+        var rewriter = Converted();
+        Assert.Throws<InvalidDataException>(() => rewriter.SkipLeading(AnnexB([leadingReference[0],
+            Nal(0x21, Slice(6, 11, bottom: true, poc: 21, l0: 1, l1: 1, reference: true, mmco: [(1, 1)]))]), 0));
+
+        byte[] Run(bool joined)
+        {
+            var target = new H264Splice.CopyRewriter(Sets());
+            List<byte> output = [];
+            Write(intra, first: true);
+            foreach (var pair in new[] { leadingReference, leading })
+                if (joined)
+                    target.SkipLeading(AnnexB(pair), 0);
+                else
+                    foreach (var field in pair)
+                        Skip(target, field);
+            Write(predicted, first: false);
+            Write(later, first: false);
+            return output.ToArray();
+
+            void Write(byte[][] pair, bool first)
+            {
+                foreach (var data in joined ? [AnnexB(pair)] : pair.Select(field => AnnexB([field])))
+                {
+                    var buffer = new byte[H264Splice.CopyRewriter.OutputBound(data, 0, null)];
+                    output.AddRange(buffer[..target.Rewrite(data, 0, first, 1, null, buffer)]);
+                    first = false;
+                }
+            }
+        }
+
+        H264Splice.CopyRewriter Converted()
+        {
+            var result = new H264Splice.CopyRewriter(Sets());
+            var data = AnnexB(intra);
+            result.Rewrite(data, 0, true, 1, null, new byte[H264Splice.CopyRewriter.OutputBound(data, 0, null)]);
+            return result;
+        }
+
+        H264Splice.ParameterSets Sets()
+        {
+            var sets = new H264Splice.ParameterSets();
+            sets.AddAll([sps, pps]);
+            return sets;
+        }
+
+        static byte[] AnnexB(byte[][] nals) => nals.SelectMany(nal => new byte[] { 0, 0, 0, 1 }.Concat(nal)).ToArray();
+    }
+
     /// <summary>
     /// 不能安全丢弃的前导参考画面明确报出不支持，不静默改写：MMCO 取消 I 帧（帧画面与场画面）、出现在保留画面之后。
     /// </summary>

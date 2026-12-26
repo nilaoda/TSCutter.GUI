@@ -541,7 +541,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
 
             var discTimeline = disc is { Kind: DiscKind.BluRay } ? disc.CreateTimeline() : null;
-            var writer = new SpliceWriter(output, map, isTsOutput, context, joined, discTimeline)
+            var writer = new SpliceWriter(output, map, isTsOutput, context, joined, discTimeline, settings.Container)
             {
                 Ts = tsOutput,
                 Muxer = muxer,
@@ -1776,6 +1776,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         var sets = context.CreateH264Sets();
         var mmco = new List<H264Splice.Mmco>();
         var rbsp = new byte[512];
+        // I 帧是否底场（帧画面为 false）：两场同在一个包时，只要求其中的 I 场改写为 IDR。
+        bool? spliceBottom = null;
         for (var i = 0; i < end; i++)
         {
             AVPacket* packet = packets[i];
@@ -1796,7 +1798,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                     if (!H264Splice.TryParseSlice(rbsp.AsSpan(0, length), nal[0], sets, mmco, out var slice) ||
                         mmco.Any(op => op.Op is not (1 or 5)))
                         return false;
-                    if (i == splice && (!slice.Intra || slice.NalRefIdc == 0 || slice.NalType != 1))
+                    if (i == splice && (spliceBottom ??= slice.Bottom) == slice.Bottom &&
+                        (!slice.Intra || slice.NalRefIdc == 0 || slice.NalType != 1))
                         return false;
                 }
             }
@@ -2400,8 +2403,9 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     /// <summary>负责时间戳映射、拼接点 DTS 单调与写包；所有片段共用一个实例。</summary>
     private sealed class SpliceWriter(AVFormatContext* output, StreamMap initialMap, bool annexBParameterSets,
-        SpliceContext initialContext, bool joined, DiscTimeline? discTimeline) : IDisposable
+        SpliceContext initialContext, bool joined, DiscTimeline? discTimeline, string container) : IDisposable
     {
+        private readonly H264FieldPairWriter packets = new(output, container);
         private readonly long[] lastDts = Enumerable.Repeat(FF.AV_NOPTS_VALUE, (int)output->nb_streams).ToArray();
         private readonly bool[] segmentTrackStarted = new bool[output->nb_streams];
         private readonly Dictionary<int, (long End, long Shift)> repairedAudio = initialContext.AudioDonors.Keys
@@ -2465,8 +2469,11 @@ internal sealed unsafe partial class FrameAccurateExportService
             h264Renumberer = null;
         }
 
-        public void EndSegment(long length) =>
+        public void EndSegment(long length)
+        {
+            packets.Flush();
             segmentLength = joined ? Rescale(length, context.Video->time_base, TimelineTimeBase) : length;
+        }
 
         public long MapTime(long value, AVRational from, int outputIndex)
         {
@@ -2485,7 +2492,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             Bytes += packet->size;
             if (Muxer is null)
             {
-                FFmpegException.Check(FF.av_interleaved_write_frame(output, packet));
+                packets.Write(packet);
                 return;
             }
             try { Muxer.Write(packet); }
@@ -2863,7 +2870,11 @@ internal sealed unsafe partial class FrameAccurateExportService
         public void WriteOwned(AVPacket* packet, long pts, long dts, long duration) =>
             WriteVideo(packet, pts, dts, duration, TsVideoPiece.Encoded);
 
-        public void Dispose() => scratch.Dispose();
+        public void Dispose()
+        {
+            scratch.Dispose();
+            packets.Dispose();
+        }
     }
 
     /// <summary>MPEG-2 sequence_end_code：重编码段与复制段的序列头参数（码率、VBV）不同，切换处结束上一序列。</summary>

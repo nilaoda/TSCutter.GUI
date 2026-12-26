@@ -475,6 +475,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                     FFmpegException.Check(FF.avformat_write_header(output, &options));
             }
             finally { FF.av_dict_free(&options); }
+            using var writer = new H264FieldPairWriter(output, request.Container);
             progress?.Report(new(0, 0, 0));
             token.ThrowIfCancellationRequested();
             foreach (var state in cursors.Values.SelectMany(cursor => cursor.Tracks.Values))
@@ -588,7 +589,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                         if (muxer is not null)
                             muxer.Write(converted);
                         else
-                            FFmpegException.Check(FF.av_interleaved_write_frame(output, converted));
+                            writer.Write(converted);
                         packets++;
                     }
                 }
@@ -606,6 +607,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             }
             if (subtitles is not null)
                 packets += WriteSubtitles(output, cursors.Values.Single(), subtitles.Complete(lastVideoPts), lastVideoPts);
+            writer.Flush();
             if (packets == 0)
                 throw new MediaMuxException(MediaMuxError.NoPackets);
             token.ThrowIfCancellationRequested();

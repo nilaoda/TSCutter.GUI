@@ -33,6 +33,9 @@ internal static class H264Splice
         private readonly Dictionary<int, Sps> sps = new();
         private readonly Dictionary<int, Pps> pps = new();
 
+        /// <summary>出现过允许场画面的 SPS（frame_mbs_only_flag 为 0）。</summary>
+        public bool AllowsFields { get; private set; }
+
         public void Add(ReadOnlySpan<byte> nal)
         {
             if (nal.Length < 2)
@@ -46,7 +49,10 @@ internal static class H264Splice
                 var length = Unescape(nal[1..], buffer);
                 var reader = new BitReader(buffer.AsSpan(0, length));
                 if (type == 7 && TryParseSps(ref reader) is { } parsed)
+                {
                     sps[parsed.Id] = parsed;
+                    AllowsFields |= !parsed.FrameMbsOnly;
+                }
                 else if (type == 8)
                 {
                     var (id, value) = TryParsePps(ref reader);
@@ -844,6 +850,8 @@ internal static class H264Splice
         private bool converted;
         private (int FrameNum, bool Bottom, bool Reference)? firstField;
         private int pictureFrameNum;
+        // 当前画面改写为 IDR；两场同在一个包时只有第一场是，第二场仍按普通切片改写。
+        private bool pictureIdr;
         // 当前画面的原编号（相对 I 帧），参考列表修改与 MMCO 的差值按原编号计算。
         private int pictureOriginal;
         // 已丢弃的前导参考画面数：此后画面的新编号 = 原编号 − skipped。
@@ -868,12 +876,17 @@ internal static class H264Splice
             return size;
         }
 
-        /// <summary>改写一个访问单元并写成 Annex B（访问单元分隔符之后插入 prefix），返回写入长度。</summary>
+        /// <summary>
+        /// 改写一个访问单元，或同在一个包里的两场（MP4、MKV 的一帧一个样本），写成 Annex B（访问单元分隔符之后插入 prefix），
+        /// 返回写入长度。
+        /// </summary>
         public int Rewrite(ReadOnlySpan<byte> data, int lengthSize, bool convertToIdr, int idrPicId, IReadOnlyList<byte[]>? prefix,
             Span<byte> output)
         {
             if (convertToIdr == converted)
                 throw new InvalidOperationException(convertToIdr ? "Already converted." : "The first picture must be converted.");
+            // 损坏的画面可能缺少首个切片，不能沿用上一画面的状态。
+            pictureIdr = convertToIdr;
             var position = 0;
             var nals = VideoBitstream.EnumerateNals(data, lengthSize);
             var pending = nals.MoveNext();
@@ -930,19 +943,22 @@ internal static class H264Splice
                     sets.Add(nal);
                 if (type == 5)
                     throw new InvalidDataException("IDR picture among the leading pictures.");
-                if (type != 1 || started)
+                // 每个画面只看首个切片：first_mb_in_slice 为 0 时，切片头的第一位是 1。两场同在一个包时第二场也要看。
+                if (type != 1 || started && (nal.Length < 2 || (nal[1] & 0x80) == 0))
                     continue;
-                started = true;
                 var rbsp = ArrayPool<byte>.Shared.Rent(nal.Length);
                 try
                 {
                     var length = Unescape(nal[1..], rbsp);
                     if (!TryParseSlice(rbsp.AsSpan(0, length), nal[0], sets, mmco, out var header))
                         throw new InvalidDataException("Unsupported H.264 slice header.");
+                    if (started && !header.Field)
+                        continue;
+                    started = true;
                     if (header.NalRefIdc == 0)
                     {
                         leadingField = null;
-                        return;
+                        continue;
                     }
                     if (pastLeading)
                         throw new InvalidDataException("Leading reference picture after a kept picture.");
@@ -984,12 +1000,12 @@ internal static class H264Splice
                     throw new InvalidDataException("Unsupported H.264 slice header.");
                 if (header.FirstMb == 0)
                     StartPicture(header, convertToIdr);
-                var replaced = !convertToIdr && !header.Intra && FixReferenceLists(ref header);
-                var size = H264Splice.RewriteSlice(rbsp.AsSpan(0, length), header, pictureFrameNum, convertToIdr, idrPicId,
+                var replaced = !pictureIdr && !header.Intra && FixReferenceLists(ref header);
+                var size = H264Splice.RewriteSlice(rbsp.AsSpan(0, length), header, pictureFrameNum, pictureIdr, idrPicId,
                     pictureMarking, rewritten, replaced ? modifications : null);
                 BinaryPrimitives.WriteInt32BigEndian(output[position..], 1);
                 position += 4;
-                output[position++] = convertToIdr ? (byte)((nal[0] & 0xE0) | 5) : nal[0];
+                output[position++] = pictureIdr ? (byte)((nal[0] & 0xE0) | 5) : nal[0];
                 position += Escape(rewritten.AsSpan(0, size), output[position..]);
             }
             finally
@@ -1008,9 +1024,10 @@ internal static class H264Splice
             var secondField = h.Field && firstField is { } first && first.FrameNum == h.FrameNum && first.Bottom != h.Bottom;
             var pairedReference = secondField && firstField!.Value.Reference;
             firstField = h.Field && !secondField ? (h.FrameNum, h.Bottom, h.NalRefIdc != 0) : null;
-            if (convertToIdr)
+            pictureIdr = convertToIdr && !secondField;
+            if (pictureIdr)
             {
-                if (!h.Intra || h.NalRefIdc == 0 || secondField)
+                if (!h.Intra || h.NalRefIdc == 0)
                     throw new InvalidDataException("The splice picture is not an intra reference picture.");
                 offset = h.FrameNum;
                 pictureFrameNum = 0;
