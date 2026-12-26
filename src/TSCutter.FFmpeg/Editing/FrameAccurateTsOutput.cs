@@ -111,7 +111,8 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     private readonly HashSet<int> tablePids;
     private readonly int? nativeJoinPcrPid;
     private byte[]? leadingPcr;
-    private readonly IReadOnlyList<(int Pid, byte[] Data)>? initialTables;
+    private IReadOnlyList<(int Pid, byte[] Data)>? initialTables;
+    private readonly bool supplementsLateTables;
     private readonly bool hevc;
     private readonly bool h264;
     private readonly Dictionary<long, PesRecord> records = [];
@@ -144,6 +145,9 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     private uint arrivalOffset;
     private bool arrivalRebase;
 
+    /// <summary>已在开头补上来得较晚的节目表。</summary>
+    public bool TablesSupplemented { get; private set; }
+
     private long bytesWritten;
     public long BytesWritten => filter is null ? bytesWritten : filter.BytesWritten + filter.BufferedLength;
 
@@ -153,16 +157,19 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     /// <param name="cancellationToken">本次导出的取消令牌，用于节目过滤在切点前的回读。</param>
     /// <param name="target">不经节目过滤时写入的流；为 null 时新建 <paramref name="outputPath"/>。</param>
     /// <param name="audioPids">音轨的 PID，切点处按帧处理跨 PES 的数据。</param>
+    /// <param name="supplementsLateTables">节目表来得较晚时在开头补上，见 <see cref="FindLateTables"/>。</param>
     public FrameAccurateTsOutput(string sourcePath, string outputPath, TsPacketLayout layout, int videoPid,
         IEnumerable<int> pesPids, IEnumerable<int> tablePids, bool hevc, bool h264, ExportTsCheckSession? checkSession,
         TsServiceFilterService.OutputContext? filter = null, IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null,
         bool preparedProgramTables = false, CancellationToken cancellationToken = default, Stream? target = null,
-        int? nativeJoinPcrPid = null, IEnumerable<int>? audioPids = null)
+        int? nativeJoinPcrPid = null, IEnumerable<int>? audioPids = null, bool supplementsLateTables = false)
     {
         this.audioPids = [.. audioPids ?? []];
         this.nativeJoinPcrPid = nativeJoinPcrPid is >= 0x10 and < 0x1FFF ? nativeJoinPcrPid : null;
         this.filter = filter;
         this.initialTables = initialTables;
+        // 节目过滤的输出总在开头写节目表。
+        this.supplementsLateTables = supplementsLateTables && initialTables is null && filter is null;
         skipTableLocate = filter is not null && preparedProgramTables;
         this.cancellationToken = cancellationToken;
         this.layout = layout;
@@ -1229,6 +1236,21 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             list.Add(packet.ToArray());
     }
 
+    /// <summary>
+    /// 写出第一个包之前调用：切点前后 <see cref="TsExportProgramTableProbe.LateTableBytes"/> 内没有完整节目表时，
+    /// 返回在更大范围内找到的节目表。已扫描的部分会随 <see cref="lastTables"/> 写在开头，也算在内；找不到时返回 null。
+    /// </summary>
+    private IReadOnlyList<(int Pid, byte[] Data)>? FindLateTables()
+    {
+        var position = scan < source.Length ? scan : firstDemuxedPosition;
+        if (TsExportProgramTableProbe.HasTables(source, [(firstDemuxedPosition, source.Length)], layout, cancellationToken,
+                (int)Math.Min(int.MaxValue, position - firstDemuxedPosition + TsExportProgramTableProbe.LateTableBytes)))
+            return null;
+        var recovery = TsExportProgramTableProbe.InspectNearCutAsync(source.Name, position, null, cancellationToken)
+            .GetAwaiter().GetResult();
+        return recovery.CanSupplement ? recovery.Tables : null;
+    }
+
     private PidState State(int pid)
     {
         if (!states.TryGetValue(pid, out var state))
@@ -1241,6 +1263,11 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         if (!started)
         {
             started = true;
+            if (supplementsLateTables)
+            {
+                initialTables = FindLateTables();
+                TablesSupplemented = initialTables is not null;
+            }
             if (initialTables is not null && filter is null)
             {
                 // 补入已确认的完整节目表，后续源表的连续计数从补表末尾接续。

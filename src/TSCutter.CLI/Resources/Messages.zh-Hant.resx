@@ -320,7 +320,7 @@
   <data name="String.Cut.TablesSupplementHint" xml:space="preserve"><value>可用 --missing-tables supplement 將切點附近的 PAT/PMT 補充到輸出開頭，影音不重新編碼。</value></data>
   <data name="String.Cut.TablesCurrentProgramHint" xml:space="preserve"><value>來源檔案的節目目錄列出了 {0} 個節目，但只找到 {1} 個節目的完整資訊。可用 --missing-tables current-program 僅匯出節目 {2} 並重建節目表，其他節目不保留，影音不重新編碼。</value></data>
   <data name="String.Cut.TablesUnrecoverableHint" xml:space="preserve"><value>未能從切點附近復原完整節目表，播放器或媒體資訊工具可能無法正確辨識全部軌道。</value></data>
-  <data name="String.Cut.MissingTablesOption" xml:space="preserve"><value>TS 或 M2TS 片段起點附近缺少完整節目表（PAT/PMT）時的處理，與桌面端匯出提示中的選擇相同：auto（預設）與提示的預設按鈕相同：能補充時補充節目表，不能補充時僅匯出目前節目，都不行時原樣匯出並提示；keep 原樣匯出並提示；supplement 將切點附近找到的節目表補充到輸出開頭；current-program 僅匯出所剪視訊所在的節目並重建節目表；stop 不寫出（結束代碼 3）。補充與僅匯出目前節目都不重新編碼。節目表完整的片段原樣寫出；只匯出一個節目的剪輯本就寫出該節目的節目表，不做檢查。</value></data>
+  <data name="String.Cut.MissingTablesOption" xml:space="preserve"><value>TS 或 M2TS 片段起點附近缺少完整節目表（PAT/PMT）時的處理：auto（預設）能補充時補充節目表，不能補充時僅匯出目前節目，都不行時原樣匯出並提示；keep 原樣匯出，缺少時提示；supplement 將切點附近找到的節目表補充到輸出開頭；current-program 僅匯出所剪視訊所在的節目並重建節目表；stop 不寫出（結束代碼 3）。補充與僅匯出目前節目都不重新編碼。關鍵影格單段在起點附近，或關鍵影格前面緊挨著，有完整節目表時逐位元組複製；智慧剪輯、合併等會改寫資料的匯出，節目表來得較晚時也會在開頭補上，keep 時除外。只匯出一個節目的剪輯本就寫出該節目的節目表，不做檢查。</value></data>
   <data name="String.Cut.MissingTablesNeedsTs" xml:space="preserve"><value>--missing-tables 只用於 TS 或 M2TS 輸出。</value></data>
   <data name="String.Cut.FileEnd" xml:space="preserve"><value>檔案結尾</value></data>
   <data name="String.Cut.Mode" xml:space="preserve"><value>模式</value></data>

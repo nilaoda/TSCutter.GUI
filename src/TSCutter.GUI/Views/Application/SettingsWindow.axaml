@@ -308,6 +308,13 @@
                                   Margin="0,6,0,0" />
                         <TextBlock Text="{DynamicResource String.Settings.TsCheckOnExportHint}"
                                    TextWrapping="Wrap" Foreground="{DynamicResource AppSecondaryTextBrush}" />
+                        <CheckBox IsChecked="{Binding TsSupplementTables}" Margin="0,6,0,0"
+                                  Content="{DynamicResource String.Settings.TsSupplementTables}">
+                            <ToolTip.Tip>
+                                <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                                           Text="{DynamicResource String.Settings.TsSupplementTablesTip}" />
+                            </ToolTip.Tip>
+                        </CheckBox>
                         <TextBlock Text="{DynamicResource String.Settings.TsOutputProcessing}" Margin="0,6,0,0" />
                         <WrapPanel Orientation="Horizontal">
                             <CheckBox IsChecked="{Binding TsZeroStartTime}" Margin="0,0,16,0"

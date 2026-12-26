@@ -12,6 +12,8 @@ internal sealed record ClipExportOptions(IReadOnlyList<int> ExcludedPids)
     public bool CombineSegments { get; init; }
     public bool IsRawByteRange { get; init; }
     public bool AddProgramTables { get; init; }
+    /// <summary>用户要求原样导出：节目表来得较晚时也不在开头补上。</summary>
+    public bool KeepsSourceTables { get; init; }
     public int? RecoveredProgramId { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
@@ -28,6 +30,7 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     public FrameAccurateExportRequest? FrameAccurate { get; init; }
     public int? ProgramId { get; init; }
     public bool AddProgramTables { get; init; }
+    public bool KeepsSourceTables { get; init; }
     public bool UseRecoveredProgram { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public IReadOnlyList<int> ExcludedPids { get; init; } = [];
@@ -54,6 +57,11 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     /// <summary>指定了轨道语言时的导出标记。</summary>
     public ExportModifiers LanguageModifier => AudioLanguages is { Count: > 0 } || StreamLanguages is not null
         ? ExportModifiers.AudioLanguageSet : ExportModifiers.None;
+
+    /// <summary>单段导出没有任何附加处理，逐字节复制所选范围。</summary>
+    public bool CopiesSourceBytes => Route is ClipExportRoute.Copy or ClipExportRoute.RawCopy && RemuxContainer is null &&
+        AudioRebuild is not { HasWork: true } && ExcludedPids.Count == 0 && AudioLanguages is not { Count: > 0 } &&
+        OutputProcessing == TsOutputProcessing.None;
 
     public bool CanWriteTransport => (ProducesTs || RemuxContainer is not null) && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
     public IReadOnlyList<int>? MuxExcludedPids => CanWriteTransport && ExcludedPids.Count > 0 &&
@@ -90,7 +98,8 @@ internal static class ClipExportPlanner
         {
             RemuxContainer = remux,
             Transport = request, ProgramId = program,
-            AddProgramTables = options.AddProgramTables, UseRecoveredProgram = options.RecoveredProgramId is not null,
+            AddProgramTables = options.AddProgramTables, KeepsSourceTables = options.KeepsSourceTables,
+            UseRecoveredProgram = options.RecoveredProgramId is not null,
             AudioRebuild = options.IsRawByteRange ? null : options.AudioRebuild,
             ExcludedPids = options.IsRawByteRange ? [] : options.ExcludedPids,
             AudioLanguages = options.IsRawByteRange ? null : SourceLanguages(options),
@@ -135,7 +144,7 @@ internal static class ClipExportPlanner
             RemuxContainer = remux,
             FrameAccurate = request, AudioRebuild = rebuild ? options.AudioRebuild : null, ExcludedPids = excluded,
             AudioLanguages = languages, OutputProcessing = processing, AddProgramTables = options.AddProgramTables,
-            UseRecoveredProgram = options.RecoveredProgramId is not null
+            KeepsSourceTables = options.KeepsSourceTables, UseRecoveredProgram = options.RecoveredProgramId is not null
         };
     }
 

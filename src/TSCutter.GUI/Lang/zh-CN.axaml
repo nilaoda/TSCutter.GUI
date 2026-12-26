@@ -489,6 +489,8 @@
     <x:String x:Key="String.Settings.SaveDialogFolder.Source">源文件所在的文件夹</x:String>
     <x:String x:Key="String.Settings.SaveDialogFolderTip">用于保存片段、合并输出、导出队列、截图、缩略图总览和各 TS 工具的输出。&#10;打开文件的对话框始终定位到上次打开文件的文件夹。&#10;所选文件夹不可用时改用另一个。</x:String>
     <x:String x:Key="String.Settings.TsCheckOnExportHint">在导出过程中检测写出的 TS 数据，会增加 CPU 和内存开销，实际速度受素材和磁盘性能影响。</x:String>
+    <x:String x:Key="String.Settings.TsSupplementTables">自动补充节目表</x:String>
+    <x:String x:Key="String.Settings.TsSupplementTablesTip">片段开头附近没有节目表（PAT/PMT）时，&#10;部分播放器打不开导出的 TS。&#10;开启后自动把切点附近找到的节目表补在开头，&#10;音视频数据不变，并在导出记录中标明。&#10;关闭后不自动补充，缺少时先询问。</x:String>
     <x:String x:Key="String.Settings.TsOutputProcessing">TS 导出的附加处理（默认关闭）</x:String>
     <x:String x:Key="String.Settings.TsZeroStartTime">起始时间归零</x:String>
     <x:String x:Key="String.Settings.TsZeroStartTimeTip">把输出中的 PCR、PTS、DTS 整体前移，&#10;让文件的时间从 0 开始，&#10;避免部分老旧播放器把时长算错。&#10;音视频不重新编码，各轨道的相对时间不变；&#10;时钟不同的多个节目各自从 0 开始。</x:String>

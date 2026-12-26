@@ -50,6 +50,11 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// <summary>片段开始前回看字幕较慢时的提示，见 <see cref="SubtitleLookbackNotice"/>。</summary>
     public IProgress<bool>? SubtitleLookback { get; init; }
 
+    /// <summary>
+    /// 按传输包写出、且节目表在起点之后较远才出现时，把切点附近找到的完整节目表补在开头；找不到时照常写出。
+    /// </summary>
+    public bool SupplementsLateTables { get; init; }
+
     /// <param name="transport">
     /// 只用于 TS/M2TS 输出：顺序写入这个流（例如直接送往封装器），不创建也不发布 <see cref="FrameAccurateExportRequest.OutputPath"/>；
     /// 流由调用方关闭。为 null 时写出到输出文件。
@@ -94,6 +99,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 List<VideoPacket>? scanned = null;
                 var reachedEof = false;
                 var positions = new Dictionary<long, long>();
+                long? decodeStart = null;
                 var targets = request.Segments.SelectMany(segment => segment.EndPts is { } end
                     ? new[] { segment.StartPts, end } : new[] { segment.StartPts }).Distinct().Order().ToList();
                 var targetSet = inspectProgramTables ? targets.ToHashSet() : [];
@@ -116,6 +122,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                         foreach (var packet in packets)
                             if (packet.Position >= 0 && targetSet.Contains(packet.Pts))
                                 positions.TryAdd(packet.Pts, packet.Position);
+                    if (target == first.StartPts)
+                        decodeStart = DecodeStartPosition(packets, target);
                     scanned = packets;
                     reachedEof = eof;
                 }
@@ -141,6 +149,11 @@ internal sealed unsafe partial class FrameAccurateExportService
                 }).ToArray();
                 if (TsExportProgramTableProbe.HasTables(source, ranges, layout, token))
                     return new FrameAccurateExportPreparation(false);
+                // 写出时从解码起点之前开始读，切点之前读到的节目表会写在开头。
+                if (decodeStart is { } position && layout.AlignPosition(position) is var from && from < ranges[0].Start &&
+                    TsExportProgramTableProbe.HasTables(source, [ranges[0] with { Start = from }, .. ranges[1..]], layout, token,
+                        (int)Math.Min(int.MaxValue, ranges[0].Start - from + TsExportProgramTableProbe.MaximumProbeBytes)))
+                    return new FrameAccurateExportPreparation(false);
                 var program = FindProgram(raw, index, request.NativeProgramId);
                 return new FrameAccurateExportPreparation(false, ranges[0].Start, program == null ? null : program->id);
             }
@@ -149,6 +162,18 @@ internal sealed unsafe partial class FrameAccurateExportService
                 throw new OperationCanceledException(token);
             }
         }, token);
+    }
+
+    /// <summary>
+    /// 切点之前最近一个可以开始解码的画面，返回它前一个画面的位置（已是第一个时为它自身）；没有时返回 null。
+    /// 导出 TS 时提前 1 秒定位，前一个画面以及它与关键帧之间的节目表都会读到。
+    /// </summary>
+    private static long? DecodeStartPosition(List<VideoPacket> packets, long start)
+    {
+        for (var index = packets.FindIndex(packet => packet.Pts == start); index >= 0; index--)
+            if (packets[index] is { RandomAccess: true, Position: >= 0 } packet && (!packet.Open || packet.Pts <= start))
+                return index > 0 && packets[index - 1].Position >= 0 ? packets[index - 1].Position : packet.Position;
+        return null;
     }
 
     /// <summary>导出前和界面启用模式时调用；只读取已探测的流参数，不扫描文件。</summary>
@@ -479,7 +504,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                         (request.VideoTarget?.Codec ?? video->codecpar->codec_id) == AVCodecID.AV_CODEC_ID_H264,
                         checkSession, filter, initialTables,
                         recoveredCatalog is not null, token, transport, nativeOnly && program != null ? program->pcr_pid : null,
-                        AudioPids(rawInput));
+                        AudioPids(rawInput), SupplementsLateTables);
                     temporaryOwned = transport is null;
                 }
                 catch
@@ -645,7 +670,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             Report(100, FrameAccuratePhase.Finishing, encodedBefore, copiedBefore);
             return (configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
                    (writer.TimestampsCorrected ? ExportModifiers.TimestampsCorrected : ExportModifiers.None) |
-                   (native && preparedTables is not null
+                   (native && (preparedTables is not null || tsOutput!.TablesSupplemented)
                        ? currentProgramOnly ? ExportModifiers.ProgramOnly : ExportModifiers.TablesSupplemented
                        : ExportModifiers.None);
         }

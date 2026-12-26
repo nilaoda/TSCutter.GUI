@@ -65,9 +65,17 @@ internal sealed record TsProgramTableRecovery(string SourcePath, long CutPositio
 
 internal static class TsExportProgramTableProbe
 {
-    internal const int MaximumProbeBytes = TsClipMerger.ProgramTableProbeBytes;
+    /// <summary>
+    /// 剪辑起点后这个距离（2.5 MiB）内没有完整节目表时算作缺少。部分播放器只在文件开头的几 MB 内查找节目表，找不到就无法打开；
+    /// 码率高的录像按时间间隔重复节目表，两组之间可能相隔几 MB。
+    /// </summary>
+    internal const int MaximumProbeBytes = 5 * 512 * 1024;
 
-    public static Task<bool> HasTablesAsync(string path, long start, long end, CancellationToken token) =>
+    /// <summary>本来就要改写数据的导出使用更短的距离，超过时直接在开头补上，不算作缺少。</summary>
+    internal const int LateTableBytes = 1024 * 1024;
+
+    public static Task<bool> HasTablesAsync(string path, long start, long end, CancellationToken token,
+        int probeBytes = MaximumProbeBytes) =>
         Task.Run(() =>
         {
             using var input = MediaFileUtil.OpenRead(path);
@@ -78,10 +86,11 @@ internal static class TsExportProgramTableProbe
             end = end < 0 ? input.Length : end;
             if (start < 0 || end <= start || end > input.Length)
                 throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
-            return HasTables(input, [(start, end)], layout, token);
+            return HasTables(input, [(start, end)], layout, token, probeBytes);
         }, token);
 
-    public static Task<bool> HasTablesAsync(TsClipMergeRequest request, CancellationToken token) =>
+    public static Task<bool> HasTablesAsync(TsClipMergeRequest request, CancellationToken token,
+        int probeBytes = MaximumProbeBytes) =>
         Task.Run(() =>
         {
             using var input = MediaFileUtil.OpenRead(request.SourcePath);
@@ -91,8 +100,50 @@ internal static class TsExportProgramTableProbe
             // 与实际合并使用相同的排序、重叠合并和 EOF 对齐规则。
             var ranges = TsClipMerger.NormalizeRanges(request.Ranges, input.Length, layout)
                 .Select(range => (range.StartPosition, range.EndPosition)).ToArray();
-            return HasTables(input, ranges, layout, token);
+            return HasTables(input, ranges, layout, token, probeBytes);
         }, token);
+
+    /// <summary>
+    /// 切点前面紧挨着完整的一组 PAT/PMT 时返回这组包的起点，中间隔着其他包或没有时返回 null。
+    /// 部分编码器在每个关键帧之前发送节目表，从关键帧开始剪刚好错过，下一组要等到下一个关键帧。
+    /// </summary>
+    internal static Task<long?> FindTablesBeforeAsync(string path, long start, CancellationToken token) => Task.Run(() =>
+    {
+        using var input = MediaFileUtil.OpenRead(path);
+        return FindTablesBefore(input, start, TsPacketLayout.Detect(input, token, Math.Max(0, start)));
+    }, token);
+
+    internal static long? FindTablesBefore(Stream input, long start, TsPacketLayout layout)
+    {
+        // 足够放下节目较多时的整组节目表。
+        const int maximumPackets = 64;
+        var count = (int)Math.Min(maximumPackets, start / layout.PacketSize);
+        if (count <= 0)
+            return null;
+        var data = new byte[count * layout.PacketSize];
+        input.Position = start - data.Length;
+        input.ReadExactly(data);
+        for (var first = count - 1; first >= 0; first--)
+        {
+            var info = TsPacketParser.Parse(Packet(first));
+            if (!info.IsValid || info.Pid != 0 || !info.PayloadStart)
+                continue;
+            var state = new TableState(capture: true);
+            state.BeginRange();
+            for (var index = first; index < count; index++)
+                state.Push(Packet(index));
+            if (!state.Complete)
+                continue;
+            var pids = state.GetTables().Select(table => table.Pid).ToHashSet();
+            for (var index = first; index < count; index++)
+                if (TsPacketParser.Parse(Packet(index)) is not { IsValid: true } packet || !pids.Contains(packet.Pid))
+                    return null;
+            return start - (long)(count - first) * layout.PacketSize;
+        }
+        return null;
+
+        ReadOnlySpan<byte> Packet(int index) => layout.GetPacketBody(data.AsSpan(), index * layout.PacketSize);
+    }
 
     internal const int MaximumTableSearchBytes = 32 * 1024 * 1024;
 
@@ -161,12 +212,12 @@ internal static class TsExportProgramTableProbe
     }
 
     internal static bool HasTables(Stream input, IReadOnlyList<(long Start, long End)> ranges,
-        TsPacketLayout layout, CancellationToken token)
+        TsPacketLayout layout, CancellationToken token, int probeBytes = MaximumProbeBytes)
     {
         token.ThrowIfCancellationRequested();
         var state = new TableState();
         var buffer = ArrayPool<byte>.Shared.Rent(layout.PacketSize * 512);
-        var remaining = MaximumProbeBytes;
+        var remaining = probeBytes;
         try
         {
             foreach (var range in ranges)

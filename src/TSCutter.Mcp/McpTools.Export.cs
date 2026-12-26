@@ -395,6 +395,7 @@ internal static partial class McpTools
     /// 与桌面端导出前的检查相同：写出 TS 或 M2TS、且不是按节目导出时，检查剪辑起点附近有没有完整的节目表（PAT/PMT）。
     /// 缺少时按 <paramref name="mode"/> 处理：原样导出并在结果中说明可用的处理、补充节目表、仅导出当前节目，或停止导出；
     /// 选择的处理对这个文件不可用时停止，一个文件都不写；自动处理时选这个文件可用的方式。节目表完整时不做任何改动。
+    /// 节目表来得较晚、但还不算缺少时，会改写数据的导出自行在开头补上，不说明；指定原样导出时也不补。
     /// 多个文件时单项读取出错不中止导出：跳过检查并说明，该项的错误留给导出时报告。
     /// </summary>
     private static async Task<ClipExportTask> ApplyMissingTablesAsync(ClipExportTask task, int? currentProgram, MissingTables mode,
@@ -407,7 +408,7 @@ internal static partial class McpTools
             null, (_, exception) => notes.Add($"{name}: the program table check was skipped ({exception.Message}); any problem " +
                                               "with this file is reported when it is exported."), token).ConfigureAwait(false);
         if (found.Count == 0)
-            return task;
+            return mode == MissingTables.Keep ? KeepTables() : task;
         var recovery = found[0].Recovery;
         var missing = $"{name}: no complete program tables (PAT/PMT) were found near the start of the clip";
         if (mode == MissingTables.Auto)
@@ -418,7 +419,7 @@ internal static partial class McpTools
         {
             case MissingTables.Keep:
                 notes.Add($"{missing}; the output keeps the source packets unchanged. {TablesHint(recovery)}");
-                return task;
+                return KeepTables();
             case MissingTables.Stop:
                 throw new McpToolException($"{missing}, and missing_tables is stop; nothing was written. {TablesHint(recovery)}");
             case MissingTables.Supplement when recovery is not { CanSupplement: true }:
@@ -434,6 +435,8 @@ internal static partial class McpTools
               $"only program {recovery.CurrentProgramId!.Value} is exported, with rebuilt tables, and the other programs are dropped.");
         return task.WithJob(job.WithProgramTables(
             mode == MissingTables.Supplement ? ProgramTablesChoice.Supplement : ProgramTablesChoice.CurrentProgram, recovery));
+
+        ClipExportTask KeepTables() => task.WithJob(job.WithProgramTables(ProgramTablesChoice.Keep, null));
     }
 
     /// <summary>缺少节目表时可用的处理：能补充时只提补充，否则提仅导出当前节目；都不行时说明找不回节目表。</summary>

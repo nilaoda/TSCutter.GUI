@@ -208,8 +208,8 @@ public sealed class TsProgramTableRecoveryTests
         {
             var output = new OutputWindowViewModel
             {
-                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 2 * 188,
-                EndPosition = 4 * 188, AudioDelayProgramId = 1
+                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 3 * 188,
+                EndPosition = 5 * 188, AudioDelayProgramId = 1
             };
             var warnings = await output.FindMissingProgramTablesAsync(null, CancellationToken.None);
             output.SetProgramTableChoice(warnings, currentProgram ? ProgramTablesChoice.CurrentProgram : ProgramTablesChoice.Supplement);
