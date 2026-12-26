@@ -40,7 +40,16 @@ internal sealed unsafe class RemuxExportService
         }, token);
 
     internal static bool IsSupportedInput(string? name) => name is not null &&
-        (name.Split(',').Contains("mov") || name.Split(',').Contains("matroska"));
+        name.Split(',').Any(format => format is "mov" or "matroska" or "avi");
+
+    /// <summary>
+    /// 能否剪辑并导出。AVI 中的部分旧编码（如 WMV 8、DV）没有一种输出格式放得下，这类文件只能预览；
+    /// 其他格式的轨道在导出时逐条检查。
+    /// </summary>
+    internal static bool CanExport(FormatContext input) => IsSupportedInput(input.InputFormat?.Name) &&
+        (input.InputFormat?.Name != "avi" || input.Streams.Any(stream =>
+            stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO &&
+            (CanCopyTrack("mkv", stream) || CanCopyTrack("mp4", stream) || CanCopyTrack("ts", stream))));
 
     /// <summary>时:分:秒.毫秒，与界面显示的时间格式相同。</summary>
     private static string FormatSeconds(double seconds)

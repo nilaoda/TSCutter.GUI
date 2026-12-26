@@ -8,6 +8,7 @@
   <data name="String.App.ExitCodes" xml:space="preserve"><value>Exit codes: 0 success, 1 arguments, 2 file error, 3 invalid input or range, or nothing a repair can improve, 4 check found errors, 5 FFmpeg runtime unavailable, 130 cancelled.</value></data>
   <data name="String.Common.Cancelled" xml:space="preserve"><value>Cancelled.</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>File error: {0}</value></data>
+  <data name="String.Common.DecoderUnavailable" xml:space="preserve"><value>No usable decoder is available for {0}.</value></data>
   <data name="String.Common.SourceShortened" xml:space="preserve"><value>The source file became shorter while it was being read.</value></data>
   <data name="String.Common.SameFile" xml:space="preserve"><value>The output must be a different file from the input.</value></data>
   <data name="String.Common.OutputExists" xml:space="preserve"><value>The output already exists (add --overwrite to replace it): {0}</value></data>

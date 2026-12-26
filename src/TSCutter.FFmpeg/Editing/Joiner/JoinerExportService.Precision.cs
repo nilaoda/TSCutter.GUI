@@ -17,7 +17,7 @@ internal static partial class JoinerExportService
         {
             using var input = Open(entry, token);
             var format = input.InputFormat?.Name;
-            var container = format == "mpegts" ? "ts" : format?.Split(',').Contains("matroska") == true ? "mkv" : "mp4";
+            var container = format == "mpegts" ? "ts" : format?.Split(',').Any(name => name is "matroska" or "avi") == true ? "mkv" : "mp4";
             var tracks = SelectTracks(input, entry, container);
             var video = tracks.Video;
             var codec = video.Codecpar!;

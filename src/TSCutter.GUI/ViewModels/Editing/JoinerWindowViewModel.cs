@@ -217,7 +217,7 @@ public sealed partial class JoinerWindowViewModel : ViewModelBase
             {
                 Title = Strings.String_Joiner_AddFiles, AllowMultiple = true,
                 Filters = [new(Strings.String_MediaMux_MediaFiles,
-                    ["ts", "m2ts", "mts", "m2t", "mpegts", "tp", "trp", "mp4", "mkv", "mov", "webm", "m4v", "3gp"]),
+                    ["ts", "m2ts", "mts", "m2t", "mpegts", "tp", "trp", "mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp"]),
                     new(Strings.String_AllFiles, "*")]
             });
             if (resetRevision == _queue.ResetRevision)

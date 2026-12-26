@@ -40,15 +40,17 @@ internal static partial class McpTools
     private const int ClipThumbnailHeight = 90;
     private const int ClipThumbnailQuality = 80;
 
-    /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 类文件按重封装剪辑，保持原格式。</summary>
+    /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 类文件按重封装剪辑，保持原格式（AVI 写成 MKV）。</summary>
     internal static ClipSourceKind ClipSourceOf(string inputPath, MediaClipIndex index, CancellationToken token)
     {
         var layout = TsPacketLayout.Detect(inputPath, token);
         if (layout.GetSupport() == TsPacketLayoutSupport.Supported)
             return new ClipSourceKind(layout.Extension, layout.Extension);
-        return RemuxExportService.IsSupportedInput(index.FormatName)
-            ? new ClipSourceKind(null, RemuxExportService.SourceContainer(inputPath, token))
-            : new ClipSourceKind(null, null);
+        if (!RemuxExportService.IsSupportedInput(index.FormatName))
+            return new ClipSourceKind(null, null);
+        using var input = MediaInputFile.Open(inputPath, () => token.IsCancellationRequested);
+        input.LoadStreamInfo();
+        return new ClipSourceKind(null, RemuxExportService.CanExport(input) ? RemuxExportService.SourceContainer(input, inputPath) : null);
     }
 
     /// <summary>能否逐帧剪辑（智能剪辑）：与桌面端载入视频时调用同一项检查，按来源自身的容器判断。</summary>
@@ -87,7 +89,8 @@ internal static partial class McpTools
             throw new InvalidDataException("At least one clip is required.");
         var source = ClipSourceOf(inputPath, index, token);
         if (source.Container is null)
-            throw new InvalidDataException("This file cannot be cut: only TS, M2TS, MP4, MOV, M4V, MKV and WebM sources are supported.");
+            throw new InvalidDataException("This file cannot be cut: only TS, M2TS, MP4, MOV, M4V, MKV, WebM and AVI sources are supported, " +
+                                           "and some old AVI codecs cannot be written to any output format.");
         if (frameAccurate && FrameAccurateSupportOf(inputPath, index, source, token) != FrameAccurateSupport.Supported)
             throw new InvalidDataException("Frame-accurate cutting is not supported for this file; use keyframe precision.");
 

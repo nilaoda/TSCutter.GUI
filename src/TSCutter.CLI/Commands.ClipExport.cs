@@ -147,7 +147,7 @@ internal static partial class Commands
     }
 
     /// <summary>剪辑导出的诊断：返回本地化说明与退出码；不属于剪辑导出的异常返回 null，交给通用处理。</summary>
-    private static (string Message, int ExitCode)? DescribeClipFailure(CLIText text, Exception exception, string container = "") =>
+    internal static (string Message, int ExitCode)? DescribeClipFailure(CLIText text, Exception exception, string container = "") =>
         exception is not (ClipPlanException or ClipExportPlanException) &&
         DescribeRemuxFailure(text, container, exception) is { } muxFailure ? muxFailure : exception switch
     {
@@ -189,6 +189,7 @@ internal static partial class Commands
         }, merge.Code is TsClipMergeErrorCode.SourceChanged or TsClipMergeErrorCode.OutputMatchesSource
             ? ExitCodes.FileError : ExitCodes.InvalidInput),
         ProjectSourceChangedException changed => (text.String_Export_SourceMismatch(changed.SourcePath), ExitCodes.InvalidInput),
+        DecoderUnavailableException decoder => (text.String_Common_DecoderUnavailable(CodecNames.Get(decoder.CodecId)), ExitCodes.InvalidInput),
         FFmpegException ffmpeg => (text.String_Export_ExportFailed(ffmpeg.Message), ExitCodes.InvalidInput),
         _ => null
     };
