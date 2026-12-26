@@ -1994,12 +1994,37 @@ public sealed class FrameAccurateExportTests
             var written = UnitsByPts(output, long.MinValue, null);
             Assert.NotEmpty(copied);
             Assert.All(copied, unit => Assert.Contains(written, item => item.SequenceEqual(unit)));
-            // VP9 复制区确实包含超帧（末尾为超帧索引）。
+            // VP9 复制区确实包含超帧（末尾为超帧索引）；AV1 重编码段用三层参考结构，每个样本最多三帧（含隐藏帧），编码器只缓存少量画面。
             if (name.StartsWith("vp9", StringComparison.Ordinal))
                 Assert.Contains(copied, unit => (unit[^1] & 0xE0) == 0xC0);
+            else
+                Assert.All(written.Where(unit => !copied.Exists(item => item.SequenceEqual(unit))), unit => Assert.InRange(Av1FrameCount(unit), 1, 3));
             AssertTimestamps(output, audioTolerance: 0.03);
         }
         finally { File.Delete(output); }
+    }
+
+    /// <summary>AV1 时间单元（各 OBU 都带长度）中帧的数量，含隐藏帧与 show_existing_frame。</summary>
+    private static int Av1FrameCount(ReadOnlySpan<byte> unit)
+    {
+        var count = 0;
+        while (!unit.IsEmpty)
+        {
+            // OBU 类型 3 为帧头，6 为帧头与数据合在一起的帧。
+            if (((unit[0] >> 3) & 0x0F) is 3 or 6)
+                count++;
+            var offset = (unit[0] & 0x04) != 0 ? 2 : 1;
+            var size = 0;
+            for (var shift = 0; ; shift += 7)
+            {
+                var value = unit[offset++];
+                size |= (value & 0x7F) << shift;
+                if ((value & 0x80) == 0)
+                    break;
+            }
+            unit = unit[(offset + size)..];
+        }
+        return count;
     }
 
     /// <summary>显示时间在 [from, to) 内的视频包（AV1 时间单元、VP9 样本）数据。</summary>

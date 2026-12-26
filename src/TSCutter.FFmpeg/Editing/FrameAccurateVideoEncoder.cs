@@ -398,6 +398,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     /// AV1：恒定画质、不插入后续关键帧（重编码段只在开头有一个关键帧，衔接处由复制区的关键帧开始新的序列）。
     /// 不设全局头：序列头随关键帧写在码流中，复制区与重编码段的序列头各自生效。
     /// libaom 用实时模式（4K 时质量模式约每秒 3 帧，实时模式约 20 帧），按分辨率分块并行；SVT-AV1 用预设 8。
+    /// SVT-AV1 默认缓存多组画面，数量还随处理器核心数增加，内存占用过高：参考结构减到三层，不预读，并限制并行度；时域滤波会让画面偏离源，也关闭。
+    /// 不用更省内存的低延迟模式：它不识别镜头切换，切换后的首个画面可能有明显色块。
     /// </summary>
     private static void ConfigureAv1(AVCodecContext* context, void* options, string encoder)
     {
@@ -408,8 +410,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         if (encoder == "libsvtav1")
         {
             Set(options, "preset", "8");
-            Set(options, "crf", "16");
-            Set(options, "svtav1-params", "scd=0");
+            Set(options, "crf", "14");
+            Set(options, "svtav1-params", "scd=0:hierarchical-levels=2:lookahead=0:enable-tf=0:lp=3");
             return;
         }
         Set(options, "usage", "realtime");
