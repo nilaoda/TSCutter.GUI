@@ -108,7 +108,7 @@ tscutter export editing.tscut --queue --output-dir exports
 
 預設只匯出專案中勾選的片段，與桌面端相同。要另行選擇時，用 `--clip` 指定 `tscutter project` 列出的序號（`3`、`1,3` 或 `2-5`），用 `--clip all` 選擇全部片段，或用 `--name` 按名稱選擇；沒有勾選的片段也可以這樣匯出。
 
-`cut` 和 `export -o` 的輸出格式由副檔名決定：TS 來源可以寫成原來的 TS／M2TS，或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等來源可以寫成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所選格式須能放下來源的軌道；也可以寫成 `.ts`，TS 放不下的軌道不輸出，並在標準錯誤中列出，詳見[輸出格式](./editing#mp4、mkv-等換成-ts)。`export --by-name` 使用專案中儲存的輸出格式；沒有儲存時與來源格式相同，例如 MOV 來源寫成 `.mov`，只有 MP4 或 MKV 放得下全部軌道時改用它們。
+`cut` 和 `export -o` 的輸出格式由副檔名決定：TS 來源可以寫成原來的 TS／M2TS（188 位元組的 TS 也可以用 `.tp` 或 `.trp`），或 `.mp4`、`.mkv`；MP4、MOV、MKV、WebM 等來源可以寫成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，但所選格式須能放下來源的軌道；也可以寫成 `.ts`，TS 放不下的軌道不輸出，並在標準錯誤中列出，詳見[輸出格式](./editing#mp4、mkv-等換成-ts)。`export --by-name` 使用專案中儲存的輸出格式；沒有儲存時與來源格式相同，例如 MOV 來源寫成 `.mov`，只有 MP4 或 MKV 放得下全部軌道時改用它們。
 
 來源為 DVD 或藍光的專案（ISO 映象或光碟資料夾）同樣可以用 `project` 檢視、用 `export` 匯出，`-o` 的副檔名須與專案儲存的輸出格式相同。其他命令不直接讀取光碟，請先在桌面端開啟標題並儲存專案。
 

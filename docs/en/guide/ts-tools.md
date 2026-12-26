@@ -52,7 +52,7 @@ TS/M2TS exports are checked as the output is written, without a second scan; res
 
 ## Packet sizes
 
-Lossless clipping supports 188-byte TS and 192-byte M2TS based on the actual packet layout. M2TS defaults to `.m2ts` output and retains arrival headers.
+Lossless clipping supports 188-byte TS and 192-byte M2TS based on the actual packet layout. M2TS defaults to `.m2ts` output and retains arrival headers. `.tp` and `.trp` files are 188-byte TS, and output keeps the source extension by default.
 
 | Tools | 188-byte TS | 192-byte M2TS |
 | --- | :---: | :---: |

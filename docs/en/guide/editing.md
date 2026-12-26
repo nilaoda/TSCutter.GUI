@@ -2,7 +2,7 @@
 
 ## Main editor
 
-1. Open a TS, M2TS, MP4, MOV, MKV or WebM file, or drag it into the main window.
+1. Open a TS (including `.tp` and `.trp` recordings), M2TS, MP4, MOV, MKV or WebM file, or drag it into the main window.
 2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the current clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips.
 3. Check the clips to export and click the export button at the bottom right; see [Choosing clips to export](#choosing-clips-to-export). You can [preview the result](#previewing-the-result) first, or add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
@@ -24,6 +24,7 @@ Choose the **Output container** in **Export settings** below the clip list. It i
 | Source | Default output | Can be changed to |
 | --- | --- | --- |
 | TS, M2TS | Same as source, with the same packet size | MP4, MKV |
+| TP, TRP | Same as source | TS, MP4, MKV |
 | MP4 | MP4 | MKV, TS |
 | MKV | MKV | MP4, TS |
 | MOV, M4V, WebM | Same as source | MP4, MKV, TS |
