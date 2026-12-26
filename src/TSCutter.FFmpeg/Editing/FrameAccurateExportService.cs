@@ -1355,7 +1355,6 @@ internal sealed unsafe partial class FrameAccurateExportService
         if (k0 < 0 || Content(context, head, head[k0].Pts, start) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint);
         long? pairPts = k1 >= 0 && k1 + 1 < head.Count && head[k1 + 1].SecondField ? head[k1 + 1].Pts : null;
-        var endExclusive = end is { } last ? NextDisplay(head, last) : long.MaxValue;
         if (k1 < 0 || end is { } bound && copyDisplayStart > bound)
         {
             // 起止之间没有可衔接的 IDR：从 k0 开始解码，整个选择范围重新编码。
@@ -1366,9 +1365,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (head.Skip(k0 + 1).Any(packet => packet.Key && !packet.Refresh && packet.Pts > start &&
                                                 packet.Pts <= (end ?? long.MaxValue)))
                 throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "open GOP");
-            if (endExclusive == long.MinValue)
-                endExclusive = EstimateEnd(context, head, end!.Value);
-            return new SegmentPlan(start, end, endExclusive, head[k0].Pts, null, 0, null, false, null, 0, 0, 0, start);
+            return new SegmentPlan(start, end, EndExclusive(context, head, end), head[k0].Pts, null, 0, null, false, null, 0, 0, 0, start);
         }
         if (Content(context, head, start, copyDisplayStart) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.ReencodeTooLong);
@@ -1427,10 +1424,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                 throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "end");
             tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - context.Ticks(ScanMarginSeconds));
         }
-        if (endExclusive == long.MinValue)
-            endExclusive = NextDisplay(tail, endPts);
-        if (endExclusive == long.MinValue)
-            endExclusive = EstimateEnd(context, tail, endPts);
+        // 扫描停在随机访问点上，其前导画面还没有读到。head 可能恰好停在终点之后的这个点上，tail 则已读过终点之后的整个 GOP。
+        var endExclusive = EndExclusive(context, tail, endPts);
         var next = k2 + 1;
         while (next < tail.Count && !tail[next].RandomAccess)
             next++;
@@ -1891,13 +1886,16 @@ internal sealed unsafe partial class FrameAccurateExportService
     private static long Content(SpliceContext context, List<VideoPacket> packets, long from, long to) =>
         packets.Count(packet => !packet.SecondField && packet.Pts >= from && packet.Pts < to) * FrameDuration(context);
 
-    private static long NextDisplay(List<VideoPacket> packets, long pts)
+    /// <summary>终点画面的结束时间：显示顺序中下一帧的时间，没有后继画面时按时长推算；保留到文件末尾时为 long.MaxValue。</summary>
+    private static long EndExclusive(SpliceContext context, List<VideoPacket> packets, long? end)
     {
+        if (end is not { } pts)
+            return long.MaxValue;
         var next = long.MaxValue;
         foreach (var packet in packets)
             if (!packet.SecondField && packet.Pts > pts && packet.Pts < next)
                 next = packet.Pts;
-        return next == long.MaxValue ? long.MinValue : next;
+        return next == long.MaxValue ? EstimateEnd(context, packets, pts) : next;
     }
 
     // 文件最后一帧没有后继画面时，使用包时长；缺失时按平均帧率推算。
