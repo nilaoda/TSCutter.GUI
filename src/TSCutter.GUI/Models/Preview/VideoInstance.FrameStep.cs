@@ -361,6 +361,7 @@ public partial class VideoInstance
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(key.Pts, AVSEEK_FLAG.Backward);
             videoDecoder.FlushBuffers();
+            keyPacketReader?.Reset();
             Array.Clear(keyFrameTypes);
             nextKeyFrameType = 0;
             return true;
