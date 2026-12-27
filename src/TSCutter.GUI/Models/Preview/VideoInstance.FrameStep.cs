@@ -356,7 +356,7 @@ public partial class VideoInstance
         RunReadOperation(() =>
         {
             lastSeekPts = key.Pts;
-            stepReadPositionPts = null;
+            ResetStepReadPosition();
             inFc.SeekFrame(key.Position, -1, AVSEEK_FLAG.Byte);
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(key.Pts, AVSEEK_FLAG.Backward);

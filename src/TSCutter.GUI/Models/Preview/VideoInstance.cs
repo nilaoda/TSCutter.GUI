@@ -621,9 +621,16 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         Task.Run(() => RunReadOperation(() => DecodeKeyFrameAtPts(targetPts, cancellationToken),
             cancellationToken), cancellationToken);
 
-    private DecodeResult? DecodeKeyFrameAtPts(long targetPts, CancellationToken cancellationToken)
+    /// <summary>
+    /// 解码 PTS 为 <paramref name="targetPts"/> 的关键帧，找不到时返回 null。TS 按时间定位可能落在关键包之后，
+    /// 已知它的字节位置时先直接定位过去。
+    /// </summary>
+    private DecodeResult? DecodeKeyFrameAtPts(long targetPts, CancellationToken cancellationToken, long position = -1)
     {
-        Seek(targetPts, AVSEEK_FLAG.Backward);
+        if (position >= 0 && Disc is null && inFc.InputFormat?.Name == "mpegts")
+            SeekToKeyPacket((targetPts, position));
+        else
+            Seek(targetPts, AVSEEK_FLAG.Backward);
         var result = DecodeNextFrame(1, cancellationToken, 0, 0, isNavigation: false);
         if (result.FramePts == targetPts)
             return result;
@@ -686,7 +693,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         {
             Console.WriteLine($"SeekFile lastSeekPts: {lastSeekPts}, targetPts: {pts}");
             lastSeekPts = pts;
-            stepReadPositionPts = null;
+            ResetStepReadPosition();
             inFc.SeekFrame(pts - keyFrameGap * 4, videoStreamIndex);
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(pts - keyFrameGap * 4, 0);
@@ -706,7 +713,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 flag = AVSEEK_FLAG.Backward;
             Console.WriteLine($"lastSeekPts: {lastSeekPts}, targetPts: {pts}, flag: {flag}");
             lastSeekPts = pts;
-            stepReadPositionPts = null;
+            ResetStepReadPosition();
             if (Disc is not null)
                 pts = Math.Max(0, pts);
             try
@@ -1001,6 +1008,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             // 只有单步回退查找精确相邻帧；前 10/20 按估算间隔直接定位，避免扫描整段候选帧。
             if (count == -1 && isNavigation)
                 return DecodePreviousKeyFrame(count, anchorPts, cancellationToken);
+            // 逐帧解码已经读过下一个关键帧的包：直接定位到它，继续往后读会漏掉。
+            if (count == 1 && isNavigation && FindReadKeyPacketAfter(anchorPts) is { } key
+                && (DecodeKeyFrameAtPts(key.Pts, cancellationToken, key.Position)
+                    ?? DecodeFollowingKeyFrame(count, anchorPts, cancellationToken)) is { } next)
+                return next;
             return DecodeNextFrame(
                 count,
                 anchorPts,
@@ -1798,6 +1810,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             if (packet is not null && (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0 && packet.Pts != FF.AV_NOPTS_VALUE &&
                 inFc is InterruptibleInputFormatContext { DvdTimeline: { } dvdTimeline })
                 lastDvdKeyPacket = (packet.EndSignature, packet.Pts, dvdTimeline.Generation);
+            if (exactFrameFilter is not null && packet is not null && (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0 &&
+                packet.Pts != FF.AV_NOPTS_VALUE)
+                RememberStepKeyPacket(packet);
             if (isSearchScan && packet is not null && (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0)
             {
                 // 包与输出画面可能错开，按原始 PTS 保存类型，不把当前输入包的类型套到延迟输出上。
