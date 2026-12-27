@@ -48,7 +48,13 @@ public sealed class TsClipMergeOptions
     /// 在写入每个区间的任何包之前调用，参数为区间在源文件中的起点，以及该区间时间戳的校正量（90 kHz，不含音频延迟）。
     /// </summary>
     public Action<long, long>? SegmentStarting { get; init; }
+
+    /// <summary>在写入第二个及之后的区间之前调用，给出接缝处各轨道在输出中的位置；没有视频时不调用。</summary>
+    public Action<TsClipMergeJoin>? JoinStarting { get; init; }
 }
+
+/// <summary>接缝之后的区间在输出中的起点（90 kHz）：首个画面与各音轨最早的 PTS，音轨按 PID 给出，含音频延迟。</summary>
+public sealed record TsClipMergeJoin(long VideoStart, IReadOnlyDictionary<int, long> AudioStarts);
 
 /// <summary>合并结果统计；<see cref="PacketBytes"/> 是写给输出的包字节数，不含输出自身另加的内容。</summary>
 public sealed class TsClipMergeStatistics
@@ -363,6 +369,10 @@ public sealed class TsClipMerger
                             correction = LaterCorrection(correction,
                                 audioTimelines[index].EndPts + previousCorrection - audioHeads[index].MinimumPts);
                     correction = pcrTimeline.ConstrainCorrection(correction);
+                    if (_options.JoinStarting is { } joinStarting && previousTimeline.HasPts && head.HasPts)
+                        joinStarting(new TsClipMergeJoin(head.FirstPts + correction, audioHeads.Where(item => item.HasPts)
+                            .ToDictionary(item => item.Pid, item => item.MinimumPts + correction +
+                                (delayedPids?[item.Pid] == true ? _options.AudioOffset90k : 0))));
                 }
                 _options.SegmentStarting?.Invoke(range.StartPosition, correction);
                 if (rangeIndex > 0)

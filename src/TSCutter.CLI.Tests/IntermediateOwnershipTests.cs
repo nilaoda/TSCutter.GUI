@@ -220,9 +220,9 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var copy = ClipExportTask.TsSingle("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
         var task = (copy with
         {
-            WriteTransport = async (transport, subtitles, sideFiles, progress, token) =>
+            WriteTransport = async (transport, links, progress, token) =>
             {
-                var modifiers = await copy.WriteTransport!(transport, subtitles, sideFiles, progress, token);
+                var modifiers = await copy.WriteTransport!(transport, links, progress, token);
                 Assert.False(Directory.Exists(IntermediateDirectory));
                 return modifiers;
             },
@@ -284,7 +284,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
 
     /// <summary>
     /// 合并三条立体声的关键帧剪辑写成 MKV 时，剪辑字节流经重组后直接交给封装器：写文件的任务一旦运行就失败，
-    /// 因此成功即说明重组与封装都在管道上完成。合并后的 5.1 取代三条来源，独立 FLAC 文件按最终文件名发布。
+    /// 因此成功即说明重组与封装都在管道上完成。合并后的 5.1 取代三条来源，其中的 FLAC 直接放在 MKV 中，不另存文件。
     /// </summary>
     [ChannelMergeMediaFact]
     public async Task KeyframeMergeRemuxRebuildsAudioWhileReadingTheTransport()
@@ -300,9 +300,8 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var modifiers = await RunCollectingAsync(task);
 
         Assert.True(modifiers.HasFlag(ExportModifiers.ChannelsMerged));
-        Assert.Equal(["H264", "AC3"], await CodecsAsync(Final));
-        AssertOnlyFiles(MergedFlac, "out.mkv");
-        Assert.Equal("fLaC"u8.ToArray(), File.ReadAllBytes(Path.Combine(_directory, MergedFlac))[..4]);
+        Assert.Equal(["H264", "AC3", "FLAC"], await CodecsAsync(Final));
+        AssertOnlyFiles("out.mkv");
     }
 
     /// <summary>帧精确剪辑合并立体声后写成 MP4，同样经重组后直接交给封装器，不写中间 TS。</summary>
@@ -326,14 +325,11 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var modifiers = await RunCollectingAsync(task);
 
         Assert.True(modifiers.HasFlag(ExportModifiers.ChannelsMerged));
-        Assert.Equal(["H264", "AC3"], await CodecsAsync(output));
-        AssertOnlyFiles(MergedFlac.Replace(".mkv", ".mp4"), "out.mp4");
+        Assert.Equal(["H264", "AC3", "FLAC"], await CodecsAsync(output));
+        AssertOnlyFiles("out.mp4");
     }
 
-    /// <summary>合并结果的独立 FLAC 文件名（按最终输出 out.mkv 命名）。</summary>
-    private const string MergedFlac = "out.51.flac";
-
-    /// <summary>把素材的三条 MP2 立体声（0x0101–0x0103）合并为一条 5.1：TS 中为 AC-3，另写一份独立 FLAC。</summary>
+    /// <summary>把素材的三条 MP2 立体声（0x0101–0x0103）合并为 5.1，输出 AC-3 与 FLAC 各一条。</summary>
     private static AudioRebuildPlan MergePlan() => AudioRebuildPlan.Create([],
     [
         new ChannelMergeSettings
@@ -420,9 +416,9 @@ public sealed class IntermediateOwnershipTests : IDisposable
         var copy = ClipExportTask.TsSingle("cut", FFmpegMediaFactAttribute.Sample, Intermediate, 0, -1, null, 0, null, null, null);
         var task = (copy with
         {
-            WriteTransport = async (transport, subtitles, sideFiles, progress, token) =>
+            WriteTransport = async (transport, links, progress, token) =>
             {
-                var modifiers = await copy.WriteTransport!(transport, subtitles, sideFiles, progress, token);
+                var modifiers = await copy.WriteTransport!(transport, links, progress, token);
                 // 预检之后、发布之前，其他程序占用了最终目标。
                 await File.WriteAllTextAsync(Final, "theirs", token);
                 return modifiers;
@@ -437,21 +433,23 @@ public sealed class IntermediateOwnershipTests : IDisposable
     public async Task ASideFileConflictRollsBackTheMainOutputAndEarlierSideFile()
     {
         var source = FFmpegMediaFactAttribute.Sample;
+        var output = Path.Combine(_directory, "out.ts");
         var first = Path.Combine(_directory, "out.51.flac");
         var second = Path.Combine(_directory, "out.51-2.flac");
-        var copy = ClipExportTask.TsSingle("cut", source, Intermediate, 0, -1, null, 0, null, null, null);
-        async Task<ExportModifiers> WriteWithSideFiles(Stream transport, PgsClipSubtitles? subtitles, AudioRebuildSideFiles sideFiles,
-            IProgress<double>? progress, CancellationToken token)
+        var copy = ClipExportTask.TsSingle("cut", source, output, 0, -1, null, 0, null, null, null);
+        var task = copy with
         {
-            Assert.Equal(Final, sideFiles.OutputPath);
-            foreach (var path in new[] { first, second })
-                await File.WriteAllTextAsync(sideFiles.CreateTemporary(path, source), "ours", token);
-            Assert.False(File.Exists(first));
-            await using var occupied = new FileStream(second, FileMode.CreateNew);
-            await occupied.WriteAsync("theirs"u8.ToArray(), token);
-            return await copy.WriteTransport!(transport, subtitles, sideFiles, progress, token);
-        }
-        var task = (copy with { WriteTransport = WriteWithSideFiles }).ThenRemux(Final, "mkv");
+            Run = async (sideFiles, progress, token) =>
+            {
+                Assert.Equal(output, sideFiles.OutputPath);
+                foreach (var path in new[] { first, second })
+                    await File.WriteAllTextAsync(sideFiles.CreateTemporary(path, source), "ours", token);
+                Assert.False(File.Exists(first));
+                await using var occupied = new FileStream(second, FileMode.CreateNew);
+                await occupied.WriteAsync("theirs"u8.ToArray(), token);
+                return await copy.Run(sideFiles, progress, token);
+            }
+        };
 
         var conflict = await Assert.ThrowsAsync<MediaOutputConflictException>(() => RunAsync(task));
 
@@ -460,8 +458,7 @@ public sealed class IntermediateOwnershipTests : IDisposable
         if (OperatingSystem.IsWindows())
             AssertOnlyFiles("out.51-2.flac");
         else
-            Assert.True(File.Exists(first) && File.Exists(Final));
-        Assert.False(Directory.Exists(IntermediateDirectory));
+            Assert.True(File.Exists(first) && File.Exists(output));
     }
 
     [Fact]

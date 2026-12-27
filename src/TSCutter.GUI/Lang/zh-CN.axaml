@@ -2099,7 +2099,7 @@
     <x:String x:Key="String.AudioOutput.RemoveOutput">删除这一行</x:String>
     <x:String x:Key="String.DolbyE.ChannelMap">声道对应</x:String>
     <x:String x:Key="String.DolbyE.ChannelMapItem">声道组 {0}：声道 {1}（{2}）</x:String>
-    <x:String x:Key="String.AudioOutput.FlacTsHint">FLAC 不能放进 TS，播放器无法识别。&#10;导出时 FLAC 轨道另存为与输出文件同名的 .flac 文件。</x:String>
+    <x:String x:Key="String.AudioOutput.FlacTsHint">FLAC 不能放进 TS，播放器无法识别。&#10;导出为 MP4、MKV 时直接放在文件中；导出为 TS 时另存为与输出文件同名的 .flac 文件。</x:String>
     <x:String x:Key="String.AudioOutput.PcmHint">PCM 按 SMPTE 302M（24 位）写入 TS，码率很高：&#10;5.1 约 8 Mbps，立体声约 2.7 Mbps。</x:String>
     <x:String x:Key="String.AudioOutput.LossyLimitHint">AC3、E-AC3、AAC 最多 5.1 声道，7.1 来源会下混为 5.1。</x:String>
     <x:String x:Key="String.DolbyE.ConfigChangeHint">片中杜比 E 配置变化时，缺少的声道组输出静音，&#10;声道数不同的声道组按输出布局升混或下混。</x:String>

@@ -36,6 +36,8 @@ internal sealed unsafe class LateAudioParameters
         public List<int> Indices { get; } = [];
         /// <summary>节目表只声明为私有数据，尚不知道是不是音频。</summary>
         public bool Unidentified { get; init; }
+        /// <summary>参数另行给出，只需确认有没有数据。</summary>
+        public bool Declared { get; init; }
         public List<byte> Data { get; } = [];
         public int PesCount { get; set; }
         public int Attempts { get; set; }
@@ -63,7 +65,10 @@ internal sealed unsafe class LateAudioParameters
                     AudioStreamParameters.IsIncomplete(raw->streams[index]->codecpar)))
             {
                 if (!_tracks.TryGetValue(raw->streams[index]->id, out var track))
-                    _tracks.Add(raw->streams[index]->id, track = new Track { Unidentified = unidentified });
+                    _tracks.Add(raw->streams[index]->id, track = new Track
+                    {
+                        Unidentified = unidentified, Declared = raw->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_FLAC
+                    });
                 track.Indices.Add(index);
             }
         _pending = _tracks.Count;
@@ -209,6 +214,12 @@ internal sealed unsafe class LateAudioParameters
         if (!_tracks.TryGetValue(pid, out var track) || track.Finished || (packet[3] & 0x10) == 0)
             return;
         track.HasData = true;
+        if (track.Declared)
+        {
+            track.Finished = true;
+            _pending--;
+            return;
+        }
         // 加扰的包无法分析。
         if ((packet[3] & 0xC0) != 0 || track.Data.Count == 0 && !start)
             return;

@@ -35,10 +35,10 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
 {
     /// <summary>
     /// 把剪辑 TS 顺序写入给定流的写出方式，可直接交给封装器，返回与 <see cref="Run"/> 相同的导出标记；
-    /// 重建音轨时写入的是重组后的 TS，独立 FLAC 文件与 <see cref="Run"/> 一样交给给定的宿主。没有这种写出方式时为 null。
-    /// 需要补写 PGS 字幕时另向给定的 <see cref="PgsClipSubtitles"/> 登记各片段。
+    /// 重建音轨时写入的是重组后的 TS，其中也含 FLAC 音轨。没有这种写出方式时为 null。
+    /// 各片段写出之前向给定的 <see cref="ClipRemuxLinks"/> 登记。
     /// </summary>
-    public Func<Stream, PgsClipSubtitles?, AudioRebuildSideFiles, IProgress<double>?, CancellationToken, Task<ExportModifiers>>? WriteTransport
+    public Func<Stream, ClipRemuxLinks, IProgress<double>?, CancellationToken, Task<ExportModifiers>>? WriteTransport
     {
         get;
         init;
@@ -55,7 +55,7 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
 
     public ClipExportPlan? Plan => Job?.Plan;
 
-    /// <summary>暂存独立 FLAC 的工作目录，首次写入时才创建。</summary>
+    /// <summary>任务私有的工作目录，首次写入时才创建。</summary>
     public string? IntermediateDirectory { get; init; }
 
     public static ClipExportTask TsMerge(string label, TsClipMergeRequest request, AudioRebuildPlan? rebuild,
@@ -100,8 +100,8 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
         {
             Job = job,
             WriteTransport = job.Plan.CanWriteTransport
-                ? (transport, subtitles, sideFiles, progress, token) =>
-                    job.WriteTransportAsync(transport, sideFiles, ExportProgress(progress), token, subtitles)
+                ? (transport, links, progress, token) =>
+                    job.WriteTransportAsync(transport, ExportProgress(progress), token, links)
                 : null
         };
 
@@ -125,18 +125,17 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
     /// 把剪辑 TS 封装为 <paramref name="container"/> 写到 <paramref name="outputPath"/>：剪辑的字节流直接交给封装器，不写中间文件；
     /// 要删去的轨道在建立输出轨道时按源 PID 排除，重建音轨时在重组时删去。只用于有 <see cref="WriteTransport"/> 的任务。
     /// 起点附近缺少节目表时先补上（见 <see cref="ClipExportJob.WithTablesForRemuxAsync"/>）。
-    /// 独立 FLAC 文件暂存在本任务 <see cref="OutputPath"/> 所在的工作目录中。
     /// </summary>
     public ClipExportTask ThenRemux(string outputPath, string container)
     {
         if (WriteTransport is null)
             throw new InvalidOperationException("The cut cannot be written as a transport stream.");
-        return new ClipExportTask(Label, SourcePath, outputPath, true, async (sideFiles, progress, token) =>
+        return new ClipExportTask(Label, SourcePath, outputPath, true, async (_, progress, token) =>
         {
             var job = Job is null ? null : await Job.WithTablesForRemuxAsync(token).ConfigureAwait(false);
             var inner = job is null || ReferenceEquals(job, Job) ? this : WithJob(job);
             var (result, written) = await ClipTransportRemuxer.RunAsync(inner.SourcePath, outputPath, container,
-                (transport, subtitles, writeToken) => inner.WriteTransport!(transport, subtitles, sideFiles, progress, writeToken),
+                (transport, links, writeToken) => inner.WriteTransport!(transport, links, progress, writeToken),
                 inner.Plan is { } plan ? ClipExportExecutor.ConfigurationWriter(plan, inner.Job!.Tables) : null, inner.ExcludedPids, null,
                 inner.Plan?.AudioRebuild?.ReplacedPids, inner.Plan?.AudioLanguages, token)
                 .ConfigureAwait(false);
@@ -147,7 +146,7 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
         };
     }
 
-    /// <summary>剪辑后再封装时剪辑任务的占位路径：不会写出这个文件，所在目录用作独立 FLAC 的工作目录。</summary>
+    /// <summary>剪辑后再封装时剪辑任务的占位路径：不会写出这个文件，所在目录是任务私有的工作目录。</summary>
     public static string TemporaryCutPath(string outputPath, string sourceTs) =>
         Path.Combine(Path.GetDirectoryName(outputPath)!, $".tscutter-cut-{Guid.NewGuid():N}", $"clip.{sourceTs}");
 }

@@ -355,7 +355,7 @@ tscutter cut recording.ts -o no-ads.mkv --range 10:20 --range 35:40 --remove --f
 | 默认（关键帧） | 第 60–119 帧 |
 | `--frame-accurate` | 第 75–134 帧 |
 
-TS 来源可写成包长相同的 TS（188 字节包为 `.ts`，也可用 `.tp` 或 `.trp`；192 字节包为 `.m2ts`），也可写成 `.mkv` 或 `.mp4`。MP4、MOV、MKV、WebM、AVI、FLV 等其他来源写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，目标容器须能放下来源的轨道；也可以写成 `.ts`（188 字节包），此时 TS 放不下的轨道（文字字幕、PGS 字幕、封面、附件、FLAC 和 PCM 音轨等）不输出，并在标准错误列出，视频为 AV1、VP9、VC-1 或 ProRes 时报错。这些来源不能写成 `.m2ts`。关键帧剪辑和帧精确剪辑都将剪出的 TS 直接送入 MKV 或 MP4 封装器，包括多段合并、删除后保留的区间、`--program` 和 `--exclude-pid`。排除的轨道在建立输出轨道时按 TS PID 去掉，结果与先剪成 TS 再封装该文件相同。音轨重建（`--dolby-e`、`--merge-stereo`）在剪出的 TS 送往封装器的途中完成，生成的轨道、PID 和 FLAC 文件与写成 TS 时相同。输出 MP4 时，封装器从实际剪出数据的有界包前缀恢复保留音轨中缺失的 AV3A 配置，再按原顺序写出这些包。如果配置尚未恢复、前缀已达到包数或字节数上限，命令会在内存中另外生成一遍同样的片段来查找配置，找到后立即停止，原来的片段继续封装。整个过程都不写中间 TS。帧精确剪辑需要修正视频 DTS 时，无法同时重建音轨，命令会在写出前报错。TS 工程的时间线导出沿用同样的规则。MP4、MKV 等来源的工程按上面这些来源的规则写出，包括 `.ts`。
+TS 来源可写成包长相同的 TS（188 字节包为 `.ts`，也可用 `.tp` 或 `.trp`；192 字节包为 `.m2ts`），也可写成 `.mkv` 或 `.mp4`。MP4、MOV、MKV、WebM、AVI、FLV 等其他来源写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，目标容器须能放下来源的轨道；也可以写成 `.ts`（188 字节包），此时 TS 放不下的轨道（文字字幕、PGS 字幕、封面、附件、FLAC 和 PCM 音轨等）不输出，并在标准错误列出，视频为 AV1、VP9、VC-1 或 ProRes 时报错。这些来源不能写成 `.m2ts`。关键帧剪辑和帧精确剪辑都将剪出的 TS 直接送入 MKV 或 MP4 封装器，包括多段合并、删除后保留的区间、`--program` 和 `--exclude-pid`。排除的轨道在建立输出轨道时按 TS PID 去掉。除关键帧剪辑的多段合并外，结果与先剪成 TS 再封装该文件相同；多段合并时后面各段会提前接上，接缝处的画面不留空档。音轨重建（`--dolby-e`、`--merge-stereo`）在剪出的 TS 送往封装器的途中完成，生成的轨道和 PID 与写成 TS 时相同，FLAC 音轨直接放在 MKV 或 MP4 中。输出 MP4 时，封装器从实际剪出数据的有界包前缀恢复保留音轨中缺失的 AV3A 配置，再按原顺序写出这些包。如果配置尚未恢复、前缀已达到包数或字节数上限，命令会在内存中另外生成一遍同样的片段来查找配置，找到后立即停止，原来的片段继续封装。整个过程都不写中间 TS。帧精确剪辑需要修正视频 DTS 时，无法同时重建音轨，命令会在写出前报错。TS 工程的时间线导出沿用同样的规则。MP4、MKV 等来源的工程按上面这些来源的规则写出，包括 `.ts`。
 
 与桌面端导出设置一样，可以去掉轨道、设置音轨和字幕的语言或移动音频：
 
@@ -402,7 +402,7 @@ tscutter cut recording.ts -o clip.ts --range 10:20 --merge-stereo auto --merge-o
 
 输出写作 `编码[,布局][,码率][,语言]`：编码为 `ac3`、`eac3`、`aac`、`flac` 或 `pcm`，其余各项顺序不限。布局为 `original`、`stereo`（来源多于两个声道时）或 `mono`（`pcm` 不可用）。有损编码最多 5.1，7.1 声道组会下混。码率须是桌面端为该编码与输出声道数提供的选项，例如立体声 AC-3 为 128 到 320 kbps；FLAC 与 PCM 不接受码率。省略的项保持原声道布局、默认码率与来源音轨的语言。不适用于来源的输出会被拒绝，并列出可选的布局或码率。与保留的来源并存的新音轨使用新的 PID。
 
-FLAC 按最终目标的基本文件名另存到同一目录，例如 `clip.mkv` 对应 `clip.51.flac`。按需使用声道组、PID 和序号区分各路。文本摘要逐个列出 FLAC 文件路径，JSON 在 `output_flac` 数组中列出。仅选择 FLAC 且不保留来源音轨时，主文件可能只有视频。PCM 以 SMPTE 302M 写入 TS 或 M2TS。输出 MKV 或 MP4 时，请选择目标容器支持的编码，例如 AC-3 或 AAC。
+输出 MKV 或 MP4 时，FLAC 作为音轨直接放在文件中。TS 放不下 FLAC，输出 TS 时按最终目标的基本文件名另存到同一目录，例如 `clip.ts` 对应 `clip.51.flac`，按需使用声道组、PID 和序号区分各路。文本摘要逐个列出 FLAC 文件路径，JSON 在 `output_flac` 数组中列出。仅选择 FLAC 且不保留来源音轨时，TS 中可能只有视频。PCM 以 SMPTE 302M 写入 TS 或 M2TS。输出 MKV 或 MP4 时，请选择目标容器支持的编码，例如 AC-3 或 AAC。
 
 这些音轨不能同时出现在 `--exclude-pid` 中，指定 `--program` 时须属于该节目。结果中另列 `dolby-e-pids`、`merge-stereo` 和 `merge-verified`，并按同样的写法逐路列出实际写出的 `dolby-e-output`（`PID:声道组=输出`）或 `merge-output`，以及保留的杜比 E 轨 `dolby-e-keep` 和 `merge-keep`。导出的范围或节目中没有这些音轨时，照常写出文件，并在标准错误中说明没有转码或合并。
 
@@ -887,7 +887,7 @@ claude mcp add tscutter -- tscutter mcp
 | `requested[] / removed[] / kept[].start`, `.end` | `num`, `num?` | 秒区间，延续到文件末尾时终点为 null；`kept` 的终点是成品中的最后一帧 |
 | `requested[] / removed[] / kept[].start_pts`, `.end_pts` | `int?` | 计划可用时的原始 PTS 计数 |
 | `segments` | `int` | 写出的片段数 |
-| `output_flac` | `str[]` | 发布的 FLAC 附属文件绝对路径 |
+| `output_flac` | `str[]` | 发布的 FLAC 附属文件绝对路径；输出 MKV、MP4 时 FLAC 在文件中，此项为空 |
 | `output` | `str` | 发布文件的绝对路径 |
 | `output_bytes` | `int` | 发布文件的字节数 |
 

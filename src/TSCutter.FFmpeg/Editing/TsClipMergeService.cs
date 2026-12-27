@@ -22,7 +22,7 @@ internal sealed class TsClipMergeService
         IProgress<TsClipMergeProgress>? progress = null,
         CancellationToken cancellationToken = default, bool addProgramTables = false,
         ExportTsCheckSession? checkSession = null, TsProgramTableRecovery? preparedTables = null, Stream? transport = null,
-        Action<long, long>? segmentStarting = null)
+        Action<long, long>? segmentStarting = null, Action<TsClipMergeJoin>? joinStarting = null)
     {
         var sourcePath = Path.GetFullPath(request.SourcePath);
         var outputPath = Path.GetFullPath(request.OutputPath);
@@ -56,6 +56,7 @@ internal sealed class TsClipMergeService
                 ProgramId = request.ProgramId,
                 AudioOffset90k = request.AudioOffset90k,
                 AudioDelayProgramId = request.AudioDelayProgramId,
+                JoinStarting = joinStarting,
                 SegmentStarting = (position, correction) =>
                 {
                     segmentStarting?.Invoke(position, correction);
