@@ -121,7 +121,7 @@ jobs:
             graphics_url_env: GRAPHICS_SDK_WIN_X64_URL
             msystem: MINGW64
             msys_root: mingw64
-            msys_packages: mingw-w64-x86_64-binutils mingw-w64-x86_64-gcc mingw-w64-x86_64-libiconv
+            msys_packages: mingw-w64-x86_64-binutils mingw-w64-x86_64-gcc mingw-w64-x86_64-libatomic mingw-w64-x86_64-libiconv
           - rid: win-arm64
             platform: win-arm64
             runner: windows-11-arm
