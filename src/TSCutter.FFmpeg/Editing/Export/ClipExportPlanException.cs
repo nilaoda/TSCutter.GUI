@@ -47,6 +47,9 @@ internal enum ClipExportPlanError
     /// </summary>
     PcmContainer,
 
+    /// <summary>文件没有视频轨。封面图片不算视频。</summary>
+    NoVideo,
+
     /// <summary>所剪视频无法读取。参数：原因。</summary>
     VideoUnavailable,
 

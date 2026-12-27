@@ -70,6 +70,35 @@ public sealed class MediaCommandsTests : IDisposable
         Assert.Equal(report.Output, (await RunAsync(0, "mediainfo", source, "--format", "text")).Output);
     }
 
+    /// <summary>没有视频轨的文件（包括只有封面图片的音频）不能剪辑和截图：给出一句说明，不写文件。</summary>
+    [FFmpegMediaFact]
+    public async Task FilesWithoutVideoAreRejected()
+    {
+        var fixtures = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FFmpegMediaFactAttribute.Sample))!, "remux");
+        foreach (var (name, original, tracks) in new[]
+                 {
+                     ("audio.ts", "multi.mkv", new[] { "0:1" }),
+                     ("audio.mkv", "multi.mkv", ["0:1"]),
+                     ("cover.mp4", "cover.mp4", ["0:1", "0:5"])
+                 })
+        {
+            var source = Path.Combine(_directory, name);
+            await RunAsync(0, ["remux", "-i", Path.Combine(fixtures, original), "-o", source,
+                .. tracks.SelectMany(track => new[] { "--track", track })]);
+            var output = Path.Combine(_directory, "out" + Path.GetExtension(name));
+            string[][] commands =
+            [
+                ["cut", source, "-o", output, "--range", "0:1"],
+                ["cut", source, "-o", output, "--range", "0:1", "--frame-accurate"],
+                ["snapshot", source, "-o", Path.Combine(_directory, "out.png")]
+            ];
+            foreach (var command in commands)
+                Assert.Equal("The file has no video track.", (await RunAsync(ExitCodes.InvalidInput, command)).Error.Trim());
+            Assert.Equal([source], Directory.GetFiles(_directory));
+            File.Delete(source);
+        }
+    }
+
     /// <summary>MP4、MKV 来源剪辑与按工程导出为 TS：放不下的轨道列在标准错误中，输出处理生效，不能写成 M2TS。</summary>
     [FFmpegMediaFact]
     public async Task OtherSourcesAreCutToTs()

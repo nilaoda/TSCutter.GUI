@@ -568,6 +568,7 @@ internal static partial class McpTools
             ClipExportPlanError.PcmContainer => $"The export settings rebuild audio as PCM (S302M), which {arguments[2]} cannot hold " +
                                                 $"without re-encoding. Export to .{arguments[3]} instead, or change the audio output in " +
                                                 "the TSCutter desktop app.",
+            ClipExportPlanError.NoVideo => "The file has no video track.",
             ClipExportPlanError.VideoUnavailable => $"The video track cannot be used: {arguments[0]}",
             ClipExportPlanError.FrameAccurateUnsupported =>
                 $"Frame-accurate cutting is not available for this video: {SupportText((FrameAccurateSupport)arguments[0])}",

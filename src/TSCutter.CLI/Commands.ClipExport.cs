@@ -235,6 +235,7 @@ internal static partial class Commands
                 (bool)arguments[0] && (bool)arguments[1] ? "--merge-output, --dolby-e-output"
                 : (bool)arguments[0] ? "--merge-output" : "--dolby-e-output", (string)arguments[2], (string)arguments[3]),
                 ExitCodes.InvalidArguments),
+            ClipExportPlanError.NoVideo => (text.String_Cut_NoVideo, ExitCodes.InvalidInput),
             ClipExportPlanError.VideoUnavailable => (text.String_Cut_VideoUnavailable((string)arguments[0]), ExitCodes.InvalidInput),
             ClipExportPlanError.FrameAccurateUnsupported => (text.String_Cut_FrameAccurateUnsupported(
                 SupportText(text, (FrameAccurateSupport)arguments[0])), ExitCodes.InvalidInput),

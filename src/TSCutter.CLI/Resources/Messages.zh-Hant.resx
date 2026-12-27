@@ -296,6 +296,7 @@
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>關鍵影格剪輯保持來源格式：請輸出 .{0}。需要 .mkv 或 .mp4 時加 --frame-accurate，或對結果使用 tscutter remux。</value></data>
   <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>該來源不能剪輯輸出為 M2TS，請使用 .ts、.mp4、.mov、.m4v、.mkv 或 .webm。</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>輸出 TS 需要封包格式相同的 TS 來源（188 位元組封包輸出 .ts，192 位元組封包輸出 .m2ts）。</value></data>
+  <data name="String.Cut.NoVideo" xml:space="preserve"><value>該檔案沒有視訊軌道。</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>無法使用該視訊軌道：{0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起點為 {0} 的區間晚於視訊結尾（{1}）。</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>區間 {0}–{1} 內沒有畫面。</value></data>

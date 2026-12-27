@@ -602,7 +602,8 @@ public sealed class MediaClipIndex : IDisposable
 
     /// <summary>
     /// 按保存的预览轨道找回视频流：TS 按 PID 匹配（流序号可能变化），其他容器按流序号并核对流 ID；
-    /// 记录的节目或轨道已不存在时抛出 <see cref="InvalidDataException"/>。未指定时取第一个非封面视频流。
+    /// 记录的节目或轨道已不存在时抛出 <see cref="InvalidDataException"/>。未指定时取第一个非封面视频流，
+    /// 没有时抛出 <see cref="NoVideoTrackException"/>。
     /// </summary>
     public static MediaStream ResolveVideo(FormatContext context, PreviewStreamSelection? selection, int? videoPid = null,
         int? programId = null)
@@ -632,7 +633,7 @@ public sealed class MediaClipIndex : IDisposable
             foreach (var stream in context.Streams)
                 if (stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && !stream.IsAttachedPicture)
                     return stream;
-            return context.GetVideoStream();
+            throw new NoVideoTrackException();
         }
 
         var candidates = videos;
@@ -651,3 +652,6 @@ public sealed class MediaClipIndex : IDisposable
         return matches[0];
     }
 }
+
+/// <summary>文件没有视频轨。封面图片不算视频。</summary>
+public sealed class NoVideoTrackException() : InvalidOperationException("The file has no video track.");
