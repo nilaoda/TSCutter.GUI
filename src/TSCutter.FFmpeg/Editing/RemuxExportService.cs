@@ -413,7 +413,7 @@ internal sealed unsafe class RemuxExportService
     }
 
     private sealed record PreparedSegment(RemuxExportSegment Segment, FormatContext Input, int[] Streams,
-        double Start, double End, long[] StartDts, long[] EndPts, long[] EndDurations, SourceStamp[] Source, bool[] EndHasLeading,
+        double Start, double End, long[] StartDts, long[] EndPts, long[] EndFieldPts, long[] EndDurations, SourceStamp[] Source, bool[] EndHasLeading,
         bool ConfigurationRecovered, long? DecodeSeekTimestamp);
 
     internal sealed record SourceStamp(string Path, long Length, DateTime Modified);
@@ -521,6 +521,8 @@ internal sealed unsafe class RemuxExportService
             var endTime = endBoundary.Time;
             var starts = new long[indices.Length];
             var ends = Enumerable.Repeat(long.MaxValue, indices.Length).ToArray();
+            // 终点关键帧的第二场自成一个包时，该包的显示时间戳；没有时与 EndPts 相同。
+            var endFields = ends.ToArray();
             var endDurations = new long[indices.Length];
             var endHasLeading = new bool[indices.Length];
             for (var i = 0; i < indices.Length; i++)
@@ -537,7 +539,7 @@ internal sealed unsafe class RemuxExportService
                         throw new RemuxExportException(RemuxExportError.InvalidBoundary, $"#{stream->index}");
                     try
                     {
-                        InspectGopBoundary(input, stream->index, start.Time, token, out _, segment.Settings.Disc is not null,
+                        InspectGopBoundary(input, stream->index, start.Time, token, out _, out _, segment.Settings.Disc is not null,
                             seekTimestamp: stream->index == reference->index ? decodeSeekTimestamp : null);
                     }
                     catch (RemuxExportException exception) when (exception.Code == RemuxExportError.UnsafeGop)
@@ -549,29 +551,30 @@ internal sealed unsafe class RemuxExportService
                                 .Select(time => time - segment.Settings.TimelineOriginSeconds).ToArray()
                         };
                     }
+                    starts[i] = start.Dts;
+                    ends[i] = endFields[i] = finish.Dts == long.MaxValue ? long.MaxValue : Ticks(finish.Time, stream->time_base);
                     if (finish.Dts != long.MaxValue)
                     {
                         if (!segment.EndExclusive)
                         {
                             // 标记终点的关键帧也要写入；音频、字幕和章节延伸到该帧显示结束。
                             var frameEnd = InspectGopBoundary(input, stream->index, finish.Time, token, out endHasLeading[i],
-                                segment.Settings.Disc is not null, end: true);
+                                out var secondField, segment.Settings.Disc is not null, end: true);
                             if (!double.IsFinite(frameEnd) || frameEnd <= finish.Time)
                                 throw new RemuxExportException(RemuxExportError.MissingTimestamp, $"#{stream->index}");
                             endTime = Math.Max(endTime, frameEnd);
                             endDurations[i] = Ticks(frameEnd - finish.Time, stream->time_base);
+                            endFields[i] = secondField ?? ends[i];
                         }
                         else if (segment.VerifyJoinerBoundary && transcodeSlots?.Contains(i) != true)
                         {
                             // 不输出终点关键帧时也会跳过排在其后的前导画面。若这些画面本应在出点前显示，则不能直接复制。
-                            InspectGopBoundary(input, stream->index, finish.Time, token, out _, end: true,
+                            InspectGopBoundary(input, stream->index, finish.Time, token, out _, out _, end: true,
                                 rejectEndLeading: true, displayEndPts: segment.HevcDisplayEndPts);
                             if (segment.HevcDisplayEndPts is { } displayEnd)
                                 endTime = Seconds(displayEnd, stream->time_base);
                         }
                     }
-                    starts[i] = start.Dts;
-                    ends[i] = finish.Dts == long.MaxValue ? long.MaxValue : Ticks(finish.Time, stream->time_base);
                 }
                 if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
                     !SupportsSubtitle(segment.Settings.Container, stream->codecpar->codec_id))
@@ -579,7 +582,7 @@ internal sealed unsafe class RemuxExportService
             }
             ReopenAfterDvdEof();
             var result = new PreparedSegment(segment, input, indices, startTime, endTime,
-                starts, ends, endDurations, source, endHasLeading, configurationRecovered, decodeSeekTimestamp);
+                starts, ends, endFields, endDurations, source, endHasLeading, configurationRecovered, decodeSeekTimestamp);
             input = null!;
             return result;
         }
@@ -757,11 +760,13 @@ internal sealed unsafe class RemuxExportService
 
     /// <param name="end">终点关键帧：其前导画面显示在截止帧之前，随截止帧一并写入，不需要能丢弃。</param>
     /// <param name="hasLeading">关键帧之后有显示时间更早的前导画面。</param>
+    /// <param name="secondField">终点关键帧是 H.264 场编码画面、第二场自成一个包时，该包的显示时间戳。</param>
     private static double InspectGopBoundary(FormatContext input, int index, double boundary, CancellationToken token,
-        out bool hasLeading, bool disc = false, bool end = false, bool rejectEndLeading = false, long? seekTimestamp = null,
+        out bool hasLeading, out long? secondField, bool disc = false, bool end = false, bool rejectEndLeading = false, long? seekTimestamp = null,
         long? displayEndPts = null)
     {
         hasLeading = false;
+        secondField = null;
         AVStream* stream = input.Streams[index];
         var extradata = new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size);
         var boundaryPts = Ticks(boundary, stream->time_base);
@@ -771,6 +776,8 @@ internal sealed unsafe class RemuxExportService
         var found = false;
         var nextTime = double.PositiveInfinity;
         var packetEnd = double.NaN;
+        var fields = end && !rejectEndLeading && stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_H264
+            ? new H264Splice.FieldPairDetector(extradata) : null;
         foreach (var packet in input.ReadPackets())
         {
             token.ThrowIfCancellationRequested();
@@ -787,7 +794,21 @@ internal sealed unsafe class RemuxExportService
                 found = true;
                 if (raw->duration > 0)
                     packetEnd = pts + Seconds(raw->duration, stream->time_base);
+                fields?.Read(new ReadOnlySpan<byte>(raw->data, raw->size));
                 continue;
+            }
+            if (fields is not null)
+            {
+                // 第二场紧跟在第一场之后，属于终点帧，不是下一帧。
+                var paired = fields.Read(new ReadOnlySpan<byte>(raw->data, raw->size)) && raw->pts > boundaryPts;
+                fields = null;
+                if (paired)
+                {
+                    secondField = raw->pts;
+                    if (raw->duration > 0)
+                        packetEnd = pts + Seconds(raw->duration, stream->time_base);
+                    continue;
+                }
             }
             if (pts > boundary)
                 nextTime = Math.Min(nextTime, pts);
@@ -1317,6 +1338,7 @@ internal sealed unsafe class RemuxExportService
                 ValidateJoinerCopyPacket(raw);
             var type = stream->codecpar->codec_type;
             var isPgs = false;
+            var isEndFirstField = false;
             if (type == AVMediaType.AVMEDIA_TYPE_VIDEO && timeline?.FindByByte(raw->pos) is { } videoSegment &&
                 !ReferenceEquals(videoSegments[index], videoSegment))
             {
@@ -1356,12 +1378,12 @@ internal sealed unsafe class RemuxExportService
             var pts = Seconds(raw->pts, stream->time_base);
             var packetDuration = Math.Max(0, Seconds(raw->duration, stream->time_base));
             var end = pts + packetDuration;
-            var isEndFrame = type == AVMediaType.AVMEDIA_TYPE_VIDEO && raw->pts == item.EndPts[index];
+            var isEndFrame = type == AVMediaType.AVMEDIA_TYPE_VIDEO && (raw->pts == item.EndPts[index] || raw->pts == item.EndFieldPts[index]);
             // 起点关键帧之后、显示时间更早的前导画面缺少参考帧：边界检查已确认它们不被其后的画面参考，直接丢弃。
             if (type == AVMediaType.AVMEDIA_TYPE_VIDEO && videoStarted[index] && pts < item.Start - 0.002)
                 continue;
             // 截止关键帧之后、显示时间更早的前导画面属于片段，随截止帧写入；读到显示时间更晚的画面时结束。
-            if (endFrameWritten[index] && raw->pts > item.EndPts[index])
+            if (endFrameWritten[index] && raw->pts > item.EndFieldPts[index])
             {
                 finished[index] = true;
                 remainingStreams--;
@@ -1393,11 +1415,15 @@ internal sealed unsafe class RemuxExportService
                         stream->discard = AVDiscard.AVDISCARD_ALL;
                     continue;
                 }
-                if (raw->pts > item.EndPts[index] || item.Segment.HevcDisplayEndPts is { } displayEnd && raw->pts >= displayEnd)
+                if (raw->pts > item.EndFieldPts[index] || item.Segment.HevcDisplayEndPts is { } displayEnd && raw->pts >= displayEnd)
                     throw new RemuxExportException(RemuxExportError.InvalidBoundary, $"#{stream->index}");
-                // VFR 压缩包的解码时长可能不同于显示时长；终点帧须完整显示后再结束。
+                // VFR 压缩包的解码时长可能不同于显示时长；终点帧须完整显示后再结束。两场各占一个包时，第一场到第二场为止。
                 if (isEndFrame)
-                    raw->duration = item.EndDurations[index];
+                {
+                    isEndFirstField = raw->pts < item.EndFieldPts[index];
+                    raw->duration = isEndFirstField ? item.EndFieldPts[index] - raw->pts
+                        : item.EndPts[index] + item.EndDurations[index] - raw->pts;
+                }
             }
             else if (type == AVMediaType.AVMEDIA_TYPE_SUBTITLE)
             {
@@ -1546,7 +1572,7 @@ internal sealed unsafe class RemuxExportService
             needsTimestampBoundaryCheck[index] = false;
             // DVD 的短 GOP 可能在下一关键包之后才输出前导画面，始终读到显示时间更晚的画面为止。
             var discMpeg2 = item.Segment.Settings.Disc is not null && stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_MPEG2VIDEO;
-            if (isEndFrame && (discMpeg2 || item.EndHasLeading[index]))
+            if (isEndFrame && (discMpeg2 || item.EndHasLeading[index] || isEndFirstField))
                 endFrameWritten[index] = true;
             else if (isEndFrame)
             {

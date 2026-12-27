@@ -119,6 +119,30 @@ internal static class H264Splice
         return secondField;
     }
 
+    /// <summary>依次读入同一轨道的包，判断一个包是否为前一个包的第二场。包的格式由 <paramref name="extradata"/> 决定。</summary>
+    internal sealed class FieldPairDetector
+    {
+        private readonly ParameterSets sets = new();
+        private readonly List<Mmco> scratch = [];
+        private readonly int lengthSize;
+        private PictureInfo? firstField;
+
+        public FieldPairDetector(ReadOnlySpan<byte> extradata)
+        {
+            var nals = new List<byte[]>();
+            lengthSize = VideoBitstream.ReadParameterSets(extradata, hevc: false, nals);
+            sets.AddAll(nals);
+        }
+
+        public bool Read(ReadOnlySpan<byte> packet)
+        {
+            if (ReadPicture(packet, lengthSize, sets, scratch) is { } picture)
+                return IsSecondField(picture, ref firstField);
+            firstField = null;
+            return false;
+        }
+    }
+
     /// <summary>
     /// 关键帧剪辑 TS 时判断终点画面的下一个 PES 是否为它的第二场：两段都是 Annex B 负载开头，
     /// 先用 <paramref name="extradata"/> 中的参数集，再用画面开头的带内参数集解析切片头。无法解析时返回 false。
