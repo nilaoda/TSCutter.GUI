@@ -86,7 +86,7 @@ Broadcast contribution feeds often carry Dolby E, which ordinary players can't p
 - **Transcode to regular audio tracks**: Dolby E packs several program groups into one track (for example a 5.1 main mix and a stereo mix); each group becomes its own track. Each group can produce one or more tracks, each with its own codec (AC3, E-AC3, AAC, FLAC or PCM), channel layout (original, or a stereo or mono downmix), bitrate and language.
 - **Also keep the original Dolby E track**: when unticked, the transcoded tracks replace the original. The original takes about 2.3 Mbps, and some players play it as PCM noise.
 
-FLAC can't be stored in TS, so FLAC output is saved as a separate `.flac` file named after the output file. PCM is written to TS as SMPTE 302M (24-bit) at a high bitrate. If the Dolby E configuration changes mid-file, missing program groups are filled with silence. During preview you can also pick a Dolby E program group in the audio selector and listen to it directly.
+MP4 and MKV exports include FLAC tracks in the file. TS can't hold FLAC, so TS exports save it as a separate `.flac` file named after the output file. PCM is written to TS as SMPTE 302M (24-bit) at a high bitrate. If the Dolby E configuration changes mid-file, missing program groups are filled with silence. During preview you can also pick a Dolby E program group in the audio selector and listen to it directly.
 
 ### Merge three stereo tracks into 5.1
 
