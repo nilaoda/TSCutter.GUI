@@ -119,6 +119,20 @@ internal static class H264Splice
         return secondField;
     }
 
+    /// <summary>包中的画面（场或帧）个数：每个画面的首个切片 first_mb_in_slice 为 0，编码为一个 1。</summary>
+    public static int CountPictures(ReadOnlySpan<byte> data, int lengthSize)
+    {
+        var count = 0;
+        try
+        {
+            foreach (var range in VideoBitstream.EnumerateNals(data, lengthSize))
+                if (data[range] is [var type, >= 0x80, ..] && (type & 0x1F) is 1 or 5)
+                    count++;
+        }
+        catch (InvalidDataException) { }
+        return count;
+    }
+
     /// <summary>附加数据中的参数集是否允许场画面；<paramref name="lengthSize"/> 是包中 NAL 长度字段的字节数，0 表示起始码。</summary>
     public static bool AllowsFields(ReadOnlySpan<byte> extradata, out int lengthSize)
     {

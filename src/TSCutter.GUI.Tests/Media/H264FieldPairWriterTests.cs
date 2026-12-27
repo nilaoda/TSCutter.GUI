@@ -448,11 +448,12 @@ public sealed class H264FieldPairWriterTests
     /// <summary>
     /// 把每个包（一场）按 20 毫秒的间隔写成一个样本；给出 <paramref name="leading"/> 时先写它开头的若干包，参数集也取自它。
     /// <paramref name="joined"/> 为 true 时经 <see cref="H264FieldPairWriter"/> 写出；<paramref name="convert"/> 改写每个包的数据；
-    /// <paramref name="display"/> 由帧的解码序号给出显示序号，不给时两者相同；<paramref name="reorder"/> 是参数集声明的重排序深度。
+    /// <paramref name="display"/> 由帧的解码序号给出显示序号，不给时两者相同；<paramref name="reorder"/> 是参数集声明的重排序深度；
+    /// <paramref name="missing"/> 是不写出的场的序号，其他场的时间不变。
     /// </summary>
-    private static unsafe void WriteFieldSamples(string source, string target, string? leading = null, int leadingCount = 0,
+    internal static unsafe void WriteFieldSamples(string source, string target, string? leading = null, int leadingCount = 0,
         bool joined = false, Func<byte[], byte[]>? convert = null, Func<int, int>? display = null,
-        int reorder = 0)
+        int reorder = 0, int missing = -1)
     {
         using var first = FormatContext.OpenInputUrl(leading ?? source);
         first.LoadStreamInfo();
@@ -498,6 +499,11 @@ public sealed class H264FieldPairWriterTests
 
             void Write(AVPacket* raw)
             {
+                if (field == missing)
+                {
+                    field++;
+                    return;
+                }
                 using var converted = new Packet();
                 if (convert is not null)
                 {
