@@ -78,6 +78,70 @@ public sealed class H264FieldPairWriterTests
     }
 
     /// <summary>
+    /// 来源一场一个样本时，关键帧剪辑的终点帧两场都要写入，时长为完整的一帧；多段合并后接缝处间隔不变。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4", "mp4")]
+    [InlineData("mkv", "mp4")]
+    [InlineData("flv", "mkv")]
+    [InlineData("mp4", "ts")]
+    public async Task KeyFrameClipsKeepBothFieldsOfTheLastFrame(string from, string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Path.Combine(directory.Path, "fields." + from);
+        var output = Path.Combine(directory.Path, "out." + container);
+        WriteFieldSamples(Fixture(FieldCoded), source);
+        var slices = Slices(source);
+        Assert.Equal(150, slices.Count);
+
+        await ExportAsync((0, 1));
+        CheckClip([.. Enumerable.Range(0, 26)]);
+        await ExportAsync((1, 2), (0, 1), (1, 2));
+        CheckClip([.. Enumerable.Range(25, 26), .. Enumerable.Range(0, 26), .. Enumerable.Range(25, 26)]);
+
+        Task ExportAsync(params (double Start, double End)[] ranges) =>
+            new RemuxExportService().ExportAsync(new RemuxExportRequest(output, [.. ranges.Select(range =>
+                new RemuxExportSegment(source, range.Start, range.End, new RemuxExportSettings
+                {
+                    Container = container, ReferenceVideoIndex = 0, TimelineOriginSeconds = 0, StreamIndices = [0]
+                }))]));
+
+        void CheckClip(int[] numbers)
+        {
+            Assert.Equal(numbers.SelectMany(number => slices.Skip(number * 2).Take(2)), Slices(output));
+            if (container == "ts")
+                Assert.Equal(numbers, FrameAccurateExportTests.DecodeNumbers(output));
+            else
+                Check(output, numbers);
+            File.Delete(output);
+        }
+    }
+
+    /// <summary>终点帧之后还有显示时间更早的画面（开放 GOP 的 B 帧）时，写完终点帧的第二场后继续写入它们。</summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    public async Task PicturesShownBeforeTheLastFrameAreKept(string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Path.Combine(directory.Path, "fields.mp4");
+        var output = Path.Combine(directory.Path, "out." + container);
+        // 第二个关键帧推迟两帧显示，排在它之后的两帧先显示，解码顺序不变。
+        WriteFieldSamples(Fixture(FieldCoded), source, display: frame => frame + frame switch { 25 => 3, 26 or 27 => 0, _ => 1 });
+        var origin = Samples(source)[0].Pts;
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(output, [new(source, 0, 27 * 0.04, new RemuxExportSettings
+        {
+            Container = container, ReferenceVideoIndex = 0, TimelineOriginSeconds = origin, StreamIndices = [0]
+        })]));
+        Assert.Equal(Slices(source).Take(28 * 2), Slices(output));
+        var samples = Samples(output);
+        Assert.Equal(28, samples.Count);
+        var times = samples.Select(sample => sample.Pts).Order().ToArray();
+        Assert.All(times.Zip(times.Skip(1)), pair => Assert.Equal(0.04, pair.Second - pair.First, 6));
+        Assert.Equal(times[^1], samples[25].Pts, 6);
+    }
+
+    /// <summary>
     /// 两场同在一个样本、除开头外只有普通 I 帧（开放 GOP 的广播录像导出成 MP4、MKV 后就是这样）：智能剪辑仍能在 I 帧处衔接，
     /// I 帧的第二场是 P 切片，不影响判断；重新导出后画面与顺序不变。
     /// </summary>
@@ -274,10 +338,11 @@ public sealed class H264FieldPairWriterTests
 
     /// <summary>
     /// 把每个包（一场）按 20 毫秒的间隔写成一个样本；给出 <paramref name="leading"/> 时先写它开头的若干包，参数集也取自它。
-    /// <paramref name="joined"/> 为 true 时经 <see cref="H264FieldPairWriter"/> 写出；<paramref name="convert"/> 改写每个包的数据。
+    /// <paramref name="joined"/> 为 true 时经 <see cref="H264FieldPairWriter"/> 写出；<paramref name="convert"/> 改写每个包的数据；
+    /// <paramref name="display"/> 由帧的解码序号给出显示序号，不给时两者相同。
     /// </summary>
     private static unsafe void WriteFieldSamples(string source, string target, string? leading = null, int leadingCount = 0,
-        bool joined = false, Func<byte[], byte[]>? convert = null)
+        bool joined = false, Func<byte[], byte[]>? convert = null, Func<int, int>? display = null)
     {
         using var first = FormatContext.OpenInputUrl(leading ?? source);
         first.LoadStreamInfo();
@@ -324,7 +389,10 @@ public sealed class H264FieldPairWriterTests
                     data.CopyTo(new Span<byte>(replacement->data, data.Length));
                     raw = replacement;
                 }
-                raw->pts = raw->dts = MediaTime.Rescale(20 * field++, milliseconds, stream->time_base);
+                raw->pts = raw->dts = MediaTime.Rescale(20 * field, milliseconds, stream->time_base);
+                if (display is not null)
+                    raw->pts = MediaTime.Rescale(20 * (2 * display((int)field / 2) + field % 2), milliseconds, stream->time_base);
+                field++;
                 raw->duration = MediaTime.Rescale(20, milliseconds, stream->time_base);
                 raw->stream_index = 0;
                 raw->pos = -1;
@@ -352,6 +420,28 @@ public sealed class H264FieldPairWriterTests
             AVPacket* raw = packet;
             if (raw->stream_index == stream->index)
                 result.Add(new(raw->pts * unit, raw->dts * unit, raw->duration * unit, (raw->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0));
+        }
+        return result;
+    }
+
+    /// <summary>H.264 各切片数据的哈希，按解码顺序排列，与一个样本装一场还是两场无关。</summary>
+    private static unsafe List<string> Slices(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        var lengthSize = VideoBitstream.ReadParameterSets(
+            new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size), hevc: false, []);
+        var result = new List<string>();
+        foreach (var packet in input.ReadPackets())
+        {
+            AVPacket* raw = packet;
+            if (raw->stream_index != stream->index)
+                continue;
+            var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+            foreach (var range in VideoBitstream.EnumerateNals(data, lengthSize))
+                if ((data[range][0] & 0x1F) is 1 or 5)
+                    result.Add(Convert.ToHexString(SHA256.HashData(data[range])));
         }
         return result;
     }
