@@ -27,7 +27,7 @@ Files with multiple programs, video tracks, or embedded subtitles show selectors
 
 For multi-program TS, “Export current program only” keeps all tracks in the selected program and applies to saving, merging, and newly queued tasks. Projects using newer editing features require a compatible app version.
 
-In keyframe mode, an ordinary single-clip TS/M2TS export copies the original bytes when all programs and tracks are retained, program tables are not patched, no audio delay is set and all extra processing options below are off. Merged and remuxed exports adjust some structures or timestamps and are not byte-for-byte copies.
+In keyframe mode, an ordinary single-clip TS/M2TS export copies the original bytes when all programs and tracks are retained, program tables are not patched, no audio delay is set and all extra processing options below are off. Merged and remuxed exports adjust some structures or timestamps and are not byte-for-byte copies. When open-GOP H.264 or HEVC video is merged, the picture numbers in the video headers of the later clips are also rewritten so that players do not drop pictures at the join. The pictures are not re-encoded, and errors already in the source (such as TEI and continuity counter gaps) stay as they are.
 
 For TS/M2TS files, Export settings below the clip list lets you uncheck tracks you don't need (the current video can't be unchecked). Unchecked tracks are removed from the output and dropped from the program tables; all other packets are copied unchanged. The selection is saved with the project and the export queue, and applies to keyframe cuts and Smart cut.
 
@@ -55,7 +55,7 @@ When tables for every program cannot be found near the cut, you still choose wha
 
 Smart cuts, container changes, joins, and muxing first write a temporary file whose name starts with `.tscutter-` in the destination folder. It is removed or renamed when the export finishes, fails, or is canceled. If the app crashes or is forcibly closed, the leftover file is removed the next time you start the app or export again.
 
-Export records and the result window label each export by what was actually done: only an untouched copy is called “TS byte copy”; a single clip with any change is called “TS packet export”, with tags for current program only, program tables added, tracks selected, track language set, audio delay, Dolby E transcoding, 5.1 merging, start time zeroed, null packets removed, and pure stuffing packets removed.
+Export records and the result window label each export by what was actually done: only an untouched copy is called “TS byte copy”; a single clip with any change is called “TS packet export”, with tags for current program only, program tables added, tracks selected, track language set, audio delay, Dolby E transcoding, 5.1 merging, picture numbering continued, start time zeroed, null packets removed, and pure stuffing packets removed.
 
 The extra TS output options in Settings → Export are off by default. **Start at time zero** shifts PCR, PTS and DTS while preserving their relative timing. This helps older players that use the first timestamp as the start calculate the duration correctly. The shift keeps audio and video in sync without re-encoding. Programs with separate clocks each start at zero, and M2TS arrival timestamps are preserved. **Remove null packets** drops packets on PID `0x1FFF`. Both options apply to TS and M2TS output from keyframe cuts, smart cuts, and Blu-ray exports.
 

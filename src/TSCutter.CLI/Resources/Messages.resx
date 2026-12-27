@@ -158,6 +158,7 @@ Without -o, shows the TS packet layout and the programs of the input.</value></d
   <data name="String.Merge.RewrittenPcr" xml:space="preserve"><value>Rewritten PCRs</value></data>
   <data name="String.Merge.RewrittenTimestamps" xml:space="preserve"><value>Rewritten timestamps</value></data>
   <data name="String.Merge.RewrittenContinuity" xml:space="preserve"><value>Rewritten continuity counters</value></data>
+  <data name="String.Merge.RewrittenVideoHeaders" xml:space="preserve"><value>Rewritten video headers</value></data>
   <data name="String.Merge.VideoPid" xml:space="preserve"><value>Video PID</value></data>
   <data name="String.Merge.Output" xml:space="preserve"><value>Output</value></data>
   <data name="String.Merge.ProgramOption" xml:space="preserve"><value>Export only this program (see probe --programs); its PAT, PMT and SDT are rewritten for the program, and its first video stream is used by default.</value></data>

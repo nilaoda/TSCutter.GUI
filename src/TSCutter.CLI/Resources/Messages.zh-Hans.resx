@@ -158,6 +158,7 @@
   <data name="String.Merge.RewrittenPcr" xml:space="preserve"><value>改写的 PCR</value></data>
   <data name="String.Merge.RewrittenTimestamps" xml:space="preserve"><value>改写的时间戳</value></data>
   <data name="String.Merge.RewrittenContinuity" xml:space="preserve"><value>改写的连续计数器</value></data>
+  <data name="String.Merge.RewrittenVideoHeaders" xml:space="preserve"><value>改写的视频帧头</value></data>
   <data name="String.Merge.VideoPid" xml:space="preserve"><value>视频 PID</value></data>
   <data name="String.Merge.Output" xml:space="preserve"><value>输出文件</value></data>
   <data name="String.Merge.ProgramOption" xml:space="preserve"><value>只导出该节目（节目号见 probe --programs）；PAT、PMT 和 SDT 按该节目重写，默认使用该节目的第一个视频流。</value></data>

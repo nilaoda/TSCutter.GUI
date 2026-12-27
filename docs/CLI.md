@@ -1166,6 +1166,7 @@ With `-o`, the report also includes the fields from the `cut` write summary, giv
 | `programs[].pcr_pid` | `int?` | PCR PID |
 | `programs[].video_pids`, `.audio_pids` | `int[]` | Video and audio PIDs in the current PMT |
 | `segments`, `rewritten_continuity` | `int` | Segments written and continuity counters rewritten |
+| `rewritten_video_headers` | `int` | Video slice headers rewritten to continue the picture numbering; 0 when no join needs it |
 | `video_pid`, `program` | `int?` | Video PID used for the join and selected program |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | Requested delay in seconds and selected delay program |
 | `audio_delay_all_programs`, `audio_delay_pids` | `bool`, `int[]` | Whether delay targets all programs and the affected audio PIDs |
@@ -1182,6 +1183,7 @@ With `-o`, the report also includes the fields from the `cut` write summary, giv
   "rewritten_pcr": 50,
   "rewritten_timestamps": 120,
   "rewritten_continuity": 70,
+  "rewritten_video_headers": 0,
   "video_pid": 256,
   "program": 1,
   "audio_delay_seconds": 0.12,

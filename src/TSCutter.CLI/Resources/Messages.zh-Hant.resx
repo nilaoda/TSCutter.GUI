@@ -158,6 +158,7 @@
   <data name="String.Merge.RewrittenPcr" xml:space="preserve"><value>改寫的 PCR</value></data>
   <data name="String.Merge.RewrittenTimestamps" xml:space="preserve"><value>改寫的時間戳記</value></data>
   <data name="String.Merge.RewrittenContinuity" xml:space="preserve"><value>改寫的連續計數器</value></data>
+  <data name="String.Merge.RewrittenVideoHeaders" xml:space="preserve"><value>改寫的視訊影格標頭</value></data>
   <data name="String.Merge.VideoPid" xml:space="preserve"><value>視訊 PID</value></data>
   <data name="String.Merge.Output" xml:space="preserve"><value>輸出檔案</value></data>
   <data name="String.Merge.ProgramOption" xml:space="preserve"><value>只匯出該節目（節目號見 probe --programs）；PAT、PMT 和 SDT 按該節目重寫，預設使用該節目的第一個視訊串流。</value></data>

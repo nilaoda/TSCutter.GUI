@@ -27,5 +27,7 @@ internal sealed class TsClipMergeResult
     public required long RewrittenPcrCount { get; init; }
     public required long RewrittenTimestampCount { get; init; }
     public required long RewrittenContinuityCount { get; init; }
+    /// <summary>为接续画面编号而改写的视频切片头个数，见 <see cref="TsVideoSeams"/>。</summary>
+    public long RewrittenVideoHeaders { get; init; }
     public required TimeSpan Elapsed { get; init; }
 }

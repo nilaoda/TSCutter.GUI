@@ -226,7 +226,7 @@ public sealed class TsServiceFilterService
             TsServiceFilterOutput output,
             TsCheckResult catalog,
             CancellationToken cancellationToken, bool overwrite = false,
-            ExportTsCheckSession? checkSession = null, TsProgramTableTracker? tables = null)
+            ExportTsCheckSession? checkSession = null, TsProgramTableTracker? tables = null, Func<Stream, Stream>? wrap = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             catalog.PacketLayout
@@ -250,7 +250,7 @@ public sealed class TsServiceFilterService
                         throw new TsFilterException(TsFilterErrorCode.OutputExists, System.IO.Path.GetFileName(output.OutputPath));
                     }
                     stream = checkSession is null ? file : new TsDetectingWriteStream(file, checkSession);
-                    return stream;
+                    return stream = wrap?.Invoke(stream) ?? stream;
                 }, OutputBufferSize, tables ?? new TsProgramTableTracker(catalog), ownsTables: tables is null);
                 return new OutputContext(output.OutputPath, stream!, writer);
             }
