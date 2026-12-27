@@ -14,7 +14,7 @@ internal sealed class TsProgramClipExportService
 
     internal static async Task<TsServiceFilterService.OutputContext> OpenWriterAsync(
         string sourcePath, string outputPath, int programId, CancellationToken cancellationToken,
-        ExportTsCheckSession? checkSession = null, TsCheckResult? preparedCatalog = null)
+        ExportTsCheckSession? checkSession = null, TsCheckResult? preparedCatalog = null, Func<Stream, Stream>? wrap = null)
     {
         if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(outputPath),
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
@@ -22,7 +22,7 @@ internal sealed class TsProgramClipExportService
         var catalog = await ReadProgramAsync(sourcePath, programId, cancellationToken, preparedCatalog).ConfigureAwait(false);
         return TsServiceFilterService.OutputContext.Create(
             new TsServiceFilterOutput { ServiceId = programId, OutputPath = outputPath },
-            catalog, cancellationToken, overwrite: true, checkSession);
+            catalog, cancellationToken, overwrite: true, checkSession, wrap: wrap);
     }
 
     /// <summary>与 <see cref="OpenWriterAsync"/> 相同的节目过滤，输出写入 <paramref name="target"/>，不创建文件。</summary>

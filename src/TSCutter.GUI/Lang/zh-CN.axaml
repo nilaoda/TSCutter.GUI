@@ -2114,6 +2114,7 @@
     <x:String x:Key="String.Export_Tag_StartTimeZeroed">起始时间归零</x:String>
     <x:String x:Key="String.Export_Tag_NullPacketsRemoved">去除空包</x:String>
     <x:String x:Key="String.Export_Tag_StuffingPacketsRemoved">去除纯填充包</x:String>
+    <x:String x:Key="String.Export_Tag_VideoOrderContinued">已续接画面编号</x:String>
     <x:String x:Key="String.Export_Tag_TimestampsCorrected">已校正时间戳</x:String>
     <x:String x:Key="String.ChannelMerge.Button">合并 5.1…</x:String>
     <x:String x:Key="String.ChannelMerge.ButtonTip">当前节目有三条以上立体声音轨。有些广播信号用三条立体声承载一条 5.1（L/R、C/LFE、Ls/Rs）。&#10;点击设置导出时把它们合并为一条 5.1 音轨。</x:String>

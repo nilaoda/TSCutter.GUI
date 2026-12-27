@@ -414,6 +414,9 @@ public sealed class TsProgramFilterWriter : IDisposable
             FlushSynchronously();
     }
 
+    /// <summary>把缓冲中的包写入输出流；包装输出流的一方要按片段区分数据时，在片段之间调用。</summary>
+    public void Flush() => FlushSynchronously();
+
     private void FlushSynchronously()
     {
         if (BufferedLength == 0)

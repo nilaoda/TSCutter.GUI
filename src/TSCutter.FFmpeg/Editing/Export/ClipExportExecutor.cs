@@ -110,10 +110,10 @@ internal static class ClipExportExecutor
                 return await new RemuxExportService { SubtitleLookback = progress.SubtitleLookback }.ExportAsync(
                     plan.Remux!, progress.Remux, token, check).ConfigureAwait(false);
             case ClipExportRoute.Merge:
-                await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
+                var merged = await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
                     plan.AddProgramTables, check, tables, transport,
                     subtitles is null ? null : subtitles.BeginSegment), token).ConfigureAwait(false);
-                break;
+                return merged.RewrittenVideoHeaders > 0 ? ExportModifiers.VideoOrderContinued : ExportModifiers.None;
             default:
                 var range = plan.Transport!.Ranges[0];
                 var start = range.StartPosition;

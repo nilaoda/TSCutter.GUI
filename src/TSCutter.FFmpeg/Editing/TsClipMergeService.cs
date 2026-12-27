@@ -45,6 +45,8 @@ internal sealed class TsClipMergeService
         layout.RequireSupported();
 
         TsClipMerger merger;
+        TsVideoSeamStream? seamOutput = null;
+        TsProgramFilterWriter? writer = null;
         try
         {
             merger = await TsClipMerger.PrepareAsync(source, layout, request.Ranges, new TsClipMergeOptions
@@ -54,7 +56,15 @@ internal sealed class TsClipMergeService
                 ProgramId = request.ProgramId,
                 AudioOffset90k = request.AudioOffset90k,
                 AudioDelayProgramId = request.AudioDelayProgramId,
-                SegmentStarting = segmentStarting
+                SegmentStarting = (position, correction) =>
+                {
+                    segmentStarting?.Invoke(position, correction);
+                    if (seamOutput is null)
+                        return;
+                    // 前一段留在节目筛选缓冲中的包先写出，再切换到这一段。
+                    writer?.Flush();
+                    seamOutput.BeginSegment();
+                }
             }, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (TsPacketLayoutErrors.TryGet(exception, out var error))
@@ -71,28 +81,34 @@ internal sealed class TsClipMergeService
         var programCatalog = request.ProgramId is { } selected && preparedTables is not null
             ? preparedTables.GetProgramCatalog(sourcePath, start, selected, cancellationToken) : null;
 
+        using var seams = await TsVideoSeams.CreateAsync(sourcePath, layout, merger.Segments, request.VideoPid,
+            request.ProgramId, cancellationToken).ConfigureAwait(false);
+        Stream WithSeams(Stream stream) => seams is null ? stream
+            : seamOutput = new TsVideoSeamStream(stream, seams, leaveOpen: ReferenceEquals(stream, transport));
         var outputCreated = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             await using var programOutput = transport is null && request.ProgramId is { } programId
-                ? await TsProgramClipExportService.OpenWriterAsync(sourcePath, outputPath, programId, cancellationToken, checkSession, programCatalog)
+                ? await TsProgramClipExportService.OpenWriterAsync(sourcePath, outputPath, programId, cancellationToken, checkSession, programCatalog, WithSeams)
                     .ConfigureAwait(false)
                 : null;
+            if (transport is not null)
+                transport = WithSeams(transport);
             using var streamWriter = transport is not null && request.ProgramId is { } streamProgram
                 ? TsProgramFilterWriter.Create(await TsProgramClipExportService.ReadProgramAsync(sourcePath, streamProgram,
                     cancellationToken, programCatalog).ConfigureAwait(false), streamProgram, transport)
                 : null;
             // 提供检测会话时用检测型流包装最终输出；补入的节目表前缀与全部数据块都会经过检测。
             await using var output = transport is null && programOutput is null
-                ? checkSession is null
+                ? WithSeams(checkSession is null
                     ? (Stream)TsOutputFile.Create(outputPath, FileMode.Create, FileAccess.Write, FileShare.None,
                         PacketSize * ReadPacketCount, FileOptions.Asynchronous | FileOptions.SequentialScan, sources: [sourcePath])
                     : new TsDetectingWriteStream(TsOutputFile.Create(outputPath, FileMode.Create, FileAccess.Write,
-                        FileShare.None, PacketSize * ReadPacketCount, FileOptions.Asynchronous | FileOptions.SequentialScan, sources: [sourcePath]), checkSession)
+                        FileShare.None, PacketSize * ReadPacketCount, FileOptions.Asynchronous | FileOptions.SequentialScan, sources: [sourcePath]), checkSession))
                 : null;
             outputCreated = transport is null;
-            var writer = streamWriter ?? programOutput?.Writer;
+            writer = streamWriter ?? programOutput?.Writer;
             writer?.WriteInitialTables();
 
             ITsClipMergeOutput target = writer is null
@@ -102,11 +118,12 @@ internal sealed class TsClipMergeService
             return new TsClipMergeResult
             {
                 OutputPath = outputPath,
-                OutputBytes = writer?.BytesWritten ?? statistics.PacketBytes,
+                OutputBytes = (writer?.BytesWritten ?? statistics.PacketBytes) + (seamOutput?.InsertedBytes ?? 0),
                 SegmentCount = statistics.SegmentCount,
                 RewrittenPcrCount = statistics.RewrittenPcrCount,
                 RewrittenTimestampCount = statistics.RewrittenTimestampCount,
                 RewrittenContinuityCount = statistics.RewrittenContinuityCount,
+                RewrittenVideoHeaders = seamOutput?.RewrittenHeaders ?? 0,
                 Elapsed = stopwatch.Elapsed
             };
         }

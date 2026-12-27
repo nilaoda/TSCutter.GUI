@@ -2114,6 +2114,7 @@
     <x:String x:Key="String.Export_Tag_StartTimeZeroed">起始時間歸零</x:String>
     <x:String x:Key="String.Export_Tag_NullPacketsRemoved">去除空封包</x:String>
     <x:String x:Key="String.Export_Tag_StuffingPacketsRemoved">去除純填充封包</x:String>
+    <x:String x:Key="String.Export_Tag_VideoOrderContinued">已續接畫面編號</x:String>
     <x:String x:Key="String.Export_Tag_TimestampsCorrected">已校正時間戳</x:String>
     <x:String x:Key="String.ChannelMerge.Button">合併 5.1…</x:String>
     <x:String x:Key="String.ChannelMerge.ButtonTip">目前節目有三條以上立體聲音軌。有些廣播訊號用三條立體聲承載一條 5.1（L/R、C/LFE、Ls/Rs）。&#10;點擊設定匯出時把它們合併為一條 5.1 音軌。</x:String>

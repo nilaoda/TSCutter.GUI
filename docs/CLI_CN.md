@@ -1175,6 +1175,7 @@ claude mcp add tscutter -- tscutter mcp
 | `programs[].pcr_pid` | `int?` | PCR PID |
 | `programs[].video_pids`, `.audio_pids` | `int[]` | 当前 PMT 的视频和音频 PID |
 | `segments`, `rewritten_continuity` | `int` | 已写出片段数和改写的连续计数 |
+| `rewritten_video_headers` | `int` | 为接续画面编号而改写的视频切片头数；没有接缝需要改写时为 0 |
 | `video_pid`, `program` | `int?` | 合并基准视频 PID、所选节目 |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | 延迟秒数和延迟所选节目 |
 | `audio_delay_all_programs`, `audio_delay_pids` | `bool`, `int[]` | 延迟是否应用于全部节目、受影响音轨的 PID |
@@ -1191,6 +1192,7 @@ claude mcp add tscutter -- tscutter mcp
   "rewritten_pcr": 50,
   "rewritten_timestamps": 120,
   "rewritten_continuity": 70,
+  "rewritten_video_headers": 0,
   "video_pid": 256,
   "program": 1,
   "audio_delay_seconds": 0.12,

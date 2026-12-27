@@ -295,6 +295,9 @@ internal sealed unsafe class RemuxExportService
             long bytes = 0;
             var subtitleOrder = new long[first.Streams.Length];
             writer = new H264FieldPairWriter(output, first.Segment.Settings.Container);
+            // 只有一段时没有接缝，视频包不需要解析。
+            var seams = first.Streams.Select(index => prepared.Count > 1 && first.Input.Streams[index] is { IsAttachedPicture: false, Codecpar: { } codec }
+                ? VideoSeamRewriter.Create(codec.CodecId) : null).ToArray();
             for (var segmentIndex = 0; segmentIndex < prepared.Count; segmentIndex++)
             {
                 var item = prepared[segmentIndex];
@@ -304,7 +307,7 @@ internal sealed unsafe class RemuxExportService
                 // 写出起点之后的数据包时读取已经结束；跨越起点的字幕可能很早就写出，时间为 0，不算。
                 using var notice = SubtitleLookbackNotice.Begin(item.Streams.Any(index =>
                     item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE) ? lookback : null);
-                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, muxer, writer, token, (time, size) =>
+                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, seams, muxer, writer, token, (time, size) =>
                 {
                     if (time > 0)
                         notice?.Dispose();
@@ -355,6 +358,7 @@ internal sealed unsafe class RemuxExportService
             temporaryOwned = false;
             progress?.Report(new RemuxExportProgress(100, bytes / Math.Max(timer.Elapsed.TotalSeconds, 0.001), 0));
             return (prepared.Any(item => item.ConfigurationRecovered) ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
+                   (seams.Any(seam => seam is { Rewrote: true }) ? ExportModifiers.VideoOrderContinued : ExportModifiers.None) |
                    (timestampWarningReported.Any(corrected => corrected) ? ExportModifiers.TimestampsCorrected : ExportModifiers.None);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)
@@ -1212,7 +1216,7 @@ internal sealed unsafe class RemuxExportService
     }
 
     private static double CopyPackets(AVFormatContext* output, PreparedSegment item, double offset, long[] lastDts,
-        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, IVideoPacketConverter?[] converters, TransportStreamMuxer? muxer,
+        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, IVideoPacketConverter?[] converters, VideoSeamRewriter?[] seams, TransportStreamMuxer? muxer,
         H264FieldPairWriter writer,
         CancellationToken token, Action<double, int> report, JoinerTranscodeService? normalizer)
     {
@@ -1277,6 +1281,8 @@ internal sealed unsafe class RemuxExportService
             remainingStreams--;
             stream->discard = AVDiscard.AVDISCARD_ALL;
         }
+        for (var i = 0; i < seams.Length; i++)
+            seams[i]?.BeginSegment(rawInput->streams[item.Streams[i]]->codecpar);
         foreach (var (streamIndex, preroll) in pgs)
             WritePgsPacket(output, map[streamIndex], preroll.Epoch, offset, lastDts);
         // 各轨道独立确认终点；在读取下一包之前判断是否结束，避免 continue 绕过退出判断。
@@ -1563,6 +1569,7 @@ internal sealed unsafe class RemuxExportService
             raw->stream_index = index;
             raw->pos = -1;
             var size = raw->size;
+            seams[index]?.Process(raw);
             var converted = converters[index] is { } converter ? Convert(converter, raw) : raw;
             if (muxer is not null)
                 Mux(muxer, converted);

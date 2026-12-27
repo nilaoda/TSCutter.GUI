@@ -608,6 +608,13 @@ public sealed class TsClipMerger
             .Select(pid => pid.Pid).DefaultIfEmpty(-1).First();
     }
 
+    /// <summary>从 <paramref name="start"/> 起读取 PMT，返回指定 PID 的流类型；找不到时返回 null。</summary>
+    public static async Task<int?> FindStreamTypeAsync(Stream source, long start, int pid, CancellationToken cancellationToken = default)
+    {
+        var catalog = await ReadStreamInventoryAsync(source, start, cancellationToken).ConfigureAwait(false);
+        return catalog.Pids.TryGetValue(pid, out var summary) ? summary.StreamType : null;
+    }
+
     private static async Task<IReadOnlyList<int>> ReadAudioPidsAsync(Stream source, long start,
         int? programId, CancellationToken token)
     {

@@ -101,18 +101,24 @@ internal static class H264Splice
                     sets.Add(nal);
                 if (type is not (1 or 5))
                     continue;
-                // 场标志位于切片头前部，读取前 64 字节足够；超出时 TryParseSlice 返回 false，只取前部字段。
-                Span<byte> rbsp = stackalloc byte[256];
-                var length = Unescape(nal[1..Math.Min(nal.Length, 257)], rbsp);
-                var complete = TryParseSlice(rbsp[..length], nal[0], sets, scratch, out var header);
-                return complete || header.Sps is not null && header.AfterFieldBit > 0
-                    ? new PictureInfo(header.Field, header.Bottom, header.FrameNum, header.NalRefIdc != 0, type == 5,
-                        header.PocLsb, complete && header.Sps!.PocType == 0 ? 1 << header.Sps.Log2MaxPocLsb : 0)
-                    : null;
+                return ReadSlicePicture(nal, sets, scratch);
             }
         }
         catch (InvalidDataException) { }
         return null;
+    }
+
+    /// <summary>读取一个切片（含 NAL 头，可以只有开头部分）所属画面的信息；无法解析时返回 null。</summary>
+    public static PictureInfo? ReadSlicePicture(ReadOnlySpan<byte> nal, ParameterSets sets, List<Mmco> scratch)
+    {
+        // 场标志位于切片头前部，读取前 64 字节足够；超出时 TryParseSlice 返回 false，只取前部字段。
+        Span<byte> rbsp = stackalloc byte[256];
+        var length = Unescape(nal[1..Math.Min(nal.Length, 257)], rbsp);
+        var complete = TryParseSlice(rbsp[..length], nal[0], sets, scratch, out var header);
+        return complete || header.Sps is not null && header.AfterFieldBit > 0
+            ? new PictureInfo(header.Field, header.Bottom, header.FrameNum, header.NalRefIdc != 0, (nal[0] & 0x1F) == 5,
+                header.PocLsb, complete && header.Sps!.PocType == 0 ? 1 << header.Sps.Log2MaxPocLsb : 0)
+            : null;
     }
 
     /// <summary>同一 frame_num 的互补场组成一帧；返回当前画面是否为第二场。</summary>

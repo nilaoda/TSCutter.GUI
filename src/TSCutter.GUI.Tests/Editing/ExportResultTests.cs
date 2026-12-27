@@ -56,9 +56,10 @@ public sealed class ExportResultTests
                     {
                         strings.String_Export_Kind_TsMerge, strings.String_Export_Tag_ProgramOnly,
                         strings.String_Export_Tag_TablesSupplemented, strings.String_Export_Tag_TracksSelected,
-                        string.Format(strings.String_Export_Tag_AudioDelay, "+120"), strings.String_Export_Tag_DolbyE
+                        string.Format(strings.String_Export_Tag_AudioDelay, "+120"), strings.String_Export_Tag_DolbyE,
+                        strings.String_Export_Tag_VideoOrderContinued
                     },
-                    ExportRecordView.FormatTags(ExportKind.TsMerge, ExportModifiers.DolbyETranscoded | ExportModifiers.AudioDelay |
+                    ExportRecordView.FormatTags(ExportKind.TsMerge, ExportModifiers.DolbyETranscoded | ExportModifiers.VideoOrderContinued | ExportModifiers.AudioDelay |
                         ExportModifiers.TracksSelected | ExportModifiers.TablesSupplemented | ExportModifiers.ProgramOnly, 120, strings));
                 Assert.Equal($"{strings.String_Export_Kind_TsPacket} · {string.Format(strings.String_Export_Tag_AudioDelay, "-40")}",
                     ExportRecordView.FormatKind(ExportKind.TsPacket, ExportModifiers.AudioDelay, -40, strings));
