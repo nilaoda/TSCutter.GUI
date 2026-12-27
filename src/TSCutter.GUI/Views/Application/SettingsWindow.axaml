@@ -47,7 +47,7 @@
     </Window.Resources>
     
     <Grid RowDefinitions="*,Auto">
-        <TabControl x:Name="SettingsTabs" Margin="12,12,12,8" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+        <TabControl x:Name="SettingsTabs" Classes="property-sheet" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
             <TabItem Header="{DynamicResource String.Settings.General}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="10,12" Spacing="10">
@@ -411,7 +411,7 @@
                 </DockPanel>
             </TabItem>
         </TabControl>
-        <Border Grid.Row="1" Classes="dialog-footer" Padding="16,12,16,14">
+        <Border Grid.Row="1" Classes="dialog-footer property-sheet">
             <StackPanel Classes="dialog-actions">
                 <Button Content="{DynamicResource String.Ok}"
                         Command="{Binding OkCommand}"

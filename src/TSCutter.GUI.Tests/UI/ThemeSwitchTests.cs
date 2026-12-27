@@ -62,32 +62,64 @@ public sealed class ThemeSwitchTests
             .OfType<ShapedTextRun>().Select(run => run.GlyphRun.GlyphTypeface.FamilyName).ToList();
     }
 
-    /// <summary>对话框底部的分隔线在每个主题中都有颜色；经典系列取各配色的控件阴影色，切换主题后随之更新。</summary>
+    /// <summary>对话框底部的按钮大小与间距随主题变化；以标签页为主体的窗口贴近边缘排版。各窗口都不画分隔线。</summary>
     [Fact]
-    public async Task TheDialogFooterDividerIsVisibleInEveryTheme()
+    public async Task DialogFooterSizesFollowTheTheme()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch(() =>
         {
-            var footer = new Border { Child = new TextBlock { Text = "footer" } };
-            footer.Classes.Add("dialog-footer");
-            var window = new Window { Content = footer };
+            static (Border Footer, StackPanel Actions) CreateFooter(params string[] classes)
+            {
+                var actions = new StackPanel();
+                actions.Classes.Add("dialog-actions");
+                foreach (var text in new[] { "OK", "Cancel" })
+                {
+                    var button = new Button { Content = text };
+                    button.Classes.Add("dialog-action");
+                    actions.Children.Add(button);
+                }
+                var footer = new Border { Child = actions };
+                footer.Classes.AddRange(classes);
+                return (footer, actions);
+            }
+
+            var dialog = CreateFooter("dialog-footer");
+            var sheet = CreateFooter("dialog-footer", "property-sheet");
+            var tabs = new TabControl { Items = { new TabItem { Header = "Page" } } };
+            tabs.Classes.Add("property-sheet");
+            var window = new ClassicWindow
+            {
+                Width = 400, Height = 300,
+                Content = new StackPanel { Children = { dialog.Footer, tabs, sheet.Footer } }
+            };
             window.Show();
             try
             {
-                var classic = ClassicTheme.AllVariants.ToHashSet();
-                foreach (var theme in ThemeModel.AllThemes.Concat(ThemeModel.AllDarkThemes).Append(ThemeModel.AllThemes[0]))
+                var themes = ThemeModel.AllThemes.Concat(ThemeModel.AllDarkThemes).Select(theme => theme.Variant)
+                    .Union([CustomTheme.MacOS, CustomTheme.MacOSDark]);
+                foreach (var theme in themes)
                 {
-                    Avalonia.Application.Current!.RequestedThemeVariant = theme.Variant;
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme;
                     Dispatcher.UIThread.RunJobs();
-                    Assert.Equal(new Thickness(0, 1, 0, 0), footer.BorderThickness);
-                    var divider = Assert.IsAssignableFrom<ISolidColorBrush>(footer.BorderBrush);
-                    Assert.True(divider.Color.A > 0, theme.Name);
-                    if (classic.Contains(theme.Variant))
+                    window.UpdateLayout();
+                    var rounded = CustomTheme.IsWindows11(theme) || CustomTheme.IsMacOS(theme);
+                    Assert.Equal(rounded ? 8 : 7, dialog.Actions.Spacing);
+                    Assert.Equal(new Thickness(0, rounded ? 4 : 3, 0, 0), dialog.Footer.Padding);
+                    Assert.Equal(rounded ? 8 : 6, sheet.Actions.Spacing);
+                    Assert.Equal(rounded ? new Thickness(8) : new Thickness(6, 6, 6, 7), sheet.Footer.Padding);
+                    Assert.Equal(default, dialog.Footer.BorderThickness);
+                    Assert.Equal(default, sheet.Footer.BorderThickness);
+                    Assert.Equal(rounded ? new Thickness(8, 8, 8, 0) : new Thickness(6, 7, 6, 0), tabs.Margin);
+                    Assert.All(dialog.Actions.Children.Concat(sheet.Actions.Children), button =>
                     {
-                        Assert.True(window.TryFindResource(SystemColors.ControlDarkColorKey, theme.Variant, out var shadow));
-                        Assert.True(Equals(shadow, divider.Color), $"{theme.Name}: {shadow} / {divider.Color}");
-                    }
+                        Assert.Equal(75, button.Bounds.Width);
+                        // 旧主题的按钮高度可随字体略有增加，但不会达到圆角主题的高度。
+                        if (rounded)
+                            Assert.Equal(28, button.Bounds.Height);
+                        else
+                            Assert.InRange(button.Bounds.Height, 23, 26);
+                    });
                 }
             }
             finally

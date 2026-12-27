@@ -27,7 +27,7 @@
         </Style>
     </Window.Styles>
     <Grid RowDefinitions="*,Auto">
-        <TabControl Name="SettingsTabs" Margin="20,16,20,12">
+        <TabControl Name="SettingsTabs" Classes="property-sheet">
             <TabItem Header="{DynamicResource String.WebUi.Connection}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="12,16" Spacing="16">
@@ -185,14 +185,14 @@
                 </Grid>
             </TabItem>
         </TabControl>
-        <Border Grid.Row="1" Padding="22,12,22,14" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource AppBorderBrush}">
+        <Border Grid.Row="1" Classes="dialog-footer property-sheet">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
-                <Button Name="StartStop" Classes="form-field" Content="{DynamicResource String.WebUi.Start}" MinWidth="116" VerticalAlignment="Center" IsDefault="True"/>
+                <Button Name="StartStop" Classes="dialog-action" Content="{DynamicResource String.WebUi.Start}" MinWidth="116" IsDefault="True"/>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
                     <TextBlock Name="Status" Classes="hint" MaxLines="3" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Text, RelativeSource={RelativeSource Self}}" IsVisible="False"/>
                     <ProgressBar Name="ServiceProgress" Width="100" Height="8" HorizontalAlignment="Left" IsVisible="False"/>
                 </StackPanel>
-                <Button Grid.Column="2" Name="CloseDialog" Classes="form-field" Content="{DynamicResource String.Window.Close}" MinWidth="80" VerticalAlignment="Center" IsCancel="True"/>
+                <Button Grid.Column="2" Name="CloseDialog" Classes="dialog-action" Content="{DynamicResource String.Window.Close}" IsCancel="True"/>
             </Grid>
         </Border>
     </Grid>

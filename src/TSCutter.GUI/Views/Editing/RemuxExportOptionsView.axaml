@@ -91,7 +91,7 @@
             </StackPanel>
         </Grid>
         <!-- 底部操作栏：左侧是所选格式的简短说明，完整说明在悬停提示中；右侧为按钮。 -->
-        <Border Grid.Row="2" Classes="dialog-footer">
+        <Border Grid.Row="2" Classes="dialog-footer" Padding="0">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                 <StackPanel VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="{Binding TsTracksNotice}" TextWrapping="Wrap"

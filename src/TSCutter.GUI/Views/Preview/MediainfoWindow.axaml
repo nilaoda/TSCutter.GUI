@@ -29,7 +29,7 @@
     <DockPanel Margin="8" LastChildFill="True">
 
         <!-- 按钮区 -->
-        <Border DockPanel.Dock="Bottom" Classes="dialog-footer" Margin="0,10,0,0">
+        <Border DockPanel.Dock="Bottom" Classes="dialog-footer" Margin="0,8,0,0">
             <StackPanel Classes="dialog-actions">
                 <Button Content="{Binding BtnContent}" Classes="dialog-action"
                         Command="{Binding CopyCommand}" />

@@ -12,9 +12,8 @@
         CanResize="False"
         x:DataType="viewModels:McpServiceWindowViewModel"
         Title="{DynamicResource String.Mcp.ServiceTitle}">
-    <Grid RowDefinitions="Auto,Auto">
-        <!-- 内容区与底部操作栏使用相同的左右边距，右侧按钮上下对齐。 -->
-        <StackPanel Margin="16,16,16,12" Spacing="10">
+    <Grid Margin="12" RowDefinitions="Auto,Auto" RowSpacing="10">
+        <StackPanel Spacing="10">
             <TextBlock Text="{DynamicResource String.Settings.McpEnableTip}" TextWrapping="Wrap" />
             <Grid ColumnDefinitions="100, *">
                 <TextBlock Name="McpPortLabel" VerticalAlignment="Center"
@@ -41,7 +40,7 @@
             </Grid>
         </StackPanel>
         <!-- 底部操作栏参考远程剪辑窗口：主操作靠左，状态居中，关闭靠右。 -->
-        <Border Grid.Row="1" Classes="dialog-footer" Padding="16,12,16,14">
+        <Border Grid.Row="1" Classes="dialog-footer">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
                 <Button Name="StartStopButton" Classes="dialog-action" MinWidth="100" HorizontalAlignment="Left"
                         Content="{Binding StartStopText}" IsEnabled="{Binding CanStartStop}" IsDefault="{Binding CanEditEndpoint}"

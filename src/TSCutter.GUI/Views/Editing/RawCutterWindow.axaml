@@ -140,7 +140,7 @@
                        VerticalAlignment="Top" />
 
             <!-- 底部按钮 -->
-            <Border Grid.Row="8" Classes="dialog-footer">
+            <Border Grid.Row="8" Classes="dialog-footer" Margin="0,4,0,0">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <!-- 计算结果提示 -->
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4" VerticalAlignment="Center">

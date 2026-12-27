@@ -154,7 +154,7 @@
                    Foreground="{DynamicResource AppSecondaryTextBrush}" IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
         <!-- 底部：成功时可选择不再显示；操作按钮靠右，关闭为默认按钮。 -->
-        <Border Classes="dialog-footer" Margin="0,10,0,0">
+        <Border Classes="dialog-footer" Margin="0,8,0,0">
             <StackPanel Spacing="8">
                 <CheckBox Name="DontShowAgainBox" Content="{DynamicResource String.ExportResult.DontShowAgain}"
                           IsChecked="{Binding DontShowAgain}" IsVisible="{Binding IsSuccess}" HorizontalAlignment="Left" />

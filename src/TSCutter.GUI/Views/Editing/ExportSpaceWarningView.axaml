@@ -18,7 +18,7 @@
             </ItemsControl>
         </ScrollViewer>
         <TextBlock Grid.Row="2" Text="{DynamicResource String.ExportSpace.Note}" TextWrapping="Wrap" Opacity="0.7" />
-        <Border Grid.Row="3" Classes="dialog-footer">
+        <Border Grid.Row="3" Classes="dialog-footer" Padding="0">
             <StackPanel Classes="dialog-actions">
                 <Button Name="ContinueButton" Classes="dialog-action" Content="{DynamicResource String.ExportSpace.Continue}"
                         Click="ContinueClick" />

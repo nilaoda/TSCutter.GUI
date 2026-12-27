@@ -26,7 +26,7 @@
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
-        <Border Grid.Row="3" Classes="dialog-footer">
+        <Border Grid.Row="3" Classes="dialog-footer" Padding="0">
             <StackPanel Classes="dialog-actions">
                 <Button Classes="dialog-action" Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" IsDefault="True" />
                 <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />

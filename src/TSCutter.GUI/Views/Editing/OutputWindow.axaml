@@ -103,7 +103,7 @@
                 </StackPanel>
             </StackPanel>
 
-            <!-- 底部分隔线 + 按钮区 -->
+            <!-- 按钮区 -->
             <Border Grid.Row="2" Classes="dialog-footer" Margin="0,8,0,0">
                 <StackPanel Classes="dialog-actions">
                     <Button Classes="dialog-action" MinWidth="120"
