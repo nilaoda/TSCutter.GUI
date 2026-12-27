@@ -19,6 +19,9 @@ internal sealed class PgsSubtitleState
     private bool hasEpoch;
     private bool pendingDisplaySet;
 
+    /// <summary>最近一个显示集合是否有图形，不论它是否完整。</summary>
+    public bool IsVisible => presentation is { } header && header[10] > 0;
+
     private sealed class Palette(byte version)
     {
         public byte Version = version;

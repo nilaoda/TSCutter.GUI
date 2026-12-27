@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -382,29 +381,11 @@ internal sealed unsafe class PgsClipSubtitles : IDisposable
             else if (buffer.Length == 0)
                 return null;
             buffer.Write(data);
-            if (!Ends(data))
+            if (!PgsSubtitlePacket.EndsDisplaySet(data))
                 return null;
             var set = new DisplaySet(setPts, buffer.ToArray());
             buffer.SetLength(0);
             return set;
-        }
-
-        private static bool Ends(ReadOnlySpan<byte> data)
-        {
-            // 分段长度损坏时改看末尾是不是结束段，不让整个显示集合丢失。
-            var ending = data.EndsWith<byte>([0x80, 0, 0]);
-            while (!data.IsEmpty)
-            {
-                if (data.Length < 3 || data[0] is < 0x14 or > 0x18 and not 0x80)
-                    return ending;
-                if (data[0] == 0x80)
-                    return true;
-                var length = 3 + BinaryPrimitives.ReadUInt16BigEndian(data[1..]);
-                if (length > data.Length)
-                    return ending;
-                data = data[length..];
-            }
-            return false;
         }
     }
 }

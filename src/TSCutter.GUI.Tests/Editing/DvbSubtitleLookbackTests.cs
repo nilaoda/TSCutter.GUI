@@ -149,7 +149,7 @@ public sealed class DvbSubtitleLookbackTests : IDisposable
             large.Read([0x0F, 0x10, 0, id, 0, 8, 10, 0x0B, 0, 0, 0, 0, 0, 0, .. objects, 0x0F, 0x80, 0, id, 0, 0], 0);
         }
         Assert.Equal([0, 0], Versions(large.CreateStart(1)));
-        Assert.NotEmpty(TsDvbSubtitle.CreatePes(large.CreateStart(1), 0));
+        Assert.NotEmpty(TsSubtitlePes.CreateDvb(large.CreateStart(1), 0));
         // 页面超时后不再显示。
         Assert.Empty(shown.CreateStart(30));
         Assert.Equal([11], Versions(new DvbSubtitleState().CreateStart(1, State(3, visible: true))));

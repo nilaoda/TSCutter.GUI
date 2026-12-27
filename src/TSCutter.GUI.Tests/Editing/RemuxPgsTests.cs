@@ -140,7 +140,7 @@ public sealed class RemuxPgsTests
     }
 
     /// <summary>
-    /// M2TS 来源剪辑后封装为 MKV：每段起点显示当时的字幕，接缝处不延续上一段的字幕，
+    /// M2TS 来源剪辑后封装为 MKV 或直接写出 M2TS：每段起点显示当时的字幕，接缝处不延续上一段的字幕，
     /// 起点之前的显示集合不写入。素材每 2 秒一个关键帧。
     /// </summary>
     [RemuxExportFact]
@@ -162,34 +162,40 @@ public sealed class RemuxPgsTests
                 using var original = Load(source, originalVideo);
                 using var index = MediaClipIndex.Open(source);
 
+                foreach (var container in new[] { "mkv", "m2ts" })
                 foreach (var ranges in new (double Start, double End)[][]
                          {
                              [(2, 4)], [(4, 6)], [(2, 4), (6, 8)], [(0, 2), (4, 6)], [(0, 4), (6, 8)]
                          })
                 {
-                    var keyFrames = Path.Combine(directory, "keyframes.mkv");
+                    // 单段的 M2TS 与来源逐字节相同，不补写。
+                    if (container == "m2ts" && ranges.Length == 1)
+                        continue;
+                    var keyFrames = Path.Combine(directory, "keyframes." + container);
                     // 从头保留时从文件开头开始，第一个包不是画面。
                     long Position(double seconds) => seconds <= 0 ? 0 :
                         seconds >= 8 ? new FileInfo(source).Length : index.KeyFrameAtOrBefore(index.ToPts(seconds + 0.01)).Position;
                     var merge = new TsClipMergeRequest
                     {
-                        SourcePath = source, OutputPath = ClipExportTask.TemporaryCutPath(keyFrames, "m2ts"),
+                        SourcePath = source,
+                        OutputPath = container == "m2ts" ? keyFrames : ClipExportTask.TemporaryCutPath(keyFrames, "m2ts"),
                         Ranges = ranges.Select(range => new TsClipMergeRange(Position(range.Start), Position(range.End),
                             range.Start, range.End)).ToArray()
                     };
                     await ExportAsync(ClipExportTask.TsMerge("cut", merge, null, null), keyFrames, ranges);
                 }
+                foreach (var container in new[] { "mkv", "m2ts" })
                 foreach (var ranges in new (double Start, double End)[][]
                          {
                              [(2.2, 2.8)], [(3.52, 4.6)], [(0, 2.88), (3.52, 5.6)], [(0, 4), (6, 7.6)], [(2.2, 2.8), (6.2, 7.4), (3.2, 3.8)]
                          })
                 {
-                    var smart = Path.Combine(directory, "smart.mkv");
-                    var settings = new FrameAccurateExportSettings
-                    {
-                        Container = "m2ts", VideoIndex = index.VideoIndex, StreamIndices = [index.VideoIndex]
-                    };
-                    var request = new FrameAccurateExportRequest(ClipExportTask.TemporaryCutPath(smart, "m2ts"),
+                    var smart = Path.Combine(directory, "smart." + container);
+                    using var input = FormatContext.OpenInputUrl(source);
+                    input.LoadStreamInfo();
+                    var settings = ClipExportSettings.CreateFrameAccurate(input, index.VideoIndex, null, "m2ts");
+                    var request = new FrameAccurateExportRequest(
+                        container == "m2ts" ? smart : ClipExportTask.TemporaryCutPath(smart, "m2ts"),
                         ranges.Select(range => new FrameAccurateExportSegment(source, index.ToPts(range.Start),
                             index.ToPts(range.End), settings, EndExclusive: true)).ToArray());
                     await ExportAsync(ClipExportTask.FrameAccurate("smart", request, null, null), smart, ranges);
@@ -197,7 +203,7 @@ public sealed class RemuxPgsTests
 
                 async Task ExportAsync(ClipExportTask task, string output, (double Start, double End)[] ranges)
                 {
-                    await task.ThenRemux(output, "mkv").Run(new AudioRebuildSideFiles(output), null, CancellationToken.None);
+                    await (output.EndsWith(".mkv", StringComparison.Ordinal) ? task.ThenRemux(output, "mkv") : task).Run(new AudioRebuildSideFiles(output), null, CancellationToken.None);
                     using var video = OpenVideo(output);
                     using var subtitles = Load(output, video);
                     var position = 0d;
