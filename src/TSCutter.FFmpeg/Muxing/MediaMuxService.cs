@@ -722,6 +722,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         public FormatContext Input { get; private set; } = null!;
         public Dictionary<int, OutputTrack> Tracks { get; } = [];
         public Packet Packet { get; } = new();
+        // 推算首个解码时间时向后多读的包，依次取用。
+        private readonly Queue<Packet> ahead = [];
         public bool HasPacket { get; private set; }
         public double PacketTime { get; private set; }
         public AVRational TimeBase { get; private set; }
@@ -807,11 +809,19 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                var code = Input.ReadPacket(Packet);
-                if (code == FF.AVERROR_EOF)
-                    return;
-                FFmpegException.Check(code);
                 AVPacket* raw = Packet;
+                if (ahead.TryDequeue(out var next))
+                {
+                    FF.av_packet_move_ref(raw, next);
+                    next.Dispose();
+                }
+                else
+                {
+                    var code = Input.ReadPacket(Packet);
+                    if (code == FF.AVERROR_EOF)
+                        return;
+                    FFmpegException.Check(code);
+                }
                 if (transport is not null && raw->stream_index >= Input.Streams.Count &&
                     ((AVFormatContext*)Input)->streams[raw->stream_index]->codecpar->codec_type is
                         AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or AVMediaType.AVMEDIA_TYPE_SUBTITLE)
@@ -860,9 +870,9 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                                 new AVRational { num = stream->avg_frame_rate.den, den = stream->avg_frame_rate.num }, TimeBase) : 0;
                         if (duration <= 0)
                             throw new MediaMuxException(MediaMuxError.MissingTimestamp, state.Label);
-                        // Matroska 可能省略首批 DTS；按探测得到的重排序深度补齐解码预滚，保留 PTS。
+                        // Matroska 可能省略首批 DTS：从后面已知的 DTS 回推；没有时按探测得到的重排序深度补齐解码预滚。PTS 不变。
                         raw->dts = state.NextDts != FF.AV_NOPTS_VALUE ? state.NextDts :
-                            checked(raw->pts - stream->codecpar->video_delay * duration);
+                            FirstDts(raw->stream_index, duration) ?? checked(raw->pts - stream->codecpar->video_delay * duration);
                         raw->duration = duration;
                     }
                     else
@@ -872,6 +882,44 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 PacketTime = Seconds(raw->dts, TimeBase) + state.Shift;
                 HasPacket = true;
                 return;
+            }
+        }
+
+        /// <summary>
+        /// 当前包没有 DTS 时，读到同一轨道第一个带 DTS 的包，减去其间各包的时长。首个关键帧之后的画面可能显示更早，
+        /// 只按重排序深度从首帧的显示时间回推会偏晚。缺少 DTS 的包不超过重排序深度，只需多读少量包。
+        /// </summary>
+        private long? FirstDts(int index, long duration)
+        {
+            const int Limit = 1024;
+            var elapsed = duration;
+            // 同一文件有多条视频轨时，其他轨道预读的包已在队列中，先从这些包里找。
+            foreach (var packet in ahead)
+                if (Find(packet) is { } known)
+                    return known;
+            while (ahead.Count < Limit)
+            {
+                var next = new Packet();
+                if (Input.ReadPacket(next) < 0)
+                {
+                    // 读到结尾或出错，依次取用后会再次读取并照常报告。
+                    next.Dispose();
+                    return null;
+                }
+                ahead.Enqueue(next);
+                if (Find(next) is { } found)
+                    return found;
+            }
+            return null;
+
+            long? Find(AVPacket* raw)
+            {
+                if (raw->stream_index != index)
+                    return null;
+                if (raw->dts != FF.AV_NOPTS_VALUE)
+                    return raw->dts - elapsed;
+                elapsed += raw->duration > 0 ? raw->duration : duration;
+                return null;
             }
         }
 
@@ -934,6 +982,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 state.Converter?.Dispose();
             }
             Packet.Dispose();
+            foreach (var packet in ahead)
+                packet.Dispose();
             if (transport is null)
                 Input?.Dispose();
         }

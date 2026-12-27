@@ -25,6 +25,7 @@ public unsafe class FormatContext : SafeHandle
     private Packet? returnedPacket;
     private TsHevcTimestampRecovery?[]? timestampRecovery;
     private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
+    private MatroskaH264DecodeTimes?[]? matroskaDecodeTimes;
     private AviPacketReader? aviPackets;
     private Dictionary<int, CompletedAudio>? completedAudio;
     private long[]? checkedDts;
@@ -65,6 +66,7 @@ public unsafe class FormatContext : SafeHandle
         Streams = streams;
         timestampRecovery = this is MediaInputFile file ? TsHevcTimestampRecovery.Create(file) : null;
         fieldTimestampRecovery = H264FieldTimestampRecovery.Create(Raw);
+        matroskaDecodeTimes = MatroskaH264DecodeTimes.Create(Raw);
         var programs = new MediaProgram[Raw->nb_programs];
         for (var i = 0; i < programs.Length; i++) programs[i] = new MediaProgram(Raw->programs[i]);
         Programs = programs;
@@ -224,6 +226,9 @@ public unsafe class FormatContext : SafeHandle
         if (fieldTimestampRecovery is not null)
             foreach (var recovery in fieldTimestampRecovery)
                 recovery?.Reset();
+        if (matroskaDecodeTimes is not null)
+            foreach (var times in matroskaDecodeTimes)
+                times?.Reset();
     }
 
     // 输入上下文始终复用一个原生包；连续搜索每次返回关键帧后，
@@ -260,6 +265,8 @@ public unsafe class FormatContext : SafeHandle
         // TS 中一帧的两个场同在一个 PES 时，给第二场补上时间戳，各处都按两个场各占一个 PES 处理。
         if (result >= 0 && fieldTimestampRecovery is not null && (uint)packet.StreamIndex < fieldTimestampRecovery.Length)
             fieldTimestampRecovery[packet.StreamIndex]?.Observe(packet);
+        if (result >= 0 && matroskaDecodeTimes is not null && (uint)packet.StreamIndex < matroskaDecodeTimes.Length)
+            matroskaDecodeTimes[packet.StreamIndex]?.Observe(packet);
         if (result >= 0 && completedAudio is not null)
             RestoreCompletedAudio(packet);
         if (result >= 0 && readingFlv)

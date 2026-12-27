@@ -119,6 +119,16 @@ internal static class H264Splice
         return secondField;
     }
 
+    /// <summary>附加数据中的参数集是否允许场画面；<paramref name="lengthSize"/> 是包中 NAL 长度字段的字节数，0 表示起始码。</summary>
+    public static bool AllowsFields(ReadOnlySpan<byte> extradata, out int lengthSize)
+    {
+        var nals = new List<byte[]>();
+        lengthSize = VideoBitstream.ReadParameterSets(extradata, hevc: false, nals);
+        var sets = new ParameterSets();
+        sets.AddAll(nals);
+        return sets.AllowsFields;
+    }
+
     /// <summary>依次读入同一轨道的包，判断一个包是否为前一个包的第二场。包的格式由 <paramref name="extradata"/> 决定。</summary>
     internal sealed class FieldPairDetector
     {
@@ -127,12 +137,18 @@ internal static class H264Splice
         private readonly int lengthSize;
         private PictureInfo? firstField;
 
+        /// <summary>最近读入的包以第一场开头，还没有读到第二场。</summary>
+        public bool AwaitsSecondField => firstField is not null;
+
         public FieldPairDetector(ReadOnlySpan<byte> extradata)
         {
             var nals = new List<byte[]>();
             lengthSize = VideoBitstream.ReadParameterSets(extradata, hevc: false, nals);
             sets.AddAll(nals);
         }
+
+        /// <summary>定位后调用：之前读到的第一场与之后的包无关。</summary>
+        public void Reset() => firstField = null;
 
         public bool Read(ReadOnlySpan<byte> packet)
         {
