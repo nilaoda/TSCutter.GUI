@@ -506,6 +506,7 @@ jobs:
           install: >-
             mingw-w64-x86_64-binutils
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-libatomic
             mingw-w64-x86_64-libiconv
 
       - name: Set up CLANGARM64 static link support [win-arm64]
