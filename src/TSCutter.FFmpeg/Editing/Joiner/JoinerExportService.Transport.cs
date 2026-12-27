@@ -251,7 +251,8 @@ internal static partial class JoinerExportService
                             {
                                 KeepNativeAudio = (pid, pts, duration) => range.KeepAudio(pid, pts, duration, segment.StartPts)
                             };
-                            var service = new FrameAccurateExportService();
+                            // 从关键帧开始的文件逐包复制，不补写字幕；同一次拼接中的其他文件与之一致。
+                            var service = new FrameAccurateExportService { RestoresDvbSubtitle = _ => false };
                             var report = progress is null ? null :
                                 new InlineProgress<FrameAccurateExportProgress>(value => ReportWrite(value.Percent));
                             await service.ExportAsync(request, report, cancellationToken: token, preparedTables: part.Tables,

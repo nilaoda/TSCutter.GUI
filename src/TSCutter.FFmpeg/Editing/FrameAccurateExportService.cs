@@ -49,6 +49,8 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     /// <summary>片段开始前回看字幕较慢时的提示，见 <see cref="SubtitleLookbackNotice"/>。</summary>
     public IProgress<bool>? SubtitleLookback { get; init; }
+    /// <summary>参数为来源轨道的编号（TS 为 PID）：是否补写该 DVB 字幕轨在片段起点的画面；为 null 时都补写。成品不含字幕时不必回看。</summary>
+    public Func<int, bool>? RestoresDvbSubtitle { get; init; }
 
     /// <summary>
     /// 按传输包写出、且节目表在起点之后较远才出现时，把切点附近找到的完整节目表补在开头；找不到时照常写出。
@@ -2437,7 +2439,8 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     /// <summary>
-    /// 能写出的 PGS 与 DVD 位图字幕：光盘的 DVD 字幕写入 VOB 与 MKV，蓝光 PGS 写入 M2TS 与 MKV；MKV 等文件的两种字幕只写入 MKV。
+    /// 能写出的位图字幕：光盘的 DVD 字幕写入 VOB 与 MKV，蓝光 PGS 写入 M2TS 与 MKV；MKV 等文件的 PGS、DVD 与 DVB 字幕写入 MKV，
+    /// DVB 字幕另可写入 TS。
     /// PGS 的显示集合会复用之前的对象，片段起点补写当时的显示状态，见 <see cref="ReadPgsStart"/>。
     /// DVD 字幕每个包是完整的位图与显示时间：光盘按包复制（起点之前开始显示的不输出），文件来源裁剪到选择范围。
     /// </summary>
@@ -2445,7 +2448,8 @@ internal sealed unsafe partial class FrameAccurateExportService
     {
         DiscKind.Dvd => codec == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE && container is "vob" or "mkv",
         DiscKind.BluRay => codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE && container is "m2ts" or "mkv",
-        _ => container == "mkv" && codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE
+        _ => container == "mkv" && codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE or
+            AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
     };
 
     /// <summary>
@@ -2538,6 +2542,8 @@ internal sealed unsafe partial class FrameAccurateExportService
             .ToDictionary(index => initialMap.Output[index], _ => (long.MinValue, 0L));
         private readonly bool[] timestampWarningReported = new bool[output->nb_streams];
         private readonly long[] assOrders = new long[output->nb_streams];
+        /// <summary>各 DVB 字幕轨（输出轨道）在上一片段结束时的显示状态。</summary>
+        public Dictionary<int, DvbSubtitleState> DvbStates { get; } = [];
         private readonly Packet scratch = new();
         public long Bytes { get; private set; }
         public bool TimestampsCorrected => timestampWarningReported.Any(corrected => corrected);
@@ -3089,7 +3095,16 @@ internal sealed unsafe partial class FrameAccurateExportService
         // 当前显示集合需要复制的 PGS 轨道（源轨道索引）。
         var pgsSetKept = new HashSet<int>();
         foreach (var (index, start) in pgs)
-            WritePgs(index, start.Start, plan.StartPts);
+            WriteSubtitle(index, start.Start, plan.StartPts);
+        // DVB 字幕同样补写起点的显示状态，并清除上一片段留下的画面。
+        var dvb = ReadDvbStart();
+        foreach (var (index, start) in dvb)
+        {
+            var slot = writer.Map.Output[index];
+            if (!start.Covered)
+                WriteSubtitle(index, start.State.CreateStart(VideoSeconds(plan.StartPts), writer.DvbStates.GetValueOrDefault(slot)), plan.StartPts);
+            writer.DvbStates[slot] = start.State;
+        }
         if (writer.SegmentStarting is { } starting)
         {
             var clock = new AVRational { num = 1, den = 90_000 };
@@ -3109,7 +3124,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         }
         // TS 的音频可能先于视频写入文件，定位时向前预留余量，早于起点的包会被丢弃。
         // 文件中的文字字幕和 DVD 字幕要裁剪到选择范围，向前回看以读到起点处仍在显示的字幕，范围与封装导出相同。
-        // PGS 的起点状态已由 ReadPgsStart 按同样的范围补齐，DVB 字幕按包复制，都不用在这里回看。
+        // PGS 与 DVB 字幕的起点状态已按同样的范围补齐，不用在这里回看。
         var clipsDvdSubtitles = settings.Disc is null && settings.StreamIndices.Any(index =>
             rawInput->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
         var looksBack = clipsDvdSubtitles ||
@@ -3248,8 +3263,12 @@ internal sealed unsafe partial class FrameAccurateExportService
                 throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, end.ToString());
             // 保留到文件末尾的片段不清屏，与源文件一致。
             if (plan.EndExclusive != long.MaxValue)
+            {
                 foreach (var (index, state) in pgs)
-                    WritePgs(index, state.State.CreateClear(), plan.EndExclusive);
+                    WriteSubtitle(index, state.State.CreateClear(), plan.EndExclusive);
+                foreach (var state in dvb.Values)
+                    state.State.Finish(VideoSeconds(plan.EndExclusive));
+            }
             writer.Ts?.EndSegment();
         }
         finally
@@ -3463,12 +3482,27 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
         }
 
-        // 写出补写的 PGS 显示集合（起点状态或清屏）；sourcePts 为源视频时间基。
-        void WritePgs(int sourceIndex, byte[] bytes, long sourcePts)
+        double VideoSeconds(long pts) => pts * (double)videoTimeBase.num / videoTimeBase.den;
+
+        Dictionary<int, (DvbSubtitleState State, bool Covered)> ReadDvbStart()
+        {
+            using var notice = SubtitleLookbackNotice.Begin(SubtitleLookback);
+            return DvbSubtitleState.ReadStarts(input, video->index, settings.StreamIndices.Where(index =>
+                RestoresDvbSubtitle?.Invoke(rawInput->streams[index]->id) != false), VideoSeconds(plan.StartPts), token);
+        }
+
+        // 写出补写的 PGS、DVB 显示集合（起点状态或清屏）；sourcePts 为源视频时间基。
+        void WriteSubtitle(int sourceIndex, byte[] bytes, long sourcePts)
         {
             if (bytes.Length == 0)
                 return;
             var outputIndex = writer.Map.Output[sourceIndex];
+            if (writer.Ts is { } transport)
+            {
+                transport.InsertPes(rawInput->streams[sourceIndex]->id,
+                    TsDvbSubtitle.CreatePes(bytes, writer.MapTime(sourcePts, videoTimeBase, outputIndex)));
+                return;
+            }
             using var replacement = new Packet();
             AVPacket* raw = replacement;
             FFmpegException.Check(FF.av_new_packet(raw, bytes.Length));
@@ -3594,6 +3628,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                     throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, exception.Message);
                 }
             }
+            if (dvb.TryGetValue(packet->stream_index, out var dvbState))
+                dvbState.State.Read(new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts * (double)timeBase.num / timeBase.den);
             var outputTimeBase = writer.Output->streams[outputIndex]->time_base;
             packet->pts = writer.MapTime(packet->pts, timeBase, outputIndex);
             packet->dts = writer.MapTime(packet->dts, timeBase, outputIndex);

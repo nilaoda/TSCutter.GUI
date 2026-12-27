@@ -240,6 +240,36 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         pcrSeams.UnionWith(pcrClocks.Keys);
     }
 
+    private readonly Queue<(int Pid, byte[] Data)> insertions = new();
+
+    /// <summary>
+    /// 在本片段开头写入一个新的 PES：排在片段的首个 PCR 之后，避免按上一片段的时钟解释；仍早于该 PID 的其他包。
+    /// </summary>
+    public void InsertPes(int pid, byte[] data) => insertions.Enqueue((pid, data));
+
+    private void WriteInsertionsBefore(int pid)
+    {
+        if (insertions.Count > 0 && insertions.Any(item => item.Pid == pid))
+            WriteInsertions();
+    }
+
+    private void WriteInsertions()
+    {
+        while (insertions.TryDequeue(out var inserted))
+        {
+            var state = State(inserted.Pid);
+            for (var offset = 0; offset < inserted.Data.Length;)
+            {
+                var packet = NewPacket(inserted.Pid, offset == 0);
+                offset += WritePayload(packet, 0, inserted.Data.AsSpan(offset), keepAdaptation: false);
+                // 触发写入的包可能早于当前扫描位置，到达时间紧接它，而不取当前位置的到达时间。
+                if (layout.IsM2ts)
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(packet, (arrivalHeader & 0xC0000000) | (lastArrival + 1 & 0x3FFFFFFF));
+                EmitInserted(state, packet);
+            }
+        }
+    }
+
     /// <summary>管线读到一个包（已补全同一 PES 中后续访问单元缺失的位置）。</summary>
     public void Demuxed(int pid, long position)
     {
@@ -359,6 +389,11 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         foreach (var (pid, state) in states)
             if (state.Mode == Mode.Replace && state.Payload is { } payload && state.PayloadOffset < payload.Length)
                 InsertRemainder(pid, state);
+        if (insertions.Count > 0)
+        {
+            Flush(pending);
+            WriteInsertions();
+        }
         pending.Clear();
     }
 
@@ -805,6 +840,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     /// <summary>写出一个包并接续该 PID 的 CC：keepSourceGap 时按源 CC 加偏移（保留原有跳号），否则紧接上一包。</summary>
     private void EmitWithContinuity(int pid, PidState state, byte[] packet, bool keepSourceGap)
     {
+        WriteInsertionsBefore(pid);
         var body = packet.AsSpan(layout.PrefixSize, Body);
         var hasPayload = (body[3] & 0x10) != 0;
         var sourceCc = body[3] & 0x0F;
@@ -858,6 +894,13 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     private void EmitNew(int pid, PidState state, byte[] packet)
     {
         Flush(pending);
+        WriteInsertionsBefore(pid);
+        WriteArrival(packet);
+        EmitInserted(state, packet);
+    }
+
+    private void EmitInserted(PidState state, byte[] packet)
+    {
         var body = packet.AsSpan(layout.PrefixSize, Body);
         var cc = state.LastOut < 0 ? 0 : (state.LastOut + 1) & 0x0F;
         body[3] = (byte)((body[3] & 0xF0) | cc);
@@ -868,7 +911,6 @@ internal sealed class FrameAccurateTsOutput : IDisposable
         else if (!state.Rebase)
             state.Offset = (state.Offset + 1) & 0x0F;
         state.LastOut = cc;
-        WriteArrival(packet);
         state.LastPacket = packet;
         Emit(packet);
     }
@@ -1299,6 +1341,7 @@ internal sealed class FrameAccurateTsOutput : IDisposable
             {
                 var body = packet.AsSpan(layout.PrefixSize, Body);
                 var pid = ((body[1] & 0x1F) << 8) | body[2];
+                WriteInsertionsBefore(pid);
                 var state = State(pid);
                 if (state.Rebase || state.Offset != 0)
                 {
@@ -1346,6 +1389,14 @@ internal sealed class FrameAccurateTsOutput : IDisposable
     }
 
     private void Emit(ReadOnlySpan<byte> data)
+    {
+        Write(data);
+        // 各 PCR PID 都已换到本片段的时钟。
+        if (insertions.Count > 0 && pcrSeams.Count == 0 && data.Length == layout.PacketSize && HasPcr(data[layout.PrefixSize..]))
+            WriteInsertions();
+    }
+
+    private void Write(ReadOnlySpan<byte> data)
     {
         anyOutput = true;
         if (layout.IsM2ts && data.Length == layout.PacketSize)
