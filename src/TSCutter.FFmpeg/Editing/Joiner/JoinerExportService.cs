@@ -573,6 +573,7 @@ internal static partial class JoinerExportService
             throw WithJoinerError(new InvalidDataException($"{entry.SourcePath}: the selected track counts differ."),
                 JoinerExportError.TrackCount, entry.SourcePath);
         var remaining = source.Tracks.Skip(1).ToList();
+        var samePids = HasSamePids(reference, source);
         var slots = new List<MediaStream> { source.Video };
         foreach (var expected in reference.Tracks.Skip(1))
         {
@@ -586,7 +587,7 @@ internal static partial class JoinerExportService
             else if (language.Length > 0)
                 candidates = candidates.Where(track => TrackRole(track).Language.Length == 0).ToArray();
 
-            // 同源条目可同时核对流索引和 ID 来区分候选轨道；不同来源之间不按编号猜测轨道对应关系。
+            // 同源条目可同时核对流索引和 ID 来区分候选轨道；不同来源之间不按流索引猜测轨道对应关系。
             if (sameSource && candidates.Length > 1)
             {
                 var original = candidates.Where(track => track.Index == expected.Index && track.Id == expected.Id).ToArray();
@@ -605,6 +606,13 @@ internal static partial class JoinerExportService
                 if (compatible.Length > 0)
                     candidates = compatible;
             }
+            // 语言、标题和格式都区分不了时，两个 TS 的轨道 PID 完全一致才按 PID 配对。
+            if (candidates.Length > 1 && samePids)
+            {
+                var samePid = candidates.Where(track => track.Id == expected.Id).ToArray();
+                if (samePid.Length == 1)
+                    candidates = samePid;
+            }
             if (candidates.Length != 1)
             {
                 var expectedLanguage = language.Length == 0 ? "und" : language;
@@ -617,6 +625,15 @@ internal static partial class JoinerExportService
             remaining.Remove(candidates[0]);
         }
         return source with { Tracks = slots.ToArray() };
+    }
+
+    /// <summary>两个 TS 的音频与字幕轨是否一一对应：每个 PID 在两边都有，且类型相同。视频轨已单独选定，不参与比较。</summary>
+    private static bool HasSamePids(SourceTracks reference, SourceTracks source)
+    {
+        return reference.Transport && source.Transport && Tracks(reference).SequenceEqual(Tracks(source));
+
+        static IEnumerable<(int Id, AVMediaType? Type)> Tracks(SourceTracks tracks) =>
+            tracks.Tracks.Skip(1).OrderBy(track => track.Id).Select(track => (track.Id, track.Codecpar?.CodecType));
     }
 
     private static (string Language, string Title) TrackRole(MediaStream stream)

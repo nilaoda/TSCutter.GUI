@@ -225,6 +225,8 @@ Clips cannot be marked or changed during the preview. Click **Exit Preview** or 
 
 The preview plays the source picture. It shows where the cuts are and how the parts connect, but not the quality of the frames re-encoded by smart cut. Joins across files in **Video Joiner** cannot be previewed yet.
 
+Video Joiner matches the audio and subtitle tracks of each file by language, title and format. When these cannot tell several tracks apart, two TS files whose track PIDs are exactly the same are matched by PID; otherwise a track mismatch is reported.
+
 ### Playback performance test
 
 Use **Playback performance test…** in the toolbar's Tools dropdown to test the current file, track, position and preview settings. **Tools → Analyze and Inspect → Playback performance test…** in the menu bar asks for another file.

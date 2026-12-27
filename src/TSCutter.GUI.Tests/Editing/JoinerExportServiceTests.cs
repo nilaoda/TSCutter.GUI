@@ -891,6 +891,68 @@ public sealed class JoinerExportServiceTests
         finally { File.Delete(output); }
     }
 
+    [NativeMediaTheory("remux")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndistinguishableTransportTracksArePairedByPid(bool smart)
+    {
+        var precision = smart ? JoinerPrecision.FrameAccurate : JoinerPrecision.KeyFrame;
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "channel-merge.ts");
+        var copy = Temporary("ts");
+        var output = Temporary("ts");
+        KeptRange[] ranges = [new(new KeptBoundary(0, long.MinValue, -1), null)];
+        try
+        {
+            // 三条音轨都没有标语言，格式也相同；复制成另一个文件，不能按同源的流索引区分。
+            File.Copy(source, copy);
+            await JoinerExportService.ExportAsync(output, [new(source, ranges), new(copy, ranges)], precision,
+                allowTranscode: false);
+            var original = AudioByPid(source);
+            var joined = AudioByPid(output);
+            Assert.Equal(3, original.Count);
+            Assert.Equal(original.Keys.Order(), joined.Keys.Order());
+            Assert.Equal(3, original.Values.Select(frames => string.Concat(frames)).Distinct().Count());
+            foreach (var (pid, frames) in joined)
+            {
+                // 接缝可能去掉重叠的帧，其余每一帧都来自同一 PID，首尾两个文件都有内容。
+                Assert.Empty(frames.Except(original[pid]));
+                Assert.InRange(frames.Count, original[pid].Count * 2 - 4, original[pid].Count * 2);
+            }
+
+            // PID 没有一一对应时不猜测。
+            var mismatch = await Assert.ThrowsAsync<InvalidDataException>(() => JoinerExportService.InspectAsync(
+                [new(source, ranges, ExcludedStreamPids: [0x103]), new(copy, ranges, ExcludedStreamPids: [0x101])],
+                precision, "ts"));
+            Assert.Equal(JoinerExportError.TrackMatch, JoinerExportFailure.From(mismatch)?.Code);
+        }
+        finally
+        {
+            File.Delete(copy);
+            File.Delete(output);
+        }
+
+        static Dictionary<int, List<string>> AudioByPid(string path)
+        {
+            using var input = FormatContext.OpenInputUrl(path);
+            input.LoadStreamInfo();
+            var pids = input.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                .ToDictionary(stream => stream.Index, stream => stream.Id);
+            var frames = pids.Values.ToDictionary(pid => pid, _ => new List<string>());
+            foreach (var packet in input.ReadPackets())
+            {
+                if (pids.TryGetValue(packet.StreamIndex, out var pid))
+                    frames[pid].Add(PacketHash(packet));
+            }
+            return frames;
+        }
+
+        static unsafe string PacketHash(Packet packet)
+        {
+            AVPacket* raw = packet;
+            return Convert.ToHexString(SHA256.HashData(new ReadOnlySpan<byte>(raw->data, raw->size)));
+        }
+    }
+
     [NativeMediaFact("remux")]
     public async Task PreflightRejectsDifferentKnownAudioLanguagesAndMissingSelectedTracks()
     {
