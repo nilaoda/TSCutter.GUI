@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.TransportStream.Processing;
@@ -70,6 +71,67 @@ public sealed class RemoveModeExportTests
             Assert.Equal(Expected(frames.Count), FrameAccurateExportTests.DecodeNumbers(output));
         }
         finally { File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 开放 GOP：删除起点关键帧之前显示的前导画面存放在它之后，随它一起删除。后面的画面与声音提前接上，
+    /// 接缝处的画面间隔与别处相同，声音相对画面的位置不变。
+    /// </summary>
+    [NativeMediaTheory("remux")]
+    [InlineData("remux", "open-gop-h264-flat.mkv", "mkv", 48, 96)]
+    [InlineData("remux", "open-gop-h264-flat.mkv", "mp4", 48, 96)]
+    [InlineData("remux", "open-gop.mp4", "mp4", 50, 100)]
+    [InlineData("frameaccurate", "open-gop-flat.mp4", "mp4", 50, 125)]
+    public async Task OpenGopPicturesLostBeforeTheRemovalLeaveNoGap(string group, string name, string container, int removed, int resumed)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory(group), name);
+        var frames = RemuxExportServiceTests.DecodeVideoFrames(source);
+        var output = Temporary("." + container);
+        try
+        {
+            var sound = Audio(source);
+            var settings = new RemuxExportSettings
+            {
+                Container = container, ReferenceVideoIndex = 0, TimelineOriginSeconds = 0,
+                StreamIndices = sound.Count > 0 ? [0, 1] : [0]
+            };
+            await new RemuxExportService().ExportAsync(new RemuxExportRequest(output,
+            [
+                new RemuxExportSegment(source, frames[0].Time, frames[removed].Time, settings, EndExclusive: true),
+                new RemuxExportSegment(source, frames[resumed].Time, null, settings)
+            ]));
+            var written = RemuxExportServiceTests.DecodeVideoFrames(output);
+            var kept = written.Count - (frames.Count - resumed);
+            Assert.InRange(kept, removed - 4, removed - 1);
+            Assert.Equal(frames.Take(kept).Concat(frames.Skip(resumed)).Select(frame => frame.Hash), written.Select(frame => frame.Hash));
+            var interval = frames[1].Time - frames[0].Time;
+            Assert.All(written.Zip(written.Skip(1)), pair => Assert.InRange(pair.Second.Time - pair.First.Time, interval - 0.0015, interval + 0.0015));
+
+            // 声音：前一段不晚于接缝，后一段与恢复播放的画面平移相同的时间。
+            var join = written[kept].Time;
+            var shift = frames[resumed].Time - join;
+            var times = sound.ToLookup(packet => packet.Hash, packet => packet.Time);
+            foreach (var (time, hash) in Audio(output))
+                Assert.Contains(times[hash], from => Math.Abs(from - (time < join - 0.002 ? frames[0].Time - written[0].Time : shift) - time) < 0.002);
+        }
+        finally { File.Delete(output); }
+    }
+
+    private static List<(double Time, string Hash)> Audio(string path)
+    {
+        var packets = new List<(double, string)>();
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        foreach (var packet in input.ReadPackets())
+            unsafe
+            {
+                AVPacket* raw = packet;
+                var stream = input.Streams[raw->stream_index];
+                if (stream.Codecpar!.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                    packets.Add((raw->pts * (double)stream.TimeBase.num / stream.TimeBase.den,
+                        Convert.ToHexString(SHA256.HashData(new ReadOnlySpan<byte>(raw->data, raw->size)))));
+            }
+        return packets;
     }
 
     [NativeMediaFact("frameaccurate")]

@@ -570,8 +570,9 @@ internal sealed unsafe class RemuxExportService
                         if (!segment.EndExclusive)
                         {
                             // 标记终点的关键帧也要写入；音频、字幕和章节延伸到该帧显示结束。
-                            var frameEnd = InspectGopBoundary(input, stream->index, finish.Time, token, out endHasLeading[i],
+                            var frameEnd = InspectGopBoundary(input, stream->index, finish.Time, token, out var leading,
                                 out var secondField, segment.Settings.Disc is not null, end: true);
+                            endHasLeading[i] = leading is not null;
                             if (!double.IsFinite(frameEnd) || frameEnd <= finish.Time)
                                 throw new RemuxExportException(RemuxExportError.MissingTimestamp, $"#{stream->index}");
                             endTime = Math.Max(endTime, frameEnd);
@@ -585,6 +586,13 @@ internal sealed unsafe class RemuxExportService
                                 rejectEndLeading: true, displayEndPts: segment.HevcDisplayEndPts);
                             if (segment.HevcDisplayEndPts is { } displayEnd)
                                 endTime = Seconds(displayEnd, stream->time_base);
+                        }
+                        else if (!segment.VerifyJoinerBoundary && stream->index == reference->index)
+                        {
+                            // 开放 GOP 的前导画面随终点关键帧一起舍去：片段止于其中最早显示的一帧，声音、字幕和下一段都以此为界，不留空档。
+                            InspectGopBoundary(input, stream->index, finish.Time, token, out var leading, out _, segment.Settings.Disc is not null, end: true);
+                            if (leading > startTime)
+                                endTime = leading.Value;
                         }
                     }
                 }
@@ -777,13 +785,13 @@ internal sealed unsafe class RemuxExportService
     }
 
     /// <param name="end">终点关键帧：其前导画面显示在截止帧之前，随截止帧一并写入，不需要能丢弃。</param>
-    /// <param name="hasLeading">关键帧之后有显示时间更早的前导画面。</param>
+    /// <param name="leading">关键帧之后有显示时间更早的前导画面时，其中最早的显示时间。</param>
     /// <param name="secondField">终点关键帧是 H.264 场编码画面、第二场自成一个包时，该包的显示时间戳。</param>
     private static double InspectGopBoundary(FormatContext input, int index, double boundary, CancellationToken token,
-        out bool hasLeading, out long? secondField, bool disc = false, bool end = false, bool rejectEndLeading = false, long? seekTimestamp = null,
+        out double? leading, out long? secondField, bool disc = false, bool end = false, bool rejectEndLeading = false, long? seekTimestamp = null,
         long? displayEndPts = null)
     {
-        hasLeading = false;
+        leading = null;
         secondField = null;
         AVStream* stream = input.Streams[index];
         var extradata = new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size);
@@ -844,7 +852,7 @@ internal sealed unsafe class RemuxExportService
             // 起点的前导画面缺少上一个 GOP 的参考帧，只能丢弃，而且只有不被其后的画面参考时才能丢弃，否则其后的画面也会解码出错。
             if (pts < boundary - 0.002)
             {
-                hasLeading = true;
+                leading = Math.Min(leading ?? pts, pts);
                 if (!end && !LeadingPicture.CanDrop(stream->codecpar->codec_id, new ReadOnlySpan<byte>(raw->data, raw->size), extradata))
                     throw new RemuxExportException(RemuxExportError.UnsafeGop, $"#{index}");
             }
