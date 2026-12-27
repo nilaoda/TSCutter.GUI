@@ -325,7 +325,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
             Bitmap? bitmap = null;
             try
             {
-                bitmap = await service.DecodeThumbnailAsync(
+                (bitmap, var timestamp) = await service.DecodeThumbnailAsync(
                     entry, ThumbnailWidth, ThumbnailHeight, requestToken).ConfigureAwait(false);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
@@ -335,7 +335,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
                         bitmap = null;
                         return;
                     }
-                    tile.SetThumbnail(bitmap);
+                    tile.SetThumbnail(bitmap, timestamp: timestamp);
                     bitmap = null;
                     TouchCache(index);
                 });

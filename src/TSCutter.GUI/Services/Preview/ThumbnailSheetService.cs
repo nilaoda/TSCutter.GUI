@@ -125,9 +125,9 @@ internal sealed class ThumbnailSheetService : IAsyncDisposable
     }
 
     /// <summary>
-    /// 抽取单个帧点，返回已按目标尺寸 letterbox 好的单元格位图。
+    /// 抽取单个帧点，返回已按目标尺寸 letterbox 好的单元格位图和画面的实际时间。
     /// </summary>
-    public async Task<Bitmap?> DecodeCellAsync(
+    public async Task<(Bitmap? Bitmap, TimeSpan Timestamp)> DecodeCellAsync(
         TimeSpan timestamp,
         PixelSize cellSize,
         double sourceDisplayAspectRatio,
@@ -151,17 +151,17 @@ internal sealed class ThumbnailSheetService : IAsyncDisposable
         try
         {
             if (result.Bitmap is null)
-                return null;
+                return (null, timestamp);
 
             // 统一走 CreateThumbnail：它内部已处理 letterbox 与尺寸相等时的快速路径。
             var displayAspectRatio = result.RequiresSampleAspectRatioCorrection
                 ? sourceDisplayAspectRatio
                 : 0;
-            return ImageUtil.CreateThumbnail(
+            return (ImageUtil.CreateThumbnail(
                 result.Bitmap,
                 cellSize.Width,
                 cellSize.Height,
-                displayAspectRatio);
+                displayAspectRatio), result.FrameTimestamp);
         }
         finally
         {

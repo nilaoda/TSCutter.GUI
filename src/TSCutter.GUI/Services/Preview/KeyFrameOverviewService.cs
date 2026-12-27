@@ -37,7 +37,8 @@ internal sealed class KeyFrameOverviewService : IAsyncDisposable
         }
     }
 
-    public async Task<Bitmap?> DecodeThumbnailAsync(
+    /// <summary>解码 entry 时间处的关键帧，返回缩略图和画面的实际时间。</summary>
+    public async Task<(Bitmap? Bitmap, TimeSpan Timestamp)> DecodeThumbnailAsync(
         KeyFrameIndexEntry entry,
         int width,
         int height,
@@ -52,13 +53,13 @@ internal sealed class KeyFrameOverviewService : IAsyncDisposable
         try
         {
             if (result.Bitmap is null)
-                return null;
+                return (null, entry.Timestamp);
             var displayAspectRatio = result.RequiresSampleAspectRatioCorrection
                 && result.SourcePixelSize.Width > 0
                 && result.SourcePixelSize.Height > 0
                     ? result.SourcePixelSize.Width / (double)result.SourcePixelSize.Height
                     : 0;
-            return ImageUtil.CreateThumbnail(result.Bitmap, width, height, displayAspectRatio);
+            return (ImageUtil.CreateThumbnail(result.Bitmap, width, height, displayAspectRatio), result.FrameTimestamp);
         }
         finally
         {

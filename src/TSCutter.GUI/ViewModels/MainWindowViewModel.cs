@@ -977,7 +977,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         try
         {
             await Preview.Scrub.CompleteAsync();
-            await Preview.SeekToTimeAndDrawFrameAsync(time);
+            await Preview.SeekToPictureAndDrawFrameAsync(time);
         }
         catch (Exception exception)
         {

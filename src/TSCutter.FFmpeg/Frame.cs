@@ -18,6 +18,7 @@ public sealed unsafe class Packet : SafeHandle
     public int StreamIndex => Raw->stream_index;
     public int Flags => Raw->flags;
     public long Pts => Raw->pts;
+    public long Dts => Raw->dts;
     public long Position => Raw->pos;
     internal PacketEndSignature EndSignature => Raw->data == null || Raw->size < 32 ? default
         : PacketEndSignature.Create(new ReadOnlySpan<byte>(Raw->data, Raw->size));

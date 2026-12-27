@@ -819,13 +819,14 @@ public partial class ThumbnailSheetWindowViewModel : ViewModelBase, IModalDialog
                 try
                 {
                     cell.State = ThumbnailSheetCellState.Loading;
-                    var bitmap = await service.DecodeCellAsync(
+                    var (bitmap, timestamp) = await service.DecodeCellAsync(
                             cell.Timestamp,
                             cellSize,
                             GetDisplayAspectRatio(),
                             cancellationToken)
                         .ConfigureAwait(true);
                     cell.Thumbnail = bitmap;
+                    cell.TimestampText = CommonUtil.FormatSeconds(timestamp.TotalSeconds, true);
                     cell.State = bitmap is null
                         ? ThumbnailSheetCellState.Failed
                         : ThumbnailSheetCellState.Ready;

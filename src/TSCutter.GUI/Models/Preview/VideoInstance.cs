@@ -192,6 +192,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private long currentKeyFramePts;
     private bool hasDecodedFrame;
     private long keyFrameGap;
+    // 关键帧的显示时间比容器定位时比较的时间最多晚多少，见 MeasureKeyFrameSeekLead。
+    private long keyFrameSeekLead;
+    private long? firstKeyFrameDelay;
     private long lastSeekPts;
     private long recoveryPrerollPts;
     // 预滚期间早于该 PTS 的画面只用于推进解码，不输出、不计为失败。
@@ -684,7 +687,33 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (targetTimestamp <= firstFrameTimestamp)
             Seek(firstFrameTimestamp - Math.Max(1, keyFrameGap * 2), AVSEEK_FLAG.Backward);
         else
-            Seek(targetTimestamp);
+        {
+            // 逐行刷新从更早处预滚，按显示时间取画面，不需要扣除。
+            var lead = UsesGradualRefresh ? 0 : keyFrameSeekLead;
+            Seek(targetTimestamp - lead);
+        }
+    }
+
+    /// <summary>
+    /// 带 B 帧时关键帧的解码时间早于显示时间。TS 与 AVI 按解码时间定位，时间正好落在关键帧上也会跳到下一个，
+    /// 因此记下两者的最大差值，按时间定位时先扣除。MP4 定位时已扣除开头画面的差值，只记其后关键帧多出的部分。
+    /// 其他格式按显示时间定位，光盘有自己的定位接口，都不需要。
+    /// </summary>
+    private void MeasureKeyFrameSeekLead(Packet packet)
+    {
+        if (Disc is not null || packet.Pts == FF.AV_NOPTS_VALUE || packet.Dts == FF.AV_NOPTS_VALUE)
+            return;
+        var delay = packet.Pts - packet.Dts;
+        firstKeyFrameDelay ??= delay;
+        var lead = inFc.InputFormat?.Name switch
+        {
+            "mpegts" or "avi" => delay,
+            "mov,mp4,m4a,3gp,3g2,mj2" => delay - firstKeyFrameDelay.Value,
+            _ => 0
+        };
+        // 超过一秒的差值来自损坏的时间戳，采用它会让之后的定位都提前。
+        if (lead <= timeBase.den / Math.Max(1, timeBase.num))
+            keyFrameSeekLead = Math.Max(keyFrameSeekLead, lead);
     }
 
     public void SeekFile(long pts)
@@ -950,6 +979,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private DecodeResult? DecodeKeyFramePacket(Packet packet, CancellationToken cancellationToken,
         int maxWidth, int maxHeight, bool preserveRemainingOutput = false)
     {
+        if ((packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0)
+            MeasureKeyFrameSeekLead(packet);
         // 开放 GOP 的 H.264：解码器会把这个关键帧排到前一个之前时，先取完已有的画面，再清空解码器重新开始排序。
         if (!useFullPacketDecoding && keyPacketReader?.AppearsEarlier(packet) == true)
         {
@@ -1524,6 +1555,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                     }
 
                     keyFramePtsList.Add(packet.Pts);
+                    MeasureKeyFrameSeekLead(packet);
                     if (inVideoStream.Codecpar!.CodecId == AVCodecID.AV_CODEC_ID_H264
                         && KeyFrameTypeReader.Read(packet, inVideoStream.Codecpar) == KeyFrameTypeReader.RecoveryPoint)
                         recoveryPoints++;
@@ -1675,7 +1707,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private long TimeSpanToPts(TimeSpan timeSpan)
     {
         var t = (double)timeBase.den / timeBase.num;
-        return (long)(timeSpan.TotalSeconds * t) + firstFrameTimestamp;
+        // TimeSpan 只精确到 100 ns，由时间戳换算来的时间可能略小，加上容差才能换回原值。
+        return (long)Math.Floor(timeSpan.TotalSeconds * t + 0.01) + firstFrameTimestamp;
     }
 
     private bool IsFrameInDiscTitle(long pts, long packetPosition)
