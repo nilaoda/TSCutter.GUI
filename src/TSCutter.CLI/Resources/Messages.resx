@@ -296,6 +296,7 @@ Examples:
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>Keyframe cuts keep the source format: write .{0}. Use --frame-accurate for .mkv or .mp4, or remux the result with tscutter remux.</value></data>
   <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>This source cannot be cut to M2TS. Use .ts, .mp4, .mov, .m4v, .mkv or .webm.</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>TS output needs a TS source with the same packet format (.ts for 188-byte, .m2ts for 192-byte packets).</value></data>
+  <data name="String.Cut.NoVideo" xml:space="preserve"><value>The file has no video track.</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>The video track cannot be used: {0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>The range starting at {0} begins after the end of the video ({1}).</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>The range {0}–{1} contains no frames.</value></data>

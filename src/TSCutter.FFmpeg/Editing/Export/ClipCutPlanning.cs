@@ -30,6 +30,10 @@ internal static class ClipCutPlanning
         {
             return MediaClipIndex.Open(inputPath, selection, videoPid, programId, token);
         }
+        catch (NoVideoTrackException)
+        {
+            throw new ClipExportPlanException(ClipExportPlanError.NoVideo);
+        }
         catch (InvalidDataException exception) when (!token.IsCancellationRequested)
         {
             throw new ClipExportPlanException(ClipExportPlanError.VideoUnavailable, exception.Message);

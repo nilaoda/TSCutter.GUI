@@ -529,7 +529,7 @@ internal static partial class JoinerExportService
             else
                 video = MediaClipIndex.ResolveVideo(input, null, programId: transport ? entry.ProgramId : null);
         }
-        catch (InvalidDataException error)
+        catch (Exception error) when (error is InvalidDataException or NoVideoTrackException)
         {
             WithJoinerError(error, JoinerExportError.VideoUnavailable, entry.SourcePath);
             throw;
