@@ -959,7 +959,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         return result;
     }
 
-    private unsafe H264FieldPairReader? CreateFieldPairReader() => H264FieldPairReader.Create(inFc, inVideoStream.Codecpar!);
+    private unsafe H264FieldPairReader? CreateFieldPairReader() => H264FieldPairReader.Create(inVideoStream.Codecpar!);
 
     private unsafe Packet GetAvs2KeyFrameBoundaryPacket()
     {

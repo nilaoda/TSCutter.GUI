@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Runtime.InteropServices;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
@@ -68,7 +67,7 @@ internal sealed unsafe class MatroskaH264DecodeTimes
             var data = new ReadOnlySpan<byte>(packet->data, packet->size);
             secondField = pairs.Read(data);
             if (pairs.AwaitsSecondField)
-                separateFields ??= CountPictures(data) == 1;
+                separateFields ??= H264Splice.CountPictures(data, lengthSize) == 1;
         }
         var dts = firstDts;
         if (secondField)
@@ -89,19 +88,5 @@ internal sealed unsafe class MatroskaH264DecodeTimes
             packet->dts = dts;
         if (packet->dts != FF.AV_NOPTS_VALUE)
             lastDts = packet->dts;
-    }
-
-    /// <summary>包中的画面（场或帧）个数：每个画面的首个切片 first_mb_in_slice 为 0，编码为一个 1。</summary>
-    private int CountPictures(ReadOnlySpan<byte> data)
-    {
-        var count = 0;
-        try
-        {
-            foreach (var range in VideoBitstream.EnumerateNals(data, lengthSize))
-                if (data[range] is [var type, >= 0x80, ..] && (type & 0x1F) is 1 or 5)
-                    count++;
-        }
-        catch (InvalidDataException) { }
-        return count;
     }
 }

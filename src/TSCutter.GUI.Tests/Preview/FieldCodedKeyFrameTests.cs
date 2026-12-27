@@ -3,23 +3,37 @@ using Avalonia;
 using Avalonia.Headless;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Tests.FFmpeg;
+using TSCutter.GUI.Tests.Media;
 using TSCutter.GUI.Tests.UI;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Preview;
 
 /// <summary>
-/// 场编码的 H.264 TS 中，关键帧的第二场是不带关键帧标记的 P 场。跳关键帧时两个场须一起解码：
+/// 场编码的 H.264 中，关键帧的第二场是不带关键帧标记的 P 场，可以单独占一个包。跳关键帧时两个场须一起解码：
 /// 首次定位从第一个关键帧开始，画面的两个场都有内容。没有硬件解码时只检查软解。
 /// </summary>
 [Collection("Avalonia UI")]
 public sealed class FieldCodedKeyFrameTests
 {
-    [NativeMediaFact("frameaccurate")]
-    public async Task KeyFramesShowBothFieldsWithAndWithoutHardware()
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("ts", false)]
+    [InlineData("mp4", false)]
+    [InlineData("mkv", false)]
+    [InlineData("flv", false)]
+    [InlineData("mp4", true)]
+    [InlineData("mkv", true)]
+    public async Task KeyFramesShowBothFieldsWithAndWithoutHardware(string container, bool joined)
     {
         var path = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "field-pair-pes.ts");
         Assert.True(File.Exists(path), "缺少 field-pair-pes.ts；请重新运行 python tools/prepare-test-media.py --group frameaccurate。");
+        using var directory = new TemporaryDirectory();
+        if (container != "ts")
+        {
+            var converted = Path.Combine(directory.Path, "fields." + container);
+            H264FieldPairWriterTests.WriteFieldSamples(path, converted, joined: joined);
+            path = converted;
+        }
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch<bool>(async () =>
         {
@@ -97,6 +111,34 @@ public sealed class FieldCodedKeyFrameTests
         }, CancellationToken.None);
     }
 
+    /// <summary>MP4、MKV、FLV 中关键帧缺少第二场时，后面的画面照常读取，下一个关键帧不受影响。</summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("mp4")]
+    [InlineData("mkv")]
+    [InlineData("flv")]
+    public async Task KeyFrameWithoutItsSecondFieldDoesNotHideTheNextOne(string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(directory.Path, "fields." + container);
+        H264FieldPairWriterTests.WriteFieldSamples(
+            Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "field-pair-pes.ts"), path, missing: 51);
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            using var video = new VideoInstance(path, false);
+            await video.InitVideoAsync();
+            Check(await video.DecodeAtTimeAsync(TimeSpan.Zero), 0);
+            var result = await video.DecodeNextFrameAsync();
+            if (result.FrameTimestamp.TotalSeconds < 1.5)
+            {
+                Dispose(result);
+                result = await video.DecodeNextFrameAsync();
+            }
+            Check(result, 2);
+            return true;
+        }, CancellationToken.None);
+    }
+
     /// <summary>素材每秒一个关键帧，两个场画的是同一画面，平均亮度应当接近。</summary>
     private static void Check(DecodeResult result, double seconds)
     {
@@ -125,5 +167,11 @@ public sealed class FieldCodedKeyFrameTests
         if (result.BitmapLease is null)
             result.Bitmap?.Dispose();
         result.GpuFrame?.Dispose();
+    }
+
+    private sealed class TemporaryDirectory : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory("tscutter-field-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 }
