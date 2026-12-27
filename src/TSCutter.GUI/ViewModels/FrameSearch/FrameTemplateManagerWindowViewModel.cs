@@ -143,9 +143,10 @@ public sealed partial class FrameTemplateManagerWindowViewModel : ViewModelBase,
         {
             await using var decoder = new KeyFrameOverviewService();
             await decoder.OpenAsync(FilePath, cancellation.Token, enableSdrToneMapping: EnableSdrToneMapping);
-            using var bitmap = await decoder.DecodeThumbnailAsync(
+            var (decoded, _) = await decoder.DecodeThumbnailAsync(
                 new KeyFrameIndexEntry(0, 0, TimeSpan.FromSeconds(CurrentTimeSeconds), -1),
                 320, 180, cancellation.Token);
+            using var bitmap = decoded;
             if (bitmap is null)
                 throw new InvalidDataException("Unable to decode the current frame.");
             using var image = new MemoryStream();

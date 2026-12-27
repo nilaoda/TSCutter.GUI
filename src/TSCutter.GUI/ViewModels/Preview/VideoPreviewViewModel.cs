@@ -289,6 +289,19 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
         return SeekAndDrawFrameAsync(instance => instance.DecodeAtTimeAsync(timeSpan));
     }
 
+    /// <summary>
+    /// 跳到总览或画面搜索中的一张画面：time 是它的实际时间，核对时间戳后显示同一关键帧；
+    /// 画面还没有取出、time 只是估算时，按时间定位。
+    /// </summary>
+    public Task SeekToPictureAndDrawFrameAsync(TimeSpan time)
+    {
+        if (IsInitialized && (!IsDecoding || IsRefreshingToneMapping))
+            Strip.Request(time.TotalSeconds, immediate: true);
+        return SeekAndDrawFrameAsync(async instance =>
+            await instance.DecodeKeyFrameAtPtsAsync(instance.SecondsToPts(time.TotalSeconds))
+            ?? await instance.DecodeAtTimeAsync(time));
+    }
+
     private async Task SeekAndDrawFrameAsync(Func<VideoInstance, Task<DecodeResult>> decodeFrame)
     {
         if (!IsInitialized || (IsDecoding && !IsRefreshingToneMapping))
