@@ -20,7 +20,7 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <Border Grid.Row="2" Classes="dialog-footer">
+        <Border Grid.Row="2" Classes="dialog-footer" Padding="0">
             <StackPanel Classes="dialog-actions">
                 <Button Name="CancelButton" Classes="dialog-action" Content="{DynamicResource String.Cancel}" IsCancel="True" Click="CancelClick" />
                 <Button Name="NormalizeButton" Classes="dialog-action" Content="{DynamicResource String.FrameAccurate.Timestamps.Continue}" IsDefault="True"

@@ -159,7 +159,7 @@
                        Text="{DynamicResource String.ChannelMerge.LossHint}" />
         </StackPanel>
 
-        <Border Classes="dialog-footer">
+        <Border Classes="dialog-footer" Padding="0">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                 <Button Classes="dialog-action" Command="{Binding ResetCommand}" Content="{DynamicResource String.AudioOutput.Reset}" />
                 <StackPanel Grid.Column="1" Classes="dialog-actions">

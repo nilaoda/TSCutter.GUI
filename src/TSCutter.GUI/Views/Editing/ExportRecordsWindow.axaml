@@ -48,7 +48,7 @@
                  ScrollViewer.VerticalScrollBarVisibility="Auto" />
         <TextBlock Grid.Row="4" Text="{Binding StatusText}" TextWrapping="Wrap"
                    Margin="0,4,0,0" Foreground="{DynamicResource AppSecondaryTextBrush}" />
-        <Border Grid.Row="5" Classes="dialog-footer" Margin="0,10,0,0">
+        <Border Grid.Row="5" Classes="dialog-footer" Margin="0,8,0,0">
             <WrapPanel Classes="dialog-actions">
                 <Button Content="{DynamicResource String.Export_Records_ViewDetails}" Classes="dialog-action"
                         Command="{Binding ViewDetailsCommand}" IsEnabled="{Binding CanViewDetails}" />

@@ -22,7 +22,7 @@
         </ScrollViewer>
         <TextBlock Grid.Row="2" Text="{Binding Hint}"
                    TextWrapping="Wrap" Opacity="0.7" />
-        <Border Grid.Row="3" Classes="dialog-footer">
+        <Border Grid.Row="3" Classes="dialog-footer" Padding="0">
             <StackPanel Classes="dialog-actions">
                 <Button Name="ReturnButton" Classes="dialog-action" Content="{DynamicResource String.TsExport.AdjustCut}"
                         Click="ReturnClick" IsCancel="True" IsDefault="{Binding !HasRepair}" />

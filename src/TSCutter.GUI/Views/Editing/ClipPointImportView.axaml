@@ -61,7 +61,7 @@
             <TextBlock Text="{DynamicResource String.ClipPoints.AppendHint}" Foreground="{DynamicResource AppSecondaryTextBrush}" TextWrapping="Wrap" FontSize="12"/>
             <TextBlock Text="{Binding ConflictText}" Foreground="{DynamicResource AppStatusWarningForegroundBrush}" TextWrapping="Wrap"/>
         </StackPanel>
-        <Border Grid.Row="5" Classes="dialog-footer">
+        <Border Grid.Row="5" Classes="dialog-footer" Padding="0">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <TextBlock Text="{Binding Summary}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 <StackPanel Grid.Column="1" Classes="dialog-actions">
