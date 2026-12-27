@@ -19,7 +19,11 @@ internal sealed unsafe class DolbyETrackTranscoder : IAudioRebuildTranscoder
     private readonly IReadOnlyList<(AudioOutputChain Chain, int Program, Frame ProgramFrame)> outputs;
     private readonly Packet input = new();
     private readonly AnchorSlotMap slots = new();
+    // 帧时长取整与封装造成的时间戳误差不到 1 毫秒，不算跳变。
+    private const long TimestampTolerance = 90;
     private long expectedPts = FF.AV_NOPTS_VALUE;
+    /// <summary>本段输出按样本连续推算的时间与来源时间戳相差多少（90 kHz），由各处小跳变累计。</summary>
+    private long offset;
     private Action<EncodedAudioUnit, int>? sink;
 
     public DolbyETrackTranscoder(IReadOnlyList<(AudioOutputChain Chain, int Program)> outputs)
@@ -83,8 +87,12 @@ internal sealed unsafe class DolbyETrackTranscoder : IAudioRebuildTranscoder
         if (pts == FF.AV_NOPTS_VALUE)
             return;
         var duration = (long)Math.Round(raw->nb_samples * 90_000.0 / Math.Max(1, raw->sample_rate));
-        // 与上一帧不衔接（丢包、损坏的帧被跳过、合并接缝的跳变）超过半帧时重新开始一段。
-        var restart = expectedPts != FF.AV_NOPTS_VALUE && Math.Abs(pts - expectedPts) > duration / 2;
+        // 与上一帧不衔接（丢包、损坏的帧被跳过、合并接缝的跳变），累计偏差超过半帧时重新开始一段，与来源重新对准。
+        if (expectedPts != FF.AV_NOPTS_VALUE && Math.Abs(pts - expectedPts) > TimestampTolerance)
+            offset += pts - expectedPts;
+        var restart = Math.Abs(offset) > duration / 2;
+        if (restart)
+            offset = 0;
         expectedPts = pts + duration;
         DecodedFrames++;
         var emit = sink!;

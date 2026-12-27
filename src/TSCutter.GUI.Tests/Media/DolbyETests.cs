@@ -1,4 +1,7 @@
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.Core.Media;
+using TSCutter.FFmpeg.Editing.AudioRebuild;
+using TSCutter.FFmpeg.Editing.DolbyE;
 using TSCutter.GUI.Utils.Media;
 using Xunit;
 
@@ -140,6 +143,44 @@ public sealed class DolbyETests
             }
             Assert.True(frames >= 50, $"{Path.GetFileName(file)} decoded {frames} frames");
             Assert.Equal(frames * track.Programs.Count, extracted);
+        }
+    }
+
+    /// <summary>多处接缝各差不到半帧时，新音轨也跟随来源的时间，偏差不随接缝数累积。</summary>
+    [FFmpeg.NativeMediaFact(sampleVariable: SampleVariable)]
+    public void SmallTimestampJumpsDoNotAccumulate()
+    {
+        const long jump = 15 * 90;
+        foreach (var file in RealSamples())
+        {
+            using var input = InterruptibleInputFormatContext.Open(file, static () => false);
+            input.LoadStreamInfo();
+            var track = DolbyEProbe.ProbeCore(input, CancellationToken.None).Values.Single();
+            var program = track.Programs[0];
+            var chain = new AudioOutputChain(new AudioOutput { Codec = AudioOutputCodec.Ac3 }, 0,
+                new AudioSourceLayout(program.ChannelCount, program.ChannelCount > 2 ? 0x60FUL : 0x3UL, program.ChannelCount > 2), null);
+            using var transcoder = new DolbyETrackTranscoder([(chain, program.Number)]);
+            var units = new List<long>();
+            long shift = 0, last = 0;
+            var count = 0;
+            foreach (var packet in input.ReadPackets())
+            {
+                if (input.Streams[packet.StreamIndex].Id != track.Pid)
+                    continue;
+                if (count > 0 && count % 20 == 0)
+                    shift += jump;
+                last = packet.Pts + shift;
+                unsafe
+                {
+                    AVPacket* raw = packet;
+                    transcoder.Feed(track.Pid, new ReadOnlySpan<byte>(raw->data, raw->size), last, count, (unit, _) => units.Add(unit.Pts90k));
+                }
+                if (++count == 200)
+                    break;
+            }
+            transcoder.Finish((unit, _) => units.Add(unit.Pts90k));
+            // 末帧落在最后一个来源包的时长之内，另允许半帧的偏差。
+            Assert.InRange(units[^1] - last, -1800, 3600 + 1800);
         }
     }
 
