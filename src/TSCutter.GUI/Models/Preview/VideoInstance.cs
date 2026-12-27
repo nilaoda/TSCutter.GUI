@@ -172,7 +172,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private Frame? reusableSoftwareFrame;
     private Frame? reusableDecodeFrame;
     private Packet? avs2KeyFrameBoundaryPacket;
-    private H264FieldPairReader? fieldPairReader;
+    private H264KeyPacketReader? keyPacketReader;
     private (long Position, long Pts, PacketEndSignature Signature)[] keyPacketBoundaries = [];
     private int keyPacketBoundaryCount;
     private int nextKeyPacketBoundary;
@@ -343,7 +343,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         videoStreamIndex = inVideoStream.Index;
         timeBase = inVideoStream.TimeBase;
-        fieldPairReader = CreateFieldPairReader();
+        keyPacketReader = CreateKeyPacketReader();
         FrameAccurateSupport = !CanClip ? FrameAccurateSupport.Container
             : FrameAccurateExportService.CheckSupport(inFc, videoStreamIndex,
                 CreateFrameAccurateSettings(CanRemuxClip ? CreateExportSettings() : null).StreamIndices, ClipExtension);
@@ -698,6 +698,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(pts - keyFrameGap * 4, 0);
             videoDecoder.FlushBuffers();
+            keyPacketReader?.Reset();
             Array.Clear(keyFrameTypes);
             nextKeyFrameType = 0;
             return true;
@@ -759,6 +760,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(pts, flag);
             videoDecoder.FlushBuffers();
+            keyPacketReader?.Reset();
             Array.Clear(keyFrameTypes);
             nextKeyFrameType = 0;
             return true;
@@ -860,11 +862,15 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             var results = new List<DecodeResult>();
             try
             {
-                var result = DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
-                while (result is not null)
+                Collect(null);
+                // 已经读出、等前面的画面取完才送入的关键包，同样取出它的画面。
+                if (keyPacketReader is { HasReturnedKey: true })
                 {
-                    results.Add(result);
-                    result = DecodePacket(null, cancellationToken, maxWidth, maxHeight, receiveOnly: true);
+                    foreach (var packet in inFc.ReadPackets())
+                    {
+                        Collect(DecodeKeyFramePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true));
+                        break;
+                    }
                 }
                 return (IReadOnlyList<DecodeResult>)results;
             }
@@ -882,7 +888,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             finally
             {
                 videoDecoder.FlushBuffers();
+                keyPacketReader?.Reset();
                 isSearchScan = false;
+            }
+
+            void Collect(DecodeResult? result)
+            {
+                result ??= DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
+                while (result is not null)
+                {
+                    results.Add(result);
+                    result = DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
+                }
             }
         }, cancellationToken), cancellationToken);
 
@@ -933,8 +950,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private DecodeResult? DecodeKeyFramePacket(Packet packet, CancellationToken cancellationToken,
         int maxWidth, int maxHeight, bool preserveRemainingOutput = false)
     {
+        // 开放 GOP 的 H.264：解码器会把这个关键帧排到前一个之前时，先取完已有的画面，再清空解码器重新开始排序。
+        if (!useFullPacketDecoding && keyPacketReader?.AppearsEarlier(packet) == true)
+        {
+            if (DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true) is { } earlier)
+            {
+                keyPacketReader.Return(packet, inFc);
+                return earlier;
+            }
+            videoDecoder.FlushBuffers();
+        }
         // 场编码的关键帧连同第二场一起解码；完整解码时两个场都会依次送入。
-        var fieldPair = useFullPacketDecoding ? null : fieldPairReader?.Join(packet, inFc);
+        var fieldPair = useFullPacketDecoding ? null : keyPacketReader?.Join(packet, inFc);
         activeReadDeadline?.ThrowIfInterrupted();
         var result = DecodePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: preserveRemainingOutput,
             payload: fieldPair);
@@ -966,7 +993,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         return result;
     }
 
-    private unsafe H264FieldPairReader? CreateFieldPairReader() => H264FieldPairReader.Create(inVideoStream.Codecpar!);
+    private unsafe H264KeyPacketReader? CreateKeyPacketReader() => H264KeyPacketReader.Create(inVideoStream.Codecpar!);
 
     private unsafe Packet GetAvs2KeyFrameBoundaryPacket()
     {
@@ -1628,8 +1655,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         reusableDecodeFrame = null;
         avs2KeyFrameBoundaryPacket?.Dispose();
         avs2KeyFrameBoundaryPacket = null;
-        fieldPairReader?.Dispose();
-        fieldPairReader = null;
+        keyPacketReader?.Dispose();
+        keyPacketReader = null;
         retainedPreviewFrame?.Dispose();
         retainedPreviewFrame = null;
         retainedPreviewInfo = null;

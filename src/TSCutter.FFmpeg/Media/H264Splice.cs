@@ -81,8 +81,12 @@ internal static class H264Splice
 
     internal readonly record struct Mmco(int Op, int A, int B);
 
-    /// <summary>画面级信息：是否场画面、底场、frame_num、是否作参考。</summary>
-    internal readonly record struct PictureInfo(bool Field, bool Bottom, int FrameNum, bool Reference);
+    /// <summary>
+    /// 画面级信息：是否场画面、底场、frame_num、是否作参考、是否 IDR，以及显示序号的低位和它的取值个数
+    /// （码流不用低位编号，或切片头没有读完时个数为 0）。
+    /// </summary>
+    internal readonly record struct PictureInfo(bool Field, bool Bottom, int FrameNum, bool Reference,
+        bool Idr = false, int PocLsb = 0, int PocRange = 0);
 
     /// <summary>读取访问单元首个切片的画面信息，并以其中的带内参数集更新 sets；无法解析时返回 null。</summary>
     public static PictureInfo? ReadPicture(ReadOnlySpan<byte> data, int lengthSize, ParameterSets sets, List<Mmco> scratch)
@@ -100,9 +104,10 @@ internal static class H264Splice
                 // 场标志位于切片头前部，读取前 64 字节足够；超出时 TryParseSlice 返回 false，只取前部字段。
                 Span<byte> rbsp = stackalloc byte[256];
                 var length = Unescape(nal[1..Math.Min(nal.Length, 257)], rbsp);
-                return TryParseSlice(rbsp[..length], nal[0], sets, scratch, out var header) ||
-                       header.Sps is not null && header.AfterFieldBit > 0
-                    ? new PictureInfo(header.Field, header.Bottom, header.FrameNum, header.NalRefIdc != 0)
+                var complete = TryParseSlice(rbsp[..length], nal[0], sets, scratch, out var header);
+                return complete || header.Sps is not null && header.AfterFieldBit > 0
+                    ? new PictureInfo(header.Field, header.Bottom, header.FrameNum, header.NalRefIdc != 0, type == 5,
+                        header.PocLsb, complete && header.Sps!.PocType == 0 ? 1 << header.Sps.Log2MaxPocLsb : 0)
                     : null;
             }
         }
