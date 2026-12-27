@@ -237,7 +237,7 @@ public sealed class RemuxExportServiceTests
 
     /// <summary>
     /// 剪辑时把三条立体声合并为 5.1 再换封装：其他音轨或合并的来源到探测范围之后才有数据时都能导出，
-    /// 独立 FLAC 只写出一份。
+    /// 重建的 FLAC 直接放在 MKV 中，不另存文件。
     /// </summary>
     [NativeMediaTheory(group: "remux")]
     [InlineData(false)]
@@ -275,22 +275,22 @@ public sealed class RemuxExportServiceTests
             ]);
 
             var target = Path.Combine(directory, "out.mkv");
-            var sideFiles = new AudioRebuildSideFiles(target);
             await ClipExportTask.TsSingle("cut", source, target, 0, -1, null, 0, null, rebuild, null, remuxContainer: "mkv")
-                .Run(sideFiles, null, CancellationToken.None);
-            sideFiles.Publish();
+                .Run(new AudioRebuildSideFiles(target), null, CancellationToken.None);
 
-            Assert.Equal(["out.51.flac", "out.mkv", "source.ts"],
+            Assert.Equal(["out.mkv", "source.ts"],
                 Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
             using var output = InterruptibleInputFormatContext.Open(target, static () => false);
             output.LoadStreamInfo();
-            Assert.Equal([AVCodecID.AV_CODEC_ID_H264, AVCodecID.AV_CODEC_ID_AC3, AVCodecID.AV_CODEC_ID_AAC],
+            Assert.Equal([AVCodecID.AV_CODEC_ID_H264, AVCodecID.AV_CODEC_ID_AC3, AVCodecID.AV_CODEC_ID_FLAC, AVCodecID.AV_CODEC_ID_AAC],
                 output.Streams.Select(stream => stream.Codecpar!.CodecId));
             var starts = FirstPacketSeconds(target);
             Assert.InRange(starts[1], stereoOffset / 1000d - 0.1, stereoOffset / 1000d + 0.2);
-            Assert.InRange(starts[2], otherOffset / 1000d - 0.1, otherOffset / 1000d + 0.2);
-            // 约 20 秒的 AC-3，每帧 32 毫秒。
+            Assert.InRange(starts[2], starts[1] - 0.01, starts[1] + 0.01);
+            Assert.InRange(starts[3], otherOffset / 1000d - 0.1, otherOffset / 1000d + 0.2);
+            // 约 20 秒，AC-3 每帧 32 毫秒，FLAC 每帧 24 毫秒。
             Assert.InRange(HashPackets(target, 0, 200, streamIndex: 1).Length, 610, 630);
+            Assert.InRange(HashPackets(target, 0, 200, streamIndex: 2).Length, 813, 840);
         }
         finally
         {

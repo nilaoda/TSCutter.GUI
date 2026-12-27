@@ -10,13 +10,16 @@ using TSCutter.FFmpeg.Muxing;
 
 namespace TSCutter.FFmpeg.Editing.Export;
 
+/// <summary>写出剪辑 TS 时向封装方登记的内容：多段的接缝、重建的 FLAC 音轨，以及需要补写的 PGS 字幕（没有时为 null）。</summary>
+internal sealed record ClipRemuxLinks(RemuxJoinAligner Joins, TransportFlacTracks FlacTracks, PgsClipSubtitles? Subtitles);
+
 /// <summary>
 /// 边剪边封装：剪辑 TS 经有界内存管道直接送入 MKV/MP4 封装器，剪辑内容始终不写入磁盘。
 /// 给出检测会话时，送入封装器的字节同时交给它检测。
 /// </summary>
 internal static class ClipTransportRemuxer
 {
-    /// <param name="write">把剪辑 TS 顺序写入给定流，返回导出标记；给出 <see cref="PgsClipSubtitles"/> 时在写出每个片段之前登记。</param>
+    /// <param name="write">把剪辑 TS 顺序写入给定流，返回导出标记；写出每个片段之前向 <see cref="ClipRemuxLinks"/> 登记。</param>
     /// <param name="writeConfiguration">
     /// 重新写出同一剪辑，只用于查找出现得较晚的音轨参数与 AV3A 配置，找到后即取消；为 null 时只在已缓存的开头寻找。
     /// </param>
@@ -24,7 +27,7 @@ internal static class ClipTransportRemuxer
     /// <param name="audioLanguages">指定了语言的来源轨道（PID），见 <see cref="AudioTrackLanguages"/>。</param>
     /// <returns>封装结果与写出方报告的导出标记。</returns>
     public static async Task<(MediaMuxResult Mux, ExportModifiers Written)> RunAsync(string sourcePath, string outputPath,
-        string container, Func<Stream, PgsClipSubtitles?, CancellationToken, Task<ExportModifiers>> write,
+        string container, Func<Stream, ClipRemuxLinks, CancellationToken, Task<ExportModifiers>> write,
         Func<Stream, CancellationToken, Task>? writeConfiguration, IReadOnlyList<int>? excludedPids,
         ExportTsCheckSession? check, IReadOnlyList<int>? replacedPids,
         IReadOnlyDictionary<int, string>? audioLanguages, CancellationToken token)
@@ -32,23 +35,24 @@ internal static class ClipTransportRemuxer
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         // 只有 MKV 能保存 PGS 字幕。
         using var subtitles = container == "mkv" ? PgsClipSubtitles.Open(sourcePath, excludedPids ?? [], stop.Token) : null;
+        var links = new ClipRemuxLinks(new RemuxJoinAligner(), new TransportFlacTracks(), subtitles);
         var written = ExportModifiers.None;
         MediaMuxResult result;
         var feed = new Feed(async (stream, writeToken) =>
         {
             if (check is null)
             {
-                written = await write(stream, subtitles, writeToken).ConfigureAwait(false);
+                written = await write(stream, links, writeToken).ConfigureAwait(false);
                 return;
             }
             await using var checking = new TsDetectingWriteStream(stream, check);
-            written = await write(checking, subtitles, writeToken).ConfigureAwait(false);
+            written = await write(checking, links, writeToken).ConfigureAwait(false);
         }, stop.Token);
         try
         {
             result = await new MediaMuxService().ExportTransportAsync(sourcePath, outputPath, container, feed.Reader, null,
                 stop.Token, excludedPids, writeConfiguration is null ? null : () => new Feed(writeConfiguration, stop.Token).Reader,
-                replacedPids, audioLanguages, subtitles)
+                replacedPids, audioLanguages, links)
                 .ConfigureAwait(false);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)

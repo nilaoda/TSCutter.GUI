@@ -22,7 +22,7 @@ internal readonly record struct AudioSourceLayout(int ChannelCount, ulong Mask, 
 /// 一路重建输出（杜比 E 声道组、多轨合并结果）：把来源的解码帧重采样到 48 kHz 并转换声道，再编码。时间戳按样本计数推算：
 /// 一段连续的输入（run）从首帧的时间戳开始，第 n 个 48 kHz 样本的时间为起点 + n / 48000 秒。
 /// 输入不连续时结束本段（冲出编码器）并重新开始，输出保留同样的间隙，不补静音。
-/// FLAC 另存为独立文件，没有时间戳：间隙补静音、重叠部分丢弃，使文件与视频起点保持同步。
+/// FLAC 送往封装器时与其他编码相同；输出 TS 时另存为独立文件，没有时间戳：间隙补静音、重叠部分丢弃，使文件与视频起点保持同步。
 /// </summary>
 internal sealed unsafe class AudioOutputChain : IDisposable
 {
@@ -56,7 +56,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
 
     /// <param name="createFlac">
     /// 创建独立 FLAC 文件并返回其路径。送入第一帧时才调用：来源音轨没有写出时不创建文件，也不影响已有的同名文件。
-    /// 输出 FLAC 而这里为 null 时不写文件，送入的数据直接忽略。
+    /// 为 null 时 FLAC 与其他编码一样逐帧给出。
     /// </param>
     public AudioOutputChain(AudioOutput output, int outputIndex, AudioSourceLayout source, Func<string>? createFlac)
     {
@@ -71,6 +71,17 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     }
 
     public AudioOutput Output => output;
+
+    /// <summary>逐帧给出 FLAC 时的声道数、布局与编码器配置（STREAMINFO）。</summary>
+    public (int Channels, ulong Mask, byte[] Configuration) FlacParameters()
+    {
+        OpenEncoder();
+        try
+        {
+            return (channels, mask, new ReadOnlySpan<byte>(encoder->extradata, encoder->extradata_size).ToArray());
+        }
+        finally { CloseEncoder(); }
+    }
 
     private static ulong OutputMask(AudioOutput output, AudioSourceLayout source, int channels)
     {
@@ -95,10 +106,8 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     /// </summary>
     public void Push(Frame? source, int silentSamples, long pts90k, bool restart, Action<EncodedAudioUnit> emit)
     {
-        if (output.Codec == AudioOutputCodec.Flac)
+        if (createFlac is not null)
         {
-            if (createFlac is null)
-                return;
             flac ??= new FlacSideFileWriter(createFlac(), channels, mask);
             PushFlac(source, silentSamples, pts90k);
             return;
@@ -178,9 +187,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         if (encoder != null)
         {
             Drain(emit);
-            var context = encoder;
-            FF.avcodec_free_context(&context);
-            encoder = null;
+            CloseEncoder();
         }
         FreeResampler();
         running = false;
@@ -290,6 +297,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         {
             AudioOutputCodec.Ac3 => "ac3",
             AudioOutputCodec.Eac3 => "eac3",
+            AudioOutputCodec.Flac => "flac",
             _ => "aac"
         };
         var codec = FF.avcodec_find_encoder_by_name(name);
@@ -303,7 +311,14 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         context->ch_layout.order = AVChannelOrder.AV_CHANNEL_ORDER_NATIVE;
         context->ch_layout.nb_channels = channels;
         context->ch_layout.u.mask = mask;
-        context->bit_rate = output.BitrateKbps * 1000L;
+        if (output.Codec == AudioOutputCodec.Flac)
+        {
+            context->sample_fmt = AVSampleFormat.AV_SAMPLE_FMT_S32;
+            context->bits_per_raw_sample = 24;
+            context->frame_size = TransportFlacTracks.FrameSamples;
+        }
+        else
+            context->bit_rate = output.BitrateKbps * 1000L;
         context->time_base = new AVRational { num = 1, den = OutputRate };
         var result = FF.avcodec_open2(context, codec, null);
         if (result < 0)
@@ -312,6 +327,13 @@ internal sealed unsafe class AudioOutputChain : IDisposable
             FFmpegException.Check(result);
         }
         encoder = context;
+    }
+
+    private void CloseEncoder()
+    {
+        var context = encoder;
+        FF.avcodec_free_context(&context);
+        encoder = null;
     }
 
     private void Encode(Action<EncodedAudioUnit> emit, bool final)
@@ -337,7 +359,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     {
         encoderFrame.Unref();
         AVFrame* raw = encoderFrame;
-        raw->format = (int)AVSampleFormat.AV_SAMPLE_FMT_FLTP;
+        raw->format = (int)encoder->sample_fmt;
         // AC3 只接受固定帧长：最后不足一帧时补零。
         raw->nb_samples = frameSize;
         raw->sample_rate = OutputRate;
@@ -345,7 +367,15 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         raw->ch_layout.nb_channels = channels;
         raw->ch_layout.u.mask = mask;
         FFmpegException.Check(FF.av_frame_get_buffer(raw, 0));
-        for (var c = 0; c < channels; c++)
+        if (encoder->sample_fmt == AVSampleFormat.AV_SAMPLE_FMT_S32)
+        {
+            var samples = new Span<int>(raw->data[0], frameSize * channels);
+            samples.Clear();
+            for (var i = 0; i < available; i++)
+                for (var c = 0; c < channels; c++)
+                    samples[i * channels + c] = (int)ToInt24(fifo[c][i]);
+        }
+        else for (var c = 0; c < channels; c++)
         {
             var destination = new Span<float>(raw->extended_data[c], frameSize);
             destination.Clear();
@@ -375,6 +405,9 @@ internal sealed unsafe class AudioOutputChain : IDisposable
             FFmpegException.Check(result);
             try
             {
+                // FLAC 编码器结束时另给出一个没有数据的包，只带更新后的配置。
+                if (raw->size == 0)
+                    continue;
                 var data = new ReadOnlySpan<byte>(raw->data, raw->size);
                 var payload = output.Codec == AudioOutputCodec.Aac ? WithAdtsHeader(data, channels) : data.ToArray();
                 var pts = raw->pts != FF.AV_NOPTS_VALUE ? raw->pts : runStart48 + samplesEncoded;
@@ -467,11 +500,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     {
         FreeResampler();
         if (encoder != null)
-        {
-            var context = encoder;
-            FF.avcodec_free_context(&context);
-            encoder = null;
-        }
+            CloseEncoder();
         packet.Dispose();
         encoderFrame.Dispose();
         flac?.Dispose();

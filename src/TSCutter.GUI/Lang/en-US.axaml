@@ -2099,7 +2099,7 @@
     <x:String x:Key="String.AudioOutput.RemoveOutput">Remove this output</x:String>
     <x:String x:Key="String.DolbyE.ChannelMap">Channel map</x:String>
     <x:String x:Key="String.DolbyE.ChannelMapItem">Group {0}: channels {1} ({2})</x:String>
-    <x:String x:Key="String.AudioOutput.FlacTsHint">FLAC cannot be stored in TS; players do not recognize it.&#10;On export, FLAC tracks are saved as .flac files named after the output file.</x:String>
+    <x:String x:Key="String.AudioOutput.FlacTsHint">FLAC cannot be stored in TS; players do not recognize it.&#10;MP4 and MKV exports include FLAC tracks in the file; TS exports save them as .flac files named after the output file.</x:String>
     <x:String x:Key="String.AudioOutput.PcmHint">PCM is written to TS as SMPTE 302M (24-bit), which needs a high bitrate:&#10;about 8 Mbps for 5.1 and 2.7 Mbps for stereo.</x:String>
     <x:String x:Key="String.AudioOutput.LossyLimitHint">AC3, E-AC3 and AAC support up to 5.1 channels. 7.1 sources are downmixed to 5.1.</x:String>
     <x:String x:Key="String.DolbyE.ConfigChangeHint">If the Dolby E configuration changes, missing channel groups output silence&#10;and groups with other channel counts are up- or downmixed to the output layout.</x:String>

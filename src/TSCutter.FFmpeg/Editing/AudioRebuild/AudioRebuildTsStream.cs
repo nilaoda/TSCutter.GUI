@@ -13,7 +13,8 @@ namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 /// </summary>
 internal sealed class AudioRebuildSetup(AudioRebuildPlan? plan, string sourcePath, string outputPath, ExportTsCheckSession? session,
     IReadOnlyCollection<int>? excludedPids = null, TsOutputProcessing processing = TsOutputProcessing.None,
-    AudioRebuildSideFiles? sideFiles = null, IReadOnlyDictionary<int, string>? audioLanguages = null)
+    AudioRebuildSideFiles? sideFiles = null, IReadOnlyDictionary<int, string>? audioLanguages = null,
+    TransportFlacTracks? flacTracks = null)
 {
     public AudioRebuildPlan Plan { get; } = plan ?? new AudioRebuildPlan();
     /// <summary>不输出的轨道（PID）：这些包从输出中删去，节目表中的对应条目一并去掉。</summary>
@@ -32,6 +33,8 @@ internal sealed class AudioRebuildSetup(AudioRebuildPlan? plan, string sourcePat
     /// <summary>导出的源文件：开头的节目表决定来源音轨所在的节目与可用的 PID。</summary>
     public string SourcePath { get; } = sourcePath;
     public AudioRebuildSideFiles SideFiles { get; } = sideFiles ?? new AudioRebuildSideFiles(outputPath);
+    /// <summary>写出的 TS 直接交给封装器时不为 null：FLAC 音轨放在 TS 中并在此登记，不写独立文件。</summary>
+    public TransportFlacTracks? FlacTracks { get; } = flacTracks;
     public ExportTsCheckSession? Session { get; } = session;
     /// <summary>经工厂打开的输出流个数；为 0 说明这条导出路径没有经过重组。</summary>
     public int StreamCount { get; internal set; }
@@ -830,8 +833,8 @@ internal sealed class AudioRebuildTsRewriter
             foreach (var (output, source, flacSuffix) in spec.Outputs)
             {
                 Func<string>? createFlac = null;
-                var separate = output.Codec == AudioOutputCodec.Flac;
-                if (separate && !setup.SideFiles.Discards)
+                var separate = output.Codec == AudioOutputCodec.Flac && setup.FlacTracks is null;
+                if (separate)
                 {
                     var name = $"{baseName}{flacSuffix}.flac";
                     for (var n = 2; !flacNames.Add(name); n++)
@@ -851,6 +854,11 @@ internal sealed class AudioRebuildTsRewriter
                 else
                     pid = AllocatePid(usedPids, spec.AnchorPid);
                 streams[index] = CreateStream(output, pid, atsc);
+                if (output.Codec == AudioOutputCodec.Flac)
+                {
+                    var (channels, mask, configuration) = chains[index].FlacParameters();
+                    setup.FlacTracks!.Add(pid, channels, mask, configuration);
+                }
             }
             var track = new Track
             {
@@ -887,6 +895,9 @@ internal sealed class AudioRebuildTsRewriter
             case AudioOutputCodec.Aac:
                 streamType = 0x0F;
                 streamId = 0xC0;
+                break;
+            case AudioOutputCodec.Flac:
+                streamType = TransportFlacTracks.StreamType;
                 break;
             default:
                 streamType = 0x06;

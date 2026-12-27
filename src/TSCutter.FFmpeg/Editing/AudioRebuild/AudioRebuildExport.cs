@@ -63,14 +63,13 @@ internal static class AudioRebuildExport
 
     /// <summary>
     /// 把 <paramref name="export"/> 写出的剪辑 TS 经重组后顺序写入 <paramref name="target"/>，不经文件；重组规则、
-    /// 失败条件与返回的标记都与 <see cref="RunAsync"/> 写文件时相同。独立 FLAC 文件由 <paramref name="sideFiles"/>
-    /// 的宿主发布或清理；目标流由调用方处理。
+    /// 失败条件与返回的标记都与 <see cref="RunAsync"/> 写文件时相同。FLAC 音轨也放在流中，在 <paramref name="flacTracks"/>
+    /// 登记供封装器识别；目标流由调用方处理。
     /// </summary>
     public static async Task<ExportModifiers> RunToStreamAsync(string sourcePath, AudioRebuildPlan? plan,
-        IReadOnlyList<int>? excludedPids, AudioRebuildSideFiles sideFiles, Stream target, Func<Stream, Task> export)
+        IReadOnlyList<int>? excludedPids, string outputPath, TransportFlacTracks flacTracks, Stream target, Func<Stream, Task> export)
     {
-        var setup = new AudioRebuildSetup(plan, sourcePath, sideFiles.OutputPath, null, excludedPids,
-            TsOutputProcessing.None, sideFiles);
+        var setup = new AudioRebuildSetup(plan, sourcePath, outputPath, null, excludedPids, flacTracks: flacTracks);
         var stream = new AudioRebuildTransportStream(target, setup);
         try
         {

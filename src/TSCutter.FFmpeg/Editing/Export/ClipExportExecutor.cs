@@ -24,7 +24,7 @@ internal static class ClipExportExecutor
         AudioRebuildSideFiles? sideFiles = null)
     {
         if (plan.RemuxContainer is not null)
-            return await RemuxAsync(plan, progress, token, check, tables, sideFiles).ConfigureAwait(false);
+            return await RemuxAsync(plan, progress, token, check, tables).ConfigureAwait(false);
         var service = ExportModifiers.None;
         var output = await AudioRebuildExport.RunAsync(plan.SourcePath, plan.OutputPath, plan.AudioRebuild,
             plan.ExcludedPids, plan.OutputProcessing, check, async session =>
@@ -34,68 +34,56 @@ internal static class ClipExportExecutor
         return service | output | plan.LanguageModifier;
     }
 
-    /// <summary>剪出的 TS 经内存管道直接封装，同时交给检测会话；独立音轨文件由本方法或 <paramref name="sideFiles"/> 的宿主发布。</summary>
+    /// <summary>剪出的 TS 经内存管道直接封装，同时交给检测会话。</summary>
     private static async Task<ExportModifiers> RemuxAsync(ClipExportPlan plan, ClipExportProgress progress,
-        CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, AudioRebuildSideFiles? sideFiles)
+        CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables)
     {
         if (plan.AudioRebuild is { } rebuild)
             ClipCutPlanning.CheckPcmContainer(rebuild, plan.RemuxContainer!, TsPacketLayout.Detect(plan.SourcePath, token).Extension);
-        var side = sideFiles ?? new AudioRebuildSideFiles(plan.OutputPath);
         // 检测只看实际输出的轨道，此时先从剪辑流中删去排除的轨道；不检测时由封装器按 PID 排除。
         var strip = check is not null && plan.ExcludedPids.Count > 0;
-        try
-        {
-            var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
-                (stream, subtitles, writeToken) => WriteTransportAsync(plan, stream, side, progress, writeToken, tables, strip, subtitles),
-                ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check,
-                plan.AudioRebuild?.ReplacedPids, plan.AudioLanguages, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            if (sideFiles is null)
-                side.Publish(token);
-            return written | plan.LanguageModifier | (mux.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
-        }
-        catch
-        {
-            if (sideFiles is null)
-                side.Discard();
-            throw;
-        }
+        var (mux, written) = await ClipTransportRemuxer.RunAsync(plan.SourcePath, plan.OutputPath, plan.RemuxContainer!,
+            (stream, links, writeToken) => WriteTransportAsync(plan, stream, progress, writeToken, tables, strip, links),
+            ConfigurationWriter(plan, tables), strip ? null : plan.MuxExcludedPids, check,
+            plan.AudioRebuild?.ReplacedPids, plan.AudioLanguages, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return written | plan.LanguageModifier | (mux.TracksExcluded ? ExportModifiers.TracksSelected : ExportModifiers.None);
     }
 
-    /// <summary>重新写出同一剪辑以查找轨道参数；照样重建音轨，使各轨道与正在封装的一致，但不写出独立音轨文件。</summary>
+    /// <summary>重新写出同一剪辑以查找轨道参数；照样重建音轨，使各轨道与正在封装的一致。</summary>
     internal static Func<Stream, CancellationToken, Task> ConfigurationWriter(ClipExportPlan plan, TsProgramTableRecovery? tables) =>
-        (stream, token) => WriteTransportAsync(plan, stream, new AudioRebuildSideFiles(plan.OutputPath) { Discards = true },
-            new ClipExportProgress(), token, tables);
+        (stream, token) => WriteTransportAsync(plan, stream, new ClipExportProgress(), token, tables);
 
     /// <param name="stripExcluded">写出的流中不含排除的轨道；为 false 时可能仍含它们，由封装器排除。</param>
-    /// <param name="subtitles">封装方需要补写 PGS 字幕时不为 null，每个片段写出之前向它登记。</param>
+    /// <param name="links">写出的 TS 直接交给封装方时不为 null，每个片段写出之前向它登记。</param>
     public static async Task<ExportModifiers> WriteTransportAsync(ClipExportPlan plan, Stream transport,
-        AudioRebuildSideFiles sideFiles, ClipExportProgress progress, CancellationToken token, TsProgramTableRecovery? tables,
-        bool stripExcluded = false, PgsClipSubtitles? subtitles = null)
+        ClipExportProgress progress, CancellationToken token, TsProgramTableRecovery? tables,
+        bool stripExcluded = false, ClipRemuxLinks? links = null)
     {
         if (!plan.CanWriteTransport)
             throw new InvalidOperationException("This export does not produce a transport stream.");
         // 仅选择轨道时由下游封装器按源 PID 排除；重建音轨时在重组流内排除。
         if (plan.AudioRebuild is not { HasWork: true } && !(stripExcluded && plan.ExcludedPids.Count > 0))
         {
-            var service = await WriteAsync(plan, progress, token, null, tables, transport, subtitles).ConfigureAwait(false);
+            var service = await WriteAsync(plan, progress, token, null, tables, transport, links).ConfigureAwait(false);
             return service | (plan.Route == ClipExportRoute.FrameAccurate && plan.ExcludedPids.Count > 0
                 ? ExportModifiers.TracksSelected : ExportModifiers.None);
         }
 
         var modifiers = ExportModifiers.None;
         var output = await AudioRebuildExport.RunToStreamAsync(plan.SourcePath, plan.AudioRebuild, plan.ExcludedPids,
-            sideFiles, transport, async stream =>
+            plan.OutputPath, links?.FlacTracks ?? new TransportFlacTracks(), transport, async stream =>
             {
-                modifiers = await WriteAsync(plan, progress, token, null, tables, stream, subtitles).ConfigureAwait(false);
+                modifiers = await WriteAsync(plan, progress, token, null, tables, stream, links).ConfigureAwait(false);
             }).ConfigureAwait(false);
         return modifiers | output;
     }
 
     private static async Task<ExportModifiers> WriteAsync(ClipExportPlan plan, ClipExportProgress progress,
         CancellationToken token, ExportTsCheckSession? check, TsProgramTableRecovery? tables, Stream? transport,
-        PgsClipSubtitles? subtitles = null)
+        ClipRemuxLinks? links = null)
     {
+        var subtitles = links?.Subtitles;
         subtitles?.Lookback = progress.SubtitleLookback;
         switch (plan.Route)
         {
@@ -112,7 +100,7 @@ internal static class ClipExportExecutor
             case ClipExportRoute.Merge:
                 var merged = await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
                     plan.AddProgramTables, check, tables, transport,
-                    subtitles is null ? null : subtitles.BeginSegment), token).ConfigureAwait(false);
+                    subtitles is null ? null : subtitles.BeginSegment, links is null ? null : links.Joins.Begin), token).ConfigureAwait(false);
                 return merged.RewrittenVideoHeaders > 0 ? ExportModifiers.VideoOrderContinued : ExportModifiers.None;
             default:
                 var range = plan.Transport!.Ranges[0];
