@@ -87,14 +87,14 @@ internal static class ClipExportExecutor
         var subtitles = links?.Subtitles;
         subtitles?.Lookback = progress.SubtitleLookback;
         // 直接封装时只有 MKV 能保存 DVB 字幕；只为查找轨道参数而写出时没有登记，不必回看。
-        bool RestoresDvb(int pid) => (transport is null || links is { KeepsDvbSubtitles: true }) && !plan.ExcludedPids.Contains(pid);
+        bool RestoresSubtitle(int pid) => (transport is null || links is { KeepsDvbSubtitles: true }) && !plan.ExcludedPids.Contains(pid);
         switch (plan.Route)
         {
             case ClipExportRoute.FrameAccurate:
                 return await new FrameAccurateExportService
                 {
                     SubtitleLookback = progress.SubtitleLookback, SupplementsLateTables = plan.ProducesTs && !plan.KeepsSourceTables,
-                    RestoresDvbSubtitle = RestoresDvb
+                    RestoresDvbSubtitle = RestoresSubtitle
                 }.ExportAsync(plan.FrameAccurate!, progress.FrameAccurate,
                     token, check, tables, plan.UseRecoveredProgram, transport,
                     subtitles is null ? null : subtitles.BeginSegmentAt).ConfigureAwait(false);
@@ -105,13 +105,13 @@ internal static class ClipExportExecutor
                 var merged = await Task.Run(() => new TsClipMergeService().MergeAsync(plan.Transport!, progress.Merge, token,
                     plan.AddProgramTables, check, tables, transport,
                     subtitles is null ? null : subtitles.BeginSegment, links is null ? null : links.Joins.Begin,
-                    progress.SubtitleLookback, RestoresDvb), token).ConfigureAwait(false);
+                    progress.SubtitleLookback, RestoresSubtitle), token).ConfigureAwait(false);
                 return merged.RewrittenVideoHeaders > 0 ? ExportModifiers.VideoOrderContinued : ExportModifiers.None;
             default:
                 var range = plan.Transport!.Ranges[0];
                 var start = range.StartPosition;
                 var end = range.EndPosition;
-                if (transport is not null && links is { KeepsDvbSubtitles: true } && HasDvbSubtitles(plan, RestoresDvb, token))
+                if (transport is not null && links is { KeepsDvbSubtitles: true } && HasDvbSubtitles(plan, RestoresSubtitle, token))
                 {
                     // 单段直接封装时同样补写起点的 DVB 字幕，由合并服务写出。
                     var single = new TsClipMergeRequest
@@ -121,7 +121,7 @@ internal static class ClipExportExecutor
                     };
                     await Task.Run(() => new TsClipMergeService().MergeAsync(single, progress.Merge, token, checkSession: check,
                         preparedTables: tables, transport: transport, segmentStarting: subtitles is null ? null : subtitles.BeginSegment,
-                        subtitleLookback: progress.SubtitleLookback, restoresDvbSubtitle: RestoresDvb), token).ConfigureAwait(false);
+                        subtitleLookback: progress.SubtitleLookback, restoresSubtitle: RestoresSubtitle), token).ConfigureAwait(false);
                     break;
                 }
                 subtitles?.BeginSegment(start, 0);
@@ -143,8 +143,8 @@ internal static class ClipExportExecutor
 
     private static bool HasDvbSubtitles(ClipExportPlan plan, Func<int, bool> restores, CancellationToken token)
     {
-        using var subtitles = DvbClipSubtitles.Open(plan.SourcePath, TsPacketLayout.Detect(plan.SourcePath, token), -1, plan.ProgramId,
-            restores, token);
+        using var subtitles = TsClipSubtitles.Open(plan.SourcePath, TsPacketLayout.Detect(plan.SourcePath, token), -1, plan.ProgramId,
+            restores, includesPgs: false, token);
         return subtitles is not null;
     }
 }

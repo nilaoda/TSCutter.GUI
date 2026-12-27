@@ -107,7 +107,7 @@ internal sealed unsafe class DvbSubtitleState
             if (output.Count > count)
                 output.AddRange([0x0F, EndOfDisplaySet, (byte)(id >> 8), (byte)id, 0, 0]);
             // 各页面合起来放不进一个 PES 时，写出能放下的页面。
-            if (output.Count > TsDvbSubtitle.MaximumDataSize)
+            if (output.Count > TsSubtitlePes.MaximumDvbDataSize)
                 output.RemoveRange(count, output.Count - count);
         }
         return output.ToArray();

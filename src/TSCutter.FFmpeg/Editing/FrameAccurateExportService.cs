@@ -338,6 +338,13 @@ internal sealed unsafe partial class FrameAccurateExportService
                     FrameAccurateSupport.Container);
             if (settings.StreamIndices.Any(index => index >= rawInput->nb_streams))
                 throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
+            // 写出的数据流用于封装时，PGS 由封装方补写；这里按其他传输包处理，不解析。
+            if (transport is not null && disc is null)
+            {
+                settings = settings.Snapshot();
+                settings.StreamIndices.RemoveAll(index =>
+                    rawInput->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE);
+            }
             var support = CheckSupport(input, settings.VideoIndex, settings.StreamIndices, settings.Container);
             if (support != FrameAccurateSupport.Supported && !((request.NativeCopyOnly || request.Segments[0].EncodeVideoPatch) && support == FrameAccurateSupport.Encoder))
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, support.ToString(), support);
@@ -2440,7 +2447,7 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     /// <summary>
     /// 能写出的位图字幕：光盘的 DVD 字幕写入 VOB 与 MKV，蓝光 PGS 写入 M2TS 与 MKV；MKV 等文件的 PGS、DVD 与 DVB 字幕写入 MKV，
-    /// DVB 字幕另可写入 TS。
+    /// DVB 字幕另可写入 TS，M2TS 文件的 PGS 可写入 M2TS。
     /// PGS 的显示集合会复用之前的对象，片段起点补写当时的显示状态，见 <see cref="ReadPgsStart"/>。
     /// DVD 字幕每个包是完整的位图与显示时间：光盘按包复制（起点之前开始显示的不输出），文件来源裁剪到选择范围。
     /// </summary>
@@ -2449,16 +2456,17 @@ internal sealed unsafe partial class FrameAccurateExportService
         DiscKind.Dvd => codec == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE && container is "vob" or "mkv",
         DiscKind.BluRay => codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE && container is "m2ts" or "mkv",
         _ => container == "mkv" && codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE or
-            AVCodecID.AV_CODEC_ID_DVB_SUBTITLE
+            AVCodecID.AV_CODEC_ID_DVB_SUBTITLE || container == "m2ts" && codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
     };
 
     /// <summary>
     /// 片段起点的 PGS 显示状态：从起点前 <see cref="SubtitleReadDefaults.LookbackSeconds"/> 秒读到起点，
     /// 重建当时显示的完整显示集合（不解码图形）。回看范围内没有完整状态（没有找到这段字幕的起点）时，
-    /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。
+    /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。<paramref name="keepsDamage"/> 时遇到损坏的显示集合不报错，
+    /// 从其后下一个完整状态重新开始。
     /// </summary>
     private Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadPgsStart(SpliceContext context,
-        IEnumerable<int> streams, long startPts, CancellationToken token)
+        IEnumerable<int> streams, long startPts, bool keepsDamage, CancellationToken token)
     {
         var input = context.Input;
         AVFormatContext* raw = input;
@@ -2510,7 +2518,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                         break;
                     continue;
                 }
-                states[data->stream_index].Read(new ReadOnlySpan<byte>(data->data, data->size));
+                try { states[data->stream_index].Read(new ReadOnlySpan<byte>(data->data, data->size)); }
+                catch (RemuxExportException) when (keepsDamage) { states[data->stream_index] = new PgsSubtitleState(); }
             }
         }
         catch (RemuxExportException exception)
@@ -2523,7 +2532,12 @@ internal sealed unsafe partial class FrameAccurateExportService
                 raw->streams[i]->discard = discards[i];
         }
         foreach (var (index, state) in states)
-            result[index] = (state, state.CreateEpoch(fromBeginning) ?? []);
+        {
+            byte[]? epoch = null;
+            try { epoch = state.CreateEpoch(fromBeginning && !keepsDamage); }
+            catch (RemuxExportException) when (keepsDamage) { }
+            result[index] = (state, epoch ?? []);
+        }
         return result;
     }
 
@@ -2728,8 +2742,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 else
                     lastDts[index] = packet->dts;
             }
-            // DVB 字幕的显示集可能有重叠时间；按源传输包写出时保留原顺序与时间戳。
-            else if (Ts is null || output->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_DVB_SUBTITLE)
+            // DVB 与 PGS 字幕的显示集可能有重叠时间；按源传输包写出时保留原顺序与时间戳。
+            else if (Ts is null || output->streams[index]->codecpar->codec_id is not (AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or
+                         AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE))
                 CheckDts(packet, index, strict, repairCopy: !joined && Ts is null && segmentTrackStarted[index]);
             segmentTrackStarted[index] = true;
             if (Ts is not null)
@@ -3091,7 +3106,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         // 下一片段从上一片段的显示终点继续。
         writer.BeginSegment(plan.StartPts, plan.FirstDts);
         // 蓝光 PGS：起点补写当时的显示状态，片段内的显示集合照常复制并跟踪状态，片段结束时清屏。
-        var pgs = ReadPgsStart(context, settings.StreamIndices, plan.StartPts, token);
+        var pgs = ReadPgsStart(context, settings.StreamIndices, plan.StartPts, writer.Ts is not null, token);
         // 当前显示集合需要复制的 PGS 轨道（源轨道索引）。
         var pgsSetKept = new HashSet<int>();
         foreach (var (index, start) in pgs)
@@ -3265,7 +3280,13 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (plan.EndExclusive != long.MaxValue)
             {
                 foreach (var (index, state) in pgs)
-                    WriteSubtitle(index, state.State.CreateClear(), plan.EndExclusive);
+                {
+                    // 按传输包写出时，下一片段的起点另写状态，清屏提前 1 毫秒，两者的时间不重叠。
+                    if (writer.Ts is null)
+                        WriteSubtitle(index, state.State.CreateClear(), plan.EndExclusive);
+                    else if (state.State.IsVisible)
+                        WriteSubtitle(index, state.State.CreateClear(), plan.EndExclusive - context.Ticks(0.001));
+                }
                 foreach (var state in dvb.Values)
                     state.State.Finish(VideoSeconds(plan.EndExclusive));
             }
@@ -3499,8 +3520,13 @@ internal sealed unsafe partial class FrameAccurateExportService
             var outputIndex = writer.Map.Output[sourceIndex];
             if (writer.Ts is { } transport)
             {
-                transport.InsertPes(rawInput->streams[sourceIndex]->id,
-                    TsDvbSubtitle.CreatePes(bytes, writer.MapTime(sourcePts, videoTimeBase, outputIndex)));
+                var time = writer.MapTime(sourcePts, videoTimeBase, outputIndex);
+                var pid = rawInput->streams[sourceIndex]->id;
+                if (!pgs.ContainsKey(sourceIndex))
+                    transport.InsertPes(pid, TsSubtitlePes.CreateDvb(bytes, time));
+                else
+                    foreach (var pes in TsSubtitlePes.CreatePgs(bytes, time))
+                        transport.InsertPes(pid, pes);
                 return;
             }
             using var replacement = new Packet();
@@ -3623,6 +3649,11 @@ internal sealed unsafe partial class FrameAccurateExportService
                         packet->duration = Math.Min(packet->duration, Rescale(plan.EndExclusive, videoTimeBase, timeBase) - packet->pts);
                     pgsState.State.Read(new ReadOnlySpan<byte>(packet->data, packet->size));
                 }
+                // 按传输包写出时，损坏的字幕与其他包一样原样保留；从下一个完整的显示集合重新跟踪状态。
+                catch (RemuxExportException) when (writer.Ts is not null)
+                {
+                    pgs[packet->stream_index] = (new PgsSubtitleState(), []);
+                }
                 catch (RemuxExportException exception)
                 {
                     throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, exception.Message);
@@ -3633,8 +3664,8 @@ internal sealed unsafe partial class FrameAccurateExportService
             var outputTimeBase = writer.Output->streams[outputIndex]->time_base;
             packet->pts = writer.MapTime(packet->pts, timeBase, outputIndex);
             packet->dts = writer.MapTime(packet->dts, timeBase, outputIndex);
-            // 起点补写的状态写在拼接时刻，其后首个集合的 DTS 可能更早：规则与重封装相同。
-            if (isPgs)
+            // 起点补写的状态写在拼接时刻，其后首个集合的 DTS 可能更早：规则与重封装相同。按传输包写出时保留源时间戳。
+            if (isPgs && writer.Ts is null)
                 (packet->pts, packet->dts) = RemuxExportService.PgsTimestamps(packet->pts, packet->dts, writer.LastDts(outputIndex));
             if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && audioDelay != 0)
             {

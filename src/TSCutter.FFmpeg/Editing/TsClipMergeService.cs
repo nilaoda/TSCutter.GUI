@@ -24,7 +24,7 @@ internal sealed class TsClipMergeService
         CancellationToken cancellationToken = default, bool addProgramTables = false,
         ExportTsCheckSession? checkSession = null, TsProgramTableRecovery? preparedTables = null, Stream? transport = null,
         Action<long, long>? segmentStarting = null, Action<TsClipMergeJoin>? joinStarting = null,
-        IProgress<bool>? subtitleLookback = null, Func<int, bool>? restoresDvbSubtitle = null)
+        IProgress<bool>? subtitleLookback = null, Func<int, bool>? restoresSubtitle = null)
     {
         var sourcePath = Path.GetFullPath(request.SourcePath);
         var outputPath = Path.GetFullPath(request.OutputPath);
@@ -49,7 +49,7 @@ internal sealed class TsClipMergeService
         TsClipMerger merger;
         TsVideoSeamStream? seamOutput = null;
         TsProgramFilterWriter? writer = null;
-        DvbClipSubtitles? subtitles = null;
+        TsClipSubtitles? subtitles = null;
         IReadOnlyList<TsClipMergeSegment> segments = [];
         try
         {
@@ -61,7 +61,7 @@ internal sealed class TsClipMergeService
                 AudioOffset90k = request.AudioOffset90k,
                 AudioDelayProgramId = request.AudioDelayProgramId,
                 JoinStarting = joinStarting,
-                DvbSubtitles = index =>
+                Subtitles = index =>
                 {
                     if (subtitles is null)
                         return null;
@@ -87,9 +87,9 @@ internal sealed class TsClipMergeService
         }
 
         segments = merger.Segments;
-        // 单段保持与源文件逐字节相同；直接封装时可以补写。
+        // 单段保持与源文件逐字节相同；直接封装时可以补写。封装为 MKV 时，PGS 由封装方补写。
         using var openedSubtitles = subtitles = segments.Count > 1 || transport is not null
-            ? DvbClipSubtitles.Open(sourcePath, layout, request.VideoPid, request.ProgramId, restoresDvbSubtitle, cancellationToken) : null;
+            ? TsClipSubtitles.Open(sourcePath, layout, request.VideoPid, request.ProgramId, restoresSubtitle, includesPgs: transport is null, cancellationToken) : null;
         var start = segments[0].StartPosition;
         var tables = addProgramTables && request.ProgramId is null
             ? preparedTables is not null ? preparedTables.GetTables(sourcePath, start)

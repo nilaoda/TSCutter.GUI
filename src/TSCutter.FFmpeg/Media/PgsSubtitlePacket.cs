@@ -28,6 +28,25 @@ internal static class PgsSubtitlePacket
     /// <summary>包以 PCS 开头，即一个显示集合的第一段（Matroska 每包是整个集合，光盘每包是其中一段）。</summary>
     public static bool StartsDisplaySet(ReadOnlySpan<byte> data) => !data.IsEmpty && data[0] == 0x16;
 
+    /// <summary>包以显示集合的结束段（END）结尾。</summary>
+    public static bool EndsDisplaySet(ReadOnlySpan<byte> data)
+    {
+        // 分段长度损坏时改看末尾是不是结束段，不让整个显示集合丢失。
+        var ending = data.EndsWith<byte>([0x80, 0, 0]);
+        while (!data.IsEmpty)
+        {
+            if (data.Length < 3 || data[0] is < 0x14 or > 0x18 and not 0x80)
+                return ending;
+            if (data[0] == 0x80)
+                return true;
+            var length = 3 + BinaryPrimitives.ReadUInt16BigEndian(data[1..]);
+            if (length > data.Length)
+                return ending;
+            data = data[length..];
+        }
+        return false;
+    }
+
     // 部分 Matroska 使用 zlib 压缩字幕包；未启用 zlib 的 FFmpeg 会返回原始压缩数据。
     // 只处理 PGS 的 zlib 封装，不改变其中的 RLE 图形数据。
     public static byte[]? Decompress(ReadOnlySpan<byte> data)
