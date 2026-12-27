@@ -385,6 +385,8 @@ Examples:
   <data name="String.Export.AudioRebuildFailed" xml:space="preserve"><value>The audio rebuild saved in the export settings failed: {0}</value></data>
   <data name="String.Export.SourceChanged" xml:space="preserve"><value>The source changed while it was being exported.</value></data>
   <data name="String.Export.ExportFailed" xml:space="preserve"><value>The export failed: {0}</value></data>
+  <data name="String.Export.UnsafeStart" xml:space="preserve"><value>A clip cannot start at its keyframe: pictures after it may depend on pictures before it, so copying from there could corrupt the video. Choose another start, or use --frame-accurate if the video supports it.</value></data>
+  <data name="String.Export.UsableStarts" xml:space="preserve"><value>Nearby keyframes that can be used as the start: {0}</value></data>
   <data name="String.Export.SourceMismatch" xml:space="preserve"><value>The source does not match the one saved in the project or clip point file: {0}</value></data>
   <data name="String.Export.SourceRelocated" xml:space="preserve"><value>Source {0} was found in the project folder: {1}</value></data>
   <data name="String.Export.SourceMissing" xml:space="preserve"><value>A project source file is missing: {0}. Put it next to the project file or at its saved location.</value></data>

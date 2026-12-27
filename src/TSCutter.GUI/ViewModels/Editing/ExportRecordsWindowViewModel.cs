@@ -72,6 +72,8 @@ public sealed class ExportRecordView
             tags.Add(new(strings.String_Export_Tag_ChannelMerge));
         if (modifiers.HasFlag(ExportModifiers.VideoOrderContinued))
             tags.Add(new(strings.String_Export_Tag_VideoOrderContinued));
+        if (modifiers.HasFlag(ExportModifiers.StartKeyframeRewritten))
+            tags.Add(new(strings.String_Export_Tag_StartKeyframeRewritten));
         if (modifiers.HasFlag(ExportModifiers.StartTimeZeroed))
             tags.Add(new(strings.String_Export_Tag_StartTimeZeroed));
         if (modifiers.HasFlag(ExportModifiers.NullPacketsRemoved))

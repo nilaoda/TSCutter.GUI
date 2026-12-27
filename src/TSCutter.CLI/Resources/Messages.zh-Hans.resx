@@ -385,6 +385,8 @@
   <data name="String.Export.AudioRebuildFailed" xml:space="preserve"><value>导出设置中的音轨重建失败：{0}</value></data>
   <data name="String.Export.SourceChanged" xml:space="preserve"><value>来源在导出过程中发生了变化。</value></data>
   <data name="String.Export.ExportFailed" xml:space="preserve"><value>导出失败：{0}</value></data>
+  <data name="String.Export.UnsafeStart" xml:space="preserve"><value>片段不能从所选的关键帧开始：其后的画面可能依赖它之前的画面，直接复制可能出现花屏。请换一个起点；视频支持智能剪辑时也可以改用 --frame-accurate。</value></data>
+  <data name="String.Export.UsableStarts" xml:space="preserve"><value>附近可以作为起点的关键帧：{0}</value></data>
   <data name="String.Export.SourceMismatch" xml:space="preserve"><value>来源与工程或剪辑点文件中保存的不一致：{0}</value></data>
   <data name="String.Export.SourceRelocated" xml:space="preserve"><value>来源 {0} 改用工程文件夹中的：{1}</value></data>
   <data name="String.Export.SourceMissing" xml:space="preserve"><value>缺少工程的来源文件：{0}。请放在工程文件旁边或原保存位置。</value></data>

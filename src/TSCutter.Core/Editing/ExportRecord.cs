@@ -58,7 +58,9 @@ public enum ExportModifiers
     /// <summary>为音轨或字幕轨写入了指定的语言。</summary>
     AudioLanguageSet = 2048,
     /// <summary>合并时改写了后续片段的视频帧头，使画面编号接续；画面数据没有重新编码。</summary>
-    VideoOrderContinued = 4096
+    VideoOrderContinued = 4096,
+    /// <summary>从开放 GOP 的关键帧开始剪辑时改写了起点及其后的视频帧头，使它可以独立解码；画面数据没有重新编码。</summary>
+    StartKeyframeRewritten = 8192
 }
 
 public enum TsExportCheckState

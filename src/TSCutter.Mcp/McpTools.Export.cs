@@ -497,6 +497,11 @@ internal static partial class McpTools
         {
             RemuxExportError.SourceChanged => "The source changed while it was being exported.",
             RemuxExportError.SameFile => "The output must be a different file from the input.",
+            RemuxExportError.UnsafeGop => "A clip cannot start at its keyframe: pictures after it may depend on pictures before it, " +
+                                          "so copying from there could corrupt the video. Choose another start, or use frame precision " +
+                                          "if media_info reports it is available." + (remux.UsableStarts.Count == 0 ? ""
+                                              : " Nearby keyframes that can be used as the start: " +
+                                                string.Join(" / ", remux.UsableStarts.Select(TsCheckEvent.FormatTime))),
             _ => $"The export failed: {$"{remux.Code}: {remux.Message}".TrimEnd(' ', ':')}"
         },
         TsClipMergeException merge => merge.Code switch

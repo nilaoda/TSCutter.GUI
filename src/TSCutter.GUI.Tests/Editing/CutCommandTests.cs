@@ -481,6 +481,21 @@ public sealed class CutCommandTests : IDisposable
         }
     }
 
+    [NativeMediaFact("remux")]
+    public async Task UnusableStartsAreExplainedWithNearbyKeyframes()
+    {
+        var pyramid = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "open-gop-h264-pyramid.mkv");
+        var source = Out("damaged.mkv");
+        RemuxExportServiceTests.ClearReference(pyramid, source, 12);
+        var result = await RunAsync(["cut", source, "-o", Out("start.mkv"), "--range", "2:4"]);
+        Assert.Equal(3, result.ExitCode);
+        Assert.Contains("--frame-accurate", result.Error);
+        Assert.Contains("0:00:00.000", result.Error);
+        Assert.DoesNotContain("UnsafeGop", result.Error);
+        Assert.False(File.Exists(Out("start.mkv")));
+        Assert.Equal(0, (await RunAsync(["cut", pyramid, "-o", Out("start.mkv"), "--range", "2:4"])).ExitCode);
+    }
+
     // AAC 每个 PES 的帧数不同，任意接缝处的音频都不能与上一段重叠，否则 MP4 无法写出。
     [NativeMediaTheory("frameaccurate")]
     [InlineData("--remove", "2:4")]
