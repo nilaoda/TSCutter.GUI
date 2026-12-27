@@ -142,6 +142,115 @@ public sealed class H264FieldPairWriterTests
     }
 
     /// <summary>
+    /// MKV 只存显示时间。一场一个样本且有重排序时，解码时间按帧推算：逐场递增，不晚于显示时间，与 MP4 中记录的相同；
+    /// 导出后画面间隔均匀。两场同在一个样本时沿用解复用器推算的结果。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { FieldCoded })]
+    [InlineData("mp4", false)]
+    [InlineData("mkv", false)]
+    [InlineData("mp4", true)]
+    [InlineData("mkv", true)]
+    public async Task ReorderedFieldsInMatroskaKeepTheirTimes(string container, bool joined)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Path.Combine(directory.Path, "fields.mkv");
+        var reference = Path.Combine(directory.Path, "fields.mp4");
+        var output = Path.Combine(directory.Path, "out." + container);
+        // 从第二组起，每 5 帧中的第一帧推迟两帧显示，它之后的两帧先显示。
+        static int Display(int frame) => frame + (frame < 5 ? 1 : (frame % 5) switch { 0 => 3, 1 or 2 => 0, _ => 1 });
+        foreach (var path in new[] { source, reference })
+            WriteFieldSamples(Fixture(FieldCoded), path, joined: joined, display: Display, reorder: 1);
+        var expected = Samples(reference);
+        var origin = expected[0].Pts;
+        var actual = Samples(source);
+        Assert.Equal(joined ? 75 : 150, actual.Count);
+        Assert.Equal(expected.Select(sample => Math.Round(sample.Pts - origin, 3)), actual.Select(sample => Math.Round(sample.Pts - actual[0].Pts, 3)));
+        // 开头一帧之前没有画面可以推算。
+        var skipped = joined ? 1 : 2;
+        Assert.Equal(expected.Skip(skipped).Select(sample => Math.Round(sample.Dts - origin, 3)),
+            actual.Skip(skipped).Select(sample => Math.Round(sample.Dts - actual[0].Pts, 3)));
+
+        await MuxAsync(source, output, container);
+        CheckTimes(75);
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(output, [new(source, 0, 52 * 0.04, new RemuxExportSettings
+        {
+            Container = container, ReferenceVideoIndex = 0, TimelineOriginSeconds = actual[0].Pts, StreamIndices = [0]
+        })]));
+        CheckTimes(53);
+
+        void CheckTimes(int frames)
+        {
+            Assert.Equal(Slices(source).Take(frames * 2), Slices(output));
+            var samples = Samples(output);
+            Assert.Equal(frames, samples.Count);
+            Assert.Equal(Enumerable.Range(0, frames).Select(Display), samples.Select(sample => (int)Math.Round((sample.Pts - samples[0].Pts) / 0.04) + 1));
+            var times = samples.Select(sample => sample.Pts).Order().ToArray();
+            Assert.All(times.Zip(times.Skip(1)), pair => Assert.Equal(0.04, pair.Second - pair.First, 6));
+            if (container == "mp4")
+                Assert.All(samples.Zip(samples.Skip(1)), pair => Assert.Equal(0.04, pair.Second.Dts - pair.First.Dts, 6));
+            File.Delete(output);
+        }
+    }
+
+    /// <summary>
+    /// MKV 从开放 GOP 开始时，首个关键帧之后的画面先显示，而开头几帧没有解码时间：混流按后面已知的解码时间回推，
+    /// 不会因为估算偏晚而报时间戳倒退，画面时间不变。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("open-gop.ts", "mp4")]
+    [InlineData("open-gop.ts", "mkv")]
+    [InlineData("hevc-cra.ts", "mp4")]
+    [InlineData("hevc-cra.ts", "mkv")]
+    public async Task MatroskaStartingWithAnOpenGopIsMuxed(string name, string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var source = Path.Combine(directory.Path, "open.mkv");
+        var output = Path.Combine(directory.Path, "out." + container);
+        WriteFromSecondKeyFrame(Fixture(name), source);
+        var expected = Samples(source);
+        Assert.Contains(expected, sample => sample.Pts < expected[0].Pts);
+        var media = await new MediaMuxService().ProbeAsync(source);
+        await new MediaMuxService().ExportAsync(new(output, container, [.. media.Streams.Select(stream =>
+            new MediaMuxTrack(media, stream, "eng", "", 0, true, false))]));
+        var actual = Samples(output);
+        Assert.Equal(expected.Count, actual.Count);
+        Assert.All(expected.Zip(actual), pair => Assert.Equal(pair.First.Pts - expected[0].Pts, pair.Second.Pts - actual[0].Pts, 0.0011));
+        // MP4 按解码时间的间隔记录每帧时长，间隔均匀才是恒定帧率。
+        if (container == "mp4")
+            Assert.All(actual.Zip(actual.Skip(1)), pair => Assert.Equal(0.04, pair.Second.Dts - pair.First.Dts, 0.0011));
+    }
+
+    /// <summary>同一个 MKV 有两条视频轨时，后一条的开头几包可能在推算前一条时已经读过，两条的解码时间都要正确。</summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("open-gop.ts")]
+    [InlineData("hevc-cra.ts")]
+    public async Task EveryVideoTrackOfAMatroskaFileIsMuxed(string name)
+    {
+        using var directory = new TemporaryDirectory();
+        var first = Path.Combine(directory.Path, "first.mkv");
+        var second = Path.Combine(directory.Path, "second.mkv");
+        var both = Path.Combine(directory.Path, "both.mkv");
+        var output = Path.Combine(directory.Path, "out.mp4");
+        WriteFromSecondKeyFrame(Fixture(name), first);
+        File.Copy(first, second);
+        var service = new MediaMuxService();
+        MediaMuxSource[] sources = [await service.ProbeAsync(first), await service.ProbeAsync(second)];
+        await service.ExportAsync(new(both, "mkv", [.. sources.Select(media => new MediaMuxTrack(media,
+            media.Streams.First(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO), "eng", "", 0, true, false))]));
+        var source = await service.ProbeAsync(both);
+        await service.ExportAsync(new(output, "mp4", [.. source.Streams.Select(stream =>
+            new MediaMuxTrack(source, stream, "eng", "", 0, true, false))]));
+        for (var track = 0; track < 2; track++)
+        {
+            var expected = Samples(both, track);
+            var actual = Samples(output, track);
+            Assert.Equal(expected.Count, actual.Count);
+            Assert.All(expected.Zip(actual), pair => Assert.Equal(pair.First.Pts - expected[0].Pts, pair.Second.Pts - actual[0].Pts, 0.0011));
+            Assert.All(actual.Zip(actual.Skip(1)), pair => Assert.Equal(0.04, pair.Second.Dts - pair.First.Dts, 0.0011));
+        }
+    }
+
+    /// <summary>
     /// 两场同在一个样本、除开头外只有普通 I 帧（开放 GOP 的广播录像导出成 MP4、MKV 后就是这样）：智能剪辑仍能在 I 帧处衔接，
     /// I 帧的第二场是 P 切片，不影响判断；重新导出后画面与顺序不变。
     /// </summary>
@@ -339,10 +448,11 @@ public sealed class H264FieldPairWriterTests
     /// <summary>
     /// 把每个包（一场）按 20 毫秒的间隔写成一个样本；给出 <paramref name="leading"/> 时先写它开头的若干包，参数集也取自它。
     /// <paramref name="joined"/> 为 true 时经 <see cref="H264FieldPairWriter"/> 写出；<paramref name="convert"/> 改写每个包的数据；
-    /// <paramref name="display"/> 由帧的解码序号给出显示序号，不给时两者相同。
+    /// <paramref name="display"/> 由帧的解码序号给出显示序号，不给时两者相同；<paramref name="reorder"/> 是参数集声明的重排序深度。
     /// </summary>
     private static unsafe void WriteFieldSamples(string source, string target, string? leading = null, int leadingCount = 0,
-        bool joined = false, Func<byte[], byte[]>? convert = null, Func<int, int>? display = null)
+        bool joined = false, Func<byte[], byte[]>? convert = null, Func<int, int>? display = null,
+        int reorder = 0)
     {
         using var first = FormatContext.OpenInputUrl(leading ?? source);
         first.LoadStreamInfo();
@@ -354,6 +464,12 @@ public sealed class H264FieldPairWriterTests
             var stream = FF.avformat_new_stream(output, null);
             FFmpegException.Check(FF.avcodec_parameters_copy(stream->codecpar, video->codecpar));
             stream->codecpar->codec_tag = 0;
+            if (reorder > 0)
+            {
+                convert ??= DeclareReorder;
+                HevcMp4PacketConverter.SetExtradata(stream->codecpar,
+                    DeclareReorder(new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size).ToArray()));
+            }
             var milliseconds = new AVRational { num = 1, den = 1000 };
             stream->time_base = milliseconds;
             // MKV 按帧率写默认时长，读取时即为每个样本的时长。
@@ -376,6 +492,9 @@ public sealed class H264FieldPairWriterTests
                     Write(packet);
             writer.Flush();
             FFmpegException.Check(FF.av_write_trailer(output));
+
+            byte[] DeclareReorder(byte[] data) => [.. VideoBitstream.SplitNals(data, 0).SelectMany(range =>
+                (byte[])[0, 0, 0, 1, .. H264Splice.WithReorderDepth(data[range], reorder)])];
 
             void Write(AVPacket* raw)
             {
@@ -406,13 +525,66 @@ public sealed class H264FieldPairWriterTests
         }
     }
 
+    /// <summary>从第二个视频关键帧所在的位置开始复制视频和音频，时间减去该关键帧的解码时间，并留出一段音频的提前量。</summary>
+    private static unsafe void WriteFromSecondKeyFrame(string source, string target)
+    {
+        using var input = FormatContext.OpenInputUrl(source);
+        input.LoadStreamInfo();
+        AVStream* video = input.GetVideoStream();
+        AVStream* audio = input.GetAudioStream();
+        AVFormatContext* output = null;
+        FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, null!, target));
+        try
+        {
+            foreach (var stream in input.Streams)
+            {
+                if (stream.Index != video->index && stream.Index != audio->index)
+                    continue;
+                AVStream* from = stream;
+                var copy = FF.avformat_new_stream(output, null);
+                FFmpegException.Check(FF.avcodec_parameters_copy(copy->codecpar, from->codecpar));
+                copy->codecpar->codec_tag = 0;
+                copy->time_base = from->time_base;
+                copy->avg_frame_rate = from->avg_frame_rate;
+            }
+            FFmpegException.Check(FF.avio_open2(&output->pb, target, 2, null, null));
+            FFmpegException.Check(FF.avformat_write_header(output, null));
+            var keys = 0;
+            var origin = 0L;
+            foreach (var packet in input.ReadPackets())
+            {
+                AVPacket* raw = packet;
+                if (raw->stream_index != video->index && raw->stream_index != audio->index)
+                    continue;
+                if (raw->stream_index == video->index && (raw->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0 && ++keys == 2)
+                    origin = raw->dts - video->time_base.den / video->time_base.num;
+                if (keys < 2)
+                    continue;
+                var stream = output->streams[raw->stream_index == video->index ^ video->index > audio->index ? 0 : 1];
+                AVStream* from = input.Streams[raw->stream_index];
+                raw->pts = MediaTime.Rescale(raw->pts - origin, from->time_base, stream->time_base);
+                raw->dts = MediaTime.Rescale(raw->dts - origin, from->time_base, stream->time_base);
+                raw->duration = MediaTime.Rescale(raw->duration, from->time_base, stream->time_base);
+                raw->stream_index = stream->index;
+                raw->pos = -1;
+                FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+            }
+            FFmpegException.Check(FF.av_write_trailer(output));
+        }
+        finally
+        {
+            FF.avio_closep(&output->pb);
+            FF.avformat_free_context(output);
+        }
+    }
+
     private sealed record Sample(double Pts, double Dts, double Duration, bool Key);
 
-    private static unsafe List<Sample> Samples(string path)
+    private static unsafe List<Sample> Samples(string path, int? track = null)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();
-        AVStream* stream = input.GetVideoStream();
+        AVStream* stream = track is { } index ? input.Streams[index] : input.GetVideoStream();
         var unit = stream->time_base.num / (double)stream->time_base.den;
         var result = new List<Sample>();
         foreach (var packet in input.ReadPackets())
