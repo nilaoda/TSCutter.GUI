@@ -9,7 +9,7 @@ namespace TSCutter.GUI.Tests.Preview;
 
 /// <summary>
 /// 主预览的逐帧缓存与顺序续解：前进、后退（跨过关键帧）、关键帧导航穿插其中时，
-/// 每一步的 PTS 与像素都与不缓存的实例完全一致；连续后退和前进确实命中缓存。
+/// 每一步的 PTS 与像素都与不缓存的实例完全一致；连续后退和前进确实命中缓存，之后往后跳不漏关键帧。
 /// </summary>
 [Collection("Avalonia UI")]
 public sealed class StepFrameCacheTests
@@ -98,6 +98,76 @@ public sealed class StepFrameCacheTests
         }, CancellationToken.None);
     }
 
+    /// <summary>
+    /// 停在任何一帧再往后跳，都到它之后的第一个关键帧。解码器会提前读包，靠近下一个关键帧时已经读过它；
+    /// 直接定位、前进一帧和后退一帧（画面取自缓存）到达的结果相同。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("h264.ts")]
+    [InlineData("h264.mp4")]
+    [InlineData("h264.mkv")]
+    [InlineData("hevc-cra.ts")]
+    [InlineData("mpeg2.ts")]
+    [InlineData("field-pair-pes.ts")]
+    [InlineData("prores-timecode.mov")]
+    public async Task NextKeyFrameIsNotSkippedAfterStepping(string name)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), name);
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var video = new VideoInstance(source) { IsMainPreview = true };
+            await video.InitVideoAsync();
+            var keys = new List<long> { Release(await video.DecodeNextFrameAsync()) };
+            while (keys.Count < 3)
+                keys.Add(Release(await video.DecodeNextFrameAsync()));
+            Assert.True(keys[0] < keys[1] && keys[1] < keys[2]);
+            var frames = new List<long> { Release(await video.DecodeKeyFrameAtPtsAsync(keys[0])) };
+            while (frames[^1] < keys[1])
+                frames.Add(Release(await video.DecodeAdjacentFrameAsync(frames[^1], 1)));
+            Assert.Equal(keys[1], frames[^1]);
+            for (var index = 0; index < frames.Count; index++)
+            {
+                var expected = index == frames.Count - 1 ? keys[2] : keys[1];
+                Release(await video.DecodeFrameFromPtsAsync(frames[index]));
+                Assert.Equal(expected, Release(await video.DecodeNextFrameAsync()));
+                foreach (var direction in new[] { 1, -1 })
+                {
+                    if (index - direction < 0 || index - direction >= frames.Count)
+                        continue;
+                    var neighbor = Release(await video.DecodeFrameFromPtsAsync(frames[index - direction]));
+                    Assert.Equal(frames[index], Release(await video.DecodeAdjacentFrameAsync(neighbor, direction)));
+                    Assert.Equal(expected, Release(await video.DecodeNextFrameAsync()));
+                }
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    /// <summary>每帧都是关键帧时连续前进：关键包记录不超过上限，之后往后跳仍到紧接着的关键帧。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task KeyPacketRecordStaysBoundedWhileStepping()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "prores-timecode.mov");
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var video = new VideoInstance(source) { IsMainPreview = true };
+            await video.InitVideoAsync();
+            var frames = new List<long> { Release(await video.DecodeNextFrameAsync()) };
+            var largest = 0;
+            while (frames.Count < VideoInstance.StepKeyPacketLimit + 30)
+            {
+                frames.Add(Release(await video.DecodeAdjacentFrameAsync(frames[^1], 1)));
+                largest = Math.Max(largest, video.StepKeyPacketCount);
+            }
+            Assert.Equal(VideoInstance.StepKeyPacketLimit, largest);
+            var next = Release(await video.DecodeNextFrameAsync());
+            Assert.Equal(frames[^1] + (frames[^1] - frames[^2]), next);
+            return true;
+        }, CancellationToken.None);
+    }
+
     private static long Record(List<string> steps, DecodeResult? result)
     {
         Assert.NotNull(result);
@@ -108,6 +178,15 @@ public sealed class StepFrameCacheTests
         result.BitmapLease?.Dispose();
         if (result.BitmapLease is null)
             result.Bitmap.Dispose();
+        return result.FramePts;
+    }
+
+    private static long Release(DecodeResult? result)
+    {
+        Assert.NotNull(result);
+        result.BitmapLease?.Dispose();
+        if (result.BitmapLease is null)
+            result.Bitmap?.Dispose();
         return result.FramePts;
     }
 }
