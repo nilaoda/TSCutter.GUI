@@ -49,6 +49,9 @@ public sealed class TsClipMergeOptions
     /// </summary>
     public Action<long, long>? SegmentStarting { get; init; }
 
+    /// <summary>在 <see cref="SegmentStarting"/> 之后调用，参数为区间序号，返回该区间的 DVB 字幕；null 表示原样复制。</summary>
+    public Func<int, TsClipMergeDvbSubtitles?>? DvbSubtitles { get; init; }
+
     /// <summary>在写入第二个及之后的区间之前调用，给出接缝处各轨道在输出中的位置；没有视频时不调用。</summary>
     public Action<TsClipMergeJoin>? JoinStarting { get; init; }
 }
@@ -319,7 +322,8 @@ public sealed class TsClipMerger
         uint lastArrivalPermissions = 0;
         var hasArrivalTimestamp = false;
         long writtenBytes = 0;
-        var audioBoundary = new TsClipMergeAudioBoundary(ranges.Count > 1 ? audioPids : [], _options.VideoPid);
+        var insertedPackets = programTables is not null;
+        var pesBoundary = new TsClipMergePesBoundary(ranges.Count > 1 ? audioPids : [], _options.VideoPid);
         try
         {
             if (programTables is not null)
@@ -386,6 +390,31 @@ public sealed class TsClipMerger
                         hasArrivalTimestamp |= layout.IsM2ts;
                     }
                 }
+                var subtitles = _options.DvbSubtitles?.Invoke(rangeIndex);
+                if (subtitles is { Start.Count: > 0 })
+                {
+                    if (layout.IsM2ts && !hasArrivalTimestamp)
+                    {
+                        // 首个区间沿用起点包的到达时间。
+                        source.Position = range.StartPosition;
+                        await source.ReadExactlyAsync(buffer.AsMemory(0, layout.PrefixSize), cancellationToken).ConfigureAwait(false);
+                        var arrival = BinaryPrimitives.ReadUInt32BigEndian(buffer);
+                        lastArrivalTimestamp = arrival & (1u << 30) - 1;
+                        lastArrivalPermissions = arrival & ~((1u << 30) - 1);
+                        hasArrivalTimestamp = true;
+                    }
+                    foreach (var subtitle in subtitles.Start)
+                    {
+                        var inserted = CreateInsertedPackets(subtitle.Pid, TsDvbSubtitle.CreatePes(subtitle.Data, subtitle.Pts + correction),
+                            layout, lastPayloadContinuity, ref lastArrivalTimestamp, lastArrivalPermissions);
+                        await output.WriteAsync(inserted, range.StartPosition, cancellationToken).ConfigureAwait(false);
+                        writtenBytes += inserted.Length;
+                        insertedPackets = true;
+                    }
+                }
+                // 起点之前开始的字幕已完整补写，起点处余下的部分不写出；终点处不完整的补齐。
+                pesBoundary.Include(subtitles?.Pids ?? [], _options.VideoPid);
+                var endedSubtitles = new HashSet<int>();
                 var timeline = new TsClipMergeTimeline();
                 timeline.Reset(previousTimeline.Pid);
                 for (var index = 0; index < audioTimelines.Length; index++)
@@ -396,11 +425,11 @@ public sealed class TsClipMerger
                 // 只在切点后局部读取缺少的音频续包，不延长所选视频，也不复制后续新 PES。
                 var scanEnd = range.EndPosition + Math.Min(_sourceLength - range.EndPosition, MaximumScanBytes);
                 scanEnd -= (scanEnd - range.EndPosition) % stride;
-                audioBoundary.BeginSegment();
+                pesBoundary.BeginSegment();
                 long arrivalCorrection = 0;
                 var firstArrival = true;
 
-                while (position < range.EndPosition || audioBoundary.HasPending && position < scanEnd)
+                while (position < range.EndPosition || pesBoundary.HasPending && position < scanEnd)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var inRange = position < range.EndPosition;
@@ -422,10 +451,11 @@ public sealed class TsClipMerger
                                 throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged, gapStart);
                             break;
                         }
-                        if (chunkStart + offset >= range.EndPosition && !audioBoundary.HasPending)
+                        if (chunkStart + offset >= range.EndPosition && !pesBoundary.HasPending)
                             break;
                         audioFrames.RewriteHead(layout.GetPacketBody(buffer.AsSpan(), offset), chunkStart + offset);
-                        if (!audioBoundary.KeepPacket(layout.GetPacketBody(buffer.AsSpan(), offset),
+                        if (subtitles?.IsAfterEnd(layout.GetPacketBody(buffer.AsSpan(), offset), endedSubtitles) == true ||
+                            !pesBoundary.KeepPacket(layout.GetPacketBody(buffer.AsSpan(), offset),
                                 chunkStart + offset >= range.EndPosition))
                             continue;
                         TsSplitPesHeader splitHeader = default;
@@ -472,7 +502,7 @@ public sealed class TsClipMerger
                         // 每个后续片段对各 PID 只计算一次固定 CC 偏移。这样既能消除人为
                         // 剪切产生的接缝跳号，又会完整保留片段内部原有的跳号、重复包和 TEI。
                         rewrittenContinuityCount += RewriteContinuity(
-                            packet, rangeIndex + (programTables is null ? 0 : 1), segmentContinuityOffsets, lastPayloadContinuity);
+                            packet, rangeIndex + (insertedPackets ? 1 : 0), segmentContinuityOffsets, lastPayloadContinuity);
                         if (layout.IsM2ts)
                         {
                             var header = buffer.AsSpan(offset, layout.PrefixSize);
@@ -523,7 +553,7 @@ public sealed class TsClipMerger
                 {
                     if (lastPayloadContinuity[tail.Pid] < 0)
                         continue;
-                    var suffix = CreateAudioTail(tail.Pid, tail.Data, layout, lastPayloadContinuity,
+                    var suffix = CreateInsertedPackets(tail.Pid, tail.Data, layout, lastPayloadContinuity,
                         ref lastArrivalTimestamp, lastArrivalPermissions);
                     await output.WriteAsync(suffix, range.EndPosition, cancellationToken).ConfigureAwait(false);
                     writtenBytes += suffix.Length;
@@ -566,8 +596,8 @@ public sealed class TsClipMerger
         }
     }
 
-    /// <summary>把片尾补齐的音频帧打包成新包，CC 与 ATS 接续该 PID 和输出的上一包。</summary>
-    private static byte[] CreateAudioTail(int pid, byte[] data, TsPacketLayout layout, int[] lastPayloadContinuity,
+    /// <summary>把片尾补齐的音频帧或补写的 PES 打包成新包，CC 与 ATS 接续该 PID 和输出的上一包。</summary>
+    private static byte[] CreateInsertedPackets(int pid, byte[] data, TsPacketLayout layout, int[] lastPayloadContinuity,
         ref uint lastArrivalTimestamp, uint lastArrivalPermissions)
     {
         var stride = layout.PacketSize;

@@ -4,20 +4,26 @@ using TSCutter.Core.TransportStream.Packets;
 
 namespace TSCutter.Core.Editing;
 
-// 视频切点可能落在音频 PES 中间。丢弃片头无头续包，仅在片尾补齐已开始且长度明确的 PES。
+// 视频切点可能落在音频或 DVB 字幕的 PES 中间。丢弃片头无头续包，仅在片尾补齐已开始且长度明确的 PES。
 // 不缓存音频载荷，也不修复片段内部原有的丢包、TEI 或错误长度。
-public sealed class TsClipMergeAudioBoundary
+public sealed class TsClipMergePesBoundary
 {
-    private readonly AudioState?[] lookup = new AudioState?[8192];
-    private readonly List<AudioState> states = [];
+    private readonly PesState?[] lookup = new PesState?[8192];
+    private readonly List<PesState> states = [];
 
-    public TsClipMergeAudioBoundary(IReadOnlyList<int> audioPids, int videoPid)
+    public TsClipMergePesBoundary(IReadOnlyList<int> audioPids, int videoPid)
     {
-        foreach (var pid in audioPids)
+        Include(audioPids, videoPid);
+    }
+
+    /// <summary>同样处理这些 PID；已登记的不变。</summary>
+    public void Include(IReadOnlyCollection<int> pids, int videoPid)
+    {
+        foreach (var pid in pids)
         {
             if (pid is < 0 or >= 8192 || pid == videoPid || lookup[pid] is not null)
                 continue;
-            var state = new AudioState();
+            var state = new PesState();
             lookup[pid] = state;
             states.Add(state);
         }
@@ -55,7 +61,7 @@ public sealed class TsClipMergeAudioBoundary
         // 重复的首包也可能落在切点后，必须先识别重复，不能误认为遇到了下一 PES。
         if (state.Started && info.ContinuityCounter == state.LastContinuity && packet.SequenceEqual(state.Previous))
             return true;
-        // 越过视频终点后不引入新的音频 PES；遇到新头仍未补齐，说明源流本身已经残缺。
+        // 越过视频终点后不引入新的 PES；遇到新头仍未补齐，说明源流本身已经残缺。
         if (beyondEnd && (info.PayloadStart || !state.HasPending))
         {
             state.Reliable = false;
@@ -94,7 +100,7 @@ public sealed class TsClipMergeAudioBoundary
         return true;
     }
 
-    private sealed class AudioState
+    private sealed class PesState
     {
         public bool Started;
         public bool Reliable;

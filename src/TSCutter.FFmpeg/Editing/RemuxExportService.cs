@@ -74,7 +74,7 @@ internal sealed unsafe class RemuxExportService
         };
     }).ToArray();
 
-    /// <summary>文字字幕与 DVD 字幕按显示时长裁剪，需要回看。PGS 单独补齐起点的显示状态，DVB 字幕按包复制，都不用这项设置。</summary>
+    /// <summary>文字字幕与 DVD 字幕按显示时长裁剪，需要回看。PGS 与 DVB 字幕单独补齐起点的显示状态，不用这项设置。</summary>
     private static bool UsesSubtitleSeek(AVCodecParameters* parameters) =>
         parameters->codec_type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
         parameters->codec_id != AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE && !IsDvbSubtitle(parameters->codec_id);
@@ -150,12 +150,13 @@ internal sealed unsafe class RemuxExportService
 
     private static bool IsDvbSubtitle(AVCodecID codec) => codec is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT;
 
-    // MKV 的 PGS 会补齐起点显示状态；其他位图格式仍需独立处理其显示集合。
+    // PGS 与 DVB 字幕会补齐起点的显示状态；图文电视按包复制，只写入 TS。
     private static bool SupportsSubtitle(string container, AVCodecID codec) => container == "ts" ? IsDvbSubtitle(codec) :
         (codec is AVCodecID.AV_CODEC_ID_MOV_TEXT or AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA or
             AVCodecID.AV_CODEC_ID_SUBRIP or AVCodecID.AV_CODEC_ID_TEXT or AVCodecID.AV_CODEC_ID_WEBVTT ||
         container is "mkv" or "vob" or "m2ts" &&
-        codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
+        codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE ||
+        container == "mkv" && codec == AVCodecID.AV_CODEC_ID_DVB_SUBTITLE);
 
     private static ExportModifiers Export(RemuxExportRequest request, IProgress<RemuxExportProgress>? progress,
         CancellationToken token, ExportTsCheckSession? checkSession = null, JoinerTranscodeService? normalizer = null,
@@ -298,6 +299,7 @@ internal sealed unsafe class RemuxExportService
             // 只有一段时没有接缝，视频包不需要解析。
             var seams = first.Streams.Select(index => prepared.Count > 1 && first.Input.Streams[index] is { IsAttachedPicture: false, Codecpar: { } codec }
                 ? VideoSeamRewriter.Create(codec.CodecId) : null).ToArray();
+            var dvbStates = new DvbSubtitleState?[first.Streams.Length];
             for (var segmentIndex = 0; segmentIndex < prepared.Count; segmentIndex++)
             {
                 var item = prepared[segmentIndex];
@@ -308,7 +310,7 @@ internal sealed unsafe class RemuxExportService
                 using var notice = SubtitleLookbackNotice.Begin(item.Streams.Any(index =>
                     item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE) ? lookback : null);
                 // 相邻两段的起点都改写时编号不同；避开编码器常用的 0 和 1。
-                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, seams, muxer, writer, 2 + segmentIndex % 2, token, (time, size) =>
+                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, dvbStates, converters, seams, muxer, writer, 2 + segmentIndex % 2, token, (time, size) =>
                 {
                     if (time > 0)
                         notice?.Dispose();
@@ -1232,11 +1234,13 @@ internal sealed unsafe class RemuxExportService
     }
 
     private static double CopyPackets(AVFormatContext* output, PreparedSegment item, double offset, long[] lastDts,
-        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, IVideoPacketConverter?[] converters, VideoSeamRewriter?[] seams, TransportStreamMuxer? muxer,
+        bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, DvbSubtitleState?[] dvbStates,
+        IVideoPacketConverter?[] converters, VideoSeamRewriter?[] seams, TransportStreamMuxer? muxer,
         H264FieldPairWriter writer, int idrPicId,
         CancellationToken token, Action<double, int> report, JoinerTranscodeService? normalizer)
     {
         var pgs = ReadPgsPreroll(item, token);
+        var dvb = ReadDvbPreroll(item, token);
         var timeline = item.Segment.Settings.Disc is { Kind: DiscKind.BluRay } disc ? disc.CreateTimeline() : null;
         var activeSegment = timeline?.FindByRelativeTime((long)Math.Round(item.Start * 90_000));
         AVFormatContext* source = item.Input;
@@ -1304,7 +1308,14 @@ internal sealed unsafe class RemuxExportService
             if (item.RewriteStart[i])
                 startRewriters[i] = new H264StartRewriter(rawInput->streams[item.Streams[i]]->codecpar, idrPicId);
         foreach (var (streamIndex, preroll) in pgs)
-            WritePgsPacket(output, map[streamIndex], preroll.Epoch, offset, lastDts);
+            WriteSubtitlePacket(output, muxer, map[streamIndex], preroll.Epoch, offset, lastDts);
+        foreach (var (streamIndex, start) in dvb)
+        {
+            var slot = map[streamIndex];
+            if (!start.Covered)
+                WriteSubtitlePacket(output, muxer, slot, start.State.CreateStart(item.Start, dvbStates[slot]), offset, lastDts);
+            dvbStates[slot] = start.State;
+        }
         // 各轨道独立确认终点；在读取下一包之前判断是否结束，避免 continue 绕过退出判断。
         using var packets = input.ReadPackets().GetEnumerator();
         while (remainingStreams > 0 && packets.MoveNext())
@@ -1323,7 +1334,7 @@ internal sealed unsafe class RemuxExportService
                         if (transition < item.End)
                             foreach (var subtitleIndex in pgs.Keys.ToArray())
                             {
-                                WritePgsPacket(output, map[subtitleIndex], pgs[subtitleIndex].State.CreateClear(),
+                                WriteSubtitlePacket(output, muxer, map[subtitleIndex], pgs[subtitleIndex].State.CreateClear(),
                                     offset + Math.Max(0, transition - item.Start), lastDts);
                                 pgs[subtitleIndex] = pgs[subtitleIndex] with { State = new PgsSubtitleState() };
                             }
@@ -1480,9 +1491,11 @@ internal sealed unsafe class RemuxExportService
                 }
                 else if (IsDvbSubtitle(stream->codecpar->codec_id))
                 {
-                    // 与 TS 剪辑相同，原样复制选择范围内的显示集合；消隐由后续集合或页面超时决定。
+                    // 起点之前开始显示的 DVB 字幕已在起点补写，选择范围内的显示集合原样复制。
                     if (pts < item.Start)
                         continue;
+                    if (dvb.TryGetValue(raw->stream_index, out var dvbState))
+                        dvbState.State.Read(new ReadOnlySpan<byte>(raw->data, raw->size), pts);
                     raw->dts = raw->pts;
                 }
                 else if (pgs.TryGetValue(raw->stream_index, out var state))
@@ -1625,10 +1638,14 @@ internal sealed unsafe class RemuxExportService
                 throw new RemuxExportException(RemuxExportError.NoPackets, $"#{stream->index}");
         }
         if (!toEof)
+        {
             foreach (var (streamIndex, state) in pgs)
                 // 与下一段的起点用同一算式，避免小数误差使两者在毫秒时间基中取整到不同刻度。
-                WritePgsPacket(output, map[streamIndex], state.State.CreateClear(),
+                WriteSubtitlePacket(output, muxer, map[streamIndex], state.State.CreateClear(),
                     offset + (item.End - item.Start), lastDts);
+            foreach (var state in dvb.Values)
+                state.State.Finish(item.End);
+        }
         return toEof ? actualEnd : item.End;
     }
 
@@ -1654,6 +1671,15 @@ internal sealed unsafe class RemuxExportService
             if (packet->side_data[i].type is AVPacketSideDataType.AV_PKT_DATA_NEW_EXTRADATA or AVPacketSideDataType.AV_PKT_DATA_PARAM_CHANGE)
                 throw new RemuxExportException(RemuxExportError.IncompatibleStreams,
                     $"#{packet->stream_index}: codec configuration changed at {packet->pts}.");
+    }
+
+    private static Dictionary<int, (DvbSubtitleState State, bool Covered)> ReadDvbPreroll(PreparedSegment item, CancellationToken token)
+    {
+        if (!item.Streams.Any(index => item.Input.Streams[index].Codecpar?.CodecId == AVCodecID.AV_CODEC_ID_DVB_SUBTITLE))
+            return [];
+        // 另开一个上下文，不影响复制时的定位与时间戳状态。
+        using var input = OpenInput(item.Segment, token);
+        return DvbSubtitleState.ReadStarts(input, item.Segment.Settings.ReferenceVideoIndex, item.Streams, item.Start, token);
     }
 
     private sealed record PgsPreroll(PgsSubtitleState State, byte[] Epoch);
@@ -1786,7 +1812,8 @@ internal sealed unsafe class RemuxExportService
     internal static long PgsSpliceTime(long time, long lastDts) =>
         lastDts != FF.AV_NOPTS_VALUE && lastDts - time == 1 ? lastDts : time;
 
-    private static void WritePgsPacket(AVFormatContext* output, int index, byte[] bytes, double time, long[] lastDts)
+    private static void WriteSubtitlePacket(AVFormatContext* output, TransportStreamMuxer? muxer, int index, byte[] bytes, double time,
+        long[] lastDts)
     {
         if (bytes.Length == 0)
             return;
@@ -1801,7 +1828,10 @@ internal sealed unsafe class RemuxExportService
         if (lastDts[index] != FF.AV_NOPTS_VALUE && raw->dts < lastDts[index])
             throw new RemuxExportException(RemuxExportError.NonMonotonicTimestamp, $"#{index}");
         lastDts[index] = raw->dts;
-        FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+        if (muxer is not null)
+            Mux(muxer, raw);
+        else
+            FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
     }
 
     /// <summary>

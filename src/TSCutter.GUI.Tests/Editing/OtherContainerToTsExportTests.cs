@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
@@ -52,6 +53,30 @@ public sealed class OtherContainerToTsExportTests : IDisposable
         var settings = Settings(source, container);
         return new RemuxExportService().ExportAsync(new RemuxExportRequest(output,
             ranges.Select(range => new RemuxExportSegment(source, range.Start, range.End, settings)).ToArray()));
+    }
+
+    // 页面合成段中超时秒数的位置。补写的字幕只剩余下的显示时间。
+    private static int PageTimeout(byte[] data)
+    {
+        var position = 0;
+        while (data[position + 1] != 0x10)
+            position += 6 + BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(position + 4));
+        return position + 6;
+    }
+
+    private static byte[] WithoutTimeout(byte[] data)
+    {
+        var copy = data.ToArray();
+        copy[PageTimeout(copy)] = 0;
+        return copy;
+    }
+
+    /// <summary>附加数据中的合成页与辅助页编号，播放器据此选取字幕。</summary>
+    private static unsafe byte[] SubtitlePage(string path)
+    {
+        using var input = Open(path);
+        var parameters = ((AVStream*)input.Streams.Single(stream => stream.Codecpar!.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE))->codecpar;
+        return new ReadOnlySpan<byte>(parameters->extradata, 4).ToArray();
     }
 
     private static List<byte[]> Packets(string path, AVMediaType type)
@@ -165,9 +190,10 @@ public sealed class OtherContainerToTsExportTests : IDisposable
         Assert.Empty(Directory.GetFiles(_directory));
     }
 
-    /// <summary>MKV 中的 DVB 字幕写回 TS：混流时全部保留，剪辑时保留选择范围内的字幕，压缩负载不变。</summary>
+    /// <summary>MKV 中的 DVB 字幕写入 TS 与 MKV：混流时全部保留；剪辑时保留选择范围内的字幕，
+    /// 起点正在显示的字幕补写在起点。</summary>
     [NativeMediaFact("subtitles")]
-    public async Task DvbSubtitlesReturnToTs()
+    public async Task DvbSubtitlesStayInTsAndMkv()
     {
         var service = new MediaMuxService();
         var broadcast = await service.ProbeAsync(Fixture("bitmap.ts", "subtitles"));
@@ -179,18 +205,33 @@ public sealed class OtherContainerToTsExportTests : IDisposable
         Assert.Equal(6, expected.Count);
         Assert.Equal(expected.Take(4), Packets(muxed, AVMediaType.AVMEDIA_TYPE_SUBTITLE).Take(4));
 
-        var keyframe = Output("keyframe.ts");
-        await RemuxAsync(source, keyframe, "ts", (2, 4));
-        var smart = Output("smart.ts");
-        FrameAccurateExportSettings settings;
-        using (var index = MediaClipIndex.Open(source))
-            settings = ClipCutPlanning.FrameAccurateSettings(source, index, "ts", null, null);
-        Assert.Equal(2, settings.StreamIndices.Count);
         var frames = FrameAccurateExportTests.Decode(source, out _).OrderBy(frame => frame.Pts).ToList();
-        await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(smart,
-            [new(source, frames[22].Pts, frames[45].Pts, settings)]));
-        foreach (var path in new[] { keyframe, smart })
-            Assert.Equal(expected.Skip(1).Take(2), Packets(path, AVMediaType.AVMEDIA_TYPE_SUBTITLE));
+        foreach (var container in new[] { "ts", "mkv" })
+        {
+            var keyframe = Output("keyframe." + container);
+            await RemuxAsync(source, keyframe, container, (2, 4));
+            var smart = Output("smart." + container);
+            FrameAccurateExportSettings settings;
+            using (var index = MediaClipIndex.Open(source))
+                settings = ClipCutPlanning.FrameAccurateSettings(source, index, container, null, null);
+            Assert.Equal(2, settings.StreamIndices.Count);
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(smart,
+                [new(source, frames[22].Pts, frames[45].Pts, settings)]));
+            foreach (var path in new[] { keyframe, smart })
+            {
+                var packets = Packets(path, AVMediaType.AVMEDIA_TYPE_SUBTITLE);
+                Assert.Equal(3, packets.Count);
+                Assert.Equal(expected.Skip(1).Take(2), packets.Skip(1).Take(2));
+                Assert.Equal(WithoutTimeout(expected[0]), WithoutTimeout(packets[0]));
+                Assert.InRange(packets[0][PageTimeout(packets[0])], 1, expected[0][PageTimeout(expected[0])]);
+                Assert.Equal(SubtitlePage(source), SubtitlePage(path));
+            }
+        }
+
+        // MP4 放不下 DVB 字幕。
+        using var input = Open(source);
+        var subtitle = input.Streams.Single(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE);
+        Assert.False(RemuxExportService.CanCopyTrack("mp4", subtitle));
     }
 
     [NativeMediaFact("frameaccurate")]

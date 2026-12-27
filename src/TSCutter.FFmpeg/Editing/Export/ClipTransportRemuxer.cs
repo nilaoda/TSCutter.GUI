@@ -11,7 +11,8 @@ using TSCutter.FFmpeg.Muxing;
 namespace TSCutter.FFmpeg.Editing.Export;
 
 /// <summary>写出剪辑 TS 时向封装方登记的内容：多段的接缝、重建的 FLAC 音轨，以及需要补写的 PGS 字幕（没有时为 null）。</summary>
-internal sealed record ClipRemuxLinks(RemuxJoinAligner Joins, TransportFlacTracks FlacTracks, PgsClipSubtitles? Subtitles);
+internal sealed record ClipRemuxLinks(RemuxJoinAligner Joins, TransportFlacTracks FlacTracks, PgsClipSubtitles? Subtitles,
+    bool KeepsDvbSubtitles = false);
 
 /// <summary>
 /// 边剪边封装：剪辑 TS 经有界内存管道直接送入 MKV/MP4 封装器，剪辑内容始终不写入磁盘。
@@ -33,9 +34,9 @@ internal static class ClipTransportRemuxer
         IReadOnlyDictionary<int, string>? audioLanguages, CancellationToken token)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        // 只有 MKV 能保存 PGS 字幕。
+        // 只有 MKV 能保存 PGS 与 DVB 字幕。
         using var subtitles = container == "mkv" ? PgsClipSubtitles.Open(sourcePath, excludedPids ?? [], stop.Token) : null;
-        var links = new ClipRemuxLinks(new RemuxJoinAligner(), new TransportFlacTracks(), subtitles);
+        var links = new ClipRemuxLinks(new RemuxJoinAligner(), new TransportFlacTracks(), subtitles, container == "mkv");
         var written = ExportModifiers.None;
         MediaMuxResult result;
         var feed = new Feed(async (stream, writeToken) =>
