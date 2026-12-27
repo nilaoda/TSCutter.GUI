@@ -671,7 +671,16 @@ internal sealed unsafe class RemuxExportService
         bool AtTarget(double pts) => seekTimestamp is null ? Math.Abs(pts - time) <= 0.002 : Ticks(pts, timeBase) == target;
         (double Time, long Dts)? previous = null;
         double? pendingTime = null;
-        long pendingDuration = 0;
+        long pendingDts = 0, pendingDuration = 0;
+        // 依次检查关键帧，确定结果后返回；还要继续读时返回 null。
+        (double Time, long Dts)? Check((double Time, long Dts) key)
+        {
+            if (AtTarget(key.Time)) return key;
+            if (key.Time > time) return next ? key : previous ?? (firstIfNone ? key :
+                throw new RemuxExportException(RemuxExportError.InvalidBoundary));
+            previous = key;
+            return null;
+        }
         foreach (var packet in input.ReadPackets())
         {
             token.ThrowIfCancellationRequested();
@@ -679,16 +688,14 @@ internal sealed unsafe class RemuxExportService
             AVPacket* raw = packet;
             if (pendingTime is { } pending && raw->dts != FF.AV_NOPTS_VALUE)
             {
-                var recovered = (Time: pending, Dts: raw->dts - pendingDuration);
-                if (AtTarget(recovered.Time)) return recovered;
-                if (recovered.Time > time) return next ? recovered : previous ?? (firstIfNone ? recovered :
-                    throw new RemuxExportException(RemuxExportError.InvalidBoundary));
-                previous = recovered;
+                if (Check((pending, raw->dts - pendingDuration)) is { } recovered) return recovered;
                 pendingTime = null;
             }
             if (pendingTime is not null)
             {
                 if (raw->duration <= 0) throw new RemuxExportException(RemuxExportError.MissingTimestamp, $"#{index}");
+                if (raw->pts != FF.AV_NOPTS_VALUE)
+                    pendingDts = Math.Min(pendingDts, raw->pts - pendingDuration);
                 pendingDuration += raw->duration;
                 continue;
             }
@@ -699,15 +706,14 @@ internal sealed unsafe class RemuxExportService
             {
                 if (raw->duration <= 0) throw new RemuxExportException(RemuxExportError.MissingTimestamp, $"#{index}");
                 pendingTime = Seconds(raw->pts, timeBase);
+                pendingDts = raw->pts;
                 pendingDuration = raw->duration;
                 continue;
             }
-            var value = (Time: Seconds(raw->pts, timeBase), Dts: raw->dts);
-            if (AtTarget(value.Time)) return value;
-            if (value.Time > time) return next ? value : previous ?? (firstIfNone ? value :
-                throw new RemuxExportException(RemuxExportError.InvalidBoundary));
-            previous = value;
+            if (Check((Seconds(raw->pts, timeBase), raw->dts)) is { } value) return value;
         }
+        // 关键帧之后直到文件末尾都没有解码时间：取各包都不晚于自身显示时间的最晚值。
+        if (pendingTime is { } final && Check((final, pendingDts)) is { } ending) return ending;
         return !next && previous is { } last ? last : throw new RemuxExportException(RemuxExportError.InvalidBoundary);
     }
 

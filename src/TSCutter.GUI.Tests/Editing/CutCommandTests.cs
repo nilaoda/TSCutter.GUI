@@ -459,6 +459,28 @@ public sealed class CutCommandTests : IDisposable
             .Metadata.TryGetValue("language", out var language) ? language : "");
     }
 
+    // MKV 不记录解码时间，定位后由其后的包推算。关键帧剪辑的输出以关键帧结尾：起止点落在末尾这一帧时，后面没有包可用。
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(".mkv")]
+    [InlineData(".mp4")]
+    public async Task ClipsEndingOnAKeyframeCanBeCutAgain(string extension)
+    {
+        var source = Out("first.mkv");
+        await CutAsync(source, Fixture("h264.mkv"), Frames((0, 90)), "0:3.1");
+        var output = Out("again" + extension);
+        await CutAsync(output, source, Frames((0, 90)), "0:3.003");
+        await CutAsync(output, source, Frames((60, 90)), "2.1:2.5");
+        await CutAsync(output, source, [90], "3.003:");
+        await CutAsync(output, source, Frames((0, 30), (60, 90)), "0:1", "2.1:2.5");
+
+        async Task CutAsync(string target, string input, IEnumerable<int> expected, params string[] ranges)
+        {
+            var result = await RunAsync(["cut", input, "-o", target, "--overwrite", .. ranges.SelectMany(range => new[] { "--range", range })]);
+            Assert.True(result.ExitCode == 0, $"{string.Join(' ', ranges)}: {result.Error}");
+            Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(target));
+        }
+    }
+
     // AAC 每个 PES 的帧数不同，任意接缝处的音频都不能与上一段重叠，否则 MP4 无法写出。
     [NativeMediaTheory("frameaccurate")]
     [InlineData("--remove", "2:4")]
