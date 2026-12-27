@@ -195,8 +195,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
     {
         if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT)
             return container == "mkv";
-        if ((stream->disposition & 1024) != 0 && container is "ts" or "m2ts")
-            return false;
+        if (CoverArt.Is(stream))
+            return CoverArt.Supports(container, stream->codecpar->codec_id);
         // 蓝光模式只能自动分配 PGS／TextST 字幕 PID，DVB 等字幕不能沿用普通 TS 的判断。
         if (container == "m2ts" && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_SUBTITLE &&
             stream->codecpar->codec_id is not (AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_HDMV_TEXT_SUBTITLE))
@@ -415,7 +415,7 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 foreach (var key in new[] { "language_ietf", "language-ietf", "name" })
                     FFmpegException.Check(FF.av_dict_set(&stream->metadata, key, null!, 0));
                 if (track.Stream.IsCover)
-                    FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
+                    CoverArt.Configure(request.Container, stream, source);
             }
             var shortestEnd = double.PositiveInfinity;
             if (request.Shortest)
@@ -492,13 +492,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
             foreach (var state in cursor.Tracks.Values.Where(item => item.Track.Stream.IsCover))
             {
                 context = state.Label;
-                using var packet = new Packet();
-                AVPacket* raw = packet;
                 AVFormatContext* input = cursor.Input;
-                FFmpegException.Check(FF.av_packet_ref(raw, &input->streams[state.Track.Stream.Index]->attached_pic));
-                raw->stream_index = state.OutputIndex;
-                raw->pts = raw->dts = 0;
-                FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+                CoverArt.Write(request.Container, output, state.OutputIndex, input->streams[state.Track.Stream.Index]);
             }
             var timer = Stopwatch.StartNew();
             var lastReport = TimeSpan.Zero;

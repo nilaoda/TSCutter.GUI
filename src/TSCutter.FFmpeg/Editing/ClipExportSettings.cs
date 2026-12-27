@@ -39,7 +39,7 @@ public static class ClipExportSettings
         var indices = candidates.Where(stream => stream.Codecpar?.CodecType switch
         {
             AVMediaType.AVMEDIA_TYPE_VIDEO => stream.Index == videoIndex ||
-                stream.IsAttachedPicture && RemuxContainers.HoldsCover(container),
+                stream.IsAttachedPicture && CoverArt.Supports(container, stream.Codecpar.CodecId),
             AVMediaType.AVMEDIA_TYPE_AUDIO => remux is null || container != "ts" || RemuxExportService.CanCopyTrack(container, stream),
             // MP4、MKV 等来源只有 DVB 字幕与图文电视能写入 TS。
             AVMediaType.AVMEDIA_TYPE_SUBTITLE when remux is not null && disc is null && ts =>
