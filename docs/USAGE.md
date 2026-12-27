@@ -187,7 +187,7 @@ As with `tscutter mcp`, the tools can read and write any file your account can a
 
 Ranges to remove are shown in red on the timeline, the frame strip and the clip cards (the resume frame stays unmarked). Clip cards show the removed size (N/A for sources that are remuxed), and the summary shows the number of ranges, the remaining duration and the estimated size, replaced by the actual output size after export.
 
-In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start; smart cut mode removes exact frames.
+In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start. For MKV, MP4 and similar sources and for discs, later video, audio and subtitles then move up so that no gap is left. Smart cut mode removes exact frames.
 
 Clips cannot be saved, queued, exported separately or exported by name in remove mode. The mode is saved with projects (project version 6, which older versions cannot open).
 
