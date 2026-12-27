@@ -175,6 +175,9 @@ internal static partial class Commands
         {
             RemuxExportError.SourceChanged => text.String_Export_SourceChanged,
             RemuxExportError.SameFile => text.String_Common_SameFile,
+            RemuxExportError.UnsafeGop => remux.UsableStarts.Count == 0 ? text.String_Export_UnsafeStart
+                : text.String_Export_UnsafeStart + Environment.NewLine +
+                  text.String_Export_UsableStarts(string.Join(" / ", remux.UsableStarts.Select(TsCheckEvent.FormatTime))),
             _ => text.String_Export_ExportFailed($"{remux.Code}: {remux.Message}".TrimEnd(' ', ':'))
         }, remux.Code is RemuxExportError.SourceChanged or RemuxExportError.SameFile ? ExitCodes.FileError : ExitCodes.InvalidInput),
         TsClipMergeException merge => (merge.Code switch

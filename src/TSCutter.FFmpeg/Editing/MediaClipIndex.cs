@@ -270,7 +270,7 @@ public sealed class MediaClipIndex : IDisposable
             if (!forward || !group.VerifyIntra)
                 return true;
             if (!verifiedIntra.TryGetValue(frame.Pts, out var verified))
-                verifiedIntra[frame.Pts] = verified = FrameAccurateExportService.VerifyTransportIntra(input, VideoIndex, frame.Pts, token);
+                verifiedIntra[frame.Pts] = verified = FrameAccurateExportService.VerifyIntraStart(input, VideoIndex, frame.Pts, token);
             return verified;
         }
         if (!forward && !continuity.CanEndPreviousRange || ProgramId is not { } programId)

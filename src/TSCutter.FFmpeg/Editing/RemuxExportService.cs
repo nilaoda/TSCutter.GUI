@@ -307,7 +307,8 @@ internal sealed unsafe class RemuxExportService
                 // 写出起点之后的数据包时读取已经结束；跨越起点的字幕可能很早就写出，时间为 0，不算。
                 using var notice = SubtitleLookbackNotice.Begin(item.Streams.Any(index =>
                     item.Input.Streams[index].Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_SUBTITLE) ? lookback : null);
-                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, seams, muxer, writer, token, (time, size) =>
+                // 相邻两段的起点都改写时编号不同；避开编码器常用的 0 和 1。
+                var actualEnd = CopyPackets(output, item, offset, lastDts, timestampWarningReported, initialCompositionOffsets, subtitleOrder, converters, seams, muxer, writer, 2 + segmentIndex % 2, token, (time, size) =>
                 {
                     if (time > 0)
                         notice?.Dispose();
@@ -359,6 +360,7 @@ internal sealed unsafe class RemuxExportService
             progress?.Report(new RemuxExportProgress(100, bytes / Math.Max(timer.Elapsed.TotalSeconds, 0.001), 0));
             return (prepared.Any(item => item.ConfigurationRecovered) ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
                    (seams.Any(seam => seam is { Rewrote: true }) ? ExportModifiers.VideoOrderContinued : ExportModifiers.None) |
+                   (prepared.Any(item => item.RewriteStart.Contains(true)) ? ExportModifiers.StartKeyframeRewritten : ExportModifiers.None) |
                    (timestampWarningReported.Any(corrected => corrected) ? ExportModifiers.TimestampsCorrected : ExportModifiers.None);
         }
         catch (FFmpegException) when (token.IsCancellationRequested)
@@ -418,7 +420,7 @@ internal sealed unsafe class RemuxExportService
 
     private sealed record PreparedSegment(RemuxExportSegment Segment, FormatContext Input, int[] Streams,
         double Start, double End, long[] StartDts, long[] EndPts, long[] EndFieldPts, long[] EndDurations, SourceStamp[] Source, bool[] EndHasLeading,
-        bool ConfigurationRecovered, long? DecodeSeekTimestamp);
+        bool ConfigurationRecovered, long? DecodeSeekTimestamp, bool[] RewriteStart);
 
     internal sealed record SourceStamp(string Path, long Length, DateTime Modified);
 
@@ -529,6 +531,8 @@ internal sealed unsafe class RemuxExportService
             var endFields = ends.ToArray();
             var endDurations = new long[indices.Length];
             var endHasLeading = new bool[indices.Length];
+            // 起点改写为 IDR 后写出的 H.264 轨道。
+            var rewriteStart = new bool[indices.Length];
             for (var i = 0; i < indices.Length; i++)
             {
                 var stream = raw->streams[indices[i]];
@@ -548,12 +552,16 @@ internal sealed unsafe class RemuxExportService
                     }
                     catch (RemuxExportException exception) when (exception.Code == RemuxExportError.UnsafeGop)
                     {
-                        // 建议的起点换回片段使用的时间轴（相对预览视频的首个显示时间戳）。
-                        throw new RemuxExportException(exception.Code, exception.Message)
-                        {
-                            UsableStarts = FindUsableStarts(input, stream->index, start.Time, token)
-                                .Select(time => time - segment.Settings.TimelineOriginSeconds).ToArray()
-                        };
+                        // H.264 前导画面中有参考画面时，与智能剪辑相同：解码比较起点所在的 GOP，画面一致才能改写起点后复制。
+                        if (stream->codecpar->codec_id != AVCodecID.AV_CODEC_ID_H264 ||
+                            !FrameAccurateExportService.VerifyIntraStart(input, stream->index, Ticks(start.Time, stream->time_base), token))
+                            // 建议的起点换回片段使用的时间轴（相对预览视频的首个显示时间戳）。
+                            throw new RemuxExportException(exception.Code, exception.Message)
+                            {
+                                UsableStarts = FindUsableStarts(input, stream->index, start.Time, token)
+                                    .Select(time => time - segment.Settings.TimelineOriginSeconds).ToArray()
+                            };
+                        rewriteStart[i] = transcodeSlots?.Contains(i) != true;
                     }
                     starts[i] = start.Dts;
                     ends[i] = endFields[i] = finish.Dts == long.MaxValue ? long.MaxValue : Ticks(finish.Time, stream->time_base);
@@ -586,7 +594,7 @@ internal sealed unsafe class RemuxExportService
             }
             ReopenAfterDvdEof();
             var result = new PreparedSegment(segment, input, indices, startTime, endTime,
-                starts, ends, endFields, endDurations, source, endHasLeading, configurationRecovered, decodeSeekTimestamp);
+                starts, ends, endFields, endDurations, source, endHasLeading, configurationRecovered, decodeSeekTimestamp, rewriteStart);
             input = null!;
             return result;
         }
@@ -1217,7 +1225,7 @@ internal sealed unsafe class RemuxExportService
 
     private static double CopyPackets(AVFormatContext* output, PreparedSegment item, double offset, long[] lastDts,
         bool[] timestampWarningReported, long[] initialCompositionOffsets, long[] subtitleOrder, IVideoPacketConverter?[] converters, VideoSeamRewriter?[] seams, TransportStreamMuxer? muxer,
-        H264FieldPairWriter writer,
+        H264FieldPairWriter writer, int idrPicId,
         CancellationToken token, Action<double, int> report, JoinerTranscodeService? normalizer)
     {
         var pgs = ReadPgsPreroll(item, token);
@@ -1283,6 +1291,10 @@ internal sealed unsafe class RemuxExportService
         }
         for (var i = 0; i < seams.Length; i++)
             seams[i]?.BeginSegment(rawInput->streams[item.Streams[i]]->codecpar);
+        var startRewriters = new H264StartRewriter?[item.Streams.Length];
+        for (var i = 0; i < startRewriters.Length; i++)
+            if (item.RewriteStart[i])
+                startRewriters[i] = new H264StartRewriter(rawInput->streams[item.Streams[i]]->codecpar, idrPicId);
         foreach (var (streamIndex, preroll) in pgs)
             WritePgsPacket(output, map[streamIndex], preroll.Epoch, offset, lastDts);
         // 各轨道独立确认终点；在读取下一包之前判断是否结束，避免 continue 绕过退出判断。
@@ -1385,9 +1397,13 @@ internal sealed unsafe class RemuxExportService
             var packetDuration = Math.Max(0, Seconds(raw->duration, stream->time_base));
             var end = pts + packetDuration;
             var isEndFrame = type == AVMediaType.AVMEDIA_TYPE_VIDEO && (raw->pts == item.EndPts[index] || raw->pts == item.EndFieldPts[index]);
-            // 起点关键帧之后、显示时间更早的前导画面缺少参考帧：边界检查已确认它们不被其后的画面参考，直接丢弃。
+            // 起点关键帧之后、显示时间更早的前导画面缺少参考帧：边界检查已确认其后的画面不依赖它们，直接丢弃。
             if (type == AVMediaType.AVMEDIA_TYPE_VIDEO && videoStarted[index] && pts < item.Start - 0.002)
+            {
+                if (startRewriters[index] is { } skipping)
+                    RewriteStart(skipping, raw, leading: true);
                 continue;
+            }
             // 截止关键帧之后、显示时间更早的前导画面属于片段，随截止帧写入；读到显示时间更晚的画面时结束。
             if (endFrameWritten[index] && raw->pts > item.EndFieldPts[index])
             {
@@ -1569,6 +1585,8 @@ internal sealed unsafe class RemuxExportService
             raw->stream_index = index;
             raw->pos = -1;
             var size = raw->size;
+            if (startRewriters[index] is { } rewriter)
+                RewriteStart(rewriter, raw, leading: false);
             seams[index]?.Process(raw);
             var converted = converters[index] is { } converter ? Convert(converter, raw) : raw;
             if (muxer is not null)
@@ -1604,6 +1622,22 @@ internal sealed unsafe class RemuxExportService
                 WritePgsPacket(output, map[streamIndex], state.State.CreateClear(),
                     offset + (item.End - item.Start), lastDts);
         return toEof ? actualEnd : item.End;
+    }
+
+    /// <summary>改写起点之后的一个 H.264 包，或记录一个丢弃的前导画面；码流结构不支持时按起点不能使用处理。</summary>
+    private static void RewriteStart(H264StartRewriter rewriter, AVPacket* packet, bool leading)
+    {
+        try
+        {
+            if (leading)
+                rewriter.SkipLeading(packet);
+            else
+                rewriter.Process(packet);
+        }
+        catch (InvalidDataException exception)
+        {
+            throw new RemuxExportException(RemuxExportError.UnsafeGop, $"#{packet->stream_index}: {exception.Message}");
+        }
     }
 
     private static void ValidateJoinerCopyPacket(AVPacket* packet)

@@ -1694,7 +1694,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     // 关键帧模式与帧精确模式共用普通 I 帧改写及逐帧比对逻辑，不能仅凭 FFmpeg 的关键帧标志判断能否衔接。
-    internal static bool VerifyTransportIntra(FormatContext input, int videoIndex, long pts, CancellationToken token)
+    internal static bool VerifyIntraStart(FormatContext input, int videoIndex, long pts, CancellationToken token)
     {
         AVFormatContext* raw = input;
         var context = CreateSpliceContext(input, raw->streams[videoIndex]);

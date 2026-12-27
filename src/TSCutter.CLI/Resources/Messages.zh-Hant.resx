@@ -385,6 +385,8 @@
   <data name="String.Export.AudioRebuildFailed" xml:space="preserve"><value>匯出設定中的音軌重建失敗：{0}</value></data>
   <data name="String.Export.SourceChanged" xml:space="preserve"><value>來源在匯出過程中發生了變化。</value></data>
   <data name="String.Export.ExportFailed" xml:space="preserve"><value>匯出失敗：{0}</value></data>
+  <data name="String.Export.UnsafeStart" xml:space="preserve"><value>片段不能從所選的關鍵影格開始：其後的畫面可能依賴它之前的畫面，直接複製可能出現破圖。請改用其他起點；視訊支援智慧剪輯時也可以改用 --frame-accurate。</value></data>
+  <data name="String.Export.UsableStarts" xml:space="preserve"><value>附近可作為起點的關鍵影格：{0}</value></data>
   <data name="String.Export.SourceMismatch" xml:space="preserve"><value>來源與專案或剪輯點檔案中儲存的不一致：{0}</value></data>
   <data name="String.Export.SourceRelocated" xml:space="preserve"><value>來源 {0} 改用專案資料夾中的：{1}</value></data>
   <data name="String.Export.SourceMissing" xml:space="preserve"><value>缺少專案的來源檔案：{0}。請放在專案檔案旁邊或原儲存位置。</value></data>
