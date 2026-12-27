@@ -118,21 +118,19 @@
                             <TextBlock Grid.Column="0" VerticalAlignment="Center"
                                        Text="{DynamicResource String.Settings.Theme.ThemeVariantMode}" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                                <!-- 同一面板内的单选按钮自动互斥；不设组名，避免与其他窗口的同名按钮共用分组。 -->
                                 <!-- 自动模式 -->
                                 <RadioButton Content="{DynamicResource String.Settings.Theme.AutoDetect}"
-                                             GroupName="ThemeGroup"
                                              IsChecked="{Binding SelectedThemeVariantMode,
                                                  Converter={StaticResource EnumToBoolConverter},
                                                  ConverterParameter={x:Static models:ThemeVariantMode.Automatic}}" />
                                 <!-- 浅色模式 -->
                                 <RadioButton Content="{DynamicResource String.Settings.Theme.Light}"
-                                             GroupName="ThemeGroup"
                                              IsChecked="{Binding SelectedThemeVariantMode,
                                                  Converter={StaticResource EnumToBoolConverter},
                                                  ConverterParameter={x:Static models:ThemeVariantMode.Light}}" />
                                 <!-- 深色模式 -->
                                 <RadioButton Content="{DynamicResource String.Settings.Theme.Dark}"
-                                             GroupName="ThemeGroup"
                                              IsChecked="{Binding SelectedThemeVariantMode,
                                                  Converter={StaticResource EnumToBoolConverter},
                                                  ConverterParameter={x:Static models:ThemeVariantMode.Dark}}" />

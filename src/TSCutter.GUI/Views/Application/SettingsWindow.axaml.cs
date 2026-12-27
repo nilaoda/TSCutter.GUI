@@ -49,14 +49,17 @@ public partial class SettingsWindow : ClassicWindow
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        KeepContentDataContext();
         UpdateCloseRequestSource(DataContext as SettingsWindowViewModel);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (IsVisible)
-            UpdateCloseRequestSource(DataContext as SettingsWindowViewModel);
+        if (!IsVisible)
+            return;
+        KeepContentDataContext();
+        UpdateCloseRequestSource(DataContext as SettingsWindowViewModel);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -64,6 +67,16 @@ public partial class SettingsWindow : ClassicWindow
         // 关闭或更换上下文时解除旧订阅，避免视图模型继续持有窗口。
         UpdateCloseRequestSource(null);
         base.OnClosed(e);
+    }
+
+    /// <summary>
+    /// 切换主题可能更换窗口外壳，内容会短暂脱离窗口；由内容自己保存数据上下文，避免绑定清空后选项丢失。
+    /// 窗口显示之前不能设置，否则标签页尚未生成，初始页会丢失。
+    /// </summary>
+    private void KeepContentDataContext()
+    {
+        if (Content is Control content)
+            content.DataContext = DataContext;
     }
 
     private void UpdateCloseRequestSource(SettingsWindowViewModel? source)
