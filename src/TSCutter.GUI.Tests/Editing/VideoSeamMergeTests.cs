@@ -12,6 +12,7 @@ namespace TSCutter.GUI.Tests.Editing;
 /// 关键帧模式合并多段：后一段从非 IDR 关键帧开始时接着前一段编号，解码器不会丢弃画面。
 /// 只改切片头中的编号，画面数据、其他轨道和源文件中原有的错误保持不变。
 /// </summary>
+[Collection("Media file access")]
 public sealed class VideoSeamMergeTests
 {
     private const int PacketSize = TsPacket.Size;

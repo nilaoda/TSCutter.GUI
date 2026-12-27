@@ -2332,10 +2332,10 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (audioDonors.TryGetValue(index, out var donor))
                 source = donor;
             var type = source->codecpar->codec_type;
-            var cover = (source->disposition & 1024) != 0;
+            var cover = CoverArt.Is(source);
             var supported = type switch
             {
-                AVMediaType.AVMEDIA_TYPE_VIDEO => index == settings.VideoIndex || cover && RemuxContainers.HoldsCover(settings.Container),
+                AVMediaType.AVMEDIA_TYPE_VIDEO => index == settings.VideoIndex || cover && CoverArt.Supports(settings.Container, source->codecpar->codec_id),
                 AVMediaType.AVMEDIA_TYPE_AUDIO => true,
                 AVMediaType.AVMEDIA_TYPE_SUBTITLE => IsTextSubtitle(source->codecpar->codec_id) ||
                     settings.Container is "ts" or "m2ts" && source->codecpar->codec_id is
@@ -2348,7 +2348,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (settings.Container == "ts" && settings.Disc is null && input.InputFormat?.Name != "mpegts")
                 supported = supported && RemuxExportService.CanCopyTrack("ts", source);
             // mpegts 复用器不提供编码查询，由写文件头时校验。
-            if (!supported || type != AVMediaType.AVMEDIA_TYPE_ATTACHMENT && settings.Container is not ("ts" or "m2ts") &&
+            if (!supported || !cover && type != AVMediaType.AVMEDIA_TYPE_ATTACHMENT && settings.Container is not ("ts" or "m2ts") &&
                 FF.avformat_query_codec(output->oformat, source->codecpar->codec_id, 0) <= 0 &&
                 !RemuxExportService.SupportsNativeDiscTrack(settings.Container, source->codecpar->codec_id))
                 throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack,
@@ -2380,7 +2380,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             RemuxExportService.SetTrackLanguage(stream, settings.AudioLanguages, index, settings.Container);
             RemuxExportService.SetTrackLanguage(stream, transportLanguages, source->id, settings.Container);
             if (cover)
-                FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
+                CoverArt.Configure(settings.Container, stream, source);
             map[index] = stream->index;
             if (index == settings.VideoIndex)
                 videoOutput = stream->index;
@@ -2431,15 +2431,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         foreach (var index in settings.StreamIndices)
         {
             AVStream* stream = input.Streams[index];
-            if ((stream->disposition & 1024) == 0 || stream->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO)
-                continue;
-            using var packet = new Packet();
-            AVPacket* raw = packet;
-            FFmpegException.Check(FF.av_packet_ref(raw, &stream->attached_pic));
-            raw->stream_index = map.Output[index];
-            raw->pts = raw->dts = 0;
-            raw->pos = -1;
-            FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+            if (CoverArt.Is(stream) && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
+                CoverArt.Write(settings.Container, output, map.Output[index], stream);
         }
     }
 

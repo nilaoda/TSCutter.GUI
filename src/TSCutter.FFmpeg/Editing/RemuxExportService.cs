@@ -130,8 +130,8 @@ internal sealed unsafe class RemuxExportService
         var codec = stream->codecpar->codec_id;
         if (type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT)
             return container == "mkv";
-        if ((stream->disposition & 1024) != 0 && !RemuxContainers.HoldsCover(container))
-            return false;
+        if (CoverArt.Is(stream))
+            return CoverArt.Supports(container, codec);
         if (codec == AVCodecID.AV_CODEC_ID_NONE || type == AVMediaType.AVMEDIA_TYPE_SUBTITLE && !SupportsSubtitle(container, codec))
             return false;
         var format = FF.av_guess_format(FormatName(container), null!, null!);
@@ -904,9 +904,9 @@ internal sealed unsafe class RemuxExportService
             var source = input->streams[index];
             var attachment = source->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_ATTACHMENT;
             var transcode = normalizer?.Transcodes(slot) == true;
-            var cover = (source->disposition & 1024) != 0;
+            var cover = CoverArt.Is(source);
             if (!transcode && (first.Segment.Settings.Container == "ts" ? !SupportsTsTrack(source) : attachment ? first.Segment.Settings.Container != "mkv" :
-                cover && !RemuxContainers.HoldsCover(first.Segment.Settings.Container) ||
+                cover ? !CoverArt.Supports(first.Segment.Settings.Container, source->codecpar->codec_id) :
                 FF.avformat_query_codec(output->oformat, source->codecpar->codec_id, 0) <= 0 &&
                 !SupportsNativeDiscTrack(first.Segment.Settings.Container, source->codecpar->codec_id)))
                 throw new RemuxExportException(RemuxExportError.UnsupportedTrack,
@@ -933,8 +933,8 @@ internal sealed unsafe class RemuxExportService
             SetTrackLanguage(stream, first.Segment.Settings.AudioLanguages, index, first.Segment.Settings.Container);
             if (source->start_time != FF.AV_NOPTS_VALUE)
                 ShiftTimecode(stream, first.Start - Seconds(source->start_time, source->time_base));
-            if ((source->disposition & 1024) != 0)
-                FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
+            if (cover)
+                CoverArt.Configure(first.Segment.Settings.Container, stream, source);
         }
         RemoveDurationTags(&output->metadata);
         if (RemuxContainers.IsTransportStream(first.Segment.Settings.Container))
@@ -1042,14 +1042,8 @@ internal sealed unsafe class RemuxExportService
         for (var i = 0; i < first.Streams.Length; i++)
         {
             AVStream* stream = first.Input.Streams[first.Streams[i]];
-            if ((stream->disposition & 1024) == 0) continue;
-            using var packet = new Packet();
-            AVPacket* raw = packet;
-            FFmpegException.Check(FF.av_packet_ref(raw, &stream->attached_pic));
-            raw->stream_index = i;
-            raw->pts = raw->dts = 0;
-            raw->pos = -1;
-            FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+            if (CoverArt.Is(stream))
+                CoverArt.Write(first.Segment.Settings.Container, output, i, stream);
         }
     }
 
