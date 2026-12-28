@@ -74,11 +74,6 @@ public static class AppDataPaths
     /// <summary>Portable data folder; in normal mode this is not used for storage.</summary>
     public static string DataDirectory => DataDirectoryOverride ?? Path.Combine(InstallRoot, DataDirectoryName);
 
-    /// <summary>Directory that currently holds the settings, portable or profile-based.</summary>
-    public static string ActiveDataDirectory => IsPortable || DataDirectoryOverride is not null
-        ? DataDirectory
-        : Path.Combine(ProfileRoot(Environment.SpecialFolder.ApplicationData), AppDirectoryName);
-
     /// <summary>True exactly when a marker file is present; never cached or overridden.</summary>
     public static bool IsPortable => File.Exists(Path.Combine(InstallRoot, MarkerFileName));
 

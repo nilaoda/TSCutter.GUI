@@ -35,7 +35,7 @@ sealed class Program
         // is listed here too so this helper covers every non-GUI entry point.
         return args[0] is "--web-ui" or "--web-user" or "--apply-update"
             or "--verify-static-graphics" or "--verify-static-ffmpeg"
-            or "--verify-static-musl-runtime";
+            or "--verify-static-musl-runtime" or McpWorkerHost.Option;
     }
 
     // Initialization code. Don't use any Avalonia, third-party APIs or any
@@ -55,6 +55,11 @@ sealed class Program
         // A "TSCutter.GUI.portable" marker beside the executable (or beside the
         // macOS bundle) moves app data into a data folder next to the install;
         // seed it before any service reads a path.
+        // The MCP worker is a hidden headless child process for one tool call;
+        // it needs no portable data root and must never show the startup dialog.
+        if (args is [McpWorkerHost.Option, ..])
+            return McpWorkerHost.Run(args);
+
         AppDataPaths.Initialize();
         if (!string.IsNullOrEmpty(AppDataPaths.StartupError))
         {
@@ -90,8 +95,6 @@ sealed class Program
 #endif
         TemporaryOutputLog.Enable();
         // 网页端或桌面端提供 MCP 服务时，每次工具调用以这个隐藏参数另起本程序执行，不显示界面。
-        if (args is [McpWorkerHost.Option, ..])
-            return McpWorkerHost.Run(args);
         if (args is ["--web-ui", ..] or ["--web-user", ..])
         {
 #if TSCUTTER_MUSL

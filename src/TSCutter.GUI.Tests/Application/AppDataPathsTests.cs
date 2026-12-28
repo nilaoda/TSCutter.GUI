@@ -55,9 +55,6 @@ public sealed class AppDataPathsTests : IDisposable
         Assert.NotEqual(
             AppDataPaths.GetPath(Environment.SpecialFolder.ApplicationData),
             AppDataPaths.GetPath(Environment.SpecialFolder.LocalApplicationData));
-        Assert.Equal(Path.Combine(AppDataPaths.ApplicationDataRootOverride!, AppDataPaths.AppDirectoryName),
-            AppDataPaths.ActiveDataDirectory);
-
         var dataDirectory = AppDataPaths.DataDirectory;
 
         // No data folder yet: startup must not create one.
@@ -101,7 +98,6 @@ public sealed class AppDataPathsTests : IDisposable
             AppDataPaths.GetPath(Environment.SpecialFolder.ApplicationData, "config.json"));
         Assert.Equal(Path.Combine(AppDataPaths.DataDirectory, "Recovery"),
             AppDataPaths.GetPath(Environment.SpecialFolder.LocalApplicationData, "Recovery"));
-        Assert.Equal(AppDataPaths.DataDirectory, AppDataPaths.ActiveDataDirectory);
         Assert.Empty(Directory.EnumerateFileSystemEntries(AppDataPaths.ApplicationDataRootOverride!));
         Assert.Empty(Directory.EnumerateFileSystemEntries(AppDataPaths.LocalApplicationDataRootOverride!));
     }
@@ -210,7 +206,6 @@ public sealed class AppDataPathsTests : IDisposable
                 AppDataPaths.GetPath(Environment.SpecialFolder.ApplicationData, "config.json"));
             Assert.Equal(Path.Combine(helperData, "Recovery"),
                 AppDataPaths.GetPath(Environment.SpecialFolder.LocalApplicationData, "Recovery"));
-            Assert.Equal(helperData, AppDataPaths.ActiveDataDirectory);
             Assert.Equal(Path.Combine(helperData, "update.lock"), UpdateService.UpdateLockFilePath);
 
             AppDataPaths.ResetForTests();
@@ -223,8 +218,6 @@ public sealed class AppDataPathsTests : IDisposable
             AppDataPaths.LocalApplicationDataRootOverride = localAppDataRoot;
             Assert.Equal(ProfileConfig(appDataRoot, "config.json"),
                 AppDataPaths.GetPath(Environment.SpecialFolder.ApplicationData, "config.json"));
-            Assert.Equal(Path.Combine(appDataRoot, AppDataPaths.AppDirectoryName),
-                AppDataPaths.ActiveDataDirectory);
             Assert.Equal(Path.Combine(localAppDataRoot, AppDataPaths.AppDirectoryName, "update.lock"),
                 UpdateService.UpdateLockFilePath);
         }
