@@ -75,6 +75,47 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
     [ObservableProperty]
     public partial double CurrentTime { get; set; } = 0.0;
 
+    /// <summary>Timecode anchored at the timeline start, null when the media has none.</summary>
+    [ObservableProperty]
+    public partial MediaTimecode? Timecode { get; internal set; }
+
+    [ObservableProperty]
+    public partial bool TimecodeDisplayEnabled { get; set; }
+
+    public bool HasTimecode => Timecode is not null;
+    public bool CanToggleTimecode => !IsLoading && Timecode is not null;
+    public string TimecodeToggleText => TimecodeDisplayEnabled
+        ? LocalizationManager.Instance.String_Status_TimecodeOn
+        : LocalizationManager.Instance.String_Status_TimecodeOff;
+    public string TimecodeTipText => Timecode is null
+        ? LocalizationManager.Instance.String_Status_TimecodeUnavailableTip
+        : LocalizationManager.Instance.String_Status_ToggleTimecodeTip;
+
+    partial void OnTimecodeChanged(MediaTimecode? value)
+    {
+        TimecodeDisplay.Configure(value, TimecodeDisplayEnabled);
+        OnPropertyChanged(nameof(HasTimecode));
+        OnPropertyChanged(nameof(CanToggleTimecode));
+        OnPropertyChanged(nameof(TimecodeTipText));
+    }
+
+    partial void OnTimecodeDisplayEnabledChanged(bool value)
+    {
+        TimecodeDisplay.Configure(Timecode, value);
+        OnPropertyChanged(nameof(TimecodeToggleText));
+        ResultPreview.NotifyTimeDisplayChanged();
+        // Only persist an explicit user choice while a timecode-bearing file is open;
+        // clearing state on video close must not wipe the saved preference.
+        if (Timecode is not null)
+        {
+            configService.CurrentConfig.ShowTimecode = value;
+            configService.Save();
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanToggleTimecode))]
+    private void ToggleTimecode() => TimecodeDisplayEnabled = !TimecodeDisplayEnabled;
+
     partial void OnCurrentTimeChanged(double value)
     {
         TimelineViewport.SetPlayhead(value);
@@ -206,6 +247,8 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
     {
         DurationMax = 0.0;
         CurrentTime = 0.0;
+        Timecode = null;
+        TimecodeDisplayEnabled = false;
         Frame = DisplayedFrame.Empty;
         TimelineViewport.Reset(0, 0);
         DecodeCost = 0L;
@@ -249,9 +292,12 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
         OnPropertyChanged(nameof(CanToggleOptions));
         OnPropertyChanged(nameof(CanToggleHardwareDecoding));
         OnPropertyChanged(nameof(CanToggleSdrToneMapping));
+        OnPropertyChanged(nameof(CanToggleTimecode));
+        OnPropertyChanged(nameof(TimecodeTipText));
         Playback.RefreshAvailability();
         ToggleHardwareDecodingCommand.NotifyCanExecuteChanged();
         ToggleSdrToneMappingCommand.NotifyCanExecuteChanged();
+        ToggleTimecodeCommand.NotifyCanExecuteChanged();
         StartToneMappingRefresh();
     }
 
@@ -261,6 +307,8 @@ public sealed partial class VideoPreviewViewModel : ObservableObject
         Playback.RefreshLocalizedText();
         Segments.RefreshLocalizedText();
         ResultPreview.RefreshLocalizedText();
+        OnPropertyChanged(nameof(TimecodeToggleText));
+        OnPropertyChanged(nameof(TimecodeTipText));
         OnPropertyChanged(nameof(DecodeModeText));
         OnPropertyChanged(nameof(ToneMappingStatusText));
     }

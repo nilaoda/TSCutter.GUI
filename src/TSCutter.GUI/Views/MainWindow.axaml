@@ -524,6 +524,22 @@
                             Command="{Binding Preview.ToggleSdrToneMappingCommand}"
                             ToolTip.Tip="{DynamicResource String.Status.ToggleSdrToneMappingTip}" />
                 </commonControls:StatusBarItem>
+                <commonControls:StatusBarItem IsVisible="{Binding Preview.HasTimecode}">
+                    <Button x:Name="TimecodeToggle" Classes="desktop-template-button timecode-toggle"
+                            Theme="{StaticResource PreviewStatusTextTheme}"
+                            Classes.timecode-on="{Binding Preview.TimecodeDisplayEnabled}"
+                            Content="{Binding Preview.TimecodeToggleText}"
+                            Command="{Binding Preview.ToggleTimecodeCommand}"
+                            ToolTip.Tip="{Binding Preview.TimecodeTipText}"
+                            ToolTip.ShowOnDisabled="True">
+                        <Button.Styles>
+                            <Style Selector="Button.timecode-on">
+                                <Setter Property="Foreground" Value="{DynamicResource AppRepairMapSelectionBrush}" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                            </Style>
+                        </Button.Styles>
+                    </Button>
+                </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem commonControls:StatusBar.Size="*">
                     <Button Command="{Binding OpenFileInExplorerCommand}"
                             Classes="hyperlink"
@@ -1406,7 +1422,9 @@
                                                       ViewportBrush="{DynamicResource AppRepairMapSelectionBrush}"
                                                       FitTip="{DynamicResource String.Timeline.FitTip}"
                                                       ZoomTip="{DynamicResource String.Timeline.ZoomTip}"
-                                                      ScrollTip="{DynamicResource String.Timeline.ScrollTip}" />
+                                                      ScrollTip="{DynamicResource String.Timeline.ScrollTip}"
+                                                       UseTimecode="{Binding Preview.TimecodeDisplayEnabled}"
+                                                       Timecode="{Binding Preview.Timecode}" />
                         </StackPanel>
                         <!-- 时间码与摘要共用上行，剪辑、播放、音量和保存共用操作行。 -->
                         <Grid Grid.Row="2" Name="PlaybackControls"
@@ -1503,7 +1521,7 @@
                                       Data="M 5,0 H 0 V 5 M 9,0 H 14 V 5 M 0,9 V 14 H 5 M 9,14 H 14 V 9" />
                             </Button>
                             <Button Grid.Row="0" Grid.Column="1" Name="PlaybackTimeButton" Width="150" Height="26"
-                                    Content="{Binding ResultPreview.DisplayedTime, Converter={StaticResource SecondsConverter}}"
+                                    Content="{Binding Preview.ResultPreview.DisplayedTimeText}"
                                     Command="{Binding JumpToClickCommand}" Classes="hyperlink"
                                     ToolTip.Tip="{DynamicResource String.Navigate.JumpTo}"
                                     FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -1740,10 +1758,10 @@
                         </Button>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock Foreground="White" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                                       FontFeatures="tnum" Text="{Binding ResultPreview.DisplayedTime, Converter={StaticResource SecondsConverter}}" />
+                                       FontFeatures="tnum" Text="{Binding Preview.ResultPreview.DisplayedTimeText}" />
                             <TextBlock Foreground="#BFC3CA" Text="/" />
                             <TextBlock Foreground="#BFC3CA" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                                       FontFeatures="tnum" Text="{Binding ResultPreview.DisplayedDuration, Converter={StaticResource SecondsConverter}}" />
+                                       FontFeatures="tnum" Text="{Binding Preview.ResultPreview.DisplayedDurationText}" />
                             <TextBlock Foreground="#FFD287" Text="!" IsVisible="{Binding Playback.HasAudioProblem}"
                                        ToolTip.Tip="{Binding Playback.AudioStatusText}" />
                         </StackPanel>

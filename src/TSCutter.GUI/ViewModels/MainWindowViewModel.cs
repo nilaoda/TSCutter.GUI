@@ -241,7 +241,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             var aggregate = GetSelectedClipAggregate();
             if (aggregate.Count == 0)
                 return string.Empty;
-            var duration = CommonUtil.FormatSeconds(aggregate.DurationSeconds);
+            var duration = TimecodeDisplay.Format(aggregate.DurationSeconds);
             return aggregate.Count == 1
                 ? string.Format(
                     LocalizationManager.Instance.String_Clips_SelectionSummarySingle,
@@ -461,14 +461,21 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
         
         var vm = _dialogService.CreateViewModel<JumpTimeViewModel>();
-        // 预览成片时输入的是成片时间。
-        var currentTimeStr = CommonUtil.FormatSeconds(ResultPreview.DisplayedTime);
+        // 预览成片时输入的是成片时间，否则按时间轴/时间码解释。
+        var currentTimeStr = ResultPreview.IsActive
+            ? CommonUtil.FormatSeconds(ResultPreview.DisplayedTime)
+            : Preview.ResultPreview.DisplayedTimeText;
         vm.InputText = currentTimeStr;
         var result = await _dialogService.ShowDialogAsync(this, vm);
         
         if (result is false || result is null || currentTimeStr == vm.InputText) return;
         
-        if (CommonUtil.TryParseFormattedTime(vm.InputText, out var newTime) && newTime < ResultPreview.DisplayedDuration)
+        var limit = ResultPreview.IsActive ? ResultPreview.DisplayedDuration : Preview.DurationMax;
+        var parsed = Preview.TimecodeDisplayEnabled && !ResultPreview.IsActive && Preview.Timecode is { } timecode
+                     && TimecodeUtil.TryParseElapsed(vm.InputText, timecode, out var parsedTime)
+                     || CommonUtil.TryParseFormattedTime(vm.InputText, out parsedTime);
+        var newTime = parsedTime;
+        if (parsed && newTime >= 0 && newTime < limit)
         {
             if (ResultPreview.IsActive)
             {
@@ -1415,6 +1422,8 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 uninstalled = null;
                 if (prepared is null)
                     await video.InitVideoAsync();
+                Preview.Timecode = video.Timecode;
+                Preview.TimecodeDisplayEnabled = Preview.Timecode is not null && _configService.CurrentConfig.ShowTimecode;
                 Format.SetRemux(null);
                 SetPreviewTrackChoices(video.PreviewPrograms, video.StreamSelection);
                 Subtitles.SetTracks(video.PreviewSubtitleTracks);

@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.Input;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.ViewModels.Preview;
@@ -72,6 +73,14 @@ public sealed partial class ResultPreviewViewModel : ObservableObject
     public double DisplayedTime => activePlan is { } plan ? plan.ToResult(segmentIndex, preview.CurrentTime) : preview.CurrentTime;
 
     public double DisplayedDuration => activePlan?.Duration ?? preview.DurationMax;
+
+    public string DisplayedTimeText => TimecodeDisplay.Enabled
+        ? TimecodeDisplay.Format(DisplayedTime)
+        : CommonUtil.FormatSeconds(DisplayedTime);
+
+    public string DisplayedDurationText => TimecodeDisplay.Enabled
+        ? TimecodeDisplay.Format(DisplayedDuration)
+        : CommonUtil.FormatSeconds(DisplayedDuration);
 
     /// <summary>把时间显示中的位置换算为原片时间。</summary>
     public double ToSourceTime(double displayedTime) => activePlan?.FromResult(displayedTime).SourceTime ?? displayedTime;
@@ -208,6 +217,7 @@ public sealed partial class ResultPreviewViewModel : ObservableObject
         if (activePlan is { } plan && !preview.Playback.IsActive)
             segmentIndex = plan.Locate(preview.CurrentTime, segmentIndex);
         OnPropertyChanged(nameof(DisplayedTime));
+        OnPropertyChanged(nameof(DisplayedTimeText));
         if (activePlan is null && !positionShown)
             return;
         positionShown = activePlan is not null;
@@ -222,7 +232,17 @@ public sealed partial class ResultPreviewViewModel : ObservableObject
         NextJointCommand.NotifyCanExecuteChanged();
     }
 
-    internal void NotifyDurationChanged() => OnPropertyChanged(nameof(DisplayedDuration));
+    internal void NotifyDurationChanged()
+    {
+        OnPropertyChanged(nameof(DisplayedDuration));
+        OnPropertyChanged(nameof(DisplayedDurationText));
+    }
+
+    internal void NotifyTimeDisplayChanged()
+    {
+        OnPropertyChanged(nameof(DisplayedTimeText));
+        OnPropertyChanged(nameof(DisplayedDurationText));
+    }
 
     internal void RefreshLocalizedText()
     {
