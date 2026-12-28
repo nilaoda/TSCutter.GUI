@@ -24,10 +24,43 @@ namespace TSCutter.Mcp;
 /// <summary>read_project 与 export：查看工程中的片段，按剪辑点文件或工程导出。说明与告警用英文，随结果返回给大模型。</summary>
 internal static partial class McpTools
 {
+    private static readonly McpTextParameter ProjectFile = new("file", "Absolute path of the project (.tscut).") { Required = true };
+
+    /// <summary>read_project：列出工程中的片段与导出队列。</summary>
+    private static McpToolDefinition ReadProjectTool => McpTool("read_project", "Read TSCutter project",
+        "TSCutter: lists a TSCutter project (.tscut) without changing it: its source, keep or remove mode, cut precision, saved audio delay and export queue, and every timeline clip with its number, name, start and end (time and pts), notes, whether it is selected for export and whether its boundaries still need checking. export takes these numbers and names.",
+        [ProjectFile],
+        readOnly: true, McpReadProjectAsync);
+
+    private static readonly McpTextParameter ExportFile = new("file", "Absolute path of a clip point file (.tscutpoints) or project (.tscut).") { Required = true };
+    private static readonly McpTextParameter ExportOutput = new("output",
+        "Absolute path of the video file to write; the extension sets the format: .mkv or .mp4; for a TS or M2TS source also .ts or .m2ts, the same as the source (or .tp for a .tp source); for other sources also .ts (tracks TS cannot hold are left out), .mov, .m4v or .webm. With mode separate or by_name, the absolute path of an existing folder instead, and the format follows the project.") { Required = true };
+    private static readonly McpTextParameter ExportClips = new("clips",
+        "Project only: clips to export by the numbers read_project lists, e.g. \"3\", \"1,3\" or \"2-5\". Together with names, clips matching either are exported. \"all\" exports every clip, also the ones not selected in the project. Default: the clips selected for export in the project, whatever the mode.");
+    private static readonly McpTextListParameter ExportNames = new("names",
+        "Project only: export the clips with these names; a name selects every clip that has it.");
+    private static readonly McpChoiceParameter<TimelineExportMode> ExportMode = new("mode",
+        [("merge", TimelineExportMode.Merge), ("separate", TimelineExportMode.Separate), ("by_name", TimelineExportMode.ByName)],
+        "Project only. merge (default): one file. separate: one file per clip. by_name: one file per clip name, joining the clips with the same name (e.g. the parts of one episode) and named after it; each clip without a name gets its own file. separate and by_name only apply to projects that keep their clips.");
+    private static readonly McpChoiceParameter<MissingTables> ExportMissingTables = new("missing_tables",
+        [("auto", MissingTables.Auto), ("keep", MissingTables.Keep), ("supplement", MissingTables.Supplement), ("current-program", MissingTables.CurrentProgram), ("stop", MissingTables.Stop)],
+        "What to do when TS or M2TS output has no complete program tables (PAT/PMT) near the start of a clip. A single keyframe clip with complete tables near its start, or right before its keyframe, is always copied byte for byte. auto (default): add the tables found near the cut to the start of the output, or else export only the video's program with rebuilt tables, or else write the source packets unchanged; the result says which was done. keep: write the source packets unchanged and say so in the result when tables are missing. Exports that rewrite data anyway (frame precision, merges, audio delay) also get tables at the start when the first ones come late, except with keep. supplement: add the tables found near the cut to the start of the output. current-program: export only the video's program with rebuilt tables, dropping the other programs. stop: write nothing. If supplement or current-program is not possible for a file, nothing is written. Values other than auto and keep need TS or M2TS output.");
+    private static readonly McpIntegerParameter ExportDelay = new("audio_delay_ms", -AudioDelay.MaxMilliseconds, AudioDelay.MaxMilliseconds,
+        "Audio delay in milliseconds: a positive value plays the sound later, a negative one earlier; the picture is unchanged. It applies to all audio tracks of the video's program. Default: the value saved in the project.");
+    private static readonly McpBooleanParameter ExportDelayEnabled = new("audio_delay_enabled",
+        "Whether to apply an audio delay in this export. false exports without it, even when the project has one enabled; true applies audio_delay_ms, or the value saved in the project. Default: true when audio_delay_ms is given, otherwise as saved in the project; a clip point file has no saved delay.");
+    private static readonly McpBooleanParameter ExportOverwrite = new("overwrite", "Replace existing files. Default false.");
+
+    /// <summary>export：按剪辑点文件或工程导出。</summary>
+    private static McpToolDefinition ExportTool => McpTool("export", "Export with TSCutter",
+        "TSCutter: exports clips of a clip point file or project with the same rules as exporting in the TSCutter desktop app. By default the clips selected for export are joined in timeline order into one video file; for a project, clips and names choose other clips (clips \"all\" takes every clip), and mode writes one file per clip or per clip name: for a recording with several episodes, name every part of an episode the same and use by_name to get one file per episode in one call. Clips written by this server are marked for review: export only when the user asks, normally after checking them in TSCutter. Returns the written files and the kept ranges.",
+        [ExportFile, ExportOutput, ExportClips, ExportNames, ExportMode, ExportMissingTables, ExportDelay, ExportDelayEnabled, ExportOverwrite],
+        readOnly: false, McpExportAsync);
+
     /// <summary>read_project：工程的源文件、模式、剪辑方式、时间线上的片段与导出队列，以英文文字返回。片段序号与 export 的 clips 一致。</summary>
     private static async Task<CallToolResult> McpReadProjectAsync(McpArguments args, CancellationToken token)
     {
-        var file = args.ExistingFile("file");
+        var file = args.ExistingFile(ProjectFile);
         if (!string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase))
             throw new McpToolException($"file must be a project ({ProjectExtension}).");
         var scope = args.Scope;
@@ -120,46 +153,31 @@ internal static partial class McpTools
     /// </summary>
     private static async Task<CallToolResult> McpExportAsync(McpArguments args, CancellationToken token)
     {
-        var file = args.ExistingFile("file");
-        var output = args.AbsolutePath("output");
-        var overwrite = args.Boolean("overwrite", false);
-        var clips = args.String("clips") is { } clipText ? [clipText] : Array.Empty<string>();
-        var names = args.Strings("names");
+        var file = args.ExistingFile(ExportFile);
+        var output = args.AbsolutePath(ExportOutput);
+        var overwrite = args.Get(ExportOverwrite) ?? false;
+        var clips = args.Get(ExportClips) is { } clipText ? [clipText] : Array.Empty<string>();
+        var names = args.Get(ExportNames);
         if (names.Any(string.IsNullOrWhiteSpace))
             throw new McpToolException("names must not contain an empty name.");
-        var mode = args.String("mode") switch
-        {
-            null or "merge" => TimelineExportMode.Merge,
-            "separate" => TimelineExportMode.Separate,
-            "by_name" => TimelineExportMode.ByName,
-            var other => throw new McpToolException($"mode must be merge, separate or by_name, not {other}.")
-        };
+        var mode = args.Get(ExportMode) ?? TimelineExportMode.Merge;
         if (clips.Length > 0 && !ProjectExportPlanner.IsValidClipChoice(clips[0]))
             throw new McpToolException($"clips must be numbers from 1 separated by commas, or ranges such as 2-5, or \"all\", not {clips[0]}.");
         var project = string.Equals(Path.GetExtension(file), ProjectExtension, StringComparison.OrdinalIgnoreCase);
         if (!project && (clips.Length > 0 || names.Count > 0 || mode != TimelineExportMode.Merge))
             throw new McpToolException("clips, names and mode only apply to a project (.tscut).");
-        var tables = args.String("missing_tables") switch
-        {
-            null or "auto" => MissingTables.Auto,
-            "keep" => MissingTables.Keep,
-            "supplement" => MissingTables.Supplement,
-            "current-program" => MissingTables.CurrentProgram,
-            "stop" => MissingTables.Stop,
-            var other => throw new McpToolException(
-                $"missing_tables must be auto, keep, supplement, current-program or stop, not {other}.")
-        };
-        var delay = args.OptionalInteger("audio_delay_ms", -AudioDelay.MaxMilliseconds, AudioDelay.MaxMilliseconds);
-        var delayEnabled = args.OptionalBoolean("audio_delay_enabled");
+        var tables = args.Get(ExportMissingTables) ?? MissingTables.Auto;
+        var delay = args.Get(ExportDelay);
+        var delayEnabled = args.Get(ExportDelayEnabled);
         var files = mode != TimelineExportMode.Merge;
         if (files)
-            RequireFolderInScope(args.Scope, output, "output");
+            RequireFolderInScope(args.Scope, output, ExportOutput.Name);
         else
-            RequireInScope(args.Scope, output, "output");
+            RequireInScope(args.Scope, output, ExportOutput.Name);
         if (files && !Directory.Exists(output))
-            throw new McpToolException($"With mode {args.String("mode")}, output must be an existing folder: {output}");
+            throw new McpToolException($"With mode {ExportMode.Choices.First(item => item.Value == mode).Text}, output must be an existing folder: {output}");
         if (files)
-            RequireFolderInScope(args.Scope, output, "output", exists: true);
+            RequireFolderInScope(args.Scope, output, ExportOutput.Name, exists: true);
         ClipPointFile? points = null;
         if (!project)
         {

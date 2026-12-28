@@ -15,6 +15,15 @@ internal static partial class McpTools
     /// <summary>每个目录最多列出的条目数，超过时说明还有多少没有列出。</summary>
     private const int MaximumListedEntries = 500;
 
+    private static readonly McpTextParameter ListedFolder = new("folder",
+        "Absolute path of the folder to list. Optional only when this server is limited to some folders; then it lists those folders.");
+
+    /// <summary>list_files：列出一个目录的子目录和文件。</summary>
+    private static McpToolDefinition ListFilesTool => McpTool("list_files", "List files for TSCutter",
+        "TSCutter: lists the subfolders and files of a folder with their sizes and modification times, to find recordings, projects (.tscut) and clip point files (.tscutpoints). When this server is limited to some folders, call it without folder to list them.",
+        [ListedFolder],
+        readOnly: true, (args, _) => McpListFiles(args));
+
     /// <summary>
     /// 有范围时 <paramref name="path"/> 必须是范围内的文件路径，否则说明允许的目录，提示用 list_files 查找。
     /// 在检查文件是否存在之前调用：范围外的路径一律只说明在范围外，不透露那里有没有文件。
@@ -57,7 +66,7 @@ internal static partial class McpTools
     {
         var scope = args.Scope;
         IReadOnlyList<string> folders;
-        if (args.String("folder") is null)
+        if (args.Get(ListedFolder) is null)
         {
             if (scope is null)
                 throw new McpToolException("folder is required.");
@@ -65,11 +74,11 @@ internal static partial class McpTools
         }
         else
         {
-            var folder = args.AbsolutePath("folder");
-            RequireFolderInScope(scope, folder, "folder");
+            var folder = args.AbsolutePath(ListedFolder);
+            RequireFolderInScope(scope, folder, ListedFolder.Name);
             if (!Directory.Exists(folder))
                 throw new McpToolException($"Folder not found: {folder}");
-            RequireFolderInScope(scope, folder, "folder", exists: true);
+            RequireFolderInScope(scope, folder, ListedFolder.Name, exists: true);
             folders = [folder];
         }
 
