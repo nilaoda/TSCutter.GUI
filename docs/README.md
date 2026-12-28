@@ -24,4 +24,4 @@ Design and implementation notes for each feature. Most are in Chinese; the [desi
 - Editing and export: [smart cut](technical/smart-cut.md), [remote editing](technical/remote-editing.md), [media muxing](technical/media-mux.md).
 - TS tools: [quick check](technical/ts-quick-check.md), [packet viewer](technical/ts-packet-viewer.md), [stream filter](technical/ts-stream-filter.md), [stream editor](technical/ts-stream-editor.md), [ES extractor](technical/ts-es-extractor.md), [timeline repair](technical/ts-timeline-repair.md), [multi-source repair](technical/ts-multi-source-repair.md), [binary merge](technical/ts-binary-merge.md).
 - Audio: [Dolby E transcoding](technical/dolby-e-transcode.md), [multitrack to 5.1](technical/multitrack-to-5-1.md).
-- Application (English): [in-place update](technical/in-place-update.md), [GPU preview presentation](technical/gpu-preview.md).
+- Application (English): [in-place update](technical/in-place-update.md), [GPU preview presentation](technical/gpu-preview.md), [portable mode](PORTABLE_MODE.md) · [简体中文](PORTABLE_MODE_CN.md).

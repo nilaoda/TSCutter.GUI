@@ -126,4 +126,5 @@ public static partial class CommonUtil
             throw new PlatformNotSupportedException("Not supported");
         }
     }
+
 }

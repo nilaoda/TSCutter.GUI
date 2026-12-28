@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -193,4 +194,5 @@ public class AppConfig : ObservableObject
         : Math.Clamp(seconds, MinAutoSaveIntervalSeconds, MaxAutoSaveIntervalSeconds);
 
     internal static bool NormalizeHardwareDecodingPreference(bool requested, bool supported) => requested && supported;
+
 }
