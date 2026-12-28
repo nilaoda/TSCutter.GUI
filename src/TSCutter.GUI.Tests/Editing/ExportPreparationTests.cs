@@ -44,8 +44,7 @@ public sealed class ExportPreparationTests
             };
             Func<IProgress<ExportPreparationProgress>, CancellationToken, Task<bool>> work = (_, token) =>
                 mode == "fast" ? Task.FromResult(true) : completion.Task.WaitAsync(token);
-            var pending = (Task<bool>)typeof(MainWindowViewModel).GetMethod("RunExportPreparationAsync", PrivateInstance)!
-                .MakeGenericMethod(typeof(bool)).Invoke(main, [work, null, null, true])!;
+            var pending = main.ExportPreparation.RunAsync(work);
             if (mode == "cancel") await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
             else if (mode == "error") await Assert.ThrowsAsync<IOException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
             else Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(5)));
@@ -66,17 +65,16 @@ public sealed class ExportPreparationTests
             var completion = new TaskCompletionSource<IReadOnlyList<string>>();
             Func<CancellationToken, Task<IReadOnlyList<string>>> check = token =>
                 mode == "fast" ? Task.FromResult<IReadOnlyList<string>>([]) : completion.Task.WaitAsync(token);
-            var pending = (Task<IReadOnlyList<string>>)typeof(MainWindowViewModel)
-                .GetMethod("CheckExportTimestampsAsync", PrivateInstance)!.Invoke(main, [check, cancellation.Token])!;
+            var pending = main.ExportPreparation.CheckTimestampsAsync(check, cancellation.Token);
             if (mode == "fast")
                 Assert.True(pending.IsCompletedSuccessfully);
             else
             {
-                Assert.True(main.IsCheckingExportTimestamps);
-                Assert.False(main.ShowExportPreparation);
+                Assert.True(main.ExportPreparation.IsCheckingTimestamps);
+                Assert.False(main.ExportPreparation.ShowProgress);
                 await Task.Delay(350);
                 Dispatcher.UIThread.RunJobs();
-                Assert.True(main.ShowExportPreparation);
+                Assert.True(main.ExportPreparation.ShowProgress);
                 if (mode == "cancel")
                     cancellation.Cancel();
                 else if (mode == "error")
@@ -90,12 +88,12 @@ public sealed class ExportPreparationTests
                 await Assert.ThrowsAsync<IOException>(() => pending);
             else
                 Assert.Equal(mode == "fast" ? [] : new[] { "source.ts" }, await pending);
-            Assert.False(main.IsCheckingExportTimestamps);
-            Assert.False(main.ShowExportPreparation);
+            Assert.False(main.ExportPreparation.IsCheckingTimestamps);
+            Assert.False(main.ExportPreparation.ShowProgress);
             Assert.Equal(0, dialogs.PreparationCount);
             await Task.Delay(300);
             Dispatcher.UIThread.RunJobs();
-            Assert.False(main.ShowExportPreparation);
+            Assert.False(main.ExportPreparation.ShowProgress);
         });
     }
 
@@ -104,12 +102,12 @@ public sealed class ExportPreparationTests
     {
         await RunAsync(async (main, _) =>
         {
-            for (var i = 0; i < 5000; i++) main.ExportQueue.Add(new ExportQueueItem { SourceFileName = $"file-{i:0000}.ts" });
-            typeof(MainWindowViewModel).GetMethod("MarkProjectCheckpoint", PrivateInstance)!.Invoke(main, null);
+            for (var i = 0; i < 5000; i++) main.ExportQueue.Items.Add(new ExportQueueItem { SourceFileName = $"file-{i:0000}.ts" });
+            main.Project.MarkSaved();
             var window = new MainWindow { DataContext = main, Width = 1000, Height = 720 };
             var warning = new TsExportWarningView
             {
-                DataContext = new TsExportWarningViewModel { FileNames = main.ExportQueue.Select(item => item.SourceFileName).ToArray() }
+                DataContext = new TsExportWarningViewModel { FileNames = main.ExportQueue.Items.Select(item => item.SourceFileName).ToArray() }
             };
             try
             {
@@ -125,14 +123,14 @@ public sealed class ExportPreparationTests
                 var clipsFooter = FooterBottom(main.SelectAllClipsCommand);
                 tabs.SelectedIndex = 1;
                 Flush(window);
-                Assert.Equal(clipsFooter, FooterBottom(main.ClearQueueCommand), 6);
-                Assert.Equal(clipsFooter, FooterBottom(main.BatchExportQueueCommand), 6);
+                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ClearCommand), 6);
+                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ExportCommand), 6);
                 CheckList(window.FindControl<ItemsControl>("ExportQueueList")!, window);
-                main.ExportQueue.Clear();
-                typeof(MainWindowViewModel).GetMethod("MarkProjectCheckpoint", PrivateInstance)!.Invoke(main, null);
+                main.ExportQueue.Items.Clear();
+                main.Project.MarkSaved();
                 Flush(window);
-                Assert.Equal(clipsFooter, FooterBottom(main.ClearQueueCommand), 6);
-                Assert.Equal(clipsFooter, FooterBottom(main.BatchExportQueueCommand), 6);
+                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ClearCommand), 6);
+                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ExportCommand), 6);
                 warning.Show();
                 Flush(warning);
                 CheckList(warning.FindControl<ItemsControl>("FilesList")!, warning);
@@ -148,17 +146,16 @@ public sealed class ExportPreparationTests
         await RunAsync(async (main, _) =>
         {
             var submitted = Enumerable.Range(0, 3).Select(_ => new ExportQueueItem()).ToArray();
-            foreach (var item in submitted) main.ExportQueue.Add(item);
+            foreach (var item in submitted) main.ExportQueue.Items.Add(item);
             var addedLater = new ExportQueueItem();
-            main.ExportQueue.Add(addedLater);
+            main.ExportQueue.Items.Add(addedLater);
             var output = new OutputWindowViewModel();
             output.CompletedTaskIndices.AddRange([0, 2]);
             output.FailedTaskIndices.Add(1);
             var notifications = 0;
-            main.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(main.ExportQueueCount)) notifications++; };
-            await (Task)typeof(MainWindowViewModel).GetMethod("ApplyQueueExportResultsAsync", PrivateInstance)!
-                .Invoke(main, [submitted, output])!;
-            Assert.Equal([submitted[1], addedLater], main.ExportQueue);
+            main.ExportQueue.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(main.ExportQueue.Count)) notifications++; };
+            await main.ExportQueue.ApplyResultsAsync(submitted, output);
+            Assert.Equal([submitted[1], addedLater], main.ExportQueue.Items);
             Assert.Equal(ClipExportStatus.Failed, submitted[1].Status);
             Assert.Equal(ClipExportStatus.Pending, addedLater.Status);
             Assert.Equal(1, notifications);

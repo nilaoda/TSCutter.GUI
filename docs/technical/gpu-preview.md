@@ -42,7 +42,7 @@ FFmpeg surfaces do not match that contract directly:
 | --- | --- | --- |
 | Windows | D3D11VA NV12 texture, often an array slice | D3D11 texture export plus a YUV shader/view for the slice |
 | macOS | VideoToolbox bi-planar CVPixelBuffer | IOSurface lifetime handling plus Metal YUV conversion |
-| Linux | Software frame (the bundled FFmpeg has no Linux hardware decoding) | A future Linux package could add VA-API DMABUF export and EGL/Vulkan YUV import |
+| Linux | Software frame (hardware decoding is not enabled on Linux) | A future Linux package could add VA-API DMABUF export and EGL/Vulkan YUV import |
 
 Importing these surfaces as RGBA/BGRA without conversion produces black or
 incorrectly coloured frames. The default presenter therefore reports the

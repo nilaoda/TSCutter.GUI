@@ -1,6 +1,7 @@
 using Avalonia.Headless;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
@@ -67,7 +68,7 @@ public sealed class TsTrackSelectionWorkflowTests
                         Container = "ts", VideoIndex = videoIndex, StreamIndices = indices
                     }, StartPts: startPts, EndPts: endPts, ExcludedPids: [audioPid])
                 ]);
-                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Original);
+                output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.Null(output.Exception);
                 Assert.Equal([0, 1, 2, 3, 4], output.CompletedTaskIndices);

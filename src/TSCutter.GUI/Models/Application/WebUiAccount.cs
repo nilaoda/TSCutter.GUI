@@ -21,4 +21,17 @@ public sealed record WebUiAccount
     {
         get; init;
     }
+    // MCP 访问令牌只保存哈希，令牌本身只在生成时显示一次。
+    public WebUiMcpToken[]? McpTokens
+    {
+        get; init;
+    }
+}
+
+public sealed record WebUiMcpToken
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string Name { get; init; } = string.Empty;
+    public string Hash { get; init; } = string.Empty;
+    public DateTimeOffset Created { get; init; } = DateTimeOffset.UtcNow;
 }

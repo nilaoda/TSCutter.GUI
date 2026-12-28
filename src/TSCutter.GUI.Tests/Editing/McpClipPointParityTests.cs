@@ -3,12 +3,12 @@ using Avalonia.Headless;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
-using TSCutter.CLI;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
 using TSCutter.GUI.ViewModels;
+using TSCutter.Mcp;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.Editing;
@@ -57,11 +57,11 @@ public sealed class McpClipPointParityTests
                 {
                     vm.VideoPath = source;
                     Assert.True(await LoadVideo(vm));
-                    vm.IsFrameAccurateMode = frameAccurate;
+                    vm.ExportSettings.CutMode.IsFrameAccurateMode = frameAccurate;
                     vm.IsRemoveMode = false;
-                    await vm.SeekToKeyFrameAndDrawFrameAsync(frames[startFrame]);
+                    await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[startFrame]);
                     await vm.MarkClipStartShortcutCommand.ExecuteAsync(null);
-                    await vm.SeekToKeyFrameAndDrawFrameAsync(frames[endFrame]);
+                    await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[endFrame]);
                     await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
                     dialogs.Path = Path.Combine(directory.FullName, "desktop.tscutpoints");
                     await vm.ExportClipPointsCommand.ExecuteAsync(null);
@@ -71,7 +71,7 @@ public sealed class McpClipPointParityTests
                     // 终点参数与桌面端的出点相同，是保留的最后一帧（关键帧剪辑时为关键帧）。
                     using var index = MediaClipIndex.Open(source);
                     var end = marked.EndTime;
-                    var (generated, results) = await Commands.BuildClipPointsAsync(source,
+                    var (generated, results) = await McpTools.BuildClipPointsAsync(source,
                         [new ClipPointRequest(marked.StartTime, end, "Episode", "Checked")], frameAccurate,
                         CancellationToken.None);
                     var clip = Assert.Single(generated.Clips);
@@ -85,7 +85,7 @@ public sealed class McpClipPointParityTests
 
                     // 写出后在桌面端导入：来源一致，按保存的边界直接恢复，并保持待核对标记。
                     dialogs.Path = Path.Combine(directory.FullName, "mcp.tscutpoints");
-                    await Commands.WriteClipPointsAsync(generated, dialogs.Path, overwrite: false, CancellationToken.None);
+                    await McpTools.WriteClipPointsAsync(generated, dialogs.Path, overwrite: false, CancellationToken.None);
                     await vm.ImportClipPointsCommand.ExecuteAsync(null);
                     var imported = Assert.Single(vm.Clips);
                     Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
@@ -93,14 +93,14 @@ public sealed class McpClipPointParityTests
                     Assert.True(imported.NeedsBoundaryReview);
                     Assert.Equal("Episode", imported.Name);
                     Assert.Equal("Checked", imported.Notes);
-                    Assert.Equal(frameAccurate, vm.IsFrameAccurateMode);
+                    Assert.Equal(frameAccurate, vm.ExportSettings.CutMode.IsFrameAccurateMode);
                     Assert.NotNull(imported.StartThumbnail);
 
                     // 桌面端把这些片段另存为工程，与按同样剪辑点写出的工程相同；写出的工程在桌面端打开时同样按原边界恢复。
                     dialogs.Path = Path.Combine(directory.FullName, "desktop.tscut");
-                    await vm.SaveProjectAsCommand.ExecuteAsync(null);
+                    await vm.Project.SaveAsCommand.ExecuteAsync(null);
                     var saved = await CutterProjectService.LoadAsync(dialogs.Path);
-                    var project = Commands.ProjectOf(generated);
+                    var project = McpTools.ProjectOf(generated);
                     Assert.Equal(ProjectHeader(saved), ProjectHeader(project));
                     var savedClip = Assert.Single(saved.Clips);
                     var projectClip = Assert.Single(project.Clips);
@@ -108,22 +108,35 @@ public sealed class McpClipPointParityTests
                     Assert.Equal((savedClip.Name, savedClip.Notes, savedClip.NeedsBoundaryReview),
                         (projectClip.Name, projectClip.Notes, projectClip.NeedsBoundaryReview));
                     var written = Path.Combine(directory.FullName, "mcp.tscut");
-                    await Commands.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None);
-                    await (Task)typeof(MainWindowViewModel).GetMethod("OpenProjectPathAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .Invoke(vm, [written])!;
-                    var opened = Assert.Single(vm.Clips);
-                    Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
-                        (opened.StartPts, opened.EndPts, opened.StartPosition, opened.EndPosition, opened.EndFramePosition));
-                    Assert.True(opened.NeedsBoundaryReview);
-                    Assert.Equal(("Episode", "Checked"), (opened.Name, opened.Notes));
-                    Assert.Equal(frameAccurate, vm.IsFrameAccurateMode);
-                    Assert.NotNull(opened.StartThumbnail);
+                    // 保存的音频延迟恢复到数值框与勾选框；没有启用时数值仍保留，只是不生效。
+                    // 无头环境中不能确认替换当前内容，因此在另一个空的主窗口中打开。
+                    await McpTools.WriteProjectAsync(generated, written, overwrite: false, CancellationToken.None, 120, frameAccurate);
+                    var second = new MainWindowViewModel(new DialogService(manager, viewModelFactory: type => Activator.CreateInstance(type)!), config);
+                    try
+                    {
+                        Assert.True(await second.Project.OpenCoreAsync(written, null));
+                        Assert.Equal((120, frameAccurate, frameAccurate ? 120 : 0), (second.ExportSettings.AudioDelay.Milliseconds,
+                            second.ExportSettings.AudioDelay.IsEnabled, second.ExportSettings.AudioDelay.EffectiveMs));
+                        var opened = Assert.Single(second.Clips);
+                        Assert.Equal((marked.StartPts, marked.EndPts, marked.StartPosition, marked.EndPosition, marked.EndFramePosition),
+                            (opened.StartPts, opened.EndPts, opened.StartPosition, opened.EndPosition, opened.EndFramePosition));
+                        Assert.True(opened.NeedsBoundaryReview);
+                        Assert.Equal(("Episode", "Checked"), (opened.Name, opened.Notes));
+                        Assert.Equal(frameAccurate, second.ExportSettings.CutMode.IsFrameAccurateMode);
+                        Assert.NotNull(opened.StartThumbnail);
+                    }
+                    finally
+                    {
+                        second.Close();
+                        await second.Strip.KeyFrames.IdleTask;
+                        await second.Preview.DisposalTask;
+                    }
                 }
                 finally
                 {
                     vm.Close();
-                    await vm.KeyFrameStrip.IdleTask;
-                    await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                    await vm.Strip.KeyFrames.IdleTask;
+                    await vm.Preview.DisposalTask;
                 }
                 return true;
             }, CancellationToken.None);

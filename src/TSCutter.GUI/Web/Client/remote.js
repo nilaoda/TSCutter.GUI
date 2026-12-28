@@ -5,6 +5,7 @@ const pairCode = document.querySelector("#pair-code");
 const browserName = document.querySelector("#browser-name");
 const connectButton = document.querySelector("#connect");
 const reconnect = document.querySelector("#reconnect");
+const takeOver = document.querySelector("#take-over");
 const logout = document.querySelector("#logout");
 const workspace = document.querySelector("#workspace");
 const status = document.querySelector("#status");
@@ -47,6 +48,7 @@ const resolution = document.querySelector("#resolution");
 const aspectRatio = document.querySelector("#aspect-ratio");
 const drawing = canvas.getContext("2d", { alpha: false });
 const editorAlreadyConnected = 4009;
+const takenOver = 4015;
 const titlePrefix = "title:";
 const viewportPrefix = "viewport:";
 const initialTitle = document.title;
@@ -60,6 +62,8 @@ const cursorStyles = new Set(["default", "text", "wait", "crosshair", "ew-resize
     "not-allowed", "pointer", "progress", "help", "n-resize", "s-resize", "e-resize", "w-resize",
     "nwse-resize", "nesw-resize", "copy", "alias", "none", "grab", "grabbing"]);
 let rememberedAccess = false;
+// 最近一次连接用的凭据；工作区被占用时用它接管。
+let lastCredential;
 let accountMode = false;
 let loggingOut = false;
 let videoPlayback;
@@ -482,12 +486,15 @@ streamVideo.addEventListener("resize", () => {
         streamVideo.style.setProperty("--frame-ratio", streamVideo.videoWidth / streamVideo.videoHeight);
 });
 
-function connect(credential) {
+function connect(credential, takeOverOthers = false) {
     if (!credential || socket && socket.readyState !== WebSocket.CLOSED)
         return;
     rememberedAccess = credential === "remembered";
+    lastCredential = credential;
     reconnect.hidden = !rememberedAccess;
-    const url = new URL("/connect?media=explicit", location.href);
+    takeOver.hidden = true;
+    // 接管时由服务断开正在使用工作区的另一个浏览器。
+    const url = new URL(takeOverOthers ? "/connect?media=explicit&takeover=1" : "/connect?media=explicit", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const connection = new WebSocket(url);
     socket = connection;
@@ -597,8 +604,10 @@ function connect(credential) {
             reconnect.hidden = true;
             showStatus(accountMode ? strings.loginExpired : strings.accessDenied);
         }
-        else if (event.code === editorAlreadyConnected)
-            showStatus(strings.editorAlreadyConnected);
+        else if (event.code === editorAlreadyConnected || event.code === takenOver) {
+            showStatus(strings[event.code === takenOver ? "takenOver" : "editorAlreadyConnected"]);
+            takeOver.hidden = false;
+        }
         else if (event.code === 4013)
             showStatus(strings.workerLimit);
         else if (event.code === 4014)
@@ -1144,6 +1153,7 @@ async function restoreAccess() {
 }
 
 reconnect.addEventListener("click", () => void restoreAccess());
+takeOver.addEventListener("click", () => connect(lastCredential, true));
 form.addEventListener("submit", async event => {
     event.preventDefault();
     if (connectButton.disabled)
@@ -1165,8 +1175,7 @@ form.addEventListener("submit", async event => {
                 connect(await response.text());
             }
         } else {
-            showStatus(response.status === 409 ? strings.editorAlreadyConnected :
-                response.status === 429 ? strings[accountMode ? "loginLimited" : "pairLocked"] :
+            showStatus(response.status === 429 ? strings[accountMode ? "loginLimited" : "pairLocked"] :
                 response.status === 400 || response.status === 401 ? strings[accountMode ? "loginFailed" : "accessDenied"] : strings.pairFailed);
         }
     } catch {
@@ -1240,6 +1249,7 @@ async function initialize() {
     document.querySelector("#browser-name-label").textContent = strings.browserName;
     connectButton.textContent = strings.connect;
     reconnect.textContent = strings.reconnect;
+    takeOver.textContent = strings.takeOver;
     setControlLabel(logout, strings.forgetBrowser);
     canvas.setAttribute("aria-label", strings.desktop);
     streamVideo.setAttribute("aria-label", strings.desktop);

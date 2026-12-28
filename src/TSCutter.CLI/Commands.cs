@@ -20,7 +20,7 @@ internal static class ExitCodes
 internal static partial class Commands
 {
     private static FileStream OpenSource(string path, int bufferSize = 4096, FileOptions options = FileOptions.None) =>
-        new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, bufferSize, options);
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize, options);
 
     private static string Pid(int pid) => string.Create(CultureInfo.InvariantCulture, $"0x{pid:X4}");
 

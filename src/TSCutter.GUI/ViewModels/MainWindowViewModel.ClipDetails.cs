@@ -1,9 +1,7 @@
-using System;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Input;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels;
@@ -38,11 +36,4 @@ public partial class MainWindowViewModel
         clip.Color = color;
         NotifyClipSelectionChanged();
     }
-
-    private string OutputNameTemplate => ClipOutputNaming.IsValidTemplate(_configService.CurrentConfig.ClipOutputTemplate)
-        ? _configService.CurrentConfig.ClipOutputTemplate : ClipOutputNaming.DefaultTemplate;
-
-    private string CreateClipOutputName(PickedClip clip) => ClipOutputNaming.Generate(
-        OutputNameTemplate, clip.InFileInfo.FullName, clip.Name,
-        Math.Max(1, Clips.IndexOf(clip) + 1), clip.StartTime, clip.EndTime, ClipExtension);
 }

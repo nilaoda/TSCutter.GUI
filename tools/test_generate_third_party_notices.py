@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from generate_third_party_notices import (CLI_LINUX_MUSL_SECTIONS, CLI_LINUX_SECTIONS, CLI_SECTIONS,
-                                          generate_notices, SEPARATOR)
+from generate_third_party_notices import (CLI_HARDWARE_SECTIONS, CLI_LINUX_MUSL_SECTIONS, CLI_LINUX_SECTIONS,
+                                          CLI_SECTIONS, generate_notices, SEPARATOR)
 
 
 class ThirdPartyNoticesTests(unittest.TestCase):
@@ -86,7 +86,8 @@ class ThirdPartyNoticesTests(unittest.TestCase):
         return self.write(name, "﻿" + header + sections)
 
     def write_cli_inputs(self):
-        self.licenses("THIRD_PARTY_LICENSES.txt", ["Avalonia/LICENSE.txt", *CLI_SECTIONS, *CLI_LINUX_SECTIONS])
+        self.licenses("THIRD_PARTY_LICENSES.txt", ["Avalonia/LICENSE.txt", *CLI_SECTIONS, *CLI_HARDWARE_SECTIONS,
+                                                   *CLI_LINUX_SECTIONS])
         self.licenses("tools/musl-static/THIRD_PARTY_LICENSES.txt", ["bzip2 1.0.8/LICENSE", *CLI_LINUX_MUSL_SECTIONS])
         self.licenses("src/TSCutter.CLI/THIRD_PARTY_LICENSES.txt", ["FFmpegSharedLibraries: FreeType", "System.CommandLine"])
         self.write("src/TSCutter.CLI/THIRD_PARTY_NOTICES.md", "﻿CLI summary / 命令行声明\r\n")
@@ -98,11 +99,11 @@ class ThirdPartyNoticesTests(unittest.TestCase):
 
     def test_cli_notices_contain_only_linked_components(self):
         self.write_cli_inputs()
-        shared = [*CLI_SECTIONS, "FFmpegSharedLibraries: FreeType", "System.CommandLine",
+        shared = ["FFmpegSharedLibraries: FreeType", "System.CommandLine",
                   "TSCutter.CLI / FFmpegSharedLibraries — GPL v3"]
         for product, expected in [
-            ("cli", shared),
-            ("cli-linux", [*CLI_SECTIONS, *CLI_LINUX_SECTIONS, *CLI_LINUX_MUSL_SECTIONS, *shared[len(CLI_SECTIONS):]]),
+            ("cli", [*CLI_SECTIONS, *CLI_HARDWARE_SECTIONS, *shared]),
+            ("cli-linux", [*CLI_SECTIONS, *CLI_LINUX_SECTIONS, *CLI_LINUX_MUSL_SECTIONS, *shared]),
         ]:
             with self.subTest(product=product):
                 generate_notices(self.root, self.output, product=product)

@@ -46,25 +46,8 @@
         </ControlTheme>
     </Window.Resources>
     
-    <DockPanel Margin="6">
-        <StackPanel Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    DockPanel.Dock="Bottom"
-                    Margin="0,6,0,0"
-                    Spacing="6">
-            <Button Content="{DynamicResource String.Ok}"
-                    Command="{Binding OkCommand}"
-                    Width="70"
-                    IsDefault="True"/>
-            <Button Content="{DynamicResource String.Cancel}"
-                    Command="{Binding CancelCommand}"
-                    Width="70"
-                    IsCancel="True"/>
-            <Button Content="{DynamicResource String.Apply}"
-                    Command="{Binding ApplyCommand}"
-                    Width="70"/>
-        </StackPanel>
-        <TabControl x:Name="SettingsTabs" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
+    <Grid RowDefinitions="*,Auto">
+        <TabControl x:Name="SettingsTabs" Classes="property-sheet" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}">
             <TabItem Header="{DynamicResource String.Settings.General}">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="10,12" Spacing="10">
@@ -135,21 +118,19 @@
                             <TextBlock Grid.Column="0" VerticalAlignment="Center"
                                        Text="{DynamicResource String.Settings.Theme.ThemeVariantMode}" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="4">
+                                <!-- 同一面板内的单选按钮自动互斥；不设组名，避免与其他窗口的同名按钮共用分组。 -->
                                 <!-- 自动模式 -->
                                 <RadioButton Content="{DynamicResource String.Settings.Theme.AutoDetect}"
-                                             GroupName="ThemeGroup"
                                              IsChecked="{Binding SelectedThemeVariantMode,
                                                  Converter={StaticResource EnumToBoolConverter},
                                                  ConverterParameter={x:Static models:ThemeVariantMode.Automatic}}" />
                                 <!-- 浅色模式 -->
                                 <RadioButton Content="{DynamicResource String.Settings.Theme.Light}"
-                                             GroupName="ThemeGroup"
                                              IsChecked="{Binding SelectedThemeVariantMode,
                                                  Converter={StaticResource EnumToBoolConverter},
                                                  ConverterParameter={x:Static models:ThemeVariantMode.Light}}" />
                                 <!-- 深色模式 -->
                                 <RadioButton Content="{DynamicResource String.Settings.Theme.Dark}"
-                                             GroupName="ThemeGroup"
                                              IsChecked="{Binding SelectedThemeVariantMode,
                                                  Converter={StaticResource EnumToBoolConverter},
                                                  ConverterParameter={x:Static models:ThemeVariantMode.Dark}}" />
@@ -325,6 +306,13 @@
                                   Margin="0,6,0,0" />
                         <TextBlock Text="{DynamicResource String.Settings.TsCheckOnExportHint}"
                                    TextWrapping="Wrap" Foreground="{DynamicResource AppSecondaryTextBrush}" />
+                        <CheckBox IsChecked="{Binding TsSupplementTables}" Margin="0,6,0,0"
+                                  Content="{DynamicResource String.Settings.TsSupplementTables}">
+                            <ToolTip.Tip>
+                                <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                                           Text="{DynamicResource String.Settings.TsSupplementTablesTip}" />
+                            </ToolTip.Tip>
+                        </CheckBox>
                         <TextBlock Text="{DynamicResource String.Settings.TsOutputProcessing}" Margin="0,6,0,0" />
                         <WrapPanel Orientation="Horizontal">
                             <CheckBox IsChecked="{Binding TsZeroStartTime}" Margin="0,0,16,0"
@@ -421,5 +409,20 @@
                 </DockPanel>
             </TabItem>
         </TabControl>
-    </DockPanel>
+        <Border Grid.Row="1" Classes="dialog-footer property-sheet">
+            <StackPanel Classes="dialog-actions">
+                <Button Content="{DynamicResource String.Ok}"
+                        Command="{Binding OkCommand}"
+                        Classes="dialog-action"
+                        IsDefault="True"/>
+                <Button Content="{DynamicResource String.Cancel}"
+                        Command="{Binding CancelCommand}"
+                        Classes="dialog-action"
+                        IsCancel="True"/>
+                <Button Content="{DynamicResource String.Apply}"
+                        Command="{Binding ApplyCommand}"
+                        Classes="dialog-action"/>
+            </StackPanel>
+        </Border>
+    </Grid>
 </Window>

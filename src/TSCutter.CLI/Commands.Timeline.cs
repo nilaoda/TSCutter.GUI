@@ -136,7 +136,8 @@ internal static partial class Commands
 
     /// <summary>
     /// 分析摘要：问题总数、可修复数、修复是否涉及流时间戳，以及每个问题的类别、PCR PID、区间（时间与包序号）、
-    /// 修正量、是否可修复与是否影响 PTS/DTS。时间与桌面端一致，从该 PCR PID 的首个 PCR 起算；持续到文件结尾的问题结束包记为 eof。
+    /// 修正量、是否可修复与是否影响 PTS/DTS，之后列出按可能的内容缺失保留的向前跳变。时间与桌面端一致，是修正后时间线上的位置，
+    /// 从该 PCR PID 的首个 PCR 起算；持续到文件结尾的问题结束包记为 eof。
     /// </summary>
     private static void WriteTimelineAnalysis(CLIText text, TsTimelineRepairAnalysis analysis, JsonObject? json)
     {
@@ -162,6 +163,13 @@ internal static partial class Commands
                 ["repairable"] = issue.IsRepairable,
                 ["timestamps"] = issue.AffectsStreamTimestamps
             });
+            json["kept_gaps"] = JsonRows(analysis.KeptGaps.OrderBy(item => item.PacketIndex).ThenBy(item => item.PcrPid), gap => new JsonObject
+            {
+                ["pcr_pid"] = gap.PcrPid,
+                ["time"] = JsonSeconds(gap.TimeSeconds),
+                ["packet"] = gap.PacketIndex,
+                ["gap"] = JsonSeconds(gap.GapSeconds)
+            });
             return;
         }
 
@@ -182,5 +190,12 @@ internal static partial class Commands
                     issue.CorrectionSeconds.ToString("+0.000;-0.000;0.000", CultureInfo.InvariantCulture),
                     YesNo(text, issue.IsRepairable), YesNo(text, issue.AffectsStreamTimestamps)));
         }
+        if (analysis.KeptGaps.Count == 0)
+            return;
+        WriteTextField(text.String_Timeline_KeptGaps, Invariant(analysis.KeptGaps.Count));
+        foreach (var gap in analysis.KeptGaps.OrderBy(item => item.PacketIndex).ThenBy(item => item.PcrPid))
+            Console.WriteLine(text.String_Timeline_KeptGapLine(CLIStyle.Paint(text.String_Timeline_Kind_KeptGap, Tone.Warning),
+                Pid(gap.PcrPid), TsCheckEvent.FormatTime(gap.TimeSeconds),
+                gap.GapSeconds.ToString("+0.000", CultureInfo.InvariantCulture)));
     }
 }

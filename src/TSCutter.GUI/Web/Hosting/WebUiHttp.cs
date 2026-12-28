@@ -18,6 +18,10 @@ internal static class WebUiHttp
     private static readonly ConcurrentDictionary<string, EntityTagHeaderValue> AssetTags = new();
     internal static bool UsesExplicitMedia(HttpRequest request) => request.Query["media"] == "explicit";
     internal const WebSocketCloseStatus EditorAlreadyConnected = (WebSocketCloseStatus)4009;
+    /// <summary>同一工作区在另一个浏览器中继续使用，这个连接被断开。</summary>
+    internal const WebSocketCloseStatus TakenOver = (WebSocketCloseStatus)4015;
+    /// <summary>连接请求要求断开已连接的浏览器，改由自己使用工作区。</summary>
+    internal static bool RequestsTakeOver(HttpRequest request) => request.Query["takeover"] == "1";
     internal static bool IsSupportedLocale(string? locale) => locale is "en-US" or "zh-CN" or "zh-TW";
     internal static Uri Origin(HttpRequest request) => new(request.Scheme + "://" + request.Host.ToUriComponent());
     internal static bool HasSameOrigin(HttpRequest request) =>

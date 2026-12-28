@@ -62,12 +62,18 @@ public sealed class ExportRecordView
             tags.Add(new(strings.String_Export_Tag_TablesSupplemented));
         if (modifiers.HasFlag(ExportModifiers.TracksSelected))
             tags.Add(new(strings.String_Export_Tag_TracksSelected));
+        if (modifiers.HasFlag(ExportModifiers.AudioLanguageSet))
+            tags.Add(new(strings.String_Export_Tag_AudioLanguageSet));
         if (modifiers.HasFlag(ExportModifiers.AudioDelay))
             tags.Add(new(string.Format(strings.String_Export_Tag_AudioDelay, audioDelayMs.ToString("+0;-0;0"))));
         if (modifiers.HasFlag(ExportModifiers.DolbyETranscoded))
             tags.Add(new(strings.String_Export_Tag_DolbyE));
         if (modifiers.HasFlag(ExportModifiers.ChannelsMerged))
             tags.Add(new(strings.String_Export_Tag_ChannelMerge));
+        if (modifiers.HasFlag(ExportModifiers.VideoOrderContinued))
+            tags.Add(new(strings.String_Export_Tag_VideoOrderContinued));
+        if (modifiers.HasFlag(ExportModifiers.StartKeyframeRewritten))
+            tags.Add(new(strings.String_Export_Tag_StartKeyframeRewritten));
         if (modifiers.HasFlag(ExportModifiers.StartTimeZeroed))
             tags.Add(new(strings.String_Export_Tag_StartTimeZeroed));
         if (modifiers.HasFlag(ExportModifiers.NullPacketsRemoved))
@@ -94,9 +100,13 @@ public sealed class ExportRecordView
         ExportKind.TsCopy => strings.String_Export_Kind_TsCopy,
         ExportKind.TsPacket => strings.String_Export_Kind_TsPacket,
         ExportKind.TsMerge => strings.String_Export_Kind_TsMerge,
+        ExportKind.TsRemux => strings.String_Export_Kind_TsRemux,
         ExportKind.M2tsRemux => strings.String_Export_Kind_M2tsRemux,
         ExportKind.Mp4Remux => strings.String_Export_Kind_Mp4Remux,
         ExportKind.MkvRemux => strings.String_Export_Kind_MkvRemux,
+        ExportKind.MovRemux => strings.String_Export_Kind_MovRemux,
+        ExportKind.M4vRemux => strings.String_Export_Kind_M4vRemux,
+        ExportKind.WebmRemux => strings.String_Export_Kind_WebmRemux,
         ExportKind.FrameAccurate => strings.String_Export_Kind_FrameAccurate,
         _ => strings.String_Export_Kind_VobRemux
     };
@@ -141,7 +151,9 @@ public sealed class ExportRecordView
             _ => string.Format(strings.String_Export_Check_ErrorCount, record.ErrorCount, record.WarningCount)
         };
         detail = summary;
-        if (!ExportRecordRegistry.IsOutputUnchanged(record))
+        if (record.CheckedBeforeRemux)
+            detail += "\n" + strings.String_Export_Check_BeforeRemux;
+        else if (!ExportRecordRegistry.IsOutputUnchanged(record))
             detail += "\n" + strings.String_Export_Records_FileChanged;
         else if (!record.HasRetainedResult)
             detail += "\n" + strings.String_Export_Check_DetailsReleased;
@@ -246,7 +258,7 @@ public partial class ExportRecordsWindowViewModel : ViewModelBase, IModalDialogV
     private void ViewDetails()
     {
         var record = SelectedRecord?.Record;
-        if (record is null)
+        if (record is null || record.CheckedBeforeRemux)
             return;
         RefreshRecords();
         // 打开基于文件位置的详情前，检查输出是否还存在、是否已被覆盖；

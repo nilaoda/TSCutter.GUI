@@ -40,6 +40,7 @@ internal sealed unsafe class TransportStreamInput : FormatContext
     private readonly AVIOInterruptCB_callback _interrupt;
     private AVIOContext* _io;
     private Queue<Packet>? _bufferedPackets;
+    private readonly HashSet<int> _unparsed = [];
 
     private TransportStreamInput(AVFormatContext* context, AVIOContext* io, Reader reader, ReadCallback read,
         AVIOInterruptCB_callback interrupt) : base(context, true)
@@ -93,9 +94,31 @@ internal sealed unsafe class TransportStreamInput : FormatContext
 
     public void CheckReadFailure() => _reader.Failure?.Throw();
 
+    /// <summary>
+    /// 该轨道的每个 PES 已是完整的一帧，按原样读出。FFmpeg 读到轨道的第一个包时按编码选择解析器，在此之前读取时不让它知道编码。
+    /// </summary>
+    public void ReadWithoutParser(int streamIndex) => _unparsed.Add(streamIndex);
+
     public int ReadUnbufferedPacket(Packet packet)
     {
+        if (_unparsed.Count == 0)
+        {
+            var read = base.ReadPacket(packet);
+            CheckReadFailure();
+            return read;
+        }
+        AVFormatContext* context = this;
+        var codecs = new List<(int Index, AVCodecID Codec)>();
+        foreach (var index in _unparsed)
+        {
+            codecs.Add((index, context->streams[index]->codecpar->codec_id));
+            context->streams[index]->codecpar->codec_id = AVCodecID.AV_CODEC_ID_NONE;
+        }
         var result = base.ReadPacket(packet);
+        foreach (var (index, codec) in codecs)
+            context->streams[index]->codecpar->codec_id = codec;
+        if (result >= 0)
+            _unparsed.Remove(packet.StreamIndex);
         CheckReadFailure();
         return result;
     }

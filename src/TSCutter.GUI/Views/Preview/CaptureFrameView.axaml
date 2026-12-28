@@ -40,18 +40,15 @@
             </StackPanel>
         </Border>
 
-        <StackPanel Grid.Row="2"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Spacing="6">
-            <Button Content="{DynamicResource String.Ok}"
-                    Width="70"
-                    Command="{Binding ConfirmCommand}"
-                    IsDefault="True"/>
-            <Button Content="{DynamicResource String.Cancel}"
-                    Width="70"
-                    Command="{Binding CancelCommand}"
-                    IsCancel="True"/>
-        </StackPanel>
+        <Border Grid.Row="2" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Classes="dialog-action" Content="{DynamicResource String.Ok}"
+                        Command="{Binding ConfirmCommand}"
+                        IsDefault="True"/>
+                <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}"
+                        Command="{Binding CancelCommand}"
+                        IsCancel="True"/>
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

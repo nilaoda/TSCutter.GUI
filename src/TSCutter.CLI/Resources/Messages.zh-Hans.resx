@@ -8,6 +8,9 @@
   <data name="String.App.ExitCodes" xml:space="preserve"><value>退出码：0 成功，1 参数错误，2 文件错误，3 输入或范围无效或无法通过修复改善，4 检测到错误，5 FFmpeg 运行库不可用，130 已取消。</value></data>
   <data name="String.Common.Cancelled" xml:space="preserve"><value>已取消。</value></data>
   <data name="String.Common.FileError" xml:space="preserve"><value>文件错误：{0}</value></data>
+  <data name="String.Common.DecoderUnavailable" xml:space="preserve"><value>没有可用的解码器：{0}。</value></data>
+  <data name="String.Common.TimestampRestart" xml:space="preserve"><value>这个 FLV 的时间戳在 {0} 之后重新开始，多为直播断流重连造成，不能剪辑。请先修复时间戳。</value></data>
+  <data name="String.Common.ConfigurationChange" xml:space="preserve"><value>这个 FLV 的画面或声音参数在 {0} 处改变，例如直播中途切换了分辨率，不能剪辑跨过这里的片段。请让片段在此之前结束。</value></data>
   <data name="String.Common.SourceShortened" xml:space="preserve"><value>读取期间源文件变短。</value></data>
   <data name="String.Common.SameFile" xml:space="preserve"><value>输出文件不能与输入文件相同。</value></data>
   <data name="String.Common.OutputExists" xml:space="preserve"><value>输出已存在（加 --overwrite 可替换）：{0}</value></data>
@@ -51,6 +54,7 @@
   <data name="String.Parameters.Progress" xml:space="preserve"><value>进度输出：auto（默认，仅在标准错误接到终端时显示进度条）、plain（每次更新一行文字）、json（每行一个 JSON 对象）或 never。默认值可由 TSCUTTER_PROGRESS 设置。</value></data>
   <data name="String.Parameters.ProgressOutput" xml:space="preserve"><value>把进度写到这个文件或管道，而不是标准错误；未指定 --progress plain 时使用 json。</value></data>
   <data name="String.Progress.Remaining" xml:space="preserve"><value>剩余 {0}</value></data>
+  <data name="String.Progress.ReadingSubtitles" xml:space="preserve"><value>正在读取之前的字幕</value></data>
   <data name="String.Progress.OutputNeedsProgress" xml:space="preserve"><value>--progress-output 不能与 --progress never 同时使用。</value></data>
   <data name="String.Progress.OutputFailed" xml:space="preserve"><value>无法打开进度输出 {0}：{1}</value></data>
   <data name="String.Progress.OutputIsCommandFile" xml:space="preserve"><value>--progress-output 不能是本命令读取或写入的文件：{0}</value></data>
@@ -99,6 +103,8 @@
   <data name="String.Check.Severity.Warning" xml:space="preserve"><value>警告</value></data>
   <data name="String.Check.Severity.Error" xml:space="preserve"><value>错误</value></data>
   <data name="String.Check.EventLine" xml:space="preserve"><value>  {0} {1} 时间={6} PID={2} 包号={3} 偏移={4}{5}</value></data>
+  <data name="String.Check.EventSeconds" xml:space="preserve"><value>{0}（{1} 秒）</value></data>
+  <data name="String.Check.OmittedEvents" xml:space="preserve"><value>  另有 {0} 条未列出</value></data>
   <data name="String.Check.Event.SyncLoss" xml:space="preserve"><value>TS 同步丢失</value></data>
   <data name="String.Check.Event.TrailingBytes" xml:space="preserve"><value>文件尾残缺包</value></data>
   <data name="String.Check.Event.TransportError" xml:space="preserve"><value>传输错误标志</value></data>
@@ -152,6 +158,7 @@
   <data name="String.Merge.RewrittenPcr" xml:space="preserve"><value>改写的 PCR</value></data>
   <data name="String.Merge.RewrittenTimestamps" xml:space="preserve"><value>改写的时间戳</value></data>
   <data name="String.Merge.RewrittenContinuity" xml:space="preserve"><value>改写的连续计数器</value></data>
+  <data name="String.Merge.RewrittenVideoHeaders" xml:space="preserve"><value>改写的视频帧头</value></data>
   <data name="String.Merge.VideoPid" xml:space="preserve"><value>视频 PID</value></data>
   <data name="String.Merge.Output" xml:space="preserve"><value>输出文件</value></data>
   <data name="String.Merge.ProgramOption" xml:space="preserve"><value>只导出该节目（节目号见 probe --programs）；PAT、PMT 和 SDT 按该节目重写，默认使用该节目的第一个视频流。</value></data>
@@ -185,7 +192,7 @@
   <data name="String.Remux.Tracks" xml:space="preserve"><value>轨道数</value></data>
   <data name="String.Remux.Av3aRecovered" xml:space="preserve"><value>已补全 AV3A 配置</value></data>
   <data name="String.Remux.UnsupportedContainer" xml:space="preserve"><value>输出扩展名“{0}”不对应支持的容器，请使用：{1}。</value></data>
-  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>{0} 容器不重新编码就无法容纳这些轨道：{1}。请换用其他容器，例如 mkv。</value></data>
+  <data name="String.Remux.UnsupportedTracks" xml:space="preserve"><value>{0} 容器不重新编码就无法容纳这些轨道：{1}。请换用其他容器，或不输出这些轨道。</value></data>
   <data name="String.Remux.NoTracks" xml:space="preserve"><value>输入中没有可重封装的视频、音频或字幕轨道。</value></data>
   <data name="String.Remux.InvalidMedia" xml:space="preserve"><value>无法把输入作为媒体读取：{0}</value></data>
   <data name="String.Remux.ProbeTimeout" xml:space="preserve"><value>读取流信息超时</value></data>
@@ -264,7 +271,7 @@
   <data name="String.Repair.InvalidData" xml:space="preserve"><value>修复数据无效，请重新运行修复。</value></data>
   <data name="String.Repair.SourceChanged" xml:space="preserve"><value>辅助源在分析后发生了变化。</value></data>
   <data name="String.Repair.ReferenceChanged" xml:space="preserve"><value>参考源已变化或与分析结果不再一致。</value></data>
-  <data name="String.Cut.Description" xml:space="preserve"><value>保留或删除视频中的若干区间，写成新文件（TS 来源可写成 .ts 或 .m2ts，也可写成 .mkv 或 .mp4）。
+  <data name="String.Cut.Description" xml:space="preserve"><value>保留或删除视频中的若干区间，写成新文件（可写成 .mkv 或 .mp4；TS 来源还可按原包长写成 .ts 或 .m2ts，其他来源还可写成 .ts、.mov、.m4v 或 .webm）。
 每个 --range 写成 起点:终点，单位为相对所选视频播放起点的秒数，终点画面保留，与桌面端的出点相同；加 --remove 时删除 [起点, 终点)，终点画面同样保留；起点:（例如 35:）表示到素材结尾。默认保留这些区间并按素材中的位置拼接；加 --remove 时删除这些区间、保留其余内容；--points 改用桌面端保存的剪辑点文件。
 默认按关键帧剪辑，与桌面端相同，不重新编码；--frame-accurate 按显示时间精确剪辑，只重新编码切口附近的画面。
 不给 -o 时显示素材：TS 来源列出节目，其他来源列出轨道。导出桌面端工程（.tscut）请用 tscutter export。
@@ -282,13 +289,14 @@
   <data name="String.Cut.FrameAccurateNeedsRange" xml:space="preserve"><value>--frame-accurate 只用于 --range；--points 使用文件保存的剪辑模式。</value></data>
   <data name="String.Cut.RangeSource" xml:space="preserve"><value>--range 和 --points 必须且只能指定一个。</value></data>
   <data name="String.Cut.RemoveNeedsRange" xml:space="preserve"><value>--remove 只用于 --range；剪辑点文件已记录其中的区间是保留还是删除。</value></data>
-  <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>不支持输出扩展名“{0}”。请使用 .ts、.m2ts、.mkv 或 .mp4。</value></data>
+  <data name="String.Cut.UnsupportedContainer" xml:space="preserve"><value>不支持输出扩展名“{0}”。请使用 .ts、.m2ts、.mkv 或 .mp4；TS 以外的来源还可以使用 .mov、.m4v 或 .webm。</value></data>
   <data name="String.Cut.OutputProcessingNeedsTs" xml:space="preserve"><value>{0} 只用于 TS 和 M2TS 输出。</value></data>
   <data name="String.Cut.StuffingNeedsTs" xml:space="preserve"><value>--remove-stuffing-packets 只用于 188 字节包的 TS 输出，不用于 M2TS。</value></data>
   <data name="String.Cut.PointsInvalid" xml:space="preserve"><value>剪辑点文件无效，不是 TSCutter 导出的剪辑点文件。</value></data>
   <data name="String.Cut.KeyFrameTsContainer" xml:space="preserve"><value>关键帧剪辑保持来源格式：请输出 .{0}。需要 .mkv 或 .mp4 时加 --frame-accurate，或对结果使用 tscutter remux。</value></data>
-  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>该来源只能剪辑输出为 .mkv 或 .mp4。</value></data>
+  <data name="String.Cut.KeyFrameRemuxContainer" xml:space="preserve"><value>该来源不能剪辑输出为 M2TS，请使用 .ts、.mp4、.mov、.m4v、.mkv 或 .webm。</value></data>
   <data name="String.Cut.FrameAccurateTsContainer" xml:space="preserve"><value>输出 TS 需要包格式相同的 TS 来源（188 字节包输出 .ts，192 字节包输出 .m2ts）。</value></data>
+  <data name="String.Cut.NoVideo" xml:space="preserve"><value>该文件没有视频轨道。</value></data>
   <data name="String.Cut.VideoUnavailable" xml:space="preserve"><value>无法使用该视频轨道：{0}</value></data>
   <data name="String.Cut.RangeBeyondEnd" xml:space="preserve"><value>起点为 {0} 的区间晚于视频结尾（{1}）。</value></data>
   <data name="String.Cut.EmptyRange" xml:space="preserve"><value>区间 {0}–{1} 内没有画面。</value></data>
@@ -301,20 +309,23 @@
   <data name="String.Cut.FrameAccurateUnsupported" xml:space="preserve"><value>该视频不能帧精确剪辑：{0}</value></data>
   <data name="String.Cut.FrameNotFound" xml:space="preserve"><value>无法在视频中定位切口画面：{0}</value></data>
   <data name="String.Cut.Support.Codec" xml:space="preserve"><value>不支持该视频编码</value></data>
-  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支持隔行视频</value></data>
+  <data name="String.Cut.Support.Interlaced" xml:space="preserve"><value>不支持此视频的隔行方式</value></data>
   <data name="String.Cut.Support.PixelFormat" xml:space="preserve"><value>不支持该像素格式</value></data>
   <data name="String.Cut.Support.Encoder" xml:space="preserve"><value>没有可用的对应编码器</value></data>
   <data name="String.Cut.Support.Container" xml:space="preserve"><value>输出容器无法容纳这些轨道</value></data>
   <data name="String.Cut.Support.GradualRefresh" xml:space="preserve"><value>该视频使用逐行刷新，没有完整关键帧</value></data>
   <data name="String.Cut.TimestampsNormalized" xml:space="preserve"><value>来源时间戳有跳变，本次导出需要归一化时间戳。</value></data>
+  <data name="String.Export.UnsupportedTracks" xml:space="preserve"><value>{0} 容器无法保留以下来源轨道，输出中不包含它们：{1}</value></data>
   <data name="String.Cut.TablesMissing" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），输出保持源包原样。</value></data>
+  <data name="String.Cut.TablesSupplemented" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），将切点附近找到的 PAT/PMT 补充到输出开头。</value></data>
+  <data name="String.Cut.TablesCurrentProgramUsed" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），切点附近也没有找到每个节目的完整节目表；只写出节目 {1} 并重建其节目表，其他节目不保留。</value></data>
   <data name="String.Cut.TablesMissingStopped" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），已按 --missing-tables stop 停止，未写出任何文件。</value></data>
   <data name="String.Cut.TablesCannotSupplement" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），切点附近也没有找到全部节目的完整节目表，无法补充，未写出任何文件。</value></data>
   <data name="String.Cut.TablesCannotUseProgram" xml:space="preserve"><value>{0}：片段起点附近缺少完整的节目表（PAT/PMT），切点附近也没有找到视频所在节目的完整映射信息，未写出任何文件。</value></data>
   <data name="String.Cut.TablesSupplementHint" xml:space="preserve"><value>可用 --missing-tables supplement 将切点附近的 PAT/PMT 补充到输出开头，音视频不重新编码。</value></data>
   <data name="String.Cut.TablesCurrentProgramHint" xml:space="preserve"><value>源文件的节目目录列出了 {0} 个节目，但只找到 {1} 个节目的完整信息。可用 --missing-tables current-program 仅导出节目 {2} 并重建节目表，其他节目不保留，音视频不重新编码。</value></data>
   <data name="String.Cut.TablesUnrecoverableHint" xml:space="preserve"><value>未能从切点附近恢复完整节目表，播放器或媒体信息工具可能无法正确识别全部轨道。</value></data>
-  <data name="String.Cut.MissingTablesOption" xml:space="preserve"><value>TS 或 M2TS 片段起点附近缺少完整节目表（PAT/PMT）时的处理，与桌面端导出提示中的选择相同：keep（默认）原样导出并提示；supplement 将切点附近找到的节目表补充到输出开头；current-program 仅导出所剪视频所在的节目并重建节目表；stop 不写出（退出码 3）。补充与仅导出当前节目都不重新编码。只导出一个节目的剪辑本就写出该节目的节目表，不做检查。</value></data>
+  <data name="String.Cut.MissingTablesOption" xml:space="preserve"><value>TS 或 M2TS 片段起点附近缺少完整节目表（PAT/PMT）时的处理：auto（默认）能补充时补充节目表，不能补充时仅导出当前节目，都不行时原样导出并提示；keep 原样导出，缺少时提示；supplement 将切点附近找到的节目表补充到输出开头；current-program 仅导出所剪视频所在的节目并重建节目表；stop 不写出（退出码 3）。补充与仅导出当前节目都不重新编码。关键帧单段在起点附近，或关键帧前面紧挨着，有完整节目表时逐字节复制；智能剪辑、合并等会改写数据的导出，节目表来得较晚时也会在开头补上，keep 时除外。只导出一个节目的剪辑本就写出该节目的节目表，不做检查。</value></data>
   <data name="String.Cut.MissingTablesNeedsTs" xml:space="preserve"><value>--missing-tables 只用于 TS 或 M2TS 输出。</value></data>
   <data name="String.Cut.FileEnd" xml:space="preserve"><value>文件结尾</value></data>
   <data name="String.Cut.Mode" xml:space="preserve"><value>模式</value></data>
@@ -336,19 +347,33 @@
   <data name="String.Cut.ExcludePidNotFound" xml:space="preserve"><value>输入的节目表中没有 PID 为 {0} 的轨道（--exclude-pid）。tscutter probe 列出每条轨道的 TS PID。</value></data>
   <data name="String.Cut.ExcludePidNotInProgram" xml:space="preserve"><value>--exclude-pid {0} 不是节目 {1} 的轨道。</value></data>
   <data name="String.Cut.ExcludedPids" xml:space="preserve"><value>未输出的轨道</value></data>
-  <data name="String.Export.Description" xml:space="preserve"><value>导出桌面端工程（.tscut），不修改工程文件。-o 把时间线上选中的片段写成一个文件，与桌面端导出同一工程相同。--queue 按保存的顺序执行导出队列，每项使用保存的来源、切点、设置和目标（--output-dir 改写到该文件夹）。时间线按工程保存的剪辑模式导出，队列按每项保存的模式执行；写出任何文件前检查整个队列的帧精确支持与目标。与工程一起移动的素材会在工程文件夹中找到，须与保存的指纹一致。队列中某项失败时，已写出的项目保留。
-只给工程时，显示来源、模式、片段数、合并条目数和导出队列，源媒体不在也可以。--queue 不导出合并条目。
+  <data name="String.Cut.AudioLanguageOption" xml:space="preserve"><value>为音轨写入这个语言，写作 轨道=代码，代码为 yue 这类三个字母；TS 来源的轨道写 PID，其他来源写流序号；多条音轨时重复使用。其余音轨保持原来的语言。</value></data>
+  <data name="String.Cut.SubtitleLanguageOption" xml:space="preserve"><value>为字幕轨写入这个语言，写作 轨道=代码，写法与 --audio-language 相同；多条字幕轨时重复使用。同时包含多种语言的字幕轨不能修改。</value></data>
+  <data name="String.Cut.InvalidTrackLanguage" xml:space="preserve"><value>{0} 的值“{1}”无效。请写成 轨道=代码，例如 0x0101=yue 或 1=eng：前面是 PID 或流序号，后面是三字母语言代码。</value></data>
+  <data name="String.Cut.TrackLanguageRepeated" xml:space="preserve"><value>{0} 为同一条轨道指定了多种语言：{1}。请只保留一种。</value></data>
+  <data name="String.Cut.TrackLanguageUnused" xml:space="preserve"><value>{0} {1}：输出中没有这条轨道，指定的语言没有写入。</value></data>
+  <data name="String.Cut.AudioLanguageNotFound" xml:space="preserve"><value>--audio-language {0} 不是输入中的音轨。tscutter probe 列出各条轨道。</value></data>
+  <data name="String.Cut.AudioLanguageReplaced" xml:space="preserve"><value>--audio-language {0}：这条音轨会被新音轨替换。新音轨的语言请写在 --dolby-e-output 或 --merge-output 中。</value></data>
+  <data name="String.Cut.AudioLanguage" xml:space="preserve"><value>音轨语言</value></data>
+  <data name="String.Cut.SubtitleLanguageNotFound" xml:space="preserve"><value>--subtitle-language {0} 不是输入中的字幕轨。tscutter probe 列出各条轨道。</value></data>
+  <data name="String.Cut.SubtitleLanguageSeveral" xml:space="preserve"><value>--subtitle-language {0}：这条字幕轨按页包含多种语言，不能改成一种。</value></data>
+  <data name="String.Cut.SubtitleLanguage" xml:space="preserve"><value>字幕语言</value></data>
+  <data name="String.Export.Description" xml:space="preserve"><value>导出桌面端工程（.tscut），不修改工程文件。-o 把时间线上的片段写成一个文件，与桌面端导出同一工程相同：默认是勾选的片段，也可以用 --clip 和 --name 选择。--separate 每个片段、--by-name 每个片段名称各写一个文件到 --output-dir（只用于保留片段的工程），使用的片段与 -o 相同。--queue 按保存的顺序执行导出队列，每项使用保存的来源、切点、设置和目标（--output-dir 改写到该文件夹）。时间线按工程保存的剪辑模式导出，队列按每项保存的模式执行；写出任何文件前检查全部文件的帧精确支持与目标。与工程一起移动的素材会在工程文件夹中找到，须与保存的指纹一致。某个文件失败时，已写出的文件保留。
+只给工程时，显示来源、模式、片段数、合并条目数、导出队列和带序号的时间线片段，源媒体不在也可以。--queue 不导出合并条目。
 示例：
   tscutter export highlights.tscut -o highlights.ts
   tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
+  tscutter export night.tscut -o 第3集.ts --name 第3集
+  tscutter export night.tscut --by-name --output-dir episodes
+  tscutter export editing.tscut --separate --clip 1-4 --output-dir clips
   tscutter export editing.tscut --queue
   tscutter export editing.tscut --queue --output-dir exports</value></data>
   <data name="String.Export.ProjectArgument" xml:space="preserve"><value>桌面端保存的工程文件（.tscut）。</value></data>
-  <data name="String.Export.OutputOption" xml:space="preserve"><value>把时间线上选中的片段写到这个新文件。</value></data>
+  <data name="String.Export.OutputOption" xml:space="preserve"><value>把时间线上的片段写到这个新文件。</value></data>
   <data name="String.Export.QueueOption" xml:space="preserve"><value>执行保存的导出队列。</value></data>
-  <data name="String.Export.OutputDirOption" xml:space="preserve"><value>与 --queue 一起使用：各项保留文件名，写到这个文件夹。</value></data>
-  <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output 和 --queue 不能同时指定。</value></data>
-  <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用于 --queue。</value></data>
+  <data name="String.Export.OutputDirOption" xml:space="preserve"><value>--queue、--separate 或 --by-name 写入的文件夹；--queue 的各项保留文件名。</value></data>
+  <data name="String.Export.Mode" xml:space="preserve"><value>-o/--output、--queue、--separate 和 --by-name 只能指定一个。</value></data>
+  <data name="String.Export.OutputDirNeedsQueue" xml:space="preserve"><value>--output-dir 只用于 --queue、--separate 和 --by-name。</value></data>
   <data name="String.Export.QueueProcessingUnused" xml:space="preserve"><value>队列中没有 {0} 适用的输出项。</value></data>
   <data name="String.Export.TablesCheckSkipped" xml:space="preserve"><value>{0}：已跳过节目表检查（{1}），该项的问题在导出时报告。</value></data>
   <data name="String.Export.DuplicateOutput" xml:space="preserve"><value>两个项目会写到同一个文件：{0}</value></data>
@@ -360,17 +385,38 @@
   <data name="String.Export.AudioRebuildFailed" xml:space="preserve"><value>导出设置中的音轨重建失败：{0}</value></data>
   <data name="String.Export.SourceChanged" xml:space="preserve"><value>来源在导出过程中发生了变化。</value></data>
   <data name="String.Export.ExportFailed" xml:space="preserve"><value>导出失败：{0}</value></data>
+  <data name="String.Export.UnsafeStart" xml:space="preserve"><value>片段不能从所选的关键帧开始：其后的画面可能依赖它之前的画面，直接复制可能出现花屏。请换一个起点；视频支持智能剪辑时也可以改用 --frame-accurate。</value></data>
+  <data name="String.Export.UsableStarts" xml:space="preserve"><value>附近可以作为起点的关键帧：{0}</value></data>
   <data name="String.Export.SourceMismatch" xml:space="preserve"><value>来源与工程或剪辑点文件中保存的不一致：{0}</value></data>
   <data name="String.Export.SourceRelocated" xml:space="preserve"><value>来源 {0} 改用工程文件夹中的：{1}</value></data>
   <data name="String.Export.SourceMissing" xml:space="preserve"><value>缺少工程的来源文件：{0}。请放在工程文件旁边或原保存位置。</value></data>
   <data name="String.Export.ProjectInvalid" xml:space="preserve"><value>工程文件无效：{0}</value></data>
   <data name="String.Export.NoTimeline" xml:space="preserve"><value>该工程没有时间线。如有导出队列项，请使用 --queue。</value></data>
-  <data name="String.Export.NoSelection" xml:space="preserve"><value>工程时间线上没有选中的片段。</value></data>
-  <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 个选中的片段的起止是按时间自动生成、尚未在桌面端核对的，按保存的位置导出。</value></data>
+  <data name="String.Export.NoSelection" xml:space="preserve"><value>工程时间线上没有勾选的片段；请用 --clip（all 表示全部）或 --name 选择。</value></data>
+  <data name="String.Export.BoundaryReview" xml:space="preserve"><value>{0} 个要导出的片段的起止是按时间自动生成、尚未在桌面端核对的，按保存的位置导出。</value></data>
   <data name="String.Export.ContainerMismatch" xml:space="preserve"><value>输出扩展名“{0}”与该工程不符，请使用 {1}。</value></data>
   <data name="String.Export.Project" xml:space="preserve"><value>工程</value></data>
   <data name="String.Export.Items" xml:space="preserve"><value>项目数</value></data>
   <data name="String.Export.QueueEmpty" xml:space="preserve"><value>工程的导出队列为空。</value></data>
+  <data name="String.Export.ClipOption" xml:space="preserve"><value>按序号选择要导出的片段，序号与只给工程时列出的一致：3、1,3 或 2-5，all 表示全部片段。可重复指定；与 --name 一起用时取两者选中的全部片段。默认使用工程中勾选的片段。</value></data>
+  <data name="String.Export.NameOption" xml:space="preserve"><value>导出这个名称的片段，同名的片段全部选中。可重复指定。</value></data>
+  <data name="String.Export.SeparateOption" xml:space="preserve"><value>每个片段各写一个文件到 --output-dir，文件名与桌面端每个片段导出一个文件时相同。</value></data>
+  <data name="String.Export.ByNameOption" xml:space="preserve"><value>同名的片段合并为一个以名称命名的文件，写到 --output-dir；没有名称的片段各写一个文件。</value></data>
+  <data name="String.Export.OutputDirRequired" xml:space="preserve"><value>--separate 和 --by-name 需要 --output-dir。</value></data>
+  <data name="String.Export.SelectionWithQueue" xml:space="preserve"><value>--clip 和 --name 用于选择时间线上的片段，不能与 --queue 一起使用。</value></data>
+  <data name="String.Export.InvalidClip" xml:space="preserve"><value>片段序号“{0}”无效：序号从 1 起，用逗号分隔，或写成 2-5 这样的范围，全部片段用 all。</value></data>
+  <data name="String.Export.ClipNotFound" xml:space="preserve"><value>没有第 {0} 个片段，工程中共有 {1} 个片段。</value></data>
+  <data name="String.Export.ClipNameNotFound" xml:space="preserve"><value>没有名为“{0}”的片段。工程中的片段名称：{1}</value></data>
+  <data name="String.Export.ClipNameNotFoundNoNames" xml:space="preserve"><value>没有名为“{0}”的片段，工程中的片段都没有名称。</value></data>
+  <data name="String.Export.FilesNeedKeepMode" xml:space="preserve"><value>--separate 和 --by-name 只用于保留片段的工程，不用于删除片段的工程。</value></data>
+  <data name="String.Export.NoClips" xml:space="preserve"><value>工程时间线上没有片段。</value></data>
+  <data name="String.Export.EmptyName" xml:space="preserve"><value>--name 需要片段名称。</value></data>
+  <data name="String.Inspect.ClipNotes" xml:space="preserve"><value>      备注：{0}</value></data>
+  <data name="String.Project.Description" xml:space="preserve"><value>查看桌面端工程（.tscut），不修改工程文件：显示来源及其是否可用、保留或删除模式、剪辑精度、合并条目和导出队列，以及时间线上每个片段的序号、名称、起止时间、是否勾选、边界是否待核对。序号和名称即 export 的 --clip 和 --name 所用的。源媒体不在也可以查看。
+示例：
+  tscutter project night.tscut
+  tscutter project night.tscut --format json</value></data>
+  <data name="String.Project.Summary" xml:space="preserve"><value>查看已保存的桌面工程及其片段。</value></data>
   <data name="String.Timeline.Description" xml:space="preserve"><value>分析并修复单份 188 字节 TS 录制的时间轴（不支持 M2TS），不需要其他录制。分析结果列出每个时钟问题（临时 PCR 偏移、PCR 渐进漂移、持续时钟跳变）及其 PCR PID、时间区间和能否修复。加 -o 时修复 PCR，并与桌面端一样同步修正受影响的 PTS/DTS；--pcr-only 只修复 PCR。没有可修复的问题时不写出文件（退出码 3）。
 只给输入时显示 TS 包结构和节目。--analyze-only 显示时钟分析报告，不能与 -o 同时使用。
 示例：
@@ -389,6 +435,9 @@
   <data name="String.Timeline.RepairableIssues" xml:space="preserve"><value>可修复</value></data>
   <data name="String.Timeline.TimestampCorrections" xml:space="preserve"><value>修正 PTS/DTS</value></data>
   <data name="String.Timeline.IssueLine" xml:space="preserve"><value>  {0}：PCR PID {1}，{2} – {3}，修正 {4} 秒，可修复：{5}，影响 PTS/DTS：{6}</value></data>
+  <data name="String.Timeline.KeptGaps" xml:space="preserve"><value>未修正的向前跳变</value></data>
+  <data name="String.Timeline.KeptGapLine" xml:space="preserve"><value>  {0}：PCR PID {1}，{2}，{3} 秒，此处可能缺少内容</value></data>
+  <data name="String.Timeline.Kind.KeptGap" xml:space="preserve"><value>向前跳变</value></data>
   <data name="String.Timeline.Kind.TemporaryOffset" xml:space="preserve"><value>临时 PCR 偏移</value></data>
   <data name="String.Timeline.Kind.GradualDrift" xml:space="preserve"><value>PCR 渐进漂移</value></data>
   <data name="String.Timeline.Kind.PersistentDiscontinuity" xml:space="preserve"><value>持续时钟跳变</value></data>
@@ -587,7 +636,7 @@
   <data name="String.Cut.MergeVerified" xml:space="preserve"><value>映射经分析确认</value></data>
   <data name="String.Arguments.OutputRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output。不给 -o 时命令只显示输入的信息。</value></data>
   <data name="String.Repair.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 --analyze-only 或 -o/--output。只给录制时命令只列出它们。</value></data>
-  <data name="String.Export.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output 或 --queue。只给工程时命令只显示工程摘要。</value></data>
+  <data name="String.Export.ModeRequiredFor" xml:space="preserve"><value>{0} 需要配合 -o/--output、--queue、--separate 或 --by-name。只给工程时命令只显示工程摘要。</value></data>
   <data name="String.Remux.InputOption" xml:space="preserve"><value>来源媒体文件（TS、M2TS、MP4、MKV 及 FFmpeg 能读取的其他格式）；多个来源时重复使用，按给出的顺序从 0 编号。</value></data>
   <data name="String.Remux.InvalidTrack" xml:space="preserve"><value>--track 的值“{0}”无效。请写成 来源:流（例如 1:0），只有一个来源时也可只写流索引。</value></data>
   <data name="String.Remux.TrackLanguageOption" xml:space="preserve"><value>设置轨道语言：轨道=代码，使用 eng 这类三字母代码，留空表示不写语言。</value></data>
@@ -631,12 +680,19 @@
   <data name="String.Inspect.RoleDonor" xml:space="preserve"><value>辅助源</value></data>
   <data name="String.Inspect.RolePart" xml:space="preserve"><value>分段</value></data>
   <data name="String.Inspect.Source" xml:space="preserve"><value>来源</value></data>
+  <data name="String.Inspect.DiscTitle" xml:space="preserve"><value>光盘标题</value></data>
   <data name="String.Inspect.SourceAvailable" xml:space="preserve"><value>来源可用</value></data>
   <data name="String.Inspect.Clips" xml:space="preserve"><value>片段数</value></data>
-  <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>选中的片段数</value></data>
+  <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>勾选的片段数</value></data>
+  <data name="String.Inspect.AudioDelayEnabled" xml:space="preserve"><value>启用音频延迟</value></data>
   <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>合并条目数</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>队列项数</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>队列项 {0}</value></data>
+  <data name="String.Inspect.ClipsHeading" xml:space="preserve"><value>时间线片段</value></data>
+  <data name="String.Inspect.ClipLine" xml:space="preserve"><value>  {0}. {1}  {2} – {3}{4}</value></data>
+  <data name="String.Inspect.ClipUnnamed" xml:space="preserve"><value>（无名称）</value></data>
+  <data name="String.Inspect.ClipSelected" xml:space="preserve"><value>已勾选</value></data>
+  <data name="String.Inspect.ClipNeedsReview" xml:space="preserve"><value>待核对</value></data>
   <data name="String.Inspect.FrameAccurate" xml:space="preserve"><value>帧精确</value></data>
   <data name="String.Inspect.StreamPids" xml:space="preserve"><value>全部流 PID</value></data>
   <data name="String.MediaInfo.Description" xml:space="preserve"><value>输出本地文件的桌面版完整分节媒体报告。使用 --format json 获取结构化结果。此命令需要 FFmpeg。
@@ -656,7 +712,7 @@
   <data name="String.MediaInfo.Summary" xml:space="preserve"><value>输出完整的分节媒体报告。</value></data>
   <data name="String.Check.Summary" xml:space="preserve"><value>检查 TS 完整性和传输错误。</value></data>
   <data name="String.Cut.Summary" xml:space="preserve"><value>按播放时间剪辑单个媒体文件。</value></data>
-  <data name="String.Export.Summary" xml:space="preserve"><value>导出已保存的桌面工程或队列。</value></data>
+  <data name="String.Export.Summary" xml:space="preserve"><value>导出已保存桌面工程中的片段或队列。</value></data>
   <data name="String.Concat.Summary" xml:space="preserve"><value>按参数顺序拼接多个完整 TS 文件。</value></data>
   <data name="String.Remux.Summary" xml:space="preserve"><value>选轨或更换容器，可选文字字幕转换。</value></data>
   <data name="String.Filter.Summary" xml:space="preserve"><value>筛选节目或 PID，输出保留 TS 封装。</value></data>
@@ -678,6 +734,19 @@
   <data name="String.Edit.ServiceName" xml:space="preserve"><value>按原节目号设置服务名；空值清除服务名。</value></data>
   <data name="String.Edit.ProviderName" xml:space="preserve"><value>按原节目号设置提供商名称；空值清除提供商名称。</value></data>
   <data name="String.Edit.Language" xml:space="preserve"><value>按原基本流 PID 设置三字母语言代码；空值清除语言。</value></data>
+  <data name="String.Edit.DetectCodecs" xml:space="preserve"><value>检测轨道编码，列出与节目表不符的轨道。</value></data>
+  <data name="String.Edit.FixCodecs" xml:space="preserve"><value>自动修正已确认的编码声明错误，优先采用 --codec 指定的编码。</value></data>
+  <data name="String.Edit.Codec" xml:space="preserve"><value>修改原 PID 的编码声明，不转码。可选值：{0}。</value></data>
+  <data name="String.Edit.OutputCodec" xml:space="preserve"><value>输出声明</value></data>
+  <data name="String.Edit.CodecMatch" xml:space="preserve"><value>声明一致</value></data>
+  <data name="String.Edit.CodecMismatch" xml:space="preserve"><value>声明不符</value></data>
+  <data name="String.Edit.CodecConflict" xml:space="preserve"><value>检测到多种编码</value></data>
+  <data name="String.Edit.CodecScrambled" xml:space="preserve"><value>轨道加扰</value></data>
+  <data name="String.Edit.CodecUnknown" xml:space="preserve"><value>无法识别编码</value></data>
+  <data name="String.Edit.NoPayload" xml:space="preserve"><value>未检测到轨道数据</value></data>
+  <data name="String.Edit.PageUnknown" xml:space="preserve"><value>页号未知</value></data>
+  <data name="String.Edit.MissingPage" xml:space="preserve"><value>无法确定 PID {0} 的字幕页号。</value></data>
+  <data name="String.Edit.InvalidDescriptors" xml:space="preserve"><value>PID {0} 的节目表信息不完整。</value></data>
   <data name="String.Edit.Transfer" xml:space="preserve"><value>按原 HEVC 视频 PID 改写码流中已有色彩描述里的传输特性标记：bt709、bt601、srgb、pq 或 hlg；请选择素材实际使用的传输特性。</value></data>
   <data name="String.Edit.TransferChange" xml:space="preserve"><value>传输特性</value></data>
   <data name="String.Edit.NotHevc" xml:space="preserve"><value>--transfer 只能用于 HEVC 视频，原 PID {0} 不是 HEVC。</value></data>
@@ -712,6 +781,7 @@
   <data name="String.Edit.PmtTooLarge" xml:space="preserve"><value>编辑后节目 {0} 的 PMT 超出单个 section 的大小。</value></data>
   <data name="String.Edit.SdtTooLarge" xml:space="preserve"><value>编辑后的服务信息超过 SDT 或描述符大小上限。</value></data>
   <data name="String.Edit.NoSdtSlots" xml:space="preserve"><value>输入没有可用于写入服务信息的 SDT 包位置。省略 --preserve-packet-count 可使用紧凑输出。</value></data>
+  <data name="String.Edit.SdtPidInUse" xml:space="preserve"><value>输出中的轨道或节目表占用了 SDT 所用的 PID 0x0011，无法写入服务信息。请用 --map-pid 或 --pmt-pid 换成其他 PID，例如 --map-pid 0x0011=0x0101。</value></data>
   <data name="String.Edit.EpgConflict" xml:space="preserve"><value>节目改号或删除时，--preserve-packet-count 无法保留 EPG。请加 --drop-epg 或使用紧凑输出。</value></data>
   <data name="String.Edit.NoPsiSlots" xml:space="preserve"><value>原 PID {0} 的包位置不足以容纳编辑后的表。请使用紧凑输出。</value></data>
   <data name="String.Edit.SyncLost" xml:space="preserve"><value>TS 包在字节位置 {0} 失去同步。</value></data>

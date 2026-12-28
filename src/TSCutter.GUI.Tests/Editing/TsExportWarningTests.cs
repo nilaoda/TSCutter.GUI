@@ -2,13 +2,13 @@ using System.Reflection;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using HanumanInstitute.MvvmDialogs.FileSystem;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Classic.Avalonia.Theme;
 using Splat;
-using TSCutter.GUI.Models.TransportStream.Processing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
@@ -23,6 +23,30 @@ namespace TSCutter.GUI.Tests.Editing;
 [Collection("Avalonia UI")]
 public sealed class TsExportWarningTests
 {
+    [Fact]
+    public async Task SingleCopyKeepsExactCutPointsAcrossPacketSyncLoss()
+    {
+        // 两个切点都在同步字节上，中间有一个残缺的包，终点相对起点偏移 107 字节。
+        byte[] packets = [.. Enumerable.Range(0, 8).SelectMany(_ => TableProbeData.Padding())];
+        byte[] clip = [.. TableProbeData.Section(0, TableProbeData.Pat()),
+            .. TableProbeData.Section(0x1000, TableProbeData.Pmt()), .. packets, .. packets[..107], .. packets];
+        using var files = new TableProbeData.Files([.. packets, .. clip, .. packets]);
+        var range = new TsClipMergeRange(packets.Length, packets.Length + clip.Length, 0, 1);
+        Assert.Equal(range, Assert.Single(ClipCutPlanning.FinalTsRanges(files.Source, [range])));
+
+        await RunAsync(async () =>
+        {
+            var output = new OutputWindowViewModel
+            {
+                SourceFilePath = files.Source, OutputPath = files.Output,
+                StartPosition = range.StartPosition, EndPosition = range.EndPosition
+            };
+            await output.OutputCommand.ExecuteAsync(null);
+            Assert.Null(output.Exception);
+            Assert.Equal(clip, File.ReadAllBytes(files.Output));
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -40,7 +64,7 @@ public sealed class TsExportWarningTests
                 prompts++;
                 Assert.Equal([Path.GetFileName(files.Output)], names);
                 Assert.Equal(previous, File.ReadAllBytes(files.Output));
-                return Task.FromResult(proceed ? TsProgramTableExportChoice.Original : TsProgramTableExportChoice.Cancel);
+                return Task.FromResult(proceed ? ProgramTablesChoice.Keep : ProgramTablesChoice.Cancel);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Equal(1, prompts);
@@ -68,7 +92,7 @@ public sealed class TsExportWarningTests
                 Assert.Equal(2, names.Count);
                 Assert.False(File.Exists(files.Output));
                 Assert.False(File.Exists(second));
-                return Task.FromResult(proceed ? TsProgramTableExportChoice.Original : TsProgramTableExportChoice.Cancel);
+                return Task.FromResult(proceed ? ProgramTablesChoice.Keep : ProgramTablesChoice.Cancel);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Equal(1, prompts);
@@ -98,7 +122,7 @@ public sealed class TsExportWarningTests
             {
                 Assert.Single(names);
                 Assert.False(File.Exists(files.Output));
-                return Task.FromResult(proceed ? TsProgramTableExportChoice.Original : TsProgramTableExportChoice.Cancel);
+                return Task.FromResult(proceed ? ProgramTablesChoice.Keep : ProgramTablesChoice.Cancel);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
@@ -118,7 +142,7 @@ public sealed class TsExportWarningTests
             output.ConfirmProgramTableWarningAsync = (names, token) =>
             {
                 output.CancelOutputCommand.Execute(null);
-                return Task.FromResult(TsProgramTableExportChoice.Original);
+                return Task.FromResult(ProgramTablesChoice.Keep);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.False(output.DialogResult);
@@ -143,8 +167,8 @@ public sealed class TsExportWarningTests
             owner.Show();
             try
             {
-                foreach (var choice in new[] { TsProgramTableExportChoice.Cancel, TsProgramTableExportChoice.Original,
-                             TsProgramTableExportChoice.Supplement })
+                foreach (var choice in new[] { ProgramTablesChoice.Cancel, ProgramTablesChoice.Keep,
+                             ProgramTablesChoice.Supplement })
                 {
                     var warning = new TsExportWarningViewModel { FileNames = ["output.ts"] };
                     warning.SetWarnings([new(files.Output, await TSCutter.FFmpeg.Editing.TsExportProgramTableProbe
@@ -163,14 +187,14 @@ public sealed class TsExportWarningTests
                         dialog.FindControl<Button>("ContinueButton")!.Content);
                     var button = choice switch
                     {
-                        TsProgramTableExportChoice.Supplement => supplement,
-                        TsProgramTableExportChoice.Original => dialog.FindControl<Button>("ContinueButton")!,
+                        ProgramTablesChoice.Supplement => supplement,
+                        ProgramTablesChoice.Keep => dialog.FindControl<Button>("ContinueButton")!,
                         _ => back
                     };
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await task;
                     Assert.Equal(choice, warning.Choice);
-                    Assert.Equal(choice != TsProgramTableExportChoice.Cancel, warning.DialogResult);
+                    Assert.Equal(choice != ProgramTablesChoice.Cancel, warning.DialogResult);
                 }
             }
             finally { owner.Close(); }
@@ -191,17 +215,17 @@ public sealed class TsExportWarningTests
         {
             var output = new OutputWindowViewModel
             {
-                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 2 * 188, EndPosition = 6 * 188
+                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 3 * 188, EndPosition = 7 * 188
             };
             if (mode == "batch")
-                output.SetBatchTasks([new(files.Source, files.Output, 2 * 188, 6 * 188)]);
+                output.SetBatchTasks([new(files.Source, files.Output, 3 * 188, 7 * 188)]);
             if (mode == "merge")
                 output.SetMergeTask(new TsClipMergeRequest
                 {
                     SourcePath = files.Source, OutputPath = files.Output,
                     Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)]
                 });
-            output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(TsProgramTableExportChoice.Supplement);
+            output.ConfirmProgramTableWarningAsync = (_, _) => Task.FromResult(ProgramTablesChoice.Supplement);
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
             Assert.True(output.DialogResult);
@@ -231,7 +255,7 @@ public sealed class TsExportWarningTests
                 Assert.Equal([Path.GetFileName(files.Output)], names);
                 Assert.False(File.Exists(completeOutput));
                 Assert.False(File.Exists(files.Output));
-                return Task.FromResult(TsProgramTableExportChoice.Supplement);
+                return Task.FromResult(ProgramTablesChoice.Supplement);
             };
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Equal(1, prompts);
@@ -243,6 +267,99 @@ public sealed class TsExportWarningTests
             Assert.True(output.AddsProgramTablesTo(files.Output));
             Assert.Equal(6 * 188, new FileInfo(files.Output).Length);
         });
+    }
+
+    [Theory]
+    [InlineData("single")]
+    [InlineData("batch")]
+    [InlineData("merge")]
+    public async Task AutomaticSupplementingDoesNotAskAndIsRecorded(string mode)
+    {
+        using var files = new TableProbeData.Files([.. TableProbeData.Section(0, TableProbeData.Pat()),
+            .. TableProbeData.Section(0x1000, TableProbeData.Pmt()),
+            .. Enumerable.Range(0, 12).SelectMany(_ => TableProbeData.Padding())]);
+        await RunAsync(async () =>
+        {
+            var output = new OutputWindowViewModel
+            {
+                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 3 * 188, EndPosition = 7 * 188,
+                ConfirmProgramTableWarningAsync = (_, _) => throw new InvalidOperationException("Unexpected warning")
+            };
+            if (mode == "batch")
+                output.SetBatchTasks([new(files.Source, files.Output, 3 * 188, 7 * 188)]);
+            if (mode == "merge")
+                output.SetMergeTask(new TsClipMergeRequest
+                {
+                    SourcePath = files.Source, OutputPath = files.Output,
+                    Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)]
+                });
+            await output.OutputCommand.ExecuteAsync(null);
+            Assert.Null(output.Exception);
+            Assert.True(output.DialogResult);
+            Assert.True(output.AddsProgramTablesTo(files.Output));
+            Assert.True(await TsExportProgramTableProbe.HasTablesAsync(files.Output, 0, 2 * 188, CancellationToken.None));
+            Assert.Equal((mode == "merge" ? 10 : 6) * 188, new FileInfo(files.Output).Length);
+            Assert.True(Assert.Single(output.Outcomes).Modifiers.HasFlag(ExportModifiers.TablesSupplemented));
+        }, automatic: true);
+    }
+
+    /// <summary>
+    /// 切点前面紧挨着节目表、之后很远才有下一组：从前面的节目表开始复制，不询问、也不算补充，输出仍是来源中连续的一段。
+    /// 起点附近已有节目表时，输出从切点开始。
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task KeyframeCopyStartsAtTheTablesRightBeforeTheCut(bool automatic, bool far)
+    {
+        byte[] tables = [.. TableProbeData.Section(0, TableProbeData.Pat()), .. TableProbeData.Section(0x1000, TableProbeData.Pmt())];
+        var gap = far ? TsExportProgramTableProbe.MaximumProbeBytes / 188 + 1 : 8;
+        byte[] source = [.. Enumerable.Range(0, 4).SelectMany(_ => TableProbeData.Padding()), .. tables,
+            .. Enumerable.Range(0, gap).SelectMany(_ => TableProbeData.Padding()), .. tables];
+        using var files = new TableProbeData.Files(source);
+        await RunAsync(async () =>
+        {
+            var output = new OutputWindowViewModel
+            {
+                SourceFilePath = files.Source, OutputPath = files.Output, StartPosition = 6 * 188, EndPosition = source.Length,
+                ConfirmProgramTableWarningAsync = (_, _) => throw new InvalidOperationException("Unexpected warning")
+            };
+            await output.OutputCommand.ExecuteAsync(null);
+            Assert.Null(output.Exception);
+            Assert.False(output.AddsProgramTablesTo(files.Output));
+            Assert.Equal(ExportModifiers.None, Assert.Single(output.Outcomes).Modifiers);
+            Assert.Equal(source[((far ? 4 : 6) * 188)..], File.ReadAllBytes(files.Output));
+        }, automatic);
+    }
+
+    [Fact]
+    public async Task AutomaticSupplementingAsksOnlyAboutTheOutputsWithoutUsableTables()
+    {
+        using var files = new TableProbeData.Files([.. TableProbeData.Section(0, TableProbeData.Pat()),
+            .. TableProbeData.Section(0x1000, TableProbeData.Pmt()),
+            .. Enumerable.Range(0, 12).SelectMany(_ => TableProbeData.Padding())]);
+        byte[] plain = [.. TableProbeData.Padding(), .. TableProbeData.Padding()];
+        var tableless = Path.Combine(files.DirectoryPath, "tableless.ts");
+        var kept = Path.Combine(files.DirectoryPath, "kept.ts");
+        File.WriteAllBytes(tableless, plain);
+        await RunAsync(async () =>
+        {
+            var output = new OutputWindowViewModel();
+            output.SetBatchTasks([new(files.Source, files.Output, 8 * 188, 12 * 188), new(tableless, kept, 0, -1)]);
+            output.ConfirmProgramTableWarningAsync = (names, _) =>
+            {
+                Assert.Equal([Path.GetFileName(kept)], names);
+                return Task.FromResult(ProgramTablesChoice.Keep);
+            };
+            await output.OutputCommand.ExecuteAsync(null);
+            Assert.Null(output.Exception);
+            Assert.Equal([0, 1], output.CompletedTaskIndices);
+            Assert.Equal(6 * 188, new FileInfo(files.Output).Length);
+            Assert.Equal(plain, File.ReadAllBytes(kept));
+            Assert.False(output.AddsProgramTablesTo(kept));
+        }, automatic: true);
     }
 
     [Fact]
@@ -268,6 +385,7 @@ public sealed class TsExportWarningTests
     [InlineData("supplement")]
     [InlineData("complete")]
     [InlineData("unnamed")]
+    [InlineData("automatic")]
     public async Task SingleExportConfirmsBeforePickingAPathAndKeepsTheChoice(string mode)
     {
         using var files = new TableProbeData.Files([.. TableProbeData.Section(0, TableProbeData.Pat()),
@@ -279,38 +397,39 @@ public sealed class TsExportWarningTests
             var stub = (ProgramTableDialogManager)(object)manager;
             stub.OutputPath = files.Output;
             stub.Mode = mode;
+            var configuration = Locator.Current.GetService<IConfigurationService>()!;
             new App().Initialize();
+            Locator.CurrentMutable.RegisterConstant(configuration);
             var dialogs = new DialogService(manager, viewModelFactory: type => Locator.Current.GetService(type));
             var locale = Locator.Current.GetService<ILocalizationService>()!;
             var main = new MainWindowViewModel(dialogs, new ConfigurationService(locale));
             var clip = new PickedClip { InFileInfo = new FileInfo(files.Source), Name = mode == "unnamed" ? " " : "片段一",
-                StartPosition = mode == "complete" ? 0 : 2 * 188, EndPosition = 6 * 188, StartTime = 1, EndTime = 2 };
+                StartPosition = mode == "complete" ? 0 : 3 * 188, EndPosition = 7 * 188, StartTime = 1, EndTime = 2 };
             stub.ExpectedClipLabel = mode == "unnamed"
                 ? "#1 · [ 00:00:01.000 – 00:00:02.000 ]" : clip.DisplayName;
             main.Clips.Add(clip);
             main.SelectedClip = clip;
             try
             {
-                await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, null)!;
+                await main.ClipExport.SaveAsync(clip);
                 string[] expected = mode switch
                 {
                     "cancel" => ["warning"],
                     "save-cancel" => ["warning", "path"],
-                    "complete" => ["path", "output"],
+                    "complete" or "automatic" => ["path", "output"],
                     _ => ["warning", "path", "output"]
                 };
                 Assert.Equal(expected, stub.Events);
                 Assert.Equal(mode is not ("cancel" or "save-cancel"), File.Exists(files.Output));
                 if (File.Exists(files.Output))
                 {
-                    Assert.Equal(mode == "supplement" ? 6 * 188 : clip.EndPosition - clip.StartPosition,
+                    Assert.Equal(mode is "supplement" or "automatic" ? 6 * 188 : clip.EndPosition - clip.StartPosition,
                         new FileInfo(files.Output).Length);
                     Assert.Equal(ClipExportStatus.Done, clip.ExportStatus);
                 }
             }
             finally { main.Close(); }
-        });
+        }, automatic: mode == "automatic");
     }
 
     [Theory]
@@ -327,13 +446,33 @@ public sealed class TsExportWarningTests
             {
                 ConfirmProgramTableWarningAsync = (_, _) => throw new InvalidOperationException("Repeated warning")
             };
-            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = files.Output,
-                Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)] });
-            output.SetProgramTableChoice([], supplement ? TsProgramTableExportChoice.Supplement : TsProgramTableExportChoice.Original);
+            // 检查在选择保存位置之前进行，确认的处理方式沿用到最终的目标路径。
+            TsClipMergeRange[] ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)];
+            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = "", Ranges = ranges });
+            var missing = await output.FindMissingProgramTablesAsync(null, CancellationToken.None);
+            Assert.Single(missing);
+            output.SetProgramTableChoice(missing, supplement ? ProgramTablesChoice.Supplement : ProgramTablesChoice.Keep);
+            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = files.Output, Ranges = ranges });
             await output.OutputCommand.ExecuteAsync(null);
             Assert.Null(output.Exception);
             Assert.True(output.DialogResult);
             Assert.Equal((supplement ? 10 : 8) * 188, new FileInfo(files.Output).Length);
+        });
+    }
+
+    [Fact]
+    public async Task RawByteRangeMergeIsNotCheckedForProgramTables()
+    {
+        using var files = new TableProbeData.Files([.. TableProbeData.Section(0, TableProbeData.Pat()),
+            .. TableProbeData.Section(0x1000, TableProbeData.Pmt()),
+            .. Enumerable.Range(0, 12).SelectMany(_ => TableProbeData.Padding())]);
+        await RunAsync(async () =>
+        {
+            // TS 原始流截取原样复制所选字节，起点缺少节目表也不提示。
+            var output = new OutputWindowViewModel { IsRawByteRange = true };
+            output.SetMergeTask(new() { SourcePath = files.Source, OutputPath = files.Output,
+                Ranges = [new(2 * 188, 6 * 188, 0, 1), new(8 * 188, 12 * 188, 2, 3)] });
+            Assert.Empty(await output.FindMissingProgramTablesAsync(null, CancellationToken.None));
         });
     }
 
@@ -351,10 +490,7 @@ public sealed class TsExportWarningTests
             var output = new OutputWindowViewModel { SourceFilePath = files.Source, OutputPath = files.Output, EndPosition = -1 };
             try
             {
-                var pending = (Task<bool>)typeof(MainWindowViewModel)
-                    .GetMethod("PrepareProgramTableExportAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, [output, new[] { "片段一" }, new Func<bool>(() => false)])!;
-                Assert.False(await pending);
+                Assert.False(await main.ExportPreparation.PrepareProgramTablesAsync(output, () => false, ["片段一"]));
                 Assert.Empty(stub.Events);
             }
             finally { main.Close(); }
@@ -448,7 +584,7 @@ public sealed class TsExportWarningTests
                 try
                 {
                     Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!.Invoke(main, [null])!);
-                    Assert.True(main.UsesFrameAccurateCut);
+                    Assert.True(main.ExportSettings.CutMode.UsesFrameAccurate);
                     var clip = new PickedClip
                     {
                         InFileInfo = new FileInfo(source), StartPosition = 0, EndPosition = 188,
@@ -457,7 +593,7 @@ public sealed class TsExportWarningTests
                     };
                     main.Clips.Add(clip);
                     main.SelectedClip = clip;
-                    await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(main, null)!;
+                    await main.ClipExport.SaveAsync(main.SelectedClip);
                     Assert.Equal(mode switch
                     {
                         "timestamp-cancel" => new[] { "timestamp" },
@@ -467,7 +603,7 @@ public sealed class TsExportWarningTests
                         _ => new[] { "timestamp", "path", "output" }
                     }, stub.Events);
                     Assert.Equal(mode is "timestamp-normalize" or "normal-save", File.Exists(outputPath));
-                    Assert.False(main.IsCheckingExportTimestamps);
+                    Assert.False(main.ExportPreparation.IsCheckingTimestamps);
                 }
                 finally { await CloseAndReleaseAsync(main); }
             });
@@ -482,12 +618,12 @@ public sealed class TsExportWarningTests
     private static async Task CloseAndReleaseAsync(MainWindowViewModel main)
     {
         main.Close();
-        await main.KeyFrameStrip.IdleTask;
-        await (Task)typeof(MainWindowViewModel).GetField("previewDisposalTask", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(main)!;
+        await main.Strip.KeyFrames.IdleTask;
+        await main.Preview.DisposalTask;
     }
 
-    private static async Task RunAsync(Func<Task> action)
+    /// <param name="automatic">设置中的“自动补充节目表”。关闭时缺少节目表会先询问。</param>
+    private static async Task RunAsync(Func<Task> action, bool automatic = false)
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
         await session.Dispatch<bool>(async () =>
@@ -497,6 +633,9 @@ public sealed class TsExportWarningTests
             var locale = new LocalizationService();
             locale.SwitchLanguage("zh-CN");
             Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var configuration = new RemoveModeWorkflowTests.MemoryConfiguration();
+            configuration.CurrentConfig.TsSupplementTables = automatic;
+            Locator.CurrentMutable.RegisterConstant<IConfigurationService>(configuration);
             await action();
             return true;
         }, CancellationToken.None);
@@ -549,9 +688,9 @@ public class ProgramTableDialogManager : DispatchProxy
             Assert.False(File.Exists(OutputPath));
             warning.Select(Mode switch
             {
-                "cancel" => TsProgramTableExportChoice.Cancel,
-                "supplement" => TsProgramTableExportChoice.Supplement,
-                _ => TsProgramTableExportChoice.Original
+                "cancel" => ProgramTablesChoice.Cancel,
+                "supplement" => ProgramTablesChoice.Supplement,
+                _ => ProgramTablesChoice.Keep
             });
             return Task.FromResult(warning.DialogResult);
         }

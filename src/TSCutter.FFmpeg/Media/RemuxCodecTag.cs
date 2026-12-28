@@ -14,10 +14,17 @@ internal static class RemuxCodecTag
     private const uint Dvhe = 0x65687664;
     private const uint Dvh1 = 0x31687664;
 
-    public static unsafe uint Select(string container, AVCodecParameters* parameters)
+    public static unsafe uint Select(string container, AVCodecParameters* parameters, AVOutputFormat* format = null)
     {
-        // 非 MP4 输出清除源 FourCC；MKV 通过原生 CodecID 保存 HEVC。
-        if (container != "mp4" || parameters->codec_id != AVCodecID.AV_CODEC_ID_HEVC)
+        // MOV 的视频沿用复用器认识的源 FourCC：ProRes、DNxHD、XDCAM 等同一编码按 FourCC 区分档次与规格，
+        // 清除后复用器只会写出该编码的默认标记。H.264 由复用器按码流选择。
+        if (container == "mov" && format != null && parameters->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO &&
+            parameters->codec_id is not (AVCodecID.AV_CODEC_ID_HEVC or AVCodecID.AV_CODEC_ID_H264) &&
+            parameters->codec_tag != 0 &&
+            FF.av_codec_get_id(format->codec_tag, parameters->codec_tag) == parameters->codec_id)
+            return parameters->codec_tag;
+        // MP4 类以外的输出清除源 FourCC；MKV 通过原生 CodecID 保存 HEVC。
+        if (!RemuxContainers.IsMp4Family(container) || parameters->codec_id != AVCodecID.AV_CODEC_ID_HEVC)
             return 0;
         var dolbyOnly = parameters->codec_tag is Dvhe or Dvh1;
         // MKV 和部分 MP4 通过侧数据携带杜比配置，不能仅凭 dvhe／dvh1 标记识别。
@@ -63,6 +70,7 @@ internal static class RemuxCodecTag
     /// <summary>
     /// 音频只声明了声道数、没有声道布局时（相机 MOV 的 lpcm 常见）按声道数补上默认布局，与 ffmpeg 命令行的推测一致；
     /// MP4 写入 PCM（ipcm 与 chnl）时必须有明确的布局，否则写入失败（Invalid argument）。
+    /// AC-3 等编码的码流自带布局，三声道以上时默认布局可能与实际不符（3.0 会被当成 2.1），保持未知，由播放器从码流读取。
     /// </summary>
     public static unsafe void FillChannelLayout(AVCodecParameters* parameters)
     {
@@ -70,6 +78,9 @@ internal static class RemuxCodecTag
             parameters->ch_layout.order != AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC || parameters->ch_layout.nb_channels <= 0)
             return;
         var channels = parameters->ch_layout.nb_channels;
+        var pcm = parameters->codec_id is >= AVCodecID.AV_CODEC_ID_PCM_S16LE and < AVCodecID.AV_CODEC_ID_ADPCM_IMA_QT;
+        if (channels > 2 && !pcm)
+            return;
         FF.av_channel_layout_uninit(&parameters->ch_layout);
         FF.av_channel_layout_default(&parameters->ch_layout, channels);
     }

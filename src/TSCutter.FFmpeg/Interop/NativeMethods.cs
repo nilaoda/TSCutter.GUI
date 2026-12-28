@@ -55,6 +55,10 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int avformat_find_stream_info(AVFormatContext* @ic, AVDictionary** @options);
 
+    [LibraryImport("tscutter.avformat")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial AVIndexEntry* avformat_index_get_entry(AVStream* stream, int index);
+
     [LibraryImport("tscutter.avformat", EntryPoint = "av_read_frame", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_read_frame(AVFormatContext* @s, AVPacket* @pkt);
@@ -78,6 +82,10 @@ public static unsafe partial class NativeMethods
     [LibraryImport("tscutter.avformat", EntryPoint = "avformat_new_stream", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial AVStream* avformat_new_stream(AVFormatContext* context, AVCodec* codec);
+
+    [LibraryImport("tscutter.avformat", EntryPoint = "av_codec_get_id")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial AVCodecID av_codec_get_id(AVCodecTag** tags, uint tag);
 
     [LibraryImport("tscutter.avformat", EntryPoint = "av_guess_format", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -122,6 +130,18 @@ public static unsafe partial class NativeMethods
     [LibraryImport("tscutter.avformat", EntryPoint = "avio_flush", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void avio_flush(AVIOContext* context);
+
+    [LibraryImport("tscutter.avformat", EntryPoint = "avio_write", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void avio_write(AVIOContext* context, byte* buffer, int size);
+
+    [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_parameters_alloc")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial AVCodecParameters* avcodec_parameters_alloc();
+
+    [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_parameters_free")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void avcodec_parameters_free(AVCodecParameters** parameters);
 
     [LibraryImport("tscutter.avcodec", EntryPoint = "avcodec_parameters_copy", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

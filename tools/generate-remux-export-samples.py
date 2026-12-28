@@ -89,7 +89,7 @@ def main():
            "-preset", "ultrafast", "-x265-params",
            "pools=1:log-level=error:keyint=50:min-keyint=50:scenecut=0:open-gop=1:bframes=4",
            root / "open-gop.mp4")
-    # H.264 开放 GOP：B 金字塔的前导画面中有参考 B 帧，不能确定其后的画面是否引用它，不能从该关键帧起剪；
+    # H.264 开放 GOP：B 金字塔的前导画面中有参考 B 帧，从该关键帧起剪时起点要改写为 IDR；
     # 不用 B 金字塔时前导画面都不被参考，可以丢弃。
     # 关键帧间隔是 4 的倍数，关键帧之前正好是 3 个 B 帧。B 金字塔素材从 10 秒开始，覆盖时间轴原点不为 0 的情况。
     for name, pyramid, origin in (("open-gop-h264-pyramid.mkv", "normal", 10), ("open-gop-h264-flat.mkv", "none", 0)):

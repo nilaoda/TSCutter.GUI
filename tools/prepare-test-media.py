@@ -12,6 +12,7 @@ GROUPS = {
     "remux": "generate-remux-export-samples.py",
     "subtitles": "generate-subtitle-preview-samples.py",
     "frameaccurate": "generate-frame-accurate-test-samples.py",
+    "avi": "generate-avi-test-samples.py",
     "iso": "generate-iso-test-samples.py",
 }
 
@@ -19,7 +20,7 @@ GROUPS = {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--group", nargs="+", choices=GROUPS,
-                        default=["keyframes", "remux", "subtitles", "frameaccurate"])
+                        default=["keyframes", "remux", "subtitles", "frameaccurate", "avi"])
     parser.add_argument("--output-dir", type=Path,
                         default=Path(__file__).resolve().parents[1] / "artifacts/test-media")
     parser.add_argument("--ffmpeg", default="ffmpeg")
@@ -37,6 +38,8 @@ def main():
     if "frameaccurate" in args.group:
         required.update(["ac3", "aac", "mp2", "s302m", "pcm_s24le", "mpeg2video",
                          "libsvtav1", "libaom-av1", "libvpx-vp9", "libopus"])
+    if "avi" in args.group:
+        required.update(["libx265", "mpeg4", "mpeg2video", "wmv2", "mp2"])
     if "subtitles" in args.group:
         required.add("dvbsub")
     if "iso" in args.group:

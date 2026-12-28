@@ -96,34 +96,36 @@
             </DockPanel>
             <ProgressBar Height="18" MinHeight="0" Minimum="0" Maximum="100" Value="{Binding DisplayPercent}"
                          IsVisible="{Binding HasProgress}" />
-            <local:JoinerFooterPanel>
-                <WrapPanel ItemSpacing="18" LineSpacing="6" VerticalAlignment="Center" IsVisible="{Binding !IsEmpty}">
-                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !HasContainerConflict}">
-                        <TextBlock Text="{DynamicResource String.Joiner.Container}" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding Container}" IsVisible="{Binding !CanChooseContainer}" VerticalAlignment="Center" />
-                        <ComboBox x:Name="OutputContainer" ItemsSource="{x:Static vm:JoinerWindowViewModel.OrdinaryOutputs}"
-                                  SelectedItem="{Binding Container, Mode=TwoWay}"
-                                  IsVisible="{Binding CanChooseContainer}" IsEnabled="{Binding CanEdit}"
-                                  AutomationProperties.Name="{DynamicResource String.Joiner.Container}" />
-                    </StackPanel>
-                    <TextBlock Text="{Binding CutModeText}" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource String.Joiner.PrecisionTip}" />
-                </WrapPanel>
-                <Grid VerticalAlignment="Center">
-                    <WrapPanel ItemSpacing="16" LineSpacing="6" ItemsAlignment="End" IsVisible="{Binding !IsBusy}">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Button Content="{DynamicResource String.Joiner.PreviewSeam}" IsEnabled="{Binding CanPreviewSeam}" Click="OnPreviewSeam" />
-                            <Button Content="{DynamicResource String.Joiner.Inspect}" Command="{Binding InspectCommand}" />
+            <Border Classes="dialog-footer">
+                <local:JoinerFooterPanel>
+                    <WrapPanel ItemSpacing="18" LineSpacing="6" VerticalAlignment="Center" IsVisible="{Binding !IsEmpty}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding !HasContainerConflict}">
+                            <TextBlock Text="{DynamicResource String.Joiner.Container}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Container}" IsVisible="{Binding !CanChooseContainer}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="OutputContainer" ItemsSource="{x:Static vm:JoinerWindowViewModel.OrdinaryOutputs}"
+                                      SelectedItem="{Binding Container, Mode=TwoWay}"
+                                      IsVisible="{Binding CanChooseContainer}" IsEnabled="{Binding CanEdit}"
+                                      AutomationProperties.Name="{DynamicResource String.Joiner.Container}" />
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Button Content="{DynamicResource String.Joiner.StartExport}" Command="{Binding ExportCommand}" />
-                            <Button Content="{DynamicResource String.Window.Close}" Command="{x:Static themes:WindowCommands.Close}"
-                                    CommandParameter="{Binding $parent[Window]}" />
-                        </StackPanel>
+                        <TextBlock Text="{Binding CutModeText}" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource String.Joiner.PrecisionTip}" />
                     </WrapPanel>
-                    <Button x:Name="CancelOperation" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}"
-                            Classes.exporting="{Binding IsExporting}" HorizontalAlignment="Right" />
-                </Grid>
-            </local:JoinerFooterPanel>
+                    <Grid VerticalAlignment="Center">
+                        <WrapPanel ItemSpacing="16" LineSpacing="6" ItemsAlignment="End" IsVisible="{Binding !IsBusy}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Classes="dialog-action" Content="{DynamicResource String.Joiner.PreviewSeam}" IsEnabled="{Binding CanPreviewSeam}" Click="OnPreviewSeam" />
+                                <Button Classes="dialog-action" Content="{DynamicResource String.Joiner.Inspect}" Command="{Binding InspectCommand}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button Classes="dialog-action" Content="{DynamicResource String.Joiner.StartExport}" Command="{Binding ExportCommand}" />
+                                <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}" Command="{x:Static themes:WindowCommands.Close}"
+                                        CommandParameter="{Binding $parent[Window]}" />
+                            </StackPanel>
+                        </WrapPanel>
+                        <Button x:Name="CancelOperation" Classes="dialog-action" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}"
+                                Classes.exporting="{Binding IsExporting}" HorizontalAlignment="Right" />
+                    </Grid>
+                </local:JoinerFooterPanel>
+            </Border>
         </StackPanel>
     </Grid>
     <Window.Styles>

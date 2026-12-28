@@ -11,12 +11,14 @@ using Classic.CommonControls.Dialogs;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
+using TSCutter.Core.IO;
 using TSCutter.GUI.Converters;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.FrameSearch;
+using TSCutter.GUI.Services.Mcp;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Web;
@@ -87,6 +89,7 @@ public partial class App : Application
         SplatRegistrations.Register<JumpTimeViewModel>();
         SplatRegistrations.Register<MediainfoWindowViewModel>();
         SplatRegistrations.Register<SettingsWindowViewModel>();
+        SplatRegistrations.Register<McpServiceWindowViewModel>();
         SplatRegistrations.Register<ExportRecordsWindowViewModel>();
         SplatRegistrations.Register<UpdatesInfoWindowViewModel>();
         SplatRegistrations.Register<CaptureFrameViewModel>();
@@ -167,10 +170,22 @@ public partial class App : Application
         {
             SystemProgressService.Initialize(progressDesktop, () => configService.CurrentConfig.ShowSystemProgress);
             progressDesktop.Exit += (_, _) => WebUiLauncher.StopWithOwner();
+            // 本机 MCP 服务只在桌面端进程中运行，网页端编辑进程不会到达这里。
+            var mcp = new DesktopMcpService(() => configService.CurrentConfig);
+            // 服务由用户在本机 MCP 服务窗口中手动启动，只在本次运行期间开启。
+            DesktopMcpService.Current = mcp;
+            progressDesktop.Exit += (_, _) =>
+            {
+                // 退出时停止服务，正在执行的工具调用及其子进程随之结束。在线程池上等候，避免续体排回被阻塞的界面线程。
+                if (!Task.Run(() => mcp.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(6)))
+                    Console.Error.WriteLine("The MCP service did not stop in time.");
+            };
         }
 
         // Clean copies left behind by an earlier update, then report its result.
         UpdateService.CleanupStaleTempFiles();
+        // 上次导出时崩溃或被强制结束，会在输出目录中留下未写完的临时文件。
+        TemporaryOutputLog.CleanUpOnce();
         _ = ShowPendingUpdateResultAsync();
 
         // 后台静默检查更新

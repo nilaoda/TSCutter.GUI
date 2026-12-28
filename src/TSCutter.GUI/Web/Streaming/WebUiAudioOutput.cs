@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Threading;
 using TSCutter.GUI.Player.Audio;
 
 namespace TSCutter.GUI.Web;
@@ -9,7 +10,7 @@ internal sealed class WebUiAudioOutput : IAudioOutput
     private const int Channels = AudioOutputFormat.Channels;
     private const int Capacity = AudioOutputFormat.SampleRate / 4;
     internal const int PacketFrames = AudioOutputFormat.SampleRate / 50;
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private readonly float[] samples = new float[Capacity * Channels];
     private int readFrame;
     private int framesBuffered;

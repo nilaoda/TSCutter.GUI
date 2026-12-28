@@ -159,7 +159,7 @@ public partial class TsServiceFilterWindowViewModel : ViewModelBase, IModalDialo
 
     private void BuildServiceRows(TsCheckResult result)
     {
-        var extension = "." + result.PacketLayout.Extension;
+        var extension = "." + RemuxContainers.FileExtension(result.PacketLayout.Extension, FilePath);
         var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sourceName = Path.GetFileNameWithoutExtension(FilePath);
         var serviceIds = result.Programs.Keys.Concat(result.Services.Keys).Distinct().OrderBy(item => item);
@@ -342,7 +342,7 @@ public partial class TsServiceFilterWindowViewModel : ViewModelBase, IModalDialo
             return false;
         }
 
-        var extension = "." + (_catalog?.PacketLayout.Extension ?? "ts");
+        var extension = "." + RemuxContainers.FileExtension(_catalog?.PacketLayout.Extension ?? "ts", FilePath);
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in Services.Where(item => item.IsSelected))
         {

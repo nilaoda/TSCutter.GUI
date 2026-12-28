@@ -1,7 +1,4 @@
-using System;
-using System.IO;
 using System.Reflection;
-using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -15,6 +12,7 @@ using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
+using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.Views;
 using TSCutter.GUI.Themes;
@@ -100,24 +98,98 @@ public sealed class MainWindowPlaybackInputTests
                         // 不额外点击或激活窗口，全屏后的第一个空格与方向键直接生效。
                         window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                         window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                        await WaitForAsync(() => vm.IsPlaybackPlaying);
-                        Assert.True(vm.IsPlaybackPlaying);
+                        await WaitForAsync(() => vm.Playback.IsPlaying);
+                        Assert.True(vm.Playback.IsPlaying);
                         window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                         window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                        await WaitForAsync(() => !vm.IsPlaybackActive && !vm.IsDecoding);
-                        Assert.False(vm.IsPlaybackActive);
-                        var beforeSeek = vm.CurrentTime;
+                        await WaitForAsync(() => !vm.Playback.IsActive && !vm.Preview.IsDecoding);
+                        Assert.False(vm.Playback.IsActive);
+                        var beforeSeek = vm.Preview.CurrentTime;
                         window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
                         window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
-                        await WaitForAsync(() => !vm.IsDecoding && vm.CurrentTime > beforeSeek);
-                        Assert.True(vm.CurrentTime > beforeSeek);
+                        await WaitForAsync(() => !vm.Preview.IsDecoding && vm.Preview.CurrentTime > beforeSeek);
+                        Assert.True(vm.Preview.CurrentTime > beforeSeek);
                     }
                     var mute = window.FindControl<Button>(entering ? "FullScreenMuteButton" : "PreviewMuteButton")!;
                     point = mute.TranslatePoint(new Point(mute.Bounds.Width / 2, mute.Bounds.Height / 2), window)!.Value;
-                    var muted = vm.PreviewMuted;
+                    var muted = vm.Playback.Muted;
                     window.MouseDown(point, MouseButton.Left);
                     window.MouseUp(point, MouseButton.Left);
-                    Assert.Equal(!muted, vm.PreviewMuted);
+                    Assert.Equal(!muted, vm.Playback.Muted);
+                }
+                return true;
+            }
+            finally
+            {
+                window.Close();
+                vm.Close();
+            }
+        }, System.Threading.CancellationToken.None);
+    }
+
+    /// <summary>用工具栏或菜单缩放后，跳到别的画面不能变回适应窗口，放大和缩小以预览区中心为准；点“适应”后恢复自动适应。</summary>
+    [NativeMediaFact("keyframes")]
+    public async Task ZoomCommandsKeepTheZoomWhenTheFrameChanges()
+    {
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage("zh-CN");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var vm = CreateViewModel();
+            var window = new MainWindow { DataContext = vm };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                vm.VideoPath = Path.Combine(NativeTestEnvironment.FixtureDirectory("keyframes"), "fixed.mp4");
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, new object?[] { null })!);
+                Dispatcher.UIThread.RunJobs();
+                var viewer = window.FindControl<TSCutter.GUI.Controls.ImageViewer>("ImageViewer")!;
+                var fitted = viewer.Zoom;
+                var text = LocalizationManager.Instance;
+                var buttons = window.GetVisualDescendants().OfType<Classic.CommonControls.ToolBarButton>().ToArray();
+                var items = window.FindControl<Menu>("AppMenu")!.Items.OfType<MenuItem>()
+                    .Single(item => item.Header?.ToString() == text.String_Menu_View).Items.OfType<MenuItem>().ToArray();
+                foreach (var (button, menu, expected) in new[]
+                         {
+                             (text.String_ToolBar_OriginalSize, text.String_Menu_OriginalSize, 1.0),
+                             (text.String_ToolBar_ZoomIn, text.String_Menu_ZoomIn, Math.Min(3.0, fitted + 0.1)),
+                             (text.String_ToolBar_ZoomOut, text.String_Menu_ZoomOut, Math.Max(0.1, fitted - 0.1))
+                         })
+                foreach (var command in new[]
+                         {
+                             buttons.Single(item => item.Text == button).Command,
+                             items.Single(item => item.Header?.ToString() == menu).Command
+                         })
+                {
+                    viewer.FitCommand.Execute(null);
+                    Assert.Equal(fitted, viewer.Zoom, 6);
+                    command!.Execute(null);
+                    Assert.Equal(expected, viewer.Zoom, 6);
+                    await ShowOtherFrameAsync();
+                    Assert.Equal(expected, viewer.Zoom, 6);
+                    Assert.Equal(expected, vm.ZoomFactor, 6);
+                    if (button == text.String_ToolBar_OriginalSize)
+                        continue;
+                    var size = viewer.SourcePixelSize;
+                    Assert.Equal(viewer.Bounds.Width / 2, viewer.OffsetX + size.Width * expected / window.RenderScaling / 2, 6);
+                    Assert.Equal(viewer.Bounds.Height / 2, viewer.OffsetY + size.Height * expected / window.RenderScaling / 2, 6);
+                }
+                viewer.FitCommand.Execute(null);
+                await ShowOtherFrameAsync();
+                Assert.Equal(fitted, viewer.Zoom, 6);
+
+                async Task ShowOtherFrameAsync()
+                {
+                    var time = vm.Preview.CurrentTime;
+                    await vm.Preview.DrawNextFrameCoreAsync(time > 0 ? -1 : 1, propagateFailure: true);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.NotEqual(time, vm.Preview.CurrentTime);
                 }
                 return true;
             }
@@ -171,14 +243,14 @@ public sealed class MainWindowPlaybackInputTests
                     var fitted = TSCutter.GUI.Controls.ImageViewer.CalculateFitTransform(viewer.Bounds.Size,
                         viewer.SourcePixelSize, window.RenderScaling)!.Value;
                     Assert.Equal(fitted.Zoom, viewer.Zoom, 6);
-                    Assert.False(vm.IsPlaybackActive);
+                    Assert.False(vm.Playback.IsActive);
                     // 切换后直接点击，不先点击空白区或显式激活窗口。
                     var muteButton = window.FindControl<Button>("FullScreenMuteButton")!;
                     var mutePoint = muteButton.TranslatePoint(new Point(18, 18), window)!.Value;
-                    var muted = vm.PreviewMuted;
+                    var muted = vm.Playback.Muted;
                     window.MouseDown(mutePoint, MouseButton.Left);
                     window.MouseUp(mutePoint, MouseButton.Left);
-                    Assert.Equal(!muted, vm.PreviewMuted);
+                    Assert.Equal(!muted, vm.Playback.Muted);
                     Assert.True(window.FindControl<Button>("ExitVideoFullScreenButton")!.IsEffectivelyVisible);
                     Assert.True(window.FindControl<Slider>("FullScreenVolumeSlider")!.Bounds.Width > 0);
                     window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
@@ -195,7 +267,7 @@ public sealed class MainWindowPlaybackInputTests
                     mutePoint = editorMute.TranslatePoint(new Point(14, 16), window)!.Value;
                     window.MouseDown(mutePoint, MouseButton.Left);
                     window.MouseUp(mutePoint, MouseButton.Left);
-                    Assert.Equal(muted, vm.PreviewMuted);
+                    Assert.Equal(muted, vm.Playback.Muted);
                 }
 
                 // 从原生标题主题进入后再切到无装饰主题，也要保持全屏装饰覆盖。
@@ -208,18 +280,16 @@ public sealed class MainWindowPlaybackInputTests
                 Assert.Equal(OperatingSystem.IsMacOS() ? SystemDecorations.None : SystemDecorations.Full,
                     window.SystemDecorations);
 
-                await vm.TogglePlaybackCommand.ExecuteAsync(null);
-                await WaitForAsync(() => vm.IsPlaybackPlaying);
-                var sessionField = typeof(MainWindowViewModel).GetField("playbackSession",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!;
-                var session = sessionField.GetValue(vm);
+                await vm.Playback.ToggleCommand.ExecuteAsync(null);
+                await WaitForAsync(() => vm.Playback.IsPlaying);
+                var session = vm.Playback.Session;
                 Assert.NotNull(session);
                 window.WindowState = WindowState.Maximized;
                 window.ToggleVideoFullScreenCommand.Execute(null);
                 await Task.Delay(150);
                 Assert.True(window.IsVideoFullScreen);
-                Assert.True(vm.IsPlaybackPlaying);
-                Assert.Same(session, sessionField.GetValue(vm));
+                Assert.True(vm.Playback.IsPlaying);
+                Assert.Same(session, vm.Playback.Session);
                 window.Activate();
                 window.MouseMove(new Point(100, 100));
                 await Task.Delay(3400);
@@ -233,36 +303,36 @@ public sealed class MainWindowPlaybackInputTests
                 Assert.Same(seek, window.FocusManager!.GetFocusedElement());
                 window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
-                await WaitForAsync(() => !vm.IsTimelineScrubActive && vm.IsPlaybackPlaying);
-                Assert.True(vm.IsPlaybackPlaying, "全屏进度跳转后未恢复播放");
-                Assert.True(vm.CurrentTime >= 4);
-                Assert.Same(session, sessionField.GetValue(vm));
+                await WaitForAsync(() => !vm.Playback.IsTimelineScrubActive && vm.Playback.IsPlaying);
+                Assert.True(vm.Playback.IsPlaying, "全屏进度跳转后未恢复播放");
+                Assert.True(vm.Preview.CurrentTime >= 4);
+                Assert.Same(session, vm.Playback.Session);
                 window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
                 Assert.Equal(WindowState.Maximized, window.WindowState);
-                Assert.True(vm.IsPlaybackPlaying);
-                Assert.Same(session, sessionField.GetValue(vm));
+                Assert.True(vm.Playback.IsPlaying);
+                Assert.Same(session, vm.Playback.Session);
                 window.ToggleVideoFullScreenCommand.Execute(null);
                 seek.Focus();
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                await WaitForAsync(() => !vm.IsPlaybackActive);
-                Assert.False(vm.IsPlaybackActive);
+                await WaitForAsync(() => !vm.Playback.IsActive);
+                Assert.False(vm.Playback.IsActive);
                 var point = seek.TranslatePoint(new Point(seek.Bounds.Width * 0.25, seek.Bounds.Height / 2), window)!.Value;
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
-                await WaitForAsync(() => !vm.IsTimelineScrubActive && !vm.IsDecoding);
-                Assert.False(vm.IsPlaybackActive);
-                Assert.InRange(vm.CurrentTime, 2, 4);
+                await WaitForAsync(() => !vm.Playback.IsTimelineScrubActive && !vm.Preview.IsDecoding);
+                Assert.False(vm.Playback.IsActive);
+                Assert.InRange(vm.Preview.CurrentTime, 2, 4);
                 var volume = window.FindControl<Slider>("FullScreenVolumeSlider")!;
                 volume.Focus();
-                vm.PreviewVolume = 0.5;
+                vm.Playback.Volume = 0.5;
                 window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
-                Assert.Equal(0.55, vm.PreviewVolume, 6);
+                Assert.Equal(0.55, vm.Playback.Volume, 6);
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                await WaitForAsync(() => vm.IsPlaybackPlaying);
-                Assert.True(vm.IsPlaybackPlaying);
-                Assert.Same(session, sessionField.GetValue(vm));
+                await WaitForAsync(() => vm.Playback.IsPlaying);
+                Assert.True(vm.Playback.IsPlaying);
+                Assert.Same(session, vm.Playback.Session);
                 // 关闭文件应退出由系统或应用进入的全屏布局。
                 window.WindowState = WindowState.FullScreen;
                 Assert.True(window.IsVideoFullScreen);
@@ -298,7 +368,7 @@ public sealed class MainWindowPlaybackInputTests
             try
             {
                 Assert.True(await (Task<bool>)load.Invoke(vm, new object?[] { null })!);
-                Assert.True(vm.TogglePlaybackCommand.CanExecute(null));
+                Assert.True(vm.Playback.ToggleCommand.CanExecute(null));
 
                 // 鼠标点击播放后按钮持有焦点，空格的松开不能再次触发按钮。
                 var play = window.FindControl<Button>("PlayPauseButton")!;
@@ -306,28 +376,28 @@ public sealed class MainWindowPlaybackInputTests
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
                 Assert.True(play.Focus());
-                await WaitForAsync(() => vm.IsPlaybackPlaying);
-                Assert.True(vm.IsPlaybackPlaying);
+                await WaitForAsync(() => vm.Playback.IsPlaying);
+                Assert.True(vm.Playback.IsPlaying);
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                await WaitForAsync(() => !vm.IsPlaybackActive && vm.TogglePlaybackCommand.CanExecute(null));
+                await WaitForAsync(() => !vm.Playback.IsActive && vm.Playback.ToggleCommand.CanExecute(null));
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 await Task.Delay(150);
                 Dispatcher.UIThread.RunJobs();
-                Assert.False(vm.IsPlaybackActive);
+                Assert.False(vm.Playback.IsActive);
 
                 // 下一次完整按键正常恢复播放。
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                await WaitForAsync(() => vm.IsPlaybackPlaying);
-                Assert.True(vm.IsPlaybackPlaying);
+                await WaitForAsync(() => vm.Playback.IsPlaying);
+                Assert.True(vm.Playback.IsPlaying);
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
-                await WaitForAsync(() => !vm.IsPlaybackActive && vm.TogglePlaybackCommand.CanExecute(null));
+                await WaitForAsync(() => !vm.Playback.IsActive && vm.Playback.ToggleCommand.CanExecute(null));
                 // 长按产生的重复按下不得恢复播放。
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 await Task.Delay(150);
                 Dispatcher.UIThread.RunJobs();
-                Assert.False(vm.IsPlaybackActive);
+                Assert.False(vm.Playback.IsActive);
 
                 // 文本框持有焦点时，空格属于文本输入，不触发播放。
                 // （headless 键盘模拟不产生文本合成，仅验证不抢占。）
@@ -340,7 +410,7 @@ public sealed class MainWindowPlaybackInputTests
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 await Task.Delay(150);
                 Dispatcher.UIThread.RunJobs();
-                Assert.False(vm.IsPlaybackActive);
+                Assert.False(vm.Playback.IsActive);
                 return true;
             }
             finally

@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Classic.Avalonia.Theme;
 using Splat;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
@@ -53,7 +54,7 @@ public sealed class ExportRecordsWindowTests
                     SourceFilePath = source, OutputPath = destination,
                     EndPosition = -1, EndSeconds = 1
                 };
-                output.SetProgramTableChoice([], TsProgramTableExportChoice.Original);
+                output.SetProgramTableChoice([], ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.Null(output.Exception);
                 Assert.True(output.DialogResult);
@@ -78,7 +79,7 @@ public sealed class ExportRecordsWindowTests
                 {
                     SourceFilePath = source, OutputPath = directory, EndPosition = -1
                 };
-                output.SetProgramTableChoice([], TsProgramTableExportChoice.Original);
+                output.SetProgramTableChoice([], ProgramTablesChoice.Keep);
                 await output.OutputCommand.ExecuteAsync(null);
                 Assert.NotNull(output.Exception);
                 Assert.False(output.DialogResult);

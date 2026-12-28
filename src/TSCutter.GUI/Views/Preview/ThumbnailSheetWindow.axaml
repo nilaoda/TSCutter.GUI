@@ -140,7 +140,7 @@
         </Border>
 
         <!-- 尺寸摘要与状态 -->
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid Grid.Row="3" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="8">
             <TextBlock Grid.Column="0"
                        Text="{Binding LayoutSummary}"
                        TextWrapping="Wrap"
@@ -162,58 +162,54 @@
                         IsEnabled="{Binding HasPreview}"
                         MinWidth="80" />
             </StackPanel>
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Margin="0,4,0,0"
+                       Text="{Binding StatusText}" TextWrapping="Wrap" MaxLines="2"
+                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"
+                       IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </Grid>
 
         <!-- 底部：格式选择与操作按钮 -->
-        <Grid Grid.Row="4" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock Grid.Column="0"
-                       Text="{DynamicResource String.ThumbnailSheet.Format}"
-                       VerticalAlignment="Center" />
-            <RadioButton Grid.Column="1"
-                         Content="PNG"
-                         GroupName="SheetFormatGroup"
-                         IsChecked="{Binding IsPngFormat, Mode=TwoWay}"
-                         VerticalAlignment="Center" />
-            <StackPanel Grid.Column="2"
-                        Orientation="Horizontal"
-                        Spacing="6"
-                        VerticalAlignment="Center">
-                <RadioButton Content="JPG"
+        <Border Grid.Row="4" Classes="dialog-footer">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                <TextBlock Grid.Column="0"
+                           Text="{DynamicResource String.ThumbnailSheet.Format}"
+                           VerticalAlignment="Center" />
+                <RadioButton Grid.Column="1"
+                             Content="PNG"
                              GroupName="SheetFormatGroup"
-                             IsChecked="{Binding IsJpegFormat, Mode=TwoWay}"
+                             IsChecked="{Binding IsPngFormat, Mode=TwoWay}"
                              VerticalAlignment="Center" />
-                <TextBlock Text="{DynamicResource String.ThumbnailSheet.Quality}"
-                           VerticalAlignment="Center"
-                           IsVisible="{Binding IsJpegFormat}" />
-                <Slider Minimum="10" Maximum="100"
-                        Width="120"
-                        Value="{Binding JpegQuality, Mode=TwoWay}"
-                        IsVisible="{Binding IsJpegFormat}" />
-                <TextBlock Text="{Binding QualityText}"
-                           VerticalAlignment="Center"
-                           IsVisible="{Binding IsJpegFormat}"
-                           MinWidth="28" />
-            </StackPanel>
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            Spacing="6"
+                            VerticalAlignment="Center">
+                    <RadioButton Content="JPG"
+                                 GroupName="SheetFormatGroup"
+                                 IsChecked="{Binding IsJpegFormat, Mode=TwoWay}"
+                                 VerticalAlignment="Center" />
+                    <TextBlock Text="{DynamicResource String.ThumbnailSheet.Quality}"
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding IsJpegFormat}" />
+                    <Slider Minimum="10" Maximum="100"
+                            Width="120"
+                            Value="{Binding JpegQuality, Mode=TwoWay}"
+                            IsVisible="{Binding IsJpegFormat}" />
+                    <TextBlock Text="{Binding QualityText}"
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding IsJpegFormat}"
+                               MinWidth="28" />
+                </StackPanel>
 
-            <TextBlock Grid.Column="4"
-                       Text="{Binding StatusText}"
-                       TextWrapping="Wrap"
-                       VerticalAlignment="Center"
-                       HorizontalAlignment="Right"
-                       Margin="0,0,8,0" />
-
-            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="8">
-                <Button Content="{DynamicResource String.ThumbnailSheet.CopyToClipboard}"
-                        Command="{Binding CopyToClipboardCommand}"
-                        MinWidth="120" />
-                <Button Content="{DynamicResource String.ThumbnailSheet.SaveAs}"
-                        Command="{Binding SaveCommand}"
-                        MinWidth="120" />
-                <Button Content="{DynamicResource String.Window.Close}"
-                        Command="{Binding CloseCommand}"
-                        IsCancel="True"
-                        MinWidth="80" />
-            </StackPanel>
-        </Grid>
+                <StackPanel Grid.Column="3" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.ThumbnailSheet.CopyToClipboard}"
+                            Command="{Binding CopyToClipboardCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.ThumbnailSheet.SaveAs}"
+                            Command="{Binding SaveCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                            Command="{Binding CloseCommand}"
+                            IsCancel="True" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

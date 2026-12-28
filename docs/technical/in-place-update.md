@@ -43,6 +43,9 @@ skipped / 4 failed on Windows (host and VM) and 1031 passed / 237 skipped /
 environment-only (localized decimal separator and missing FFmpeg runtime DLLs),
 not related to this feature.
 
+The sections below are the original design, written before the implementation. "Current"
+there means the state at that time, and names and line numbers may have changed since.
+
 ## 1. Current behavior
 
 The update feature today is deliberately small: it detects a newer version and
@@ -313,7 +316,8 @@ it with a hidden argument:
 The helper waits for the parent process to exit, renames the running executable
 to `.old` (a rename is allowed on Windows even while the file is in use), moves
 the staged executable into place with a short retry loop for antivirus/file
-locks, copies the notices file, then relaunches the new executable with the
+locks, updates the notices file if present in both the installation and the
+package, then relaunches the new executable with the
 original arguments and exits. On success the `.old` files, the notices backup and
 the staging folder are deleted. On failure the old executable and notices are
 restored **and the restored version is relaunched**, so the error can be shown to
@@ -326,7 +330,9 @@ updater executable and mirrors the existing hidden `--verify-static-*` flags in
 The Linux ZIP contains only the package's own files (such as `TSCutterGUI` and
 `THIRD_PARTY_NOTICES.txt`) at its root, and users may extract it into a folder
 that holds other files. The installer therefore replaces **only files present in
-the package**, never the whole directory. For each staged file, a temporary copy
+the package**, never the whole directory. As on Windows, it skips
+`THIRD_PARTY_NOTICES.txt` if the user keeps the executable on its own.
+For each staged file, a temporary copy
 is created next to the target, the old target is moved into a backup tree inside
 the sibling staging folder, and the temporary copy is renamed into place. On any
 failure the backups are moved back in reverse order. Unrelated files in the

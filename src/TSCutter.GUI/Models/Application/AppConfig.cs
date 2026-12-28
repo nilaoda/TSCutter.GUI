@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TSCutter.GUI.Models.Preview;
-using TSCutter.GUI.Utils.Editing;
+using TSCutter.GUI.Models.Editing;
 
 namespace TSCutter.GUI.Models.Application;
 
@@ -86,19 +86,23 @@ public class AppConfig : ObservableObject
         get => _showTimelineSegments;
         set => SetProperty(ref _showTimelineSegments, value);
     }
-    public string ClipOutputTemplate { get; set; } = Utils.Editing.ClipOutputNaming.DefaultTemplate;
+    public string ClipOutputTemplate { get; set; } = ClipOutputNaming.DefaultTemplate;
     public bool TsBatchCheckSaveLogs { get; set; }
     public bool ExportCurrentProgramOnly { get; set; }
     // 上次选择的剪辑模式；默认关键帧剪辑。
     public ClipCutMode ClipCutMode { get; set; }
     // 上次选择的片段模式（保留或删除）；默认保留。
     public ClipListMode ClipListMode { get; set; }
+    // 勾选多个片段时导出按钮的方式（合并、分别或按名称）；默认合并。
+    public ClipOutputMode ClipOutputMode { get; set; }
     // 单个导出完成后显示结果窗口（耗时、大小、路径与检测结论）；队列等批量导出不显示。导出失败时总是显示。
     public bool ShowExportResult { get; set; } = true;
     // 在任务栏按钮（Windows）或 Dock 图标（macOS）上显示导出等长时间操作的进度；默认开启。
     public bool ShowSystemProgress { get; set; } = true;
     // 导出过程中对最终输出字节同步执行 TS 检测；默认开启，可在设置中关闭。
     public bool TsCheckOnExport { get; set; } = true;
+    // 片段开头附近缺少节目表、而切点附近能找到时，导出 TS 直接补在开头；关闭后导出前先询问。默认开启。
+    public bool TsSupplementTables { get; set; } = true;
     // TS 导出整体平移时间戳、让输出从 0 开始；默认关闭。
     public bool TsZeroStartTime { get; set; }
     // TS 导出删去空包（PID 0x1FFF）；默认关闭。
@@ -130,6 +134,12 @@ public class AppConfig : ObservableObject
     public int WebUiMaxWorkers { get; set; } = 4;
     [JsonIgnore]
     public List<WebUiAccount> WebUiAccounts { get; set; } = [];
+    [JsonIgnore]
+    public bool WebUiMcpSelfService { get; set; } = true;
+    // 桌面端本机 MCP 服务：由用户手动启动，供本机或局域网的 AI 助手调用剪辑工具；这里只保存下次启动沿用的端口、局域网设置和令牌摘要。
+    public int McpServicePort { get; set; } = DefaultMcpServicePort;
+    public bool McpServiceAllowLan { get; set; }
+    public WebUiMcpToken? McpServiceToken { get; set; }
     public ThumbnailSheetPreferences ThumbnailSheetPreferences { get; set; } = new();
     // 最近打开的视频、光盘和工程；关闭记录时同时清空。
     public bool RememberRecentItems { get; set; } = true;
@@ -175,6 +185,7 @@ public class AppConfig : ObservableObject
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
 
     public const int DefaultAutoSaveIntervalSeconds = 60;
+    public const int DefaultMcpServicePort = 5361;
     public const int MinAutoSaveIntervalSeconds = 15;
     public const int MaxAutoSaveIntervalSeconds = 3600;
 

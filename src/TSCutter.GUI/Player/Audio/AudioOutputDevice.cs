@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace TSCutter.GUI.Player.Audio;
 
@@ -20,7 +21,7 @@ internal enum AudioOutputFailure
 /// </summary>
 internal sealed unsafe partial class AudioOutputDevice : IAudioOutput
 {
-    private readonly object sync = new();
+    private readonly Lock sync = new();
     private void* handle;
     private readonly int channels;
     private bool disposed;

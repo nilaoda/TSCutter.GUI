@@ -14,7 +14,7 @@ namespace TSCutter.GUI.Rendering.Gpu;
 /// <summary>将 D3D11 解码表面的 Y/UV 平面导入 ANGLE，支持直接采样和 GPU 内复制。</summary>
 internal sealed unsafe class WindowsVideoTexture : IDisposable
 {
-    private static readonly object DeviceSync = new();
+    private static readonly Lock DeviceSync = new();
     private static nint renderDevice, renderDisplay;
     private static long renderAdapterLuid;
     private static int available;
@@ -288,7 +288,7 @@ internal sealed unsafe class WindowsVideoTexture : IDisposable
         internal readonly nint Device, Immediate, DisplayHandle;
         private readonly ConcurrentQueue<Slot> idle = new();
         private readonly List<Slot> pending = new();
-        private readonly object retirementSync = new();
+        private readonly Lock retirementSync = new();
         private readonly AutoResetEvent wake = new(false);
         private readonly List<Slot> slots = new();
         private bool complete;

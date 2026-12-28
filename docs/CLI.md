@@ -22,7 +22,8 @@
 | `repair` | the reference recording as a positional argument. Repeat `--donor` for backup recordings | the reference and any donors in order | `--analyze-only` for analysis or `-o` to write. Both require at least one donor |
 | `timeline` | one TS, positional | packet layout and programs | `--analyze-only` for analysis or `-o` to write |
 | `cut` | one TS, M2TS or other remuxable media file such as MP4 or MKV, positional | the programs of a TS, or the tracks of other files | `--range` or `--points`, `-o` |
-| `export` | a `.tscut` project, positional | source, mode, clips and queue from the project file | `-o`, or `--queue` |
+| `export` | a `.tscut` project, positional | source, mode, clips and queue from the project file, with every timeline clip | `-o`; `--separate` or `--by-name` with `--output-dir`; or `--queue` |
+| `project` | a `.tscut` project, positional | the same as `export` with only the project | report only |
 | `remux` | every source with `-i` | sources and tracks; with `--track` or track settings, also the mapping | `-o` |
 | `mcp` | none | not applicable: runs as an MCP server and waits for client requests | clip point files, projects and exported videos, written by tool calls |
 
@@ -38,7 +39,7 @@ CLI builds are produced by the `Build and Release` GitHub Actions workflow. To t
 
 Reports default to localized text in the terminal and when stdout is redirected. Use `--format json` for a JSON result or `--format text` to select text explicitly. Diagnostics and progress go to stderr. Command names, options and exit codes are independent of language. An argument error prints the diagnostic and the help command to run, such as `tscutter cut --help`, and a misspelled option or command name comes with the closest match. Help text wraps to the width of the terminal; redirected help keeps each paragraph on one line. `tscutter --version` prints the version.
 
-On a terminal, long operations show a progress bar on stderr with the current stage, percentage, elapsed time and an estimate of the time left; the line is redrawn in place at most about ten times a second and fits the window width. Redirected stderr gets no progress bar. Errors, warnings, result headings and verdicts are colored. `--color auto` (default) colors only output that goes to a terminal and turns color off when `NO_COLOR` is set or `TERM` is `dumb`; `--color always` keeps color even when output is redirected, and `--color never` turns it off. JSON output is never colored.
+On a terminal, long operations show a progress bar on stderr with the current stage, percentage, elapsed time and an estimate of the time left. When reading earlier subtitles before a clip takes more than about half a second, the bar pauses and says so in place of the time left. The line is redrawn in place at most about ten times a second and fits the window width. Redirected stderr gets no progress bar. Errors, warnings, result headings and verdicts are colored. `--color auto` (default) colors only output that goes to a terminal and turns color off when `NO_COLOR` is set or `TERM` is `dumb`; `--color always` keeps color even when output is redirected, and `--color never` turns it off. JSON output is never colored.
 
 `--progress` chooses how progress is reported, so that a program running the CLI can follow it:
 
@@ -234,6 +235,9 @@ Use `edit` to change the program tables and track identifiers of one 188-byte TS
 
 ```
 tscutter edit recording.ts
+tscutter edit recording.ts --detect-codecs --format json
+tscutter edit recording.ts --fix-codecs -o fixed.ts
+tscutter edit recording.ts --codec 0x01F6=ac3 --codec 0x01F7=av3a -o corrected.ts
 tscutter edit recording.ts --map-pid 0x0101=0x0201 --language 0x0101=eng -o edited.ts
 tscutter edit edited.ts
 tscutter check edited.ts
@@ -248,8 +252,15 @@ All selectors use the input's original program number or PID. The order of the o
 | `--map-program N=N` | Renumber an input program. |
 | `--service-name N=name`, `--provider-name N=name` | Set service information for an input program. Quote values containing spaces. Only the first equals sign separates the program from the name. |
 | `--language PID=code` | Set a three-letter language code. |
+| `--detect-codecs` | Compare the PMT with the detected codecs. Use alone for a read-only report. |
+| `--codec PID=name` | Set the codec declaration for an original PID. Repeat for other PIDs. |
+| `--fix-codecs` | Correct confirmed mismatches on retained tracks. An explicit `--codec` takes priority for that PID. |
 | `--transfer PID=name` | Rewrite the transfer characteristics in the existing HEVC colour description: `bt709`, `bt601`, `srgb`, `pq` or `hlg`. The parameter set length must stay the same. |
 | `--drop-program N`, `--drop-pid PID` | Drop a program or elementary stream. A retained program keeps its clock if the dropped stream carried its PCR. |
+
+Supported codec names are `mpeg1video`, `mpeg2video`, `mpeg4video`, `h264`, `hevc`, `cavs`, `avs2`, `avs3`, `mpeg1audio`, `mpeg2audio`, `aac` (ADTS), `aac_latm`, `ac3`, `eac3`, `dts`, `av3a`, `dvb_subtitle`, `dvb_teletext`.
+
+Detection uses FFmpeg 9 and samples up to 20 MiB from the start. Results cover only the sample. Changing a declaration copies the compressed data. Manual edits need FFmpeg only when subtitle or teletext page information must be recovered. Automatic correction skips uncertain or conflicting results and missing pages. Detection reports scrambled tracks. Exclude them with `--drop-pid` before writing.
 
 For example, `--service-name "101=News HD"` selects original program 101 even if `--map-program 101=201` is present. Use an empty value after the equals sign to clear a name or language. DVB subtitles and teletext use `und` when their required language field is cleared. Edits to a shared elementary PID apply to every retained program that uses it. Retained programs must have distinct input PMT PIDs.
 
@@ -301,6 +312,8 @@ With neither `--analyze-only` nor `-o`/`--output`, `timeline` displays the TS pa
 - whether it can be repaired;
 - whether it affects the stream timestamps (`timestamps=yes`).
 
+Times are positions on the corrected timeline. When a recording switches to another server, its clock can jump several times; as long as it later returns to the original timeline, every part in between is joined back to it. A forward jump of more than 10 seconds that never returns may mean missing content, so it is not corrected and is listed separately at the end of the report.
+
 `--analyze-only` creates no file, and a file without problems is still a successful result.
 
 With `-o` the PCR is repaired and, as in the desktop timeline repair, the PTS/DTS of the streams are corrected where a problem affects them. `--pcr-only` repairs only the PCR and leaves PTS/DTS unchanged. For example, when the PCR and the PTS/DTS all step back 5 seconds at some point and stay there, the default output moves all of them forward by 5 seconds after that point and nothing before it; with `--pcr-only` only the PCR moves, and `check` still reports the PTS/DTS step.
@@ -333,20 +346,24 @@ With `--frame-accurate` the display time decides instead. Frames shown exactly a
 | Default (keyframes) | 60–119 |
 | `--frame-accurate` | 75–134 |
 
-A TS source is written as TS with the same packet size (`.ts` for 188-byte packets, `.m2ts` for 192-byte packets), or as `.mkv` or `.mp4`. Keyframe and frame-accurate cuts stream the cut TS into MKV or MP4, including joined ranges, ranges left by `--remove`, `--program` and `--exclude-pid`. Excluded tracks are left out by their TS PID when the output tracks are set up, so the result matches cutting to TS first and muxing that file. Audio rebuilding (`--dolby-e`, `--merge-stereo`) is applied to the cut TS on its way to the muxer, with the same tracks, PIDs and FLAC files as when writing TS. For MP4, the muxer recovers missing AV3A configuration of the kept audio tracks from a bounded packet prefix of the selected material and writes those packets in order. If that prefix reaches its packet or byte limit before recovery completes, the command writes the selected clip, without the excluded PIDs, to a private intermediate TS and reads the required tracks separately before muxing from the start of that clip; FLAC files from the streamed attempt are discarded and written again. The task removes its own intermediate files on success, failure or cancellation. If a frame-accurate cut needs video DTS correction, it cannot also rebuild audio tracks. The command reports this before writing. The same routing applies to a TS project timeline export. MP4 and MKV sources are written as `.mkv` or `.mp4`.
+A TS source is written as TS with the same packet size (`.ts`, or `.tp` or `.trp`, for 188-byte packets, `.m2ts` for 192-byte packets), or as `.mkv` or `.mp4`. Other sources, such as MP4, MOV, MKV, WebM, AVI and FLV, are written as `.mp4`, `.mov`, `.m4v`, `.mkv` or `.webm`; the container must be able to hold the tracks. They can also be written as `.ts` (188-byte packets): tracks TS cannot hold, such as text and PGS subtitles, cover art, attachments, and FLAC and PCM audio, are left out and listed on standard error, and AV1, VP9, VC-1 and ProRes video is refused. They cannot be written as `.m2ts`. Keyframe and frame-accurate cuts stream the cut TS into MKV or MP4, including joined ranges, ranges left by `--remove`, `--program` and `--exclude-pid`. Excluded tracks are left out by their TS PID when the output tracks are set up. Except for joined keyframe cuts, the result matches cutting to TS first and muxing that file; joined keyframe cuts move later clips up so that the pictures at the join have no gap. Audio rebuilding (`--dolby-e`, `--merge-stereo`) is applied to the cut TS on its way to the muxer, with the same tracks and PIDs as when writing TS; FLAC tracks go into the MKV or MP4 itself. For MP4, the muxer recovers missing AV3A configuration of the kept audio tracks from a bounded packet prefix of the selected material and writes those packets in order. If that prefix reaches its packet or byte limit before recovery completes, the command produces the same clip a second time in memory to find the configuration, stops as soon as it is found, and continues muxing the first one. No intermediate TS is written at any point. If a frame-accurate cut needs video DTS correction, it cannot also rebuild audio tracks. The command reports this before writing. The same routing applies to a TS project timeline export. Projects with MP4, MKV and similar sources follow the rules above for those sources, including `.ts`.
 
-To leave out tracks or move the audio, as in the desktop export settings:
+To leave out tracks, set audio and subtitle languages or move the audio, as in the desktop export settings:
 
 ```
 tscutter probe recording.ts
 tscutter cut recording.ts -o clip.ts --range 10:20 --exclude-pid 0x0102 --exclude-pid 0x0103
+tscutter cut recording.ts -o clip.ts --range 10:20 --audio-language 0x0101=yue
+tscutter cut recording.ts -o clip.ts --range 10:20 --subtitle-language 0x0104=chi
 tscutter cut recording.ts -o clip.mkv --range 10:20 --audio-delay-ms 120
 ```
 
 - `--exclude-pid PID` (TS and M2TS sources only, repeatable, decimal or `0x` hexadecimal) leaves out that track (the default `tscutter probe` lists the TS PID of every track): its packets and its PMT entry are removed, and if it carries the program's PCR, the PCR is kept in packets without payload. The PID must be a track listed in the program tables at the start of the input, and with `--program` a track of that program; the video being cut is always written. A PID given twice, also in decimal and hexadecimal, counts once. For MP4 and MKV sources, choose tracks with `tscutter remux --track`.
+- `--audio-language track=code` (repeatable) writes this three-letter language code for an audio track, such as `0x0101=yue`, like the track language in the desktop export settings. The track is a PID (decimal or `0x` hexadecimal) for TS and M2TS sources and a stream index for others such as MP4 and MKV; `tscutter probe` lists both. Only the language tag changes: the audio is copied as is, and tracks not given keep their language. It must be an audio track of the input and cannot also be given to `--exclude-pid`; new tracks from `--dolby-e` and `--merge-stereo` take their language from their own outputs.
+- `--subtitle-language track=code` (repeatable) writes the language of a subtitle track, with the same form and rules as `--audio-language`; the subtitle data is copied as is. One DVB subtitle or teletext track can hold several languages on separate pages; such a track cannot be given one language, and naming it is an error.
 - `--audio-delay-ms N` (-5000 to 5000, positive plays the sound later) moves the audio timestamps and leaves the video unchanged. For a TS source, the audio of the cut video's program moves (the program given with `--program` if there is one); when a multi-program input does not show which program that is, the command asks for `--program`.
 
-Both work with keyframe and frame-accurate cuts, with `--points`, and with every output format. The summary adds `excluded-pids`, `audio-delay-ms` and, for TS sources, `audio-delay-program`.
+These work with keyframe and frame-accurate cuts, with `--points`, and with every output format. The summary adds `excluded-pids`, `audio-languages`, `subtitle-languages`, `audio-delay-ms` and, for TS sources, `audio-delay-program`.
 
 To transcode Dolby E or merge three stereo tracks into 5.1 while cutting, as the desktop export does (TS and M2TS sources only):
 
@@ -376,7 +393,7 @@ The outputs can be set as in the desktop output settings:
 
 An output is `codec[,layout][,kbps][,lang]`: the codec is `ac3`, `eac3`, `aac`, `flac` or `pcm`, and the other parts may come in any order. The layout is `original`, `stereo` (sources with more than two channels) or `mono` (not with `pcm`). Lossy codecs keep at most 5.1, so a 7.1 group is downmixed. The bitrate must be one the desktop offers for that codec and output channel count, for example 128 to 320 kbps for stereo AC-3; FLAC and PCM take none. Omitted parts keep the original layout, the default bitrate and the language of the source track. An output that does not fit its source is refused with the available layouts or bitrates. New tracks next to kept sources get new PIDs.
 
-FLAC files are saved next to the final output and named from its base name, such as `clip.51.flac` for `clip.mkv`. Names include channel-group, PID and sequence suffixes as needed. The text summary lists each FLAC path. JSON lists those paths in `output_flac`. If you select only FLAC and omit the source audio, the main file may contain only video. PCM is carried as SMPTE 302M in TS or M2TS. For MKV or MP4, choose a codec the target supports, such as AC-3 or AAC.
+In MKV and MP4 output, FLAC is a track in the file. TS cannot hold FLAC, so TS output saves it next to the final output in files named from its base name, such as `clip.51.flac` for `clip.ts`. Names include channel-group, PID and sequence suffixes as needed. The text summary lists each FLAC path. JSON lists those paths in `output_flac`. If you select only FLAC and omit the source audio, the TS may contain only video. PCM is carried as SMPTE 302M in TS or M2TS. For MKV or MP4, choose a codec the target supports, such as AC-3 or AAC.
 
 These tracks cannot also be given to `--exclude-pid`, and with `--program` they must belong to that program. The summary adds `dolby-e-pids`, `merge-stereo` and `merge-verified`, then one `dolby-e-output` (`PID:group=output`) or `merge-output` line per written output in the same notation, `dolby-e-keep` for kept Dolby E tracks, and `merge-keep`. If the exported range or program does not carry the tracks, the output is still written and a note on standard error says that nothing was transcoded or merged.
 
@@ -387,13 +404,16 @@ TS and M2TS output can be post-processed in three ways, matching the options of 
 
 The last two can change the bitrate, so devices or workflows that need a constant bitrate may not accept the result. Giving any of them for MKV or MP4 output, or `--remove-stuffing-packets` for M2TS output, is an argument error. They work the same with `export -o`. With `export --queue` they apply to the items that write TS or M2TS. The summary lists the processing actually applied under `output_processing`.
 
-Before writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the start of the clip has complete program tables (PAT/PMT). When they are missing, the tables near the cut are looked up and `--missing-tables` decides what happens, with the same choices as the desktop warning:
-- `keep` (default) writes the packets unchanged. A note on standard error says so and names the fix that would work for this source.
+Before writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether the start of the clip has complete program tables (PAT/PMT). When they are missing, the tables near the cut are looked up and `--missing-tables` decides what happens. A single keyframe clip with complete tables within about the first 2.5 MB is copied byte for byte whatever the option says. Beyond that, if a complete set of tables sits right before the keyframe, the copy starts from those tables; it is still byte for byte and the tables do not count as missing.
+- `auto` (default) picks the fix: `supplement` when this source allows it, otherwise `current-program`, otherwise the packets are written unchanged. A note on standard error says which was done.
+- `keep` writes the packets unchanged. When tables are missing, a note on standard error says so and names the fix that would work for this source.
 - `supplement` adds the PAT/PMT found near the cut to the start of the output. This needs complete tables for every program listed near the cut.
 - `current-program` writes only the program of the cut video and rebuilds its tables; other programs are dropped. This needs the complete mapping of that program.
 - `stop` writes nothing and exits with code 3.
 
-Nothing is re-encoded in any case. If the chosen fix cannot be used for this source, the command reports why and writes nothing (exit 3). With `export --queue` one choice applies to every item that lacks tables, and nothing is written if any of them cannot use it. As in the desktop batch export, an item that cannot be read during the check is skipped with a note, and its error is reported when it is exported. Exports limited to one program, such as `cut --program`, already write that program's tables and are not checked. Giving `--missing-tables` other than `keep` for MKV or MP4 output is an argument error.
+Smart cut, merged clips, audio delay and other exports that rewrite data anyway also get tables at the start when the first ones are more than about 1 MB away, without a note. `keep` turns this off.
+
+Nothing is re-encoded in any case. If the chosen fix cannot be used for this source, the command reports why and writes nothing (exit 3). With `export --queue` a chosen fix applies to every item that lacks tables, and nothing is written if any of them cannot use it; with `auto` each item gets the fix that works for it. As in the desktop batch export, an item that cannot be read during the check is skipped with a note, and its error is reported when it is exported. Exports limited to one program, such as `cut --program`, already write that program's tables and are not checked. When a TS source is written to MKV or MP4, missing tables that can be found near the cut are added automatically so that every track is identified while muxing. The output has no program tables, so nothing is reported, and giving `--missing-tables` other than `auto` or `keep` is an argument error.
 
 There are three ways to remove ads:
 
@@ -411,11 +431,26 @@ There are three ways to remove ads:
 ```
 tscutter export highlights.tscut -o highlights.ts
 tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
+tscutter project night.tscut
+tscutter export night.tscut -o episode-3.ts --name "Episode 3"
+tscutter export night.tscut --by-name --output-dir episodes
+tscutter export night.tscut --by-name --clip all --output-dir episodes
+tscutter export editing.tscut --separate --clip 1-4 --output-dir clips
 tscutter export editing.tscut --queue
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`-o` writes the selected timeline clips to one file, as the desktop app's merged export does: in source order, with overlapping or touching clips written once. It uses the project's keep or remove mode and cut mode, and its saved settings: program, preview track, program-only output, remux settings, audio delay (only when enabled) and excluded PIDs. Dolby E decoding and channel merging saved in the project use the same shared code. An output extension that the project cannot produce is an argument error.
+`-o` writes the timeline clips checked for export to one file, as the desktop app's merged export does: in source order, with overlapping or touching clips written once. It uses the project's keep or remove mode and cut mode, and its saved settings: program, preview track, program-only output, remux settings, audio delay (only when enabled) and excluded PIDs. Dolby E decoding and channel merging saved in the project use the same shared code. An output extension that the project cannot produce is an argument error. When a TS project has its export format changed to MP4 or MKV in the desktop app, exporting in that format leaves out the tracks it cannot hold and lists them, as the desktop app does; with `-o` in the other format every track must still be kept, and the export fails if one does not fit.
+
+`tscutter project` shows a project without exporting it, the same as `export` with only the project: the source, mode, precision, saved audio delay, Joiner entries and queue, and every timeline clip with its number, name, start and end, notes, and whether it is checked for export and still needs boundary review.
+
+By default `-o`, `--separate` and `--by-name` all use the clips checked for export in the project, as the desktop app does. `--clip` chooses clips by the numbers `project` lists (`3`, `1,3` or `2-5`), or every clip with `--clip all`, and `--name` chooses every clip with that name; both can be repeated, and a clip matching either is used. They replace the saved selection, so clips that are not checked in the project can be exported too. In projects saved by an older version with no more than one clip selected, every clip counts as checked, as when the desktop app opens them. In remove mode they choose which removals apply.
+
+Two options write several files into the folder given with `--output-dir`, for projects that keep their clips:
+- `--separate` writes each clip to its own file, named as when the desktop app exports one file per clip: the source name followed by the clip's start and end.
+- `--by-name` joins the clips with the same name into one file named after them. When the clips of each episode in a recording share a name such as `Episode 3`, this exports one file per episode. Each clip without a name gets its own file, named as with `--separate`. Files are written in the order of each group's first clip in the source.
+
+The format follows the project: for a TS or M2TS source, the format chosen in the desktop export settings, or the same as the source if it was not changed, so a `.tp` or `.trp` source gives files with that extension; the saved container of a remux project; any other project keeps the format of its source, such as `.mov` for a MOV source, or uses MP4 or MKV when only those can hold its tracks. Audio and subtitle languages chosen in the desktop export settings are written too, as they are for queued items. Names that collide within one run get `_2`, `_3` and so on. As with `--queue`, every target is checked before anything is written, an existing file needs `--overwrite`, and if one file fails the files already written are kept. The summary lists each file, and the JSON report also gives the clips in it.
 
 `--queue` runs the export queue in its saved order; items are not sorted or merged with each other. A project that contains only a queue is valid. Each item uses its saved snapshot (source, cut points, program, settings and target), so a Remove-mode project's queue is not inverted a second time. By default each item goes to its saved path. `--output-dir` writes every item into that folder, keeping its file name.
 
@@ -429,7 +464,9 @@ Items are then written one after another. If one fails or is cancelled, the item
 
 Sources moved together with the project are found in the project folder by file name and must match the saved fingerprint.
 
-Discs, the remote workspace and interactive confirmations remain in the desktop app. For plain local files, the CLI handles those cases without asking:
+Projects whose source is a DVD or Blu-ray (an image or a disc folder) can also be listed and exported; the `-o` extension must match the output format saved in the project. Other commands don't read discs directly, so open the title in the desktop app and save a project first.
+
+The remote workspace and interactive confirmations remain in the desktop app. The CLI handles those cases without asking:
 - When a frame-accurate source needs timestamp normalization, the CLI normalizes it and says so on stderr.
 - Clips marked for boundary review are exported, and their number is reported on stderr.
 - A missing program table near a cut is reported as a warning.
@@ -460,7 +497,7 @@ The sources' own language tags are written as three-letter codes: two-letter cod
 
 Before reading any source, remux reports an argument error (exit 1) for a source number that was not given, a stream index without a source number when there are several sources, a track selected twice, a setting for a track that is not in the mapping, or the same setting given twice for one track. After reading the sources it also rejects tracks that do not exist or cannot be selected. Each source is read once per run; the listing, the mapping and the output all use that reading.
 
-By default, every selected track must be copied as it is into the container. `--convert-subtitles` lets the muxer convert supported text subtitles when the container requires it: an SRT (SubRip) track stays SubRip in MKV and becomes `mov_text` in MP4. A selected track that the container cannot take, such as PGS in MP4, ends the command with exit code 3 before any output is created. Only selected tracks are checked, so leaving out an incompatible subtitle gives a video/audio-only MP4.
+By default, every selected track must be copied as it is into the container. `--convert-subtitles` lets the muxer convert supported text subtitles when the container requires it: an SRT (SubRip) track stays SubRip in MKV and becomes `mov_text` in MP4. A selected track that the container cannot take, such as PGS in MP4 or TS, ends the command with exit code 3 before any output is created. Only selected tracks are checked, so leaving out an incompatible subtitle gives a video/audio-only MP4.
 
 The output must differ from every input, including sources without a selected track, and an existing file is replaced only with `--overwrite`. The muxer writes to a temporary file next to the target and publishes it when complete; on failure or cancellation it removes only that temporary file. TS PIDs are used by other commands, such as `extract recording.ts --pid 0x0101=audio.aac`.
 
@@ -474,30 +511,36 @@ claude mcp add tscutter -- tscutter mcp
 
 Other clients set the command to `tscutter` and the argument to `mcp`; development builds that need the FFmpeg runtime also take `--ffmpeg-root`.
 
-The server has eight tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
+The server has ten tools. They keep no state: each call opens the file at the given absolute path and closes it when done. Frames are located on demand as in `cut` and `snapshot`, without reading the whole file. The server does not load FFmpeg itself; each call runs in a separate `tscutter` child process, so log output written by decoders and other native libraries never reaches the protocol and is included only in the error text of a failed call, and a decoder crash ends only that call.
 
 | Tool | Purpose |
 |---|---|
 | `media_info` | Duration, video format, cut precision (frame or keyframe, with the reason), the average keyframe interval and the audio tracks, each marked with whether TSCutter can decode it; for TS recordings also the channel name and the EPG programmes found in the file |
-| `contact_sheet` | Samples frames over a time range, a given number of them or one every given number of seconds, into one JPEG grid image. Each tile shows its number and time in its top-left corner, and the text lists the time and PTS of each tile and marks frames that are almost entirely black, where programmes and breaks usually meet. The image stays within 1568×1568 pixels and about 1.2 megapixels, the size vision models see without downscaling; with more frames the tiles get smaller, and with a few frames they can be up to 960 pixels wide to read small text |
+| `contact_sheet` | Samples frames over a time range, a given number of them or one every given number of seconds, into one JPEG grid image. Each tile shows its number and time in its top-left corner, and the text lists the time and PTS of each tile and marks frames that are almost entirely black, where programmes and breaks usually meet; these tiles are drawn brightened so that a dark scene can be told from a black break. The image stays within 1568×1568 pixels and about 1.2 megapixels, the size vision models see without downscaling; with more frames the tiles get smaller, and with a few frames they can be up to 960 pixels wide to read small text |
 | `frames_around` | Consecutive frames (or keyframes) before and after a time, up to 24 on each side, for choosing a cut point |
-| `black_frames` | Decodes every frame over up to 30 minutes and lists the stretches of (almost) entirely black frames, with the last frame before and the first frame after each, as candidate boundaries; no image |
+| `black_frames` | Decodes every frame over up to 30 minutes and lists the stretches of (almost) entirely black frames, with how many of the frames still show a faint picture, the last frame before and the first frame after each, as candidate boundaries; no image |
 | `audio_waveform` | The level of one audio track over up to 10 minutes as a JPEG waveform on a dB scale, with the quiet stretches and the gaps without audio data listed in text |
 | `write_clip_points` | Writes the clips to keep as a clip point file (`.tscutpoints`) |
-| `write_project` | Writes the clips to keep as a project (`.tscut`) with default export settings |
-| `export` | Exports a clip point file or project as one video file, the same as `cut --points` and `export` |
+| `write_project` | Writes the clips to keep as a project (`.tscut`) with default export settings; `audio_delay_ms` and `audio_delay_enabled` save an audio delay in it and whether it is applied, and `selected` set to `false` keeps a clip in the project without exporting it |
+| `read_project` | Lists a project's source, mode, precision, audio delay, queue and timeline clips, the same as `project` |
+| `export` | Exports a clip point file or project, the same as `cut --points` and `export`: one video file, or for a project one file per clip or per clip name |
+| `list_files` | Lists the subfolders and files of a folder with their sizes and modification times |
 
 A video that TSCutter has no decoder for cannot be opened in the desktop app either: `media_info` says so, and the tools that show frames and the clip writers report that there is no decoder. An audio track without a decoder, such as Audio Vivid (AV3A), has no waveform.
 
 The cut precision is decided as when the desktop app loads the video: a file that does not support smart cutting can only be cut at keyframes, so `frames_around` lists keyframes only by default and clip points are written with keyframe precision by default. Times are seconds from the start of the selected video, or `HH:MM:SS.mmm`. The tools list every frame with its seconds and its PTS (presentation timestamp in the video stream's time base, which `media_info` gives together with the PTS of the first frame). To select exactly a listed frame, pass its PTS back: `pts` in `frames_around`, `start_pts` and `end_pts` in a clip. Finding a frame by PTS reads only the part of the file around it, as finding it by time does. A clip keeps both its start frame and its end frame, like the in and out marks in the desktop app: a start time selects the first frame at or after it and an end time the last frame at or before it, comparing displayed times truncated to the millisecond, so a time copied from a tile label or the desktop app selects that frame; with keyframe precision both move back to the keyframe at or before them. The EPG is found as in the desktop app, by reading a few places in the file rather than all of it; its times follow the broadcaster's schedule and can be minutes or even tens of minutes away from the actual programme boundaries, so they only tell roughly what is on air; the fields are named `epg_start_seconds` and `epg_end_seconds` for that reason. A frame that cannot be decoded, such as an incomplete last frame of a recording, appears in a grid as a crossed-out tile and is marked in the text, and the other tiles are returned as usual; if a clip starts or ends on such a frame, the clip is written without that thumbnail. The server instructions ask the assistant to finish every boundary with `frames_around` and pass the PTS of the chosen frame back. `write_clip_points` and `write_project` return the name, actual boundaries, length and notes of each clip written, followed by a boundary check: one row per boundary with two frames on each side, kept frames bordered in green and cut frames in red, up to eight rows per image; with keyframe precision on a TS file the borders follow which frames lie in the cut bytes. The server instructions ask the assistant to look at every row and write the clips again if a boundary is wrong. A clip field the tools do not know, such as a misspelled `note`, is rejected with the list of clip fields rather than ignored, so notes and boundaries are never dropped silently.
 
-`black_frames` judges each frame by the same rule as the black marks in a grid: a small logo on black still counts as black, while a fade in which the picture can still be seen does not. Black frames between programmes and breaks often last only a few frames, which sampling would miss, so the tool decodes every frame from the keyframe before the range. Films and old series can flash black for a frame or two many times, so `min_frames` lists only longer stretches; it defaults to 1 because black frames between programmes and breaks can be only a few frames long. A scene that is almost entirely black, such as a night shot lit by a single small lamp, is judged black as well, so a long stretch may belong to the programme and the boundary may be at either end of it; a dark scene that still shows more of the picture is not listed. The black marks in `contact_sheet` apply the same rule to the scaled tile, so frames close to the limit can be marked differently there. Not every black stretch is a boundary and not every boundary has one; the server instructions ask the assistant to scan the recording with it and then check each candidate with `frames_around`.
+`black_frames` judges each frame by the same rule as the black marks in a grid: a small logo on black still counts as black, while a fade in which the picture can still be seen does not. Black frames between programmes and breaks often last only a few frames, which sampling would miss, so the tool decodes every frame from the keyframe before the range. Films and old series can flash black for a frame or two many times, so `min_frames` lists only longer stretches; it defaults to 1 because black frames between programmes and breaks can be only a few frames long. A scene that is almost entirely black, such as a night shot, is judged black as well, so each stretch is listed as plain black or with the number of frames that show a faint picture: in a stretch of only a few frames, or in fewer than about half of the frames, this is usually a fade, while in most or all frames of a longer stretch it is usually a dark scene that belongs to the programme, and the boundary may be at either end of it. A scene lit only by one small lamp cannot be told from black with a logo and may still be listed as plain black; a dark scene that still shows more of the picture is not listed. The black marks in `contact_sheet` apply the same rule to the scaled tile, so frames close to the limit can be marked differently there. Not every black stretch is a boundary and not every boundary has one; the server instructions ask the assistant to scan the recording with it and then check each candidate with `frames_around`.
 
 `audio_waveform` reads only the requested range of one audio track, as the desktop app reads the waveform under the navigation strip: tracks are numbered in the order `media_info` lists them (those of the video's programme), and a track that carries Dolby E is decoded as Dolby E with all its programmes together. The waveform uses the same dB scale as the desktop app, from -60 dBFS at the bottom to 0 dBFS at the top; columns without audio data are gray. The text lists the loudest moment, the stretches that stay below -50 dBFS (adjustable with `quiet_db`) for at least 0.2 s, and the gaps without audio data, with their start and end times on the video timeline. Cut points are decided from the frames, and the tool description says so: the waveform is only supporting evidence. The server instructions do not mention it yet; it is available to assistants that choose to use it.
 
 The clip points are the same as marking the same frames in the desktop app and exporting them, and the project is the same as saving those clips as a project in the desktop app; every clip is marked for review. Import the clip points with **File → Import cut points…** or open the project with **File → Open Project...**, check each clip, and then export. Boundaries chosen by an AI assistant are suggestions and should be checked before exporting.
 
-The `export` tool takes a clip point file or project and an output path whose extension sets the format, and has no other options: a clip point file is exported with the defaults of `cut --points`, and a project with the settings saved in it, so tracks, audio delay and other export settings can be set in the desktop app and saved with the project. Warnings, such as clips not yet reviewed, are returned with the result together with the JSON result of `cut` or `export`. When the client asks for progress, `contact_sheet`, `frames_around`, `black_frames` and the boundary check of `write_clip_points` and `write_project` report the share of frames decoded and `export` reports each stage and its percentage, the same progress that `cut` and `export` give with `--progress json`. Cancelling a call stops the export and removes the partial output. Existing files are not replaced unless the call asks for it.
+`tscutter mcp` can read and write any file the user can, as the other commands do, so `list_files` needs the folder to list. For an assistant on another computer, the Remote Editing service offers the same tools over HTTP at `/mcp`, with a token per account and only inside that account's folders; see "AI assistants (MCP)" in the user guide. The desktop app can also offer the tools over HTTP while it is running, for clients that connect to a server rather than start one; see "AI assistants on this computer (MCP service)" in the user guide.
+
+`read_project` returns the same content as `tscutter project`, plus the PTS of the start and end frame of every clip, which can be passed straight to `frames_around` or `write_project`. An assistant can use it to see which clips an existing project has before exporting them. When a recording holds several episodes, the server instructions ask the assistant to give every clip of one episode the same name in `write_project`.
+
+The `export` tool takes a clip point file or project and an output path whose extension sets the format. For a project, `clips` and `names` choose clips as `--clip` and `--name` do (`clips` set to `all` takes every clip); without them the clips selected for export are written and the result says how many were left out. `mode` set to `separate` or `by_name` writes one file per clip or per clip name into the folder given as the output, as `--separate` and `--by-name` do. Exporting many files with frame-accurate cuts in one call can take longer than some clients wait for a tool call; `clips` or `names` split it into several calls. `missing_tables` chooses what happens when TS or M2TS output has no complete program tables near the start of a clip, with the same values and default as `--missing-tables`; the result says what was done. `audio_delay_ms` (-5000 to 5000, a positive value plays the sound later) moves the audio of the video's program, as `cut --audio-delay-ms` does. `audio_delay_enabled` says whether a delay is applied, like the **Delay** check box in the desktop app: `false` exports without one, and `true` without `audio_delay_ms` applies the value saved in the project. Giving `audio_delay_ms` alone applies it; without either, the project's saved setting is used. Both affect this export only, and the result says when an enabled delay in the project was not used. There are no other options: a clip point file is exported with the defaults of `cut --points`, and a project with the settings saved in it, so tracks and other export settings can be set in the desktop app and saved with the project. Warnings, such as clips not yet reviewed, are returned with the result, followed by a short JSON summary: the output and its size in bytes, the mode, the precision, the kept spans and any audio delay applied, or for several files each file with its size and clip numbers. When the client asks for progress, `contact_sheet`, `frames_around`, `black_frames` and the boundary check of `write_clip_points` and `write_project` report the share of frames decoded and `export` reports the percentage of each file it writes. Cancelling a call stops the export and removes the partial output. Existing files are not replaced unless the call asks for it.
 
 ## JSON output
 
@@ -587,7 +630,7 @@ Each table lists fields across the command’s result modes. `int` means integer
 | `streams` | `obj[]` | Media streams, or TS table entries for encrypted input |
 | `streams[].stream_index`, `.pid` | `int?` | FFmpeg index and TS PID |
 | `streams[].type`, `.codec` | `str`, `str?` | Stream type and codec name |
-| `streams[].language`, `.title` | `str?` | Original language and title metadata |
+| `streams[].language`, `.title` | `str?` | Original language, and the track title: the title metadata or MP4 track name, or for MP4 a handler name other than a muxer default such as `SoundHandler` |
 | `streams[].duration`, `.frame_rate` | `num?` | Seconds and frames per second |
 | `streams[].bit_rate`, `.width`, `.height`, `.sample_rate`, `.channels` | `int?` | Bit/s, video size in pixels, Hz and audio channel count |
 | `streams[].channel_layout`, `.objects` | `str?`, `int?` | Audio channel layout, and the object count of Audio Vivid (AV3A) |
@@ -728,15 +771,17 @@ Each table lists fields across the command’s result modes. `int` means integer
 | --- | --- | --- |
 | `verdict` | `str` | pass, warning, error or incomplete |
 | `packet_size`, `sync_offset`, `packets`, `errors`, `warnings` | `int` | Layout, checked packets and error and warning counts |
-| `events` | `obj[]` | Up to 20 error or warning entries |
+| `events` | `obj[]` | Errors and warnings in the order they were found |
 | `events[].severity`, `.type` | `str` | Severity and lowercase event identifier |
+| `events[].seconds` | `num?` | Size of a PCR, PTS or DTS step or gap in seconds, taken from the first occurrence; null for other events |
 | `events[].pid` | `int?` | Associated PID |
 | `events[].packet`, `.offset`, `.occurrences` | `int` | Start packet index, byte offset and occurrences |
 | `events[].time` | `num?` | Seconds from the start of the file |
 | `events[].source_time` | `num?` | Seconds on the source clock |
 | `events[].time_estimated` | `bool` | Time taken from a nearby clock instead of the event's own timestamp |
+| `omitted_events` | `int` | Number of entries not listed beyond the first 20,000, normally 0 |
 
-Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm`, followed by `*` when it is estimated, or `-` when it is unknown.
+Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm`, followed by `*` when it is estimated, or `-` when it is unknown. The size of a step or gap follows the event name. The verdict and the error counts come after the list; redirect the output to a file when there are many entries.
 
 ```json
 {
@@ -752,6 +797,7 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
     {
       "severity": "error",
       "type": "invalidpacketheader",
+      "seconds": null,
       "pid": 256,
       "packet": 0,
       "offset": 0,
@@ -760,7 +806,8 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
       "time_estimated": true,
       "occurrences": 1
     }
-  ]
+  ],
+  "omitted_events": 0
 }
 ```
 
@@ -817,18 +864,21 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 | `tracks[].default`, `.selectable` | `bool` | Default flag and whether remux can select the track |
 | `mode`, `precision` | `str` | keep or remove, and keyframe or frame-accurate |
 | `excluded_pids`, `dolby_e_pids`, `dolby_e_keep` | `int[]` | Excluded PIDs, transcoded Dolby E PIDs and Dolby E originals kept |
+| `audio_languages[].track`, `.language` | `int`, `str` | Audio tracks given a language: the PID for TS sources or the stream index for others, and the language code |
+| `subtitle_languages[].track`, `.language` | `int`, `str` | Subtitle tracks given a language, listed the same way |
 | `dolby_e_output`, `merge_output` | `obj[]` | Enabled Dolby E and stereo merge output configurations |
 | `dolby_e_output[].pid`, `.program` | `int` | Input PID and Dolby E channel group number |
 | `dolby_e_output[] / merge_output[].codec`, `.layout`, `.bitrate_kbps`, `.language` | `str`, `str`, `int?`, `str?` | Codec, channel layout, kbps, language |
-| `merge_stereo` | `obj[]?` | Resolved mapping in front, center/LFE, surround order, with integer pid and boolean swap |
-| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | Whether the mapping was confirmed and whether original tracks were kept per group |
+| `merge_output[].program` | `int` | TS program whose tracks are merged |
+| `merge_stereo` | `obj[]?` | Mapping used, in front, center/LFE, surround order, with integer program (TS program) and pid and boolean swap; three entries per merged program |
+| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | Whether the mapping was confirmed by analysis, null for a project export because its mapping is not analyzed, and whether original tracks were kept per group |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | Delay in seconds and the program receiving it |
 | `output_processing` | `str[]` | TS output processing applied: zero_start_time, remove_null_packets, remove_stuffing_packets |
 | `requested`, `removed`, `kept` | `obj[]` | Requested, removed and retained ranges |
 | `requested[] / removed[] / kept[].start`, `.end` | `num`, `num?` | Range in seconds, null end at EOF; a `kept` end is the last frame in the output |
 | `requested[] / removed[] / kept[].start_pts`, `.end_pts` | `int?` | Original PTS ticks when the cut plan has them |
 | `segments` | `int` | Number of written segments |
-| `output_flac` | `str[]` | Absolute paths of published sidecar FLAC files |
+| `output_flac` | `str[]` | Absolute paths of published sidecar FLAC files; empty for MKV and MP4 output, where FLAC is in the file |
 | `output` | `str` | Absolute path of the published file |
 | `output_bytes` | `int` | Published file size in bytes |
 
@@ -839,6 +889,8 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
   "mode": "keep",
   "precision": "keyframe",
   "excluded_pids": [],
+  "audio_languages": [],
+  "subtitle_languages": [],
   "dolby_e_pids": [],
   "dolby_e_output": [],
   "dolby_e_keep": [],
@@ -875,18 +927,25 @@ Text output shows the same time from the start of the file as `time=hh:mm:ss.mmm
 
 ### export
 
-With `-o`, the report also includes the fields from the `cut` write summary.
+With `-o`, the report also includes the fields from the `cut` write summary, giving the tracks, languages, audio rebuilding and delay the export took from the project. `project` reports the same fields as `export` with only the project.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `project` | `str` | Absolute project path, present for summaries and successful exports |
 | `source`, `source_available` | `str?`, `bool?` | Saved timeline source and availability |
-| `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | Saved list mode, cut precision, total and selected clips |
+| `saved_audio_delay_seconds`, `saved_audio_delay_enabled` | `num?`, `bool?` | Saved audio delay in seconds and whether it is applied when the timeline is exported |
+| `disc` | `obj?` | Title of a disc source: `type` (`dvd` or `bluray`) and `title` (DVD title number or Blu-ray playlist number); also present in `queue[]` |
+| `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | Saved list mode, cut precision, total clips and clips checked for export |
+| `timeline_clips` | `obj[]?` | Timeline clips on inspection; null without a timeline |
+| `timeline_clips[].clip`, `.name`, `.notes`, `.start`, `.end` | `int`, `str`, `str`, `num`, `num?` | One-based number, name, notes, and start and end in seconds; null end when the clip runs to the end of the file |
+| `timeline_clips[].start_pts`, `.end_pts` | `int`, `int?` | PTS of the first and last kept frame in the video stream's time base; null end when the clip runs to the end of the file |
+| `timeline_clips[].selected`, `.needs_review` | `bool`, `bool` | Checked for export in the project, and boundaries not yet checked in the desktop app |
 | `queue` | `obj[]` | Saved queue on inspection |
 | `queue[].queue_item`, `.output`, `.source`, `.source_available`, `.frame_accurate` | `int`, `str`, `str`, `bool`, `bool` | One-based index, output, source, source availability and frame-accurate flag |
-| `items` | `obj[]` | Queue execution results, including results for a partially completed queue |
+| `items` | `obj[]` | Results of `--queue`, `--separate` or `--by-name`, including results when a file failed |
 | `items[].index`, `.state`, `.output` | `int`, `str`, `str` | One-based index, done/failed/skipped state and absolute target path |
 | `items[].output_processing` | `str[]` | TS output processing applied to the item, named as in `cut` |
+| `items[].clips` | `int[]` | With `--separate` or `--by-name`, the numbers of the clips in the file; given when every file was written |
 
 ```json
 {
@@ -1107,6 +1166,7 @@ With `-o`, the report also includes the fields from the `cut` write summary.
 | `programs[].pcr_pid` | `int?` | PCR PID |
 | `programs[].video_pids`, `.audio_pids` | `int[]` | Video and audio PIDs in the current PMT |
 | `segments`, `rewritten_continuity` | `int` | Segments written and continuity counters rewritten |
+| `rewritten_video_headers` | `int` | Video slice headers rewritten to continue the picture numbering; 0 when no join needs it |
 | `video_pid`, `program` | `int?` | Video PID used for the join and selected program |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | Requested delay in seconds and selected delay program |
 | `audio_delay_all_programs`, `audio_delay_pids` | `bool`, `int[]` | Whether delay targets all programs and the affected audio PIDs |
@@ -1123,6 +1183,7 @@ With `-o`, the report also includes the fields from the `cut` write summary.
   "rewritten_pcr": 50,
   "rewritten_timestamps": 120,
   "rewritten_continuity": 70,
+  "rewritten_video_headers": 0,
   "video_pid": 256,
   "program": 1,
   "audio_delay_seconds": 0.12,
@@ -1146,6 +1207,8 @@ With `-o`, the report also includes the fields from the `cut` write summary.
 | `output_mode` | `str` | compact or preserve-packet-count |
 | `packets_written` | `int` | Written packets |
 | `program_map`, `pid_map` | `obj[]` | Changed IDs, with integer source and target |
+| `codecs` | `obj[]` | Inspected or edited tracks with original `program` and `pid`, `declared`, `detected`, MPEG audio `layer` and `output_codec` (null when no override is applied) |
+| `codecs[].status` | `str` | Before edits: `match`, `mismatch`, `unknown`, `no_payload`, `conflict`, `scrambled`, `missing_page` or `not_checked` |
 | `transfer` | `obj[]` | Changed transfer characteristics, with integer pid and string transfer |
 | `output` | `str` | Absolute target path |
 
@@ -1235,6 +1298,9 @@ With `-o`, the report also includes the fields from the `cut` write summary.
 | `events[].start`, `.end`, `.correction` | `num` | Range and correction in seconds |
 | `events[].start_packet`, `.end_packet` | `int`, `int?` | Packet range, null end when it extends through EOF |
 | `events[].repairable`, `.timestamps` | `bool` | Repairable and affects PTS/DTS flags |
+| `kept_gaps` | `obj[]` | Forward jumps not corrected (over 10 seconds, content may be missing) |
+| `kept_gaps[].pcr_pid`, `.packet` | `int` | PCR PID and packet index after the jump |
+| `kept_gaps[].time`, `.gap` | `num` | Position after the jump and the time skipped, in seconds |
 | `mode` | `str` | pcr-only or pcr-and-timestamps |
 | `repaired_issues`, `remaining_pcr_errors`, `remaining_pcr_warnings` | `int` | Fixed issues and remaining PCR errors and warnings |
 | `rewritten_pcr`, `rewritten_timestamps` | `int` | PCR and PTS/DTS values rewritten |
@@ -1260,6 +1326,7 @@ With `-o`, the report also includes the fields from the `cut` write summary.
       "repairable": true,
       "timestamps": true
     }
-  ]
+  ],
+  "kept_gaps": []
 }
 ```

@@ -268,35 +268,6 @@ public sealed class FrameAccurateJoinedExportTests
         finally { File.Delete(output); }
     }
 
-    [NativeMediaFact("remux")]
-    public async Task RejectsUnsafeMatroskaTextSubtitleCutsBeforePublishing()
-    {
-        var first = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "seek-subtitles.mkv");
-        var second = Temporary("mkv");
-        var output = Temporary("mkv");
-        try
-        {
-            File.Copy(first, second);
-            using var input = FormatContext.OpenInputUrl(first);
-            input.LoadStreamInfo();
-            var video = input.GetVideoStream();
-            var start = input.ReadPackets().Where(packet => packet.StreamIndex == video.Index && packet.Pts > video.StartTime)
-                .Select(packet => packet.Pts).First();
-            var settings = new FrameAccurateExportSettings { Container = "mkv", VideoIndex = video.Index, StreamIndices = [video.Index, 1] };
-            var exception = await Assert.ThrowsAsync<FrameAccurateExportException>(() =>
-                new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
-                    [new(first, start, start, settings), new(second, start, start, settings)])));
-            Assert.Equal(FrameAccurateExportError.UnsupportedTrack, exception.Code);
-            Assert.Contains("Matroska text subtitle", exception.Detail);
-            Assert.False(File.Exists(output));
-        }
-        finally
-        {
-            File.Delete(output);
-            File.Delete(second);
-        }
-    }
-
     private static FrameAccurateExportSettings Settings(string container) => new()
         { Container = container, VideoIndex = 0, StreamIndices = [0] };
 

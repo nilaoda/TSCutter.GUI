@@ -5,13 +5,11 @@ using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.UI;
-using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Preview;
 using Xunit;
@@ -47,19 +45,19 @@ public sealed class ClockJumpNavigationTests
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
                     .Invoke(vm, [null])!);
                 // 关键帧模式停在跳变后的第一个关键帧，再切换到智能剪辑：导航条改为逐帧，以这一帧为中心。
-                await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(JumpSeconds + 7.5));
+                await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(JumpSeconds + 7.5));
                 await Settle();
-                while (vm.CurrentTime > JumpSeconds + 6.01)
+                while (vm.Preview.CurrentTime > JumpSeconds + 6.01)
                 {
-                    var previous = vm.CurrentTime;
-                    await vm.DrawNextFrameAsync(-1);
+                    var previous = vm.Preview.CurrentTime;
+                    await vm.Preview.DrawNextFrameAsync(-1);
                     await Settle();
-                    Assert.True(vm.CurrentTime < previous, $"{vm.CurrentTime}");
+                    Assert.True(vm.Preview.CurrentTime < previous, $"{vm.Preview.CurrentTime}");
                 }
-                Assert.True(vm.CurrentTime is >= JumpSeconds + 6 and <= JumpSeconds + 6.01, $"{vm.CurrentTime}");
-                vm.IsFrameAccurateMode = true;
+                Assert.True(vm.Preview.CurrentTime is >= JumpSeconds + 6 and <= JumpSeconds + 6.01, $"{vm.Preview.CurrentTime}");
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = true;
                 await Settle();
-                Assert.True(vm.UsesFrameAccurateCut);
+                Assert.True(vm.ExportSettings.CutMode.UsesFrameAccurate);
 
                 var items = await FilledStripAsync(vm);
                 var current = Assert.Single(items, item => item.IsCurrent);
@@ -71,7 +69,7 @@ public sealed class ClockJumpNavigationTests
                 Assert.All(before.Zip(before.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, 0.03, 0.04));
 
                 // 波形随导航条出现：当前帧下方的一段已读到声音。
-                var waveform = vm.KeyFrameStripWaveform;
+                var waveform = vm.Strip.Waveform;
                 Assert.True(waveform.IsAvailable);
                 var span = StripWaveformViewModel.GetSpan(items, items.ToList().IndexOf(current))!.Value;
                 for (var attempt = 0; attempt < 100 && !waveform.TryGetPeak(span.Start, span.End, out _); attempt++)
@@ -83,9 +81,9 @@ public sealed class ClockJumpNavigationTests
                 Assert.InRange(peak, 0.08, 0.1);
 
                 // 再切回关键帧剪辑：导航条左侧是跳变之前的关键帧（约每秒一个），不是占位。
-                vm.IsKeyFrameMode = true;
+                vm.ExportSettings.CutMode.IsKeyFrameMode = true;
                 await Settle();
-                Assert.False(vm.UsesFrameAccurateCut);
+                Assert.False(vm.ExportSettings.CutMode.UsesFrameAccurate);
                 items = await FilledStripAsync(vm);
                 current = Assert.Single(items, item => item.IsCurrent);
                 Assert.InRange(current.Timestamp.TotalSeconds, JumpSeconds + 6, JumpSeconds + 6.01);
@@ -95,15 +93,15 @@ public sealed class ClockJumpNavigationTests
                 Assert.All(before.Zip(before.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, 1, 1.01));
 
                 // 上一个关键帧跨过跳变，落在跳变之前的最后一个关键帧。
-                await vm.DrawNextFrameAsync(-1);
+                await vm.Preview.DrawNextFrameAsync(-1);
                 await Settle();
-                Assert.True(vm.CurrentTime is >= 5 and <= 5.01, $"{vm.CurrentTime}");
+                Assert.True(vm.Preview.CurrentTime is >= 5 and <= 5.01, $"{vm.Preview.CurrentTime}");
             }
             finally
             {
                 vm.Close();
-                await vm.KeyFrameStrip.IdleTask;
-                await vm.KeyFrameStripWaveform.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
+                await vm.Strip.Waveform.IdleTask;
                 Dispatcher.UIThread.RunJobs();
             }
             return true;
@@ -243,7 +241,7 @@ public sealed class ClockJumpNavigationTests
     /// <summary>等导航条填满（没有占位）后返回各格画面。</summary>
     private static async Task<IReadOnlyList<KeyFrameStripItem>> FilledStripAsync(MainWindowViewModel vm)
     {
-        var strip = vm.KeyFrameStrip;
+        var strip = vm.Strip.KeyFrames;
         for (var attempt = 0; attempt < 200 && (strip.Items.Count == 0 || strip.Items.Any(item => item.IsPlaceholder)); attempt++)
         {
             await strip.IdleTask;
@@ -255,7 +253,7 @@ public sealed class ClockJumpNavigationTests
     }
 
     private static long CurrentPts(MainWindowViewModel vm) =>
-        (long)typeof(MainWindowViewModel).GetProperty("CurrentPts", Private)!.GetValue(vm)!;
+        vm.Preview.Frame.Pts;
 
     private static async Task Settle()
     {

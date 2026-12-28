@@ -21,7 +21,11 @@ public enum ExportKind
     Mp4Remux,
     MkvRemux,
     VobRemux,
-    FrameAccurate
+    FrameAccurate,
+    MovRemux,
+    M4vRemux,
+    WebmRemux,
+    TsRemux
 }
 
 /// <summary>导出时在基本类型之外做过的改动，在导出记录与结果中作为附加标签或详情显示。</summary>
@@ -50,7 +54,13 @@ public enum ExportModifiers
     /// <summary>删去了不承载数据或标志的纯填充包。</summary>
     StuffingPacketsRemoved = 512,
     /// <summary>为完成复用器写出，校正了源包中的异常时间戳。</summary>
-    TimestampsCorrected = 1024
+    TimestampsCorrected = 1024,
+    /// <summary>为音轨或字幕轨写入了指定的语言。</summary>
+    AudioLanguageSet = 2048,
+    /// <summary>合并时改写了后续片段的视频帧头，使画面编号接续；画面数据没有重新编码。</summary>
+    VideoOrderContinued = 4096,
+    /// <summary>从开放 GOP 的关键帧开始剪辑时改写了起点及其后的视频帧头，使它可以独立解码；画面数据没有重新编码。</summary>
+    StartKeyframeRewritten = 8192
 }
 
 public enum TsExportCheckState
@@ -107,8 +117,10 @@ public sealed class ExportRecord
     /// <summary>已知的剪辑范围描述（各片段起止时间的拼接，过长时截断）。</summary>
     public string ClipRangeSummary { get; init; } = "";
     public bool CheckEnabled { get; init; }
-    /// <summary>该输出类型是否适用 TS 检测（MP4/MKV/VOB 不适用）。</summary>
+    /// <summary>该输出是否适用 TS 检测（来源不是 TS 的 MP4/MKV 与 VOB 不适用）。</summary>
     public bool CheckApplicable { get; init; }
+    /// <summary>TS 换封装：检测的是封装前的数据，结果中的位置不对应输出文件。</summary>
+    public bool CheckedBeforeRemux { get; init; }
     public TsExportCheckState CheckState { get; init; } = TsExportCheckState.NotStarted;
     public TsCheckVerdict? CheckVerdict { get; init; }
     public int ErrorCount { get; init; }

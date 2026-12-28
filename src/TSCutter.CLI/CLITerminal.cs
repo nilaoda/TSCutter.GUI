@@ -241,6 +241,7 @@ internal sealed class ProgressLine
     private readonly bool _color;
     private string? _stage;
     private string? _label;
+    private string? _note;
     private double _percent;
     private double _writtenPercent;
     private long _started;
@@ -290,9 +291,10 @@ internal sealed class ProgressLine
 
     /// <summary>
     /// 报告进度百分比（0–100）。<paramref name="stage"/> 是与语言无关的阶段标识，<paramref name="label"/> 是显示给用户的说明；
-    /// 两者之一变化即为新阶段，重新计时并立即输出。
+    /// 两者之一变化即为新阶段，重新计时并立即输出。<paramref name="note"/> 说明进度暂时不前进的原因，代替剩余时间显示，
+    /// 变化时立即输出；JSON 不含它。
     /// </summary>
-    public void Report(string stage, string label, double percent)
+    public void Report(string stage, string label, double percent, string? note = null)
     {
         if (_style == Style.None)
             return;
@@ -310,15 +312,21 @@ internal sealed class ProgressLine
                 _started = now;
             }
             _percent = double.IsFinite(percent) ? Math.Clamp(percent, 0, 100) : 0;
+            var due = changed || !_written;
+            if (_style != Style.Json && !string.Equals(note, _note, StringComparison.Ordinal))
+            {
+                _note = note;
+                due = true;
+            }
             if (_style == Style.Bar)
             {
-                if (!changed && _written && _percent < 100 && now - _lastDraw < RefreshMs)
+                if (!due && _percent < 100 && now - _lastDraw < RefreshMs)
                     return;
                 Draw(now);
                 return;
             }
             var interval = _style == Style.Plain ? PlainIntervalMs : JsonIntervalMs;
-            if (!changed && _written && (_percent < 100 ? now - _lastDraw < interval : _writtenPercent >= 100))
+            if (!due && (_percent < 100 ? now - _lastDraw < interval : _writtenPercent >= 100))
                 return;
             WriteLine(now, ended: false);
         }
@@ -387,7 +395,7 @@ internal sealed class ProgressLine
 
     private string Tail(long elapsed, long? remaining) =>
         string.Create(CultureInfo.InvariantCulture, $" {_percent,5:0.0}%  ") + Duration(elapsed) +
-        (remaining is { } left ? "  " + _text.String_Progress_Remaining(Duration(left)) : "");
+        (_note is not null ? "  " + _note : remaining is { } left ? "  " + _text.String_Progress_Remaining(Duration(left)) : "");
 
     private void Draw(long now)
     {

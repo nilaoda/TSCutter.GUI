@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
@@ -13,6 +14,43 @@ public unsafe class MediaInputFile : FormatContext
     private readonly AVIOInterruptCB_callback interruptCallback;
     internal string? InputPath { get; init; }
     internal bool IsInterrupted => interruptCallback(null) != 0;
+
+    // MP4 的 mp4a 可共用 MPEG Audio 对象类型，MOV 解复用器会把 Layer II 也标为 MP3。
+    // 从独立文件句柄核对首个样本，避免消耗解复用器缓存的音视频包。
+    protected override void CompleteStreamInfo()
+    {
+        if (InputPath is not { } path || InputFormat?.Name.StartsWith("mov,", StringComparison.Ordinal) != true ||
+            Pb == null || Pb->seekable == 0 || (!Path.IsPathFullyQualified(path) && path.Contains(':')))
+            return;
+
+        AVFormatContext* context = this;
+        Span<byte> header = stackalloc byte[4];
+        for (var i = 0; i < context->nb_streams; i++)
+        {
+            var stream = context->streams[i];
+            var parameters = stream->codecpar;
+            if (parameters->codec_id != AVCodecID.AV_CODEC_ID_MP3)
+                continue;
+            var entry = FF.avformat_index_get_entry(stream, 0);
+            if (entry == null || entry->pos < 0)
+                continue;
+            try
+            {
+                using var file = MediaFileUtil.OpenRead(path, 1);
+                if (RandomAccess.Read(file.SafeFileHandle, header, entry->pos) != header.Length)
+                    continue;
+                var length = TsClipMergeAudioFrames.ReadMpegAudioFrameLength(header, out var rate, out var layer);
+                // AVIndexEntry 的低两位为 flags，其余 30 位为样本字节数。
+                var sampleSize = entry->flags2_size30 >> 2;
+                if (layer == 2 && rate == parameters->sample_rate && length == sampleSize)
+                    parameters->codec_id = AVCodecID.AV_CODEC_ID_MP2;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // 无法重新打开时沿用解复用器的结果。
+            }
+        }
+    }
 
     protected MediaInputFile(AVFormatContext* context, AVIOInterruptCB_callback callback) : base(context, isOwner: true) =>
         interruptCallback = callback;

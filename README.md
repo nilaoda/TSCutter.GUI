@@ -50,7 +50,7 @@ Keyframe-mode MP4/MKV exports rewrite the container and timestamps. Smart cut su
 
 ## Other features
 
-- **Preview and navigate**: Audio playback, full screen, keyframe or frame thumbnails, a zoomable timeline, embedded subtitles and image search.
+- **Preview and navigate**: Audio playback, full screen, keyframe or frame thumbnails, a zoomable timeline, embedded subtitles and image search. Preview the finished result before exporting and check each joint.
 - **HDR preview**: SDR mapping for HDR10/PQ, HLG and Dolby Vision Profile 5, with GPU presentation and CPU fallback.
 - **Media muxer**: Select and reorder tracks, edit languages and time offsets, convert text subtitles to suit the output format, and output MP4, MKV, TS or M2TS.
 - **Audio tracks**: Choose output tracks on TS export, detect silent tracks, transcode Dolby E to regular audio tracks, or merge three stereo tracks into 5.1.
@@ -71,13 +71,13 @@ Keyframe-mode MP4/MKV exports rewrite the container and timestamps. Smart cut su
 | **ES Extractor / Raw Stream Cutter** | Extract elementary streams or original byte and packet ranges. |
 | **Binary Merge** | Join segments in order and remove matching overlaps. |
 
-Cut TS/M2TS, remux MP4/MOV and MKV/WebM, and preview other video formats supported by FFmpeg. Supported TS packet sizes vary by tool; see the [user guide](docs/USAGE.md#ts-tools-and-packet-layouts).
+Cut TS/M2TS, remux MP4/MOV, MKV/WebM, AVI and FLV, and preview other video formats supported by FFmpeg. Supported TS packet sizes vary by tool; see the [user guide](docs/USAGE.md#ts-tools-and-packet-layouts).
 
 ## Get started
 
 1. Open a video or drag it into the window.
 2. Navigate to the desired frames and mark a clip's start and end. Enable **Smart cut** for frame-level boundaries, or **Remove** to mark unwanted ranges.
-3. Save a clip, merge selected clips, or export the video without the selected ranges.
+3. Click the export button to export every checked clip, merged or as separate files, or the video without the marked ranges.
 4. Save a `.tscut` project to continue later.
 
 Official packages include the required [FFmpeg runtime](https://github.com/nilaoda/FFmpegSharedLibraries); no separate FFmpeg installation is needed.
@@ -99,7 +99,7 @@ Choose from Windows Classic, XP, 7, 8, 10 and 11 themes, with separate light and
 - [Theme gallery](docs/THEMES.md).
 - [Documentation index](docs/README.md) — design documents, building, testing and tools.
 
-Screenshot footage: NASA, [Earth Views from the ISS – No Music](https://images.nasa.gov/details/NHQ_2020_1221_Earth%20Views). [Source and usage notes](img/SOURCES.md).
+The footage in the screenshots is generated with FFmpeg. [How the screenshots are made](img/SOURCES.md).
 
 ## Thanks and license
 

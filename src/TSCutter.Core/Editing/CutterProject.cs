@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Serialization;
+using TSCutter.Core.Discs;
 using TSCutter.Core.Media;
 
 namespace TSCutter.Core.Editing;
 
-public sealed class CutterProject
+public sealed class CutterProject : IJsonOnSerializing, IJsonOnDeserialized
 {
     public int Version { get; set; } = 4;
     public ProjectSource? Source { get; set; }
@@ -24,7 +26,21 @@ public sealed class CutterProject
     public List<ChannelMergeSettings>? ChannelMerge { get; set; }
     /// <summary>TS 导出时不输出的轨道（PID）；全部保留时为 null。</summary>
     public List<int>? ExcludedTsPids { get; set; }
+    /// <summary>
+    /// TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；按来源格式输出 TS 时为 null。从工程版本 8 开始保存。
+    /// 来源扩展名是 TP、TRP 而选择输出 .ts 文件时为 ts。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TsExportContainer { get; set; }
+    /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<int, string>? TsAudioLanguages { get; set; }
     public List<ProjectClip> Clips { get; set; } = [];
+    /// <summary>
+    /// 片段的 <see cref="ProjectClip.IsSelected"/> 是否表示参与导出，保存时总为 true。没有这一项的工程中，
+    /// 点击或新增片段会取消其他片段的选中，见 <see cref="IJsonOnDeserialized.OnDeserialized"/>。
+    /// </summary>
+    public bool SelectionMeansExport { get; set; }
     public List<ProjectQueueItem> Queue { get; set; } = [];
     /// <summary>独立于批量导出任务的合并队列；从工程版本 7 开始保存。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -33,6 +49,52 @@ public sealed class CutterProject
     public double CurrentTime { get; set; }
     public double TimelineZoomLevel { get; set; }
     public double TimelineViewStart { get; set; }
+
+    void IJsonOnSerializing.OnSerializing() => SelectionMeansExport = true;
+
+    /// <summary>
+    /// 选中状态不表示参与导出的工程：选中不超过一个时只反映当时在编辑哪一段，改为全部参与导出；
+    /// 选中多个是用户挑选的结果，保持不变。
+    /// </summary>
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        AttachDiscs();
+        if (SelectionMeansExport || Clips is null || Clips.Count(clip => clip is { IsSelected: true }) > 1)
+            return;
+        foreach (var clip in Clips)
+            if (clip is not null)
+                clip.IsSelected = true;
+    }
+
+    /// <summary>
+    /// 按各来源保存的光盘标题填写导出设置的 <see cref="RemuxExportSettings.Disc"/>；来源路径变化后须重新调用。
+    /// 同一标题共用一个 <see cref="DiscInput"/>，<paramref name="opened"/> 为已打开的标题，与它相同的来源直接使用它。
+    /// </summary>
+    public void AttachDiscs(DiscInput? opened = null)
+    {
+        var inputs = new Dictionary<(string Path, DiscKind Kind, int Title, int Angle), DiscInput>();
+        if (opened is not null)
+            inputs[(opened.SourcePath, opened.Kind, opened.TitleNumber, opened.Angle)] = opened;
+        if (RemuxSettings is not null)
+            RemuxSettings.Disc = Resolve(Source);
+        foreach (var item in Queue ?? [])
+        {
+            if (item?.RemuxSettings is { } remux)
+                remux.Disc = Resolve(item.Source);
+            if (item?.FrameAccurate is { } frameAccurate)
+                frameAccurate.Disc = Resolve(item.Source);
+        }
+
+        DiscInput? Resolve(ProjectSource? source)
+        {
+            if (source is not { Path: { } path, Disc: { IsValid: true } disc })
+                return null;
+            var key = (path, disc.Kind, disc.Title, disc.Angle);
+            if (!inputs.TryGetValue(key, out var input))
+                inputs[key] = input = disc.ToInput(path);
+            return input;
+        }
+    }
 }
 
 public sealed class ProjectSource
@@ -41,6 +103,9 @@ public sealed class ProjectSource
     public long Length { get; set; }
     public List<long> AnchorOffsets { get; set; } = [];
     public string PrefixFingerprint { get; set; } = string.Empty;
+    /// <summary>来源为 DVD 或蓝光时所选的标题；普通文件为 null。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectDisc? Disc { get; set; }
 }
 
 public sealed class ProjectClip
@@ -59,6 +124,7 @@ public sealed class ProjectClip
     /// <summary>起点、终点关键帧压缩包的签名（DVD 导出按画面定位切点）；没有时为 null。</summary>
     public string? StartSignature { get; set; }
     public string? EndSignature { get; set; }
+    /// <summary>是否参与导出：合并、分别导出、按名称导出或删除时使用。</summary>
     public bool IsSelected { get; set; }
     public bool FrameAccurate { get; set; }
     /// <summary>按时间自动生成的起止尚未核对。</summary>
@@ -91,6 +157,12 @@ public sealed class ProjectQueueItem
     public AudioRebuildPlan? AudioRebuild { get; set; }
     /// <summary>TS 导出时不输出的轨道（PID）；全部保留时为 null。</summary>
     public List<int>? ExcludedPids { get; set; }
+    /// <summary>TS 来源换成的输出容器，见 <see cref="TsExportContainers"/>；输出 TS 时为 null。从工程版本 8 开始保存。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TsExportContainer { get; set; }
+    /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；都保持来源的语言时为 null。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<int, string>? AudioLanguages { get; set; }
     public string OutputFilePath { get; set; } = string.Empty;
     public double StartTime { get; set; }
     public double EndTime { get; set; }
@@ -98,6 +170,15 @@ public sealed class ProjectQueueItem
     public long EndPosition { get; set; }
     public string? StartSignature { get; set; }
     public string? EndSignature { get; set; }
+}
+
+/// <summary>TS 剪辑可以换成的输出容器；剪出的 TS 直接重新封装，不重新编码。</summary>
+public static class TsExportContainers
+{
+    public static IReadOnlyList<string> All { get; } = ["mp4", "mkv"];
+
+    /// <summary>可以换成的容器或 null（按来源格式输出 TS）。</summary>
+    public static bool IsValid(string? container) => container is null or "mp4" or "mkv";
 }
 
 public sealed class ProjectJoiner

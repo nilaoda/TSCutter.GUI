@@ -15,7 +15,8 @@ namespace TSCutter.GUI.Tests.Editing;
 [Collection("Avalonia UI")]
 public sealed class MediaOutputTests : IDisposable
 {
-    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("tscutter-media-output-");
+    private readonly DirectoryInfo root = new(MediaFileUtil.CanonicalDirectory(
+        Directory.CreateTempSubdirectory("tscutter-media-output-").FullName));
     private readonly string source;
     private readonly string target;
     private readonly MediaFileAccess restricted;
@@ -37,9 +38,9 @@ public sealed class MediaOutputTests : IDisposable
     public void ApprovedPublishDoesNotConsumeAnotherDialogsOverwriteGrant()
     {
         var previous = MediaFileAccess.Current;
-        MediaFileAccess.ConfigureForProcess(restricted);
         try
         {
+            MediaFileAccess.ConfigureForProcess(restricted);
             var temporary = target + ".partial";
             File.WriteAllText(temporary, "new");
             restricted.GrantOverwrite(target);
@@ -56,13 +57,13 @@ public sealed class MediaOutputTests : IDisposable
     public async Task CopyValidatesBeforeReplacingAndCreatesNewFile(bool remote)
     {
         var previous = MediaFileAccess.Current;
-        if (remote)
-        {
-            MediaFileAccess.ConfigureForProcess(restricted);
-            restricted.GrantOverwrite(target);
-        }
         try
         {
+            if (remote)
+            {
+                MediaFileAccess.ConfigureForProcess(restricted);
+                restricted.GrantOverwrite(target);
+            }
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
                 CommonUtil.CopyFileAsync(new FileInfo(source), target, start: -1));
             Assert.Equal("old", File.ReadAllText(target));
@@ -94,9 +95,9 @@ public sealed class MediaOutputTests : IDisposable
             Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
             locale.SwitchLanguage("en-US");
             var previous = MediaFileAccess.Current;
-            MediaFileAccess.ConfigureForProcess(restricted);
             try
             {
+                MediaFileAccess.ConfigureForProcess(restricted);
                 var approval = new OverwriteApproval(target);
                 var task = new BatchTask(source, target, 0, 4) { OverwriteApproval = approval };
                 var failed = await Run(async _ =>
@@ -206,9 +207,9 @@ public sealed class MediaOutputTests : IDisposable
     public void SpaceCheckCreditsOnlyConfirmedReplacementWithoutConsumingIt()
     {
         var previous = MediaFileAccess.Current;
-        MediaFileAccess.ConfigureForProcess(restricted);
         try
         {
+            MediaFileAccess.ConfigureForProcess(restricted);
             var task = new ExportSizeTask(target, source,
                 [new ExportSizeSegment(0, 4, 0, 1)],
                 ExportSizeAccuracy.Exact);

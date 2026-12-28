@@ -142,14 +142,29 @@ public static unsafe class ContactSheet
     /// BGRA 画面是否几乎全黑（黑场）。节目与插播之间通常隔着黑场或淡入淡出，标出黑场便于定位交界；
     /// 黑场上叠着的小台标不影响判断，淡入淡出中较暗但看得出内容的画面不算黑场。
     /// </summary>
-    public static bool IsBlack(Frame frame)
+    public static bool IsBlack(Frame frame) => !HasMorePixels(frame, BlackLumaThreshold, byte.MaxValue, BlackContentFraction);
+
+    /// <summary>微亮像素的亮度下限（0–255）：高于压缩噪声，低于暗部画面的常见亮度；上限为 <see cref="BlackLumaThreshold"/>。</summary>
+    private const int FaintLumaThreshold = 8;
+
+    /// <summary>微亮的像素超过画面的这一比例时算作隐约有画面，留出余量给台标边缘的过渡像素。</summary>
+    private const double FaintContentFraction = 0.01;
+
+    /// <summary>
+    /// 几乎全黑的画面中是否隐约看得到内容，例如夜景。真正的黑场除了台标几乎没有亮度，暗画面则有成片的微亮像素。
+    /// 只对 <see cref="IsBlack"/> 判为黑场的画面有意义。只有一小块灯光、其余全黑的画面与带台标的黑场分不开，可能判为没有。
+    /// </summary>
+    public static bool HasFaintPicture(Frame frame) => HasMorePixels(frame, FaintLumaThreshold, BlackLumaThreshold, FaintContentFraction);
+
+    /// <summary>亮度高于 <paramref name="above"/>、不高于 <paramref name="upTo"/> 的像素是否超过 BGRA 画面的给定比例。</summary>
+    private static bool HasMorePixels(Frame frame, int above, int upTo, double fraction)
     {
         if (frame.Format != (int)AVPixelFormat.AV_PIX_FMT_BGRA)
             throw new ArgumentException("The frame must be BGRA.", nameof(frame));
         var stride = frame.Linesize[0];
         var pixels = new ReadOnlySpan<byte>(frame.Data[0], stride * frame.Height);
-        var limit = (long)(frame.Width * (long)frame.Height * BlackContentFraction);
-        var bright = 0L;
+        var limit = (long)(frame.Width * (long)frame.Height * fraction);
+        var count = 0L;
         for (var row = 0; row < frame.Height; row++)
         {
             var line = pixels.Slice(row * stride, frame.Width * 4);
@@ -157,11 +172,38 @@ public static unsafe class ContactSheet
             {
                 // BT.601 亮度，整数运算：B、G、R 的权重约为 0.114、0.587、0.299。
                 var luma = (line[offset] * 29 + line[offset + 1] * 150 + line[offset + 2] * 77) >> 8;
-                if (luma > BlackLumaThreshold && ++bright > limit)
-                    return false;
+                if (luma > above && luma <= upTo && ++count > limit)
+                    return true;
             }
         }
-        return true;
+        return false;
+    }
+
+    /// <summary>提亮暗部的伽马值：亮度 8 提到约 53，纯黑仍是纯黑。</summary>
+    private const double BrightenGamma = 2.2;
+
+    /// <summary>
+    /// 就地提亮 BGRA 画面的暗部，让几乎全黑的画面中隐约的内容看得出来；真正的黑场提亮后仍是黑的。
+    /// </summary>
+    public static void Brighten(Frame frame)
+    {
+        if (frame.Format != (int)AVPixelFormat.AV_PIX_FMT_BGRA)
+            throw new ArgumentException("The frame must be BGRA.", nameof(frame));
+        Span<byte> levels = stackalloc byte[256];
+        for (var i = 0; i < levels.Length; i++)
+            levels[i] = (byte)Math.Round(255 * Math.Pow(i / 255.0, 1 / BrightenGamma));
+        var stride = frame.Linesize[0];
+        var pixels = new Span<byte>(frame.Data[0], stride * frame.Height);
+        for (var row = 0; row < frame.Height; row++)
+        {
+            var line = pixels.Slice(row * stride, frame.Width * 4);
+            for (var offset = 0; offset < line.Length; offset += 4)
+            {
+                line[offset] = levels[line[offset]];
+                line[offset + 1] = levels[line[offset + 1]];
+                line[offset + 2] = levels[line[offset + 2]];
+            }
+        }
     }
 
     /// <summary>标签字形的宽高（像素，放大前）与字间距。</summary>

@@ -29,7 +29,8 @@ public sealed class KeyFrameOverviewTile(KeyFrameIndexEntry entry) : INotifyProp
 
     public int Index { get; } = entry.Index;
     public long Pts { get; } = entry.Pts;
-    public TimeSpan Timestamp { get; } = entry.Timestamp;
+    /// <summary>取到画面之前是估算的时间，之后是画面的实际时间。</summary>
+    public TimeSpan Timestamp { get; private set; } = entry.Timestamp;
     public long FilePosition { get; } = entry.FilePosition;
     public string TimestampText => Utils.CommonUtil.FormatSeconds(Timestamp.TotalSeconds, true);
 
@@ -58,8 +59,9 @@ public sealed class KeyFrameOverviewTile(KeyFrameIndexEntry entry) : INotifyProp
             ErrorText = null;
     }
 
-    internal void SetThumbnail(Bitmap? value, string? error = null)
+    internal void SetThumbnail(Bitmap? value, string? error = null, TimeSpan? timestamp = null)
     {
+        Timestamp = timestamp ?? Timestamp;
         if (!ReferenceEquals(thumbnail, value))
             thumbnail?.Dispose();
         Thumbnail = value;

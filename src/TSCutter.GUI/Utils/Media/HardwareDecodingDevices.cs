@@ -19,7 +19,7 @@ internal static class HardwareDecodingDevices
 {
     /// <summary>
     /// 列出当前可选的硬件解码设备。Windows 按 DXGI 显卡列出（D3D11VA）；macOS 的 VideoToolbox 不接受设备参数、
-    /// 由系统选择 GPU，内置的 Linux FFmpeg 不含硬件解码，这两个平台返回空列表，只能自动选择。
+    /// 由系统选择 GPU，Linux 尚未接入硬件解码，这两个平台返回空列表，只能自动选择。
     /// </summary>
     internal static IReadOnlyList<HardwareDecodingDevice> Enumerate()
     {

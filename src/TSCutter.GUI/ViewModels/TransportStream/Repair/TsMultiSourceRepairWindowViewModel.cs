@@ -244,7 +244,7 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         {
             Title = _text.Strings.String_TsRepair_OpenFiles,
             AllowMultiple = true,
-            Filters = [new(_text.Strings.String_TsFiles, ["ts", "m2ts", "mts", "m2t", "mpegts"])]
+            Filters = [new(_text.Strings.String_TsFiles, VideoFileFilters.TransportStreams)]
         };
         var selected = await _dialogService.ShowOpenFilesAtImportFolderAsync(this, settings);
         var changed = false;
@@ -551,9 +551,9 @@ public partial class TsMultiSourceRepairWindowViewModel : ViewModelBase, IModalD
         var settings = new SaveFileDialogSettings
         {
             Title = _text.Strings.String_TsRepair_SaveTitle,
-            SuggestedFileName = Path.GetFileNameWithoutExtension(referencePath) + "_repaired.ts",
-            Filters = [new(_text.Strings.String_TsFiles, ["ts"])],
-            DefaultExtension = "ts"
+            SuggestedFileName = Path.GetFileNameWithoutExtension(referencePath) + "_repaired." + RemuxContainers.FileExtension("ts", referencePath),
+            Filters = [new(_text.Strings.String_TsFiles, [RemuxContainers.FileExtension("ts", referencePath)])],
+            DefaultExtension = RemuxContainers.FileExtension("ts", referencePath)
         };
         var selected = await _dialogService.ShowSaveFileAtExportFolderAsync(this, settings, Path.GetDirectoryName(referencePath));
         if (selected?.Path is null)

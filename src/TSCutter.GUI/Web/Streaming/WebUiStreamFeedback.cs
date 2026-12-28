@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Threading;
 
 namespace TSCutter.GUI.Web;
 
@@ -10,7 +11,7 @@ internal readonly record struct WebUiPlaybackStatus(uint Sequence, double Presen
 
 internal sealed class WebUiStreamFeedback
 {
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private static readonly Histogram<double> TargetBitrate = WebUiSession.FrameMeter.CreateHistogram<double>("webui.video.target.bitrate", "bit/s");
     private readonly Queue<(uint Sequence, long Created, int Bytes)> outstanding = new();
     private long outstandingBytes;

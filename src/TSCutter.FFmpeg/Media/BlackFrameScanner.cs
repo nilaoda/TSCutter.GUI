@@ -9,8 +9,11 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Media;
 
-/// <summary>扫描到的一帧：PTS，以及是否几乎全黑（见 <see cref="ContactSheet.IsBlack"/>）。</summary>
-internal readonly record struct ScannedFrame(long Pts, bool Black);
+/// <summary>
+/// 扫描到的一帧：PTS、是否几乎全黑（见 <see cref="ContactSheet.IsBlack"/>），以及几乎全黑的画面中是否隐约看得到内容
+/// （见 <see cref="ContactSheet.HasFaintPicture"/>）。
+/// </summary>
+internal readonly record struct ScannedFrame(long Pts, bool Black, bool Faint = false);
 
 /// <summary>
 /// 逐帧扫描视频时间轴上一段时间内的黑场。节目与插播之间的黑场常常只有一两帧，只看关键帧或按间隔取样会漏掉，
@@ -86,7 +89,8 @@ internal static unsafe class BlackFrameScanner
                     sample = Frame.CreateVideo(SampleWidth, height, AVPixelFormat.AV_PIX_FMT_BGRA);
                 }
                 converter.ConvertFrame(frame, sample);
-                frames.Add(new ScannedFrame(pts, ContactSheet.IsBlack(sample)));
+                var black = ContactSheet.IsBlack(sample);
+                frames.Add(new ScannedFrame(pts, black, black && ContactSheet.HasFaintPicture(sample)));
                 progress?.Invoke(Math.Clamp((pts - fromPts) / (double)span, 0, 1));
                 return true;
             }

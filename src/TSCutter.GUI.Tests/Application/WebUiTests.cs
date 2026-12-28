@@ -414,6 +414,26 @@ public sealed class WebUiTests
                 Assert.Contains(Enumerable.Range(0, 16), index => restored.GetPixel(index * 80, 400) != center);
             }
 
+            // 要求接管的新连接断开仍在使用的连接，改由自己使用工作区。
+            using var takeOver = new ClientWebSocket();
+            takeOver.Options.SetRequestHeader("Origin", origin);
+            await takeOver.ConnectAsync(new UriBuilder(endpoint) { Query = "takeover=1" }.Uri, token);
+            await takeOver.SendAsync(Encoding.ASCII.GetBytes(key).AsMemory(), WebSocketMessageType.Text, true, token);
+            var takenOver = await ReceiveAsync(takeOver, token);
+            Assert.Equal(WebSocketMessageType.Text, takenOver.Type);
+            Assert.Equal("ready", Encoding.ASCII.GetString(takenOver.Bytes));
+            try
+            {
+                while ((await ReceiveAsync(reconnected, token)).Type != WebSocketMessageType.Close)
+                {
+                }
+            }
+            catch (WebSocketException)
+            {
+                // 被接管的连接直接断开。
+            }
+            Assert.NotEqual(WebSocketState.Open, reconnected.State);
+
             async Task<SKBitmap> ReceivePictureAsync()
             {
                 while (true)

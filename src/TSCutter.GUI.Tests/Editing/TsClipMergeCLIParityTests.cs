@@ -29,8 +29,8 @@ public sealed class TsClipMergeCLIParityTests : IDisposable
         int[] excluded = [0x1011];
         var task = new BatchTask("input.m2ts", "output.m2ts", 192, 768, FrameAccurate: settings,
             StartPts: 90_000, EndPts: 180_000, StartSignature: "start", EndSignature: "end", ExcludedPids: excluded);
-        var desktop = OutputWindowViewModel.PlanSingleExport(task, new ClipExportOptions(excluded), normalizeTimestamps: true);
-        var cli = TSCutter.CLI.Commands.FrameAccurateTask("output",
+        var desktop = OutputWindowViewModel.CreateJob(task, new ClipExportOptions(excluded)).WithNormalizedTimestamps().Plan;
+        var cli = ClipExportTask.FrameAccurate("output",
             new FrameAccurateExportRequest(task.DestinationPath,
                 [new(task.SourcePath, task.StartPts, task.EndPts, settings, StartSignature: task.StartSignature,
                     EndSignature: task.EndSignature)], NormalizeTimestamps: true), null, excluded).Plan!;
@@ -190,7 +190,7 @@ public sealed class TsClipMergeCLIParityTests : IDisposable
         TSCutter.CLI.CommandLine.RunAsync([.. args, "--format", "json", "--lang", "en-US"], CancellationToken.None);
 
     /// <summary>样例的包布局、视频 PID 和关键帧（IDR 所在 PES 的首包位置与 PTS）。</summary>
-    private sealed record Sample(byte[] Data, TsPacketLayout Layout, int VideoPid, IReadOnlyList<(long Position, long Pts)> Keyframes)
+    internal sealed record Sample(byte[] Data, TsPacketLayout Layout, int VideoPid, IReadOnlyList<(long Position, long Pts)> Keyframes)
     {
         public static async Task<Sample> ReadAsync(string path)
         {

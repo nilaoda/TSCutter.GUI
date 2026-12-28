@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Media.Colors;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Editing;
@@ -11,6 +12,14 @@ internal unsafe delegate void EncodedPacketHandler(AVPacket* packet);
 /// <summary>杜比视界配置记录中与帧精确剪辑有关的字段。</summary>
 internal readonly record struct DolbyVisionRecord(byte Profile, bool Rpu, bool EnhancementLayer, bool BaseLayer,
     byte Compatibility, byte Compression);
+
+/// <summary>MPEG-2 软下拉的重复方式：隔行序列重复一场，逐行序列重复一到两帧。</summary>
+internal enum Mpeg2Pulldown
+{
+    None,
+    Field,
+    Frame
+}
 
 /// <summary>
 /// 一段边界画面的编码会话，所有会话使用同一配置。不使用 B 帧，编码顺序等于显示顺序，
@@ -25,7 +34,11 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     private const int AV_CODEC_FLAG_INTERLACED_ME = 1 << 29;
     private AVCodecContext* context;
     private AVFieldOrder fieldOrder;
+    private Mpeg2Pulldown pulldown;
+    // 已送入、尚未输出的软下拉画面的场序与重复标记，按 PTS 取回。
+    private readonly Dictionary<long, (bool TopFieldFirst, bool RepeatFirstField)> repeats = [];
     private bool dolbyVision;
+    private bool inferredProfile8;
     private readonly Packet output = new();
     private readonly Dictionary<long, byte[]> dynamicHdr = [];
 
@@ -70,18 +83,32 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     /// </summary>
     /// <param name="sourceBitrate">切点附近原视频的码率（bit/s，0 表示未知），用于限定重编码码率上限。</param>
     /// <param name="mpeg2Sequence">MPEG-2 源的序列头，low_delay 等按它设置；为空时取流参数中的附加数据。</param>
+    /// <param name="followSourceFrameRate">H.264 源 SPS 声明固定帧率时，重编码段同样声明。</param>
+    /// <param name="pulldown">MPEG-2 软下拉：按逐行画面编码，并写入各画面的场序与重复标记。</param>
     public static FrameAccurateVideoEncoder Open(AVStream* stream, int parameterSetId, bool hevc, bool highTier,
         AVFieldOrder fieldOrder, long sourceBitrate, AVFrame* firstFrame = null, H264RefreshTarget? refresh = null,
-        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence = null)
+        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence = null, bool followSourceFrameRate = true,
+        Mpeg2Pulldown pulldown = Mpeg2Pulldown.None)
     {
+        if (pulldown != Mpeg2Pulldown.None)
+        {
+            // 隔行序列的编码高度按 32 行对齐，逐行序列按 16 行对齐；两者不同时不能把逐行编码的画面标为隔行序列。
+            if (pulldown == Mpeg2Pulldown.Field && (stream->codecpar->height + 15) / 16 % 2 != 0)
+                throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.Pulldown);
+            fieldOrder = AVFieldOrder.AV_FIELD_PROGRESSIVE;
+        }
         if (refresh is null)
-            return OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, null, 0,
-                mpeg2Sequence);
+        {
+            var opened = OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, null, 0,
+                mpeg2Sequence, followSourceFrameRate);
+            opened.pulldown = pulldown;
+            return opened;
+        }
         var chromaOffset = refresh.Pps.ChromaQpOffset;
         for (var attempt = 0; ; attempt++)
         {
             var encoder = OpenCore(stream, parameterSetId, hevc, highTier, fieldOrder, sourceBitrate, firstFrame, refresh,
-                chromaOffset, mpeg2Sequence);
+                chromaOffset, mpeg2Sequence, followSourceFrameRate);
             var sps = H264RefreshSplice.ParseSps(encoder.ParameterSets.Find(set => (set[0] & 0x1F) == 7)!);
             var pps = H264RefreshSplice.ParsePps(encoder.ParameterSets.Find(set => (set[0] & 0x1F) == 8)!);
             var mismatch = sps is null || pps is null ? "parameter sets"
@@ -104,7 +131,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
 
     private static FrameAccurateVideoEncoder OpenCore(AVStream* stream, int parameterSetId, bool hevc, bool highTier,
         AVFieldOrder fieldOrder, long sourceBitrate, AVFrame* firstFrame, H264RefreshTarget? refresh, int chromaOffset,
-        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence)
+        VideoBitstream.Mpeg2SequenceUnits? mpeg2Sequence, bool followSourceFrameRate)
     {
         var codecId = stream->codecpar->codec_id;
         var codec = FF.avcodec_find_encoder_by_name(EncoderName(codecId));
@@ -159,18 +186,32 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
                 }
                 else
                     ConfigureH264(context, options, source, parameterSetId, fieldOrder, RelativeCap(stream, sourceBitrate, 4),
-                        refresh, chromaOffset);
+                        refresh, chromaOffset, followSourceFrameRate);
             }
             // 杜比视界：x265 由每帧解码出的杜比元数据重新生成 RPU。首帧元数据交给编码器推断配置，
             // 基础层兼容编号按上面传入的颜色描述推断（PQ 为 8.1，HLG 为 8.4），打开后核对推断出的配置与源一致。
             var sourceDovi = DolbyVisionConfiguration(source);
+            var metadata = firstFrame == null ? null :
+                FF.av_frame_get_side_data(firstFrame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+            // 针对 VideoToolbox 的 HLG 编码输出：默认的 HDRMetadataInsertionMode.Auto 可逐帧
+            // 生成 RPU，而 FFmpeg 封装的 hvc1 可能没有 dvvC。仅凭兼容的单层 RPU 和 BT.2020
+            // 基础层共同推断边界编码参数，保留源封装标记，无需依赖编码器名称。
+            if (sourceDovi == null && hevc && source->color_primaries == AVColorPrimaries.AVCOL_PRI_BT2020 &&
+                source->color_space == AVColorSpace.AVCOL_SPC_BT2020_NCL && DolbyVisionMetadata.IsProfile8Rpu(metadata))
+            {
+                sourceDovi = source->color_trc switch
+                {
+                    AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67 => new DolbyVisionRecord(8, true, false, true, 4, 0),
+                    AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084 => new DolbyVisionRecord(8, true, false, true, 1, 0),
+                    _ => null
+                };
+                encoder.inferredProfile8 = sourceDovi != null;
+            }
             if (sourceDovi != null)
             {
                 Set(options, "dolbyvision", "1");
                 encoder.dolbyVision = true;
-                if (firstFrame != null &&
-                    FF.av_frame_get_side_data(firstFrame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA) is var metadata &&
-                    metadata != null)
+                if (metadata != null)
                     FFmpegException.Check(FF.av_frame_side_data_clone(&context->decoded_side_data,
                         &context->nb_decoded_side_data, metadata, 0));
             }
@@ -236,12 +277,16 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     }
 
     private static void ConfigureH264(AVCodecContext* context, void* options, AVCodecParameters* source, int parameterSetId,
-        AVFieldOrder fieldOrder, int? cap, H264RefreshTarget? refresh, int chromaOffset)
+        AVFieldOrder fieldOrder, int? cap, H264RefreshTarget? refresh, int chromaOffset, bool followSourceFrameRate)
     {
         context->flags |= FF.AV_CODEC_FLAG_GLOBAL_HEADER;
         if (H264ProfileName(source->profile) is { } profile)
             Set(options, "profile", profile);
         var parameters = $"sps-id={parameterSetId}:bframes=0:keyint=infinite:scenecut=0:repeat-headers=0";
+        // 源 SPS 声明固定帧率时，重编码段也按帧率写定时信息并声明固定帧率（时间戳照旧取自源画面）。
+        // 有的播放器只按码流开头的 SPS 确定帧率，可变帧率的声明会被当作帧率未知，隔行素材按场时间戳推算后播放不匀。
+        if (followSourceFrameRate && DeclaresFixedFrameRate(source))
+            parameters += ":force-cfr=1";
         if (refresh is { } target)
         {
             // 逐行刷新衔接的头段沿用源参数集：熵编码、8x8 变换、色度量化偏移、受限帧内预测与源 PPS 一致，
@@ -282,6 +327,15 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         Set(options, "x264-params", parameters);
     }
 
+    private static bool DeclaresFixedFrameRate(AVCodecParameters* source)
+    {
+        if (source->extradata == null || source->extradata_size <= 0)
+            return false;
+        var sets = new List<byte[]>();
+        VideoBitstream.ReadParameterSets(new ReadOnlySpan<byte>(source->extradata, source->extradata_size), false, sets);
+        return sets.Find(set => (set[0] & 0x1F) == 7) is { } sps && H264Splice.ReadTiming(sps) is { FixedFrameRate: true };
+    }
+
     private static void ConfigureHevc(void* options, AVCodecParameters* source, bool highTier, AVFrame* frame, int? cap)
     {
         // 4:2:2（格式范围扩展）8 位与 10 位都以 Main 4:2:2 10 档次编码。
@@ -291,6 +345,10 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         Set(options, "profile", chroma422 ? "main422-10" : tenBit ? "main10" : "main");
         // 关闭 SAO：高画质下 SAO 会抹平细节与颗粒。
         var parameters = "bframes=0:keyint=-1:min-keyint=1:scenecut=0:open-gop=0:repeat-headers=1:info=0:log-level=error:no-sao=1";
+        // 预读和并行编码的画面都要整帧保存，4K 时按默认设置占用约 3 GB 内存；x265 申请不到内存时会直接崩溃。
+        // 重编码段很短，减少这两项几乎不影响画质和速度。
+        if ((long)source->width * source->height > 1920 * 1088)
+            parameters += ":frame-threads=2:rc-lookahead=10";
         if (source->level > 0 && HevcLevelLimits(source->level, highTier) is { } baseLimits)
         {
             // 表 A.9 的 CpbBrVclFactor：Main/Main 10 为 1000，Main 4:2:2 10 为 1667。
@@ -340,6 +398,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     /// AV1：恒定画质、不插入后续关键帧（重编码段只在开头有一个关键帧，衔接处由复制区的关键帧开始新的序列）。
     /// 不设全局头：序列头随关键帧写在码流中，复制区与重编码段的序列头各自生效。
     /// libaom 用实时模式（4K 时质量模式约每秒 3 帧，实时模式约 20 帧），按分辨率分块并行；SVT-AV1 用预设 8。
+    /// SVT-AV1 默认缓存多组画面，数量还随处理器核心数增加，内存占用过高：参考结构减到三层，不预读，并限制并行度；时域滤波会让画面偏离源，也关闭。
+    /// 不用更省内存的低延迟模式：它不识别镜头切换，切换后的首个画面可能有明显色块。
     /// </summary>
     private static void ConfigureAv1(AVCodecContext* context, void* options, string encoder)
     {
@@ -350,8 +410,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         if (encoder == "libsvtav1")
         {
             Set(options, "preset", "8");
-            Set(options, "crf", "16");
-            Set(options, "svtav1-params", "scd=0");
+            Set(options, "crf", "14");
+            Set(options, "svtav1-params", "scd=0:hierarchical-levels=2:lookahead=0:enable-tf=0:lp=3");
             return;
         }
         Set(options, "usage", "realtime");
@@ -386,7 +446,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
 
     /// <summary>
     /// MPEG-2 只有标准帧率，时间基取帧率倒数（调用方按帧序号送入）。单个闭合 GOP，序列头随首个 I 帧输出。
-    /// FFmpeg 的 MPEG-2 编码器只编 I/P 帧，在原码流声明的码率下画质明显不如广播编码器，因此按固定量化（qscale 3）编码，
+    /// FFmpeg 的 MPEG-2 编码器只编 I/P 帧，在原码流声明的码率下画质明显不如广播编码器，因此按固定量化编码：从最细的 qscale 1 起，超出 VBV 时编码器逐级加粗，
     /// 码率上限取切点附近实际码率的 2 倍与原码流声明上限中的较大者（DVD 等低码率片源基本停在原声明上限），且不超过档次/级别上限；
     /// VBV 缓冲沿用原码流声明值。重编码段的序列头参数与复制段不同，写出时在切换处插入 sequence_end_code 开始新序列。
     /// 级别未知时退回原码流声明的 VBV 参数。
@@ -399,10 +459,14 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             : VideoBitstream.ReadMpeg2Sequence(new ReadOnlySpan<byte>(source->extradata, source->extradata_size));
         if (sequence?.LowDelay == true)
             context->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        // 软下拉时按画面数统计的平均帧率低于声明值，也不一定是编码器接受的标准帧率。
+        if (sequence?.FrameRate is { } declared)
+            context->framerate = new AVRational { num = declared.Num, den = declared.Den };
         var rate = context->framerate;
         context->time_base = new AVRational { num = rate.den, den = rate.num };
         // mpeg2video 的 GOP 上限为 600 帧；超过时插入新的闭合 GOP。
         context->gop_size = 600;
+        context->thread_count = 0;
         context->flags |= AV_CODEC_FLAG_CLOSED_GOP;
         context->profile = source->profile;
         context->level = source->level;
@@ -421,7 +485,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         if (Mpeg2LevelLimits(source->profile, source->level) is { } limits)
         {
             context->flags |= AV_CODEC_FLAG_QSCALE;
-            context->global_quality = 3 * FF_QP2LAMBDA;
+            context->global_quality = FF_QP2LAMBDA;
             var cap = sourceBitrate > 0 ? Math.Max(2 * sourceBitrate, maxRate) : maxRate > 0 ? 2 * maxRate : limits.MaxRate;
             context->rc_max_rate = Math.Min(limits.MaxRate, cap);
             context->rc_buffer_size = buffer > 0 ? (int)Math.Min(limits.Buffer, buffer) : limits.Buffer;
@@ -555,6 +619,38 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         _ => null
     };
 
+    /// <summary>
+    /// 去掉 x264 随首个画面写入的编码参数说明，否则媒体信息工具会把重编码段的参数当成整条视频的编码参数。
+    /// 复制区中源视频自带的说明不受影响。
+    /// </summary>
+    internal static void RemoveEncoderInfo(AVPacket* packet)
+    {
+        var size = VideoBitstream.RemoveX264Info(new Span<byte>(packet->data, packet->size));
+        if (size != packet->size)
+            FF.av_shrink_packet(packet, size);
+    }
+
+    /// <summary>画面的软下拉重复方式；没有重复时为 None。</summary>
+    internal static Mpeg2Pulldown PulldownOf(AVFrame* frame) => frame->repeat_pict switch
+    {
+        0 => Mpeg2Pulldown.None,
+        1 => Mpeg2Pulldown.Field,
+        _ => Mpeg2Pulldown.Frame
+    };
+
+    /// <summary>
+    /// MPEG-2 画面能否由当前会话编码：重复方式或隔行场序与会话不同时，须结束会话并按该画面重新打开。
+    /// 没有重复的逐行画面可由任何会话编码。
+    /// </summary>
+    public bool Accepts(AVFrame* frame)
+    {
+        var repeat = PulldownOf(frame);
+        if (repeat != Mpeg2Pulldown.None)
+            return repeat == pulldown;
+        var order = FrameAccurateExportService.FieldOrder(frame);
+        return order == AVFieldOrder.AV_FIELD_PROGRESSIVE || order == fieldOrder;
+    }
+
     /// <summary>送入解码帧；帧的显示时间戳保持源时间基。</summary>
     public void Send(AVFrame* frame, EncodedPacketHandler write, bool forceKey = false)
     {
@@ -567,13 +663,18 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             if (fieldOrder != AVFieldOrder.AV_FIELD_PROGRESSIVE &&
                 FrameAccurateExportService.FieldOrder(frame) is var order && order != AVFieldOrder.AV_FIELD_PROGRESSIVE && order != fieldOrder)
                 throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, "field order");
-            // 软 3:2 下拉（重复场）的显示时长无法在重编码画面中保持。
-            if (frame->repeat_pict != 0)
+            // 软下拉只能在 MPEG-2 会话中写回重复标记，其他编码的重编码画面无法保持。
+            if (PulldownOf(frame) is var repeat && repeat != Mpeg2Pulldown.None && repeat != pulldown)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.Pulldown);
+            // 隔行序列记录首先显示的场；逐行序列中该标志表示重复两帧，没有重复时必须为 0。
+            if (pulldown != Mpeg2Pulldown.None)
+                repeats[frame->pts] = (pulldown == Mpeg2Pulldown.Field
+                    ? (frame->flags & FF.AV_FRAME_FLAG_TOP_FIELD_FIRST) != 0 : frame->repeat_pict >= 4, repeat != Mpeg2Pulldown.None);
             // 杜比视界素材的每一帧都必须带有可重新生成 RPU 的元数据；非杜比素材出现杜比元数据时不能静默丢弃。
-            var hasDolbyMetadata = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA) != null;
-            if (dolbyVision ? !hasDolbyMetadata
-                    : hasDolbyMetadata || FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_RPU_BUFFER) != null)
+            var metadata = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+            if (dolbyVision != (metadata != null) ||
+                (inferredProfile8 && !DolbyVisionMetadata.IsProfile8Rpu(metadata)) ||
+                (!dolbyVision && FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_RPU_BUFFER) != null))
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "", FrameAccurateSupport.DolbyVision);
             var hdr = HevcDynamicHdrMetadata.ReadFrame(frame, context->codec_id);
             if (!hdr.IsEmpty && !dynamicHdr.TryAdd(frame->pts, hdr.ToArray()))
@@ -581,6 +682,9 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             // 解码帧带有原始画面类型，必须清除，否则编码器会照搬原 GOP 结构。
             frame->pict_type = forceKey ? AVPictureType.AV_PICTURE_TYPE_I : AVPictureType.AV_PICTURE_TYPE_NONE;
             frame->flags &= ~FF.AV_FRAME_FLAG_KEY;
+            // 固定量化编码以帧上的质量值为起点；为 0 时编码器从 0 逐级加粗，每一级都重编整帧，非常慢。
+            if ((context->flags & AV_CODEC_FLAG_QSCALE) != 0)
+                frame->quality = context->global_quality;
         }
         var result = FF.avcodec_send_frame(context, frame);
         if (result < 0)
@@ -599,6 +703,12 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
                 throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, FFmpegException.FromErrorCode(result).Message);
             try
             {
+                if (context->codec_id == AVCodecID.AV_CODEC_ID_H264)
+                    RemoveEncoderInfo(packet);
+                if (pulldown != Mpeg2Pulldown.None && !(repeats.Remove(packet->pts, out var flags) &&
+                        VideoBitstream.SetMpeg2Pulldown(new Span<byte>(packet->data, packet->size),
+                            pulldown == Mpeg2Pulldown.Frame, flags.TopFieldFirst, flags.RepeatFirstField)))
+                    throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, "pulldown flags");
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
                 write(packet);

@@ -24,7 +24,7 @@ public static class GpuFramePresenterFactory
                     : "Unknown";
 
         if (OperatingSystem.IsLinux())
-            return new NullGpuFramePresenter("The bundled FFmpeg libraries do not enable Linux hardware decoding.", backend: backend);
+            return new NullGpuFramePresenter("Linux hardware decoding is not enabled.", backend: backend);
 
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
             return new NullGpuFramePresenter("The current operating system has no GPU video presenter.");

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace TSCutter.FFmpeg.Editing.Export;
 
@@ -11,9 +12,15 @@ internal sealed record ClipExportOptions(IReadOnlyList<int> ExcludedPids)
     public bool CombineSegments { get; init; }
     public bool IsRawByteRange { get; init; }
     public bool AddProgramTables { get; init; }
+    /// <summary>用户要求原样导出：节目表来得较晚时也不在开头补上。</summary>
+    public bool KeepsSourceTables { get; init; }
     public int? RecoveredProgramId { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
+    /// <summary>TS 来源中指定了语言的轨道（PID），见 <see cref="AudioTrackLanguages"/>；重新封装的请求在其设置中指定。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
+    /// <summary>剪出的 TS 直接封装成的容器（mkv 或 mp4）；为 null 时写出 TS。只用于写出 TS 的剪辑请求。</summary>
+    public string? RemuxContainer { get; init; }
 }
 
 internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, string OutputPath, bool ProducesTs)
@@ -23,12 +30,40 @@ internal sealed record ClipExportPlan(ClipExportRoute Route, string SourcePath, 
     public FrameAccurateExportRequest? FrameAccurate { get; init; }
     public int? ProgramId { get; init; }
     public bool AddProgramTables { get; init; }
+    public bool KeepsSourceTables { get; init; }
     public bool UseRecoveredProgram { get; init; }
     public AudioRebuildPlan? AudioRebuild { get; init; }
     public IReadOnlyList<int> ExcludedPids { get; init; } = [];
+    /// <summary>指定了语言的来源轨道（PID），不含由新音轨取代的来源；没有时为 null。</summary>
+    public IReadOnlyDictionary<int, string>? AudioLanguages { get; init; }
     public TsOutputProcessing OutputProcessing { get; init; }
+    /// <summary>剪出的 TS 不写入文件，直接封装成的容器；为 null 时按 <see cref="Route"/> 写出文件。</summary>
+    public string? RemuxContainer { get; init; }
 
-    public bool CanWriteTransport => ProducesTs && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
+    /// <summary>重新封装与其他来源的帧精确剪辑中，指定了语言且会输出的轨道（流序号）；没有时为 null。VOB 文件不记录语言。</summary>
+    public IReadOnlyDictionary<int, string>? StreamLanguages
+    {
+        get
+        {
+            var (container, languages, streams) = Remux?.Segments[0].Settings is { } remux
+                ? (remux.Container, remux.AudioLanguages, remux.StreamIndices)
+                : FrameAccurate?.Segments[0].Settings is { } smart ? (smart.Container, smart.AudioLanguages, smart.StreamIndices)
+                : ("", null, []);
+            var written = container == "vob" ? null : languages?.Where(entry => streams.Contains(entry.Key)).ToDictionary();
+            return written is { Count: > 0 } ? written : null;
+        }
+    }
+
+    /// <summary>指定了轨道语言时的导出标记。</summary>
+    public ExportModifiers LanguageModifier => AudioLanguages is { Count: > 0 } || StreamLanguages is not null
+        ? ExportModifiers.AudioLanguageSet : ExportModifiers.None;
+
+    /// <summary>单段导出没有任何附加处理，逐字节复制所选范围。</summary>
+    public bool CopiesSourceBytes => Route is ClipExportRoute.Copy or ClipExportRoute.RawCopy && RemuxContainer is null &&
+        AudioRebuild is not { HasWork: true } && ExcludedPids.Count == 0 && AudioLanguages is not { Count: > 0 } &&
+        OutputProcessing == TsOutputProcessing.None;
+
+    public bool CanWriteTransport => (ProducesTs || RemuxContainer is not null) && Route is not (ClipExportRoute.RawCopy or ClipExportRoute.Remux);
     public IReadOnlyList<int>? MuxExcludedPids => CanWriteTransport && ExcludedPids.Count > 0 &&
         AudioRebuild is not { HasWork: true } ? ExcludedPids : null;
 }
@@ -58,24 +93,32 @@ internal static class ClipExportPlanner
             };
         }
 
-        return new(route, request.SourcePath, request.OutputPath, !options.IsRawByteRange)
+        var remux = options.IsRawByteRange ? null : options.RemuxContainer;
+        return new(route, request.SourcePath, request.OutputPath, !options.IsRawByteRange && remux is null)
         {
+            RemuxContainer = remux,
             Transport = request, ProgramId = program,
-            AddProgramTables = options.AddProgramTables, UseRecoveredProgram = options.RecoveredProgramId is not null,
+            AddProgramTables = options.AddProgramTables, KeepsSourceTables = options.KeepsSourceTables,
+            UseRecoveredProgram = options.RecoveredProgramId is not null,
             AudioRebuild = options.IsRawByteRange ? null : options.AudioRebuild,
             ExcludedPids = options.IsRawByteRange ? [] : options.ExcludedPids,
-            OutputProcessing = options.IsRawByteRange ? TsOutputProcessing.None : options.OutputProcessing
+            AudioLanguages = options.IsRawByteRange ? null : SourceLanguages(options),
+            OutputProcessing = options.IsRawByteRange || remux is not null ? TsOutputProcessing.None : options.OutputProcessing
         };
     }
 
     public static ClipExportPlan Plan(RemuxExportRequest request, ClipExportOptions options)
     {
         var first = request.Segments[0];
-        var m2ts = first.Settings.Container == "m2ts";
-        return new(ClipExportRoute.Remux, first.SourcePath, request.OutputPath, m2ts)
+        var container = first.Settings.Container;
+        var ts = RemuxContainers.IsTransportStream(container);
+        var processing = ts ? options.OutputProcessing : TsOutputProcessing.None;
+        if (container == "m2ts")
+            processing &= ~TsOutputProcessing.RemoveStuffingPackets;
+        return new(ClipExportRoute.Remux, first.SourcePath, request.OutputPath, ts)
         {
             Remux = request,
-            OutputProcessing = m2ts ? options.OutputProcessing & ~TsOutputProcessing.RemoveStuffingPackets : TsOutputProcessing.None
+            OutputProcessing = processing
         };
     }
 
@@ -88,15 +131,29 @@ internal static class ClipExportPlanner
         var excluded = rebuild ? options.ExcludedPids : [];
         if (excluded.Count > 0)
             request = request with { ExcludedSourcePids = excluded };
+        var languages = rebuild ? SourceLanguages(options) : null;
+        if (languages is not null)
+            request = request with { AudioLanguages = languages };
 
-        var processing = rebuild ? options.OutputProcessing : TsOutputProcessing.None;
+        var remux = rebuild ? options.RemuxContainer : null;
+        var processing = rebuild && remux is null ? options.OutputProcessing : TsOutputProcessing.None;
         if (container == "m2ts" || first.Settings.Disc is not null)
             processing &= ~TsOutputProcessing.RemoveStuffingPackets;
-        return new(ClipExportRoute.FrameAccurate, first.SourcePath, request.OutputPath, ts)
+        return new(ClipExportRoute.FrameAccurate, first.SourcePath, request.OutputPath, ts && remux is null)
         {
+            RemuxContainer = remux,
             FrameAccurate = request, AudioRebuild = rebuild ? options.AudioRebuild : null, ExcludedPids = excluded,
-            OutputProcessing = processing, AddProgramTables = options.AddProgramTables,
-            UseRecoveredProgram = options.RecoveredProgramId is not null
+            AudioLanguages = languages, OutputProcessing = processing, AddProgramTables = options.AddProgramTables,
+            KeepsSourceTables = options.KeepsSourceTables, UseRecoveredProgram = options.RecoveredProgramId is not null
         };
+    }
+
+    // 被取代的来源不再输出，新音轨可能沿用它的 PID，语言以重建设置为准。
+    private static IReadOnlyDictionary<int, string>? SourceLanguages(ClipExportOptions options)
+    {
+        if (options.AudioLanguages is not { Count: > 0 } languages || options.AudioRebuild?.ReplacedPids is not { Count: > 0 } replaced)
+            return options.AudioLanguages is { Count: > 0 } ? options.AudioLanguages : null;
+        var kept = languages.Where(entry => !replaced.Contains(entry.Key)).ToDictionary();
+        return kept.Count > 0 ? kept : null;
     }
 }

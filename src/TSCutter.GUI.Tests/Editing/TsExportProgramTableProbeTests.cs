@@ -64,6 +64,34 @@ public sealed class TsExportProgramTableProbeTests
         Assert.False(Probe([.. TableProbeData.Section(0, TableProbeData.Pat()), .. packets]));
     }
 
+    /// <summary>只有切点前面紧挨着完整的一组节目表时才返回它的起点；隔着其他包或不完整时不用。</summary>
+    [Theory]
+    [InlineData(188)]
+    [InlineData(192)]
+    public void TablesRightBeforeTheCutAreFoundOnlyWhenNothingElseIsBetween(int stride)
+    {
+        byte[] pat = TableProbeData.Section(0, TableProbeData.Pat());
+        byte[] pmt = TableProbeData.Section(0x1000, TableProbeData.Pmt(descriptorBytes: 200));
+        var other = TableProbeData.Padding();
+        Assert.Equal(1, Find([.. other, .. pat, .. pmt, .. other], 4));
+        // 更早的一组后面还有别的包，只用紧挨着的这一组。
+        Assert.Equal(4, Find([.. pat, .. pmt, .. other, .. pat, .. pmt, .. other], 7));
+        Assert.Null(Find([.. other, .. pat, .. pmt, .. other, .. other], 5));
+        Assert.Null(Find([.. pat, .. other, .. pmt, .. other], 4));
+        Assert.Null(Find([.. other, .. pat, .. pmt[..188], .. other], 3));
+        Assert.Null(Find([.. pmt, .. other], 2));
+        Assert.Null(Find([.. pat, .. pmt], 0));
+
+        int? Find(byte[] packets, int cut)
+        {
+            if (stride == 192)
+                packets = packets.Chunk(188).SelectMany(packet => new byte[] { 1, 2, 3, 4 }.Concat(packet)).ToArray();
+            using var input = new MemoryStream(packets);
+            return (int?)(TsExportProgramTableProbe.FindTablesBefore(input, cut * stride,
+                TsPacketLayout.FromPacketOffset(stride, 0)) / stride);
+        }
+    }
+
     [Fact]
     public void ProbeStopsAtItsByteBudgetAndHonorsCancellation()
     {

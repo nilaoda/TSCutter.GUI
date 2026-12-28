@@ -52,7 +52,7 @@ public sealed class ExportCompletionTests
                 vm.Clips.Add(first);
                 vm.Clips.Add(second);
                 vm.SelectedClip = first;
-                await vm.MergeSelectedClipsCommand.ExecuteAsync(null);
+                await vm.ClipExport.MergeCommand.ExecuteAsync(null);
                 Assert.Equal(2, stub.LastSegmentCount);
                 // 合并导出完成后显示结果窗口：类型、片段数与输出大小。
                 var mergedResult = Assert.Single(stub.Results);
@@ -69,16 +69,16 @@ public sealed class ExportCompletionTests
                 });
                 var size = LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(new FileInfo(merged).Length);
                 Assert.Equal(size, vm.SelectedClipEstimatedSizeStr);
-                var capture = typeof(MainWindowViewModel).GetMethod("CaptureProject", flags)!;
-                var project = (CutterProject)capture.Invoke(vm, [false])!;
+                var project = vm.Project.Capture(includeNavigation: false);
                 CutterProjectService.PopulateSources(project);
                 var restored = CutterProjectService.Deserialize(CutterProjectService.Serialize(project));
                 Assert.Equal(restored.Clips[0].MergedOutput, restored.Clips[1].MergedOutput);
                 Assert.Equal(2, restored.Clips[0].MergedOutput!.ClipCount);
+                second.IsSelected = false;
                 vm.SelectClip(first);
                 Assert.Equal(LocalizationManager.Instance.String_Clips_Merged, vm.SelectedClipEstimatedSizeStr);
                 stub.OutputPath = single;
-                await (Task)typeof(MainWindowViewModel).GetMethod("SaveVideoAsync", flags)!.Invoke(vm, null)!;
+                await vm.ClipExport.SaveAsync(first);
                 Assert.Null(first.MergedOutput);
                 Assert.Equal(2, stub.Results.Count);
                 Assert.Equal(string.Format(LocalizationManager.Instance.String_ExportResult_Duration, CommonUtil.FormatSeconds(2)),
@@ -86,7 +86,7 @@ public sealed class ExportCompletionTests
                 Assert.Equal(LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(new FileInfo(single).Length),
                     vm.SelectedClipEstimatedSizeStr);
                 typeof(MainWindowViewModel).GetMethod("RecordHistory", flags)!.Invoke(vm, null);
-                typeof(MainWindowViewModel).GetMethod("InvalidateClipExports", flags)!.Invoke(vm, null);
+                vm.ExportSettings.Invalidate();
                 vm.UndoCommand.Execute(null);
                 Assert.All(vm.Clips, clip => Assert.Null(clip.OutputFileInfo));
             }

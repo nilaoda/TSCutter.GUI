@@ -69,6 +69,34 @@ public sealed class JoinerExportServiceTests
         }
     }
 
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task JoinsFieldPairsSharingOnePesAtKeyframesWithoutEncoding(bool keyFrame)
+    {
+        // 一帧两个场同在一个 PES 的 TS：在 GOP 边界拼接时与两个场各占一个 PES 一样直接复制，不需要重新编码。
+        var precision = keyFrame ? JoinerPrecision.KeyFrame : JoinerPrecision.FrameAccurate;
+        var source = Fixture("field-pair-pes.ts");
+        var output = Temporary("ts");
+        using var index = MediaClipIndex.Open(source);
+        var frames = FrameAccurateExportTests.Decode(source, out _);
+        JoinerEntry[] entries = [new(source, [Range(index, frames, 25, 49)]), new(source, [Range(index, frames, 0, 24)])];
+        try
+        {
+            var inspection = await JoinerExportService.InspectAsync(entries, precision, "ts");
+            Assert.False(inspection.RequiresTranscode);
+            Assert.Empty(inspection.Notices);
+            await JoinerExportService.ExportAsync(output, entries, precision, allowTranscode: false, approvedInspection: inspection);
+            Assert.Equal(Enumerable.Range(25, 25).Concat(Enumerable.Range(0, 25)), FrameAccurateExportTests.DecodeNumbers(output));
+            FrameAccurateExportTests.Decode(output, out var errors);
+            Assert.Equal(0, errors);
+        }
+        finally
+        {
+            File.Delete(output);
+        }
+    }
+
     [NativeMediaFact("frameaccurate", requiredFiles: new[] { "h264.ts", "joiner-mpeg2.ts" })]
     public async Task VideoRepairUsesKeptDurationAndRequiresApproval()
     {
@@ -167,6 +195,45 @@ public sealed class JoinerExportServiceTests
         finally { File.Delete(output); }
     }
 
+    /// <summary>
+    /// 关键帧拼接中重新编码的片段，保留出点关键帧之后、显示更早的前导画面，但不超过选定的出点；复制的片段仍在它们之前结束。
+    /// 素材的关键帧在第 25、50、75 帧。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { "joiner-hdr10-header.mp4" })]
+    [InlineData("open-gop-flat.ts", "open-gop.ts", 75, 74, 72)]
+    [InlineData("open-gop-flat.ts", "open-gop.ts", 73, 73, 72)]
+    [InlineData("open-gop-flat.ts", "open-gop.ts", 72, 72, 72)]
+    [InlineData("joiner-hdr10-header.mp4", "hevc-hdr10.mp4", 75, 74, 72)]
+    [InlineData("joiner-hdr10-header.mp4", "hevc-hdr10.mp4", 73, 73, 72)]
+    [InlineData("joiner-hdr10-header.mp4", "hevc-hdr10.mp4", 72, 72, 72)]
+    public async Task RepairedKeyframeRangesKeepTheLeadingPicturesAtTheirEnd(string main, string patch, int end, int last, int copiedLast)
+    {
+        var container = Path.GetExtension(main)[1..];
+        JoinerEntry Entry(string name, int from, int to)
+        {
+            using var index = MediaClipIndex.Open(Fixture(name));
+            return new(Fixture(name), [Range(index, FrameAccurateExportTests.Decode(Fixture(name), out _), from, to)],
+                StreamIndices: container == "ts" ? null : [0]);
+        }
+        async Task<List<int>> Join(params JoinerEntry[] entries)
+        {
+            var output = Temporary(container);
+            try
+            {
+                var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.KeyFrame, container);
+                Assert.Equal(entries[0].SourcePath != entries[1].SourcePath, inspection.RequiresTranscode);
+                await JoinerExportService.ExportAsync(output, entries, JoinerPrecision.KeyFrame, true, approvedInspection: inspection);
+                return FrameAccurateExportTests.DecodeNumbers(output).ToList();
+            }
+            finally { File.Delete(output); }
+        }
+        var repaired = await Join(Entry(main, 0, 74), Entry(patch, 25, end));
+        Assert.Equal(Enumerable.Range(25, last - 24), repaired.TakeLast(last - 24));
+        Assert.True(repaired.Count >= last - 24 + 70);
+        var copied = await Join(Entry(patch, 0, end), Entry(patch, 25, end));
+        Assert.Equal(copiedLast, copied[^1]);
+    }
+
     [NativeMediaFact("frameaccurate", requiredFiles: new[] { "joiner-hdr10-header.mp4" })]
     public async Task Hdr10RepairPreservesConfigurationSeiOnCopiedFrames()
     {
@@ -201,6 +268,36 @@ public sealed class JoinerExportServiceTests
             JoinerExportService.ExportAsync(output, entries, JoinerPrecision.FrameAccurate, allowTranscode: true));
         Assert.Equal(JoinerExportError.NoSafeConversion, JoinerExportFailure.From(error)?.Code);
         Assert.False(File.Exists(output));
+    }
+
+    /// <summary>MPEG-2 软下拉 TS 拼接：切点附近重新编码的画面与复制区都保留重复标记和场序，混编来源的隔行画面也不变。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task NativeTransportJoinKeepsMpeg2SoftPulldown()
+    {
+        const int firstStart = 41, firstEnd = 122, secondStart = 67, secondEnd = 190;
+        var first = Fixture("mpeg2-pulldown.ts");
+        var second = Fixture("mpeg2-pulldown-mixed.ts");
+        var output = Temporary("ts");
+        using var firstIndex = MediaClipIndex.Open(first);
+        using var secondIndex = MediaClipIndex.Open(second);
+        JoinerEntry[] entries =
+        [
+            new(first, [Range(firstIndex, FrameAccurateExportTests.Decode(first, out _), firstStart, firstEnd)]),
+            new(second, [Range(secondIndex, FrameAccurateExportTests.Decode(second, out _), secondStart, secondEnd)])
+        ];
+        try
+        {
+            var inspection = await JoinerExportService.InspectAsync(entries, JoinerPrecision.FrameAccurate, "ts");
+            await JoinerExportService.ExportAsync(output, entries, JoinerPrecision.FrameAccurate, allowTranscode: true,
+                approvedInspection: inspection);
+            const int firstCount = firstEnd - firstStart + 1, secondCount = secondEnd - secondStart + 1;
+            Assert.Equal(Enumerable.Range(firstStart, firstCount).Concat(Enumerable.Range(secondStart, secondCount)),
+                FrameAccurateExportTests.DecodeNumbers(output));
+            Assert.Equal(FrameAccurateExportTests.Repeats(first).GetRange(firstStart, firstCount)
+                    .Concat(FrameAccurateExportTests.Repeats(second).GetRange(secondStart, secondCount)).Select(frame => frame.Flags),
+                FrameAccurateExportTests.Repeats(output).Select(frame => frame.Flags));
+        }
+        finally { File.Delete(output); }
     }
 
     [NativeMediaFact("frameaccurate")]
@@ -792,6 +889,68 @@ public sealed class JoinerExportServiceTests
             Assert.Equal(8, (pts[200] - pts[0]) * video.TimeBase.num / (double)video.TimeBase.den, 3);
         }
         finally { File.Delete(output); }
+    }
+
+    [NativeMediaTheory("remux")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IndistinguishableTransportTracksArePairedByPid(bool smart)
+    {
+        var precision = smart ? JoinerPrecision.FrameAccurate : JoinerPrecision.KeyFrame;
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "channel-merge.ts");
+        var copy = Temporary("ts");
+        var output = Temporary("ts");
+        KeptRange[] ranges = [new(new KeptBoundary(0, long.MinValue, -1), null)];
+        try
+        {
+            // 三条音轨都没有标语言，格式也相同；复制成另一个文件，不能按同源的流索引区分。
+            File.Copy(source, copy);
+            await JoinerExportService.ExportAsync(output, [new(source, ranges), new(copy, ranges)], precision,
+                allowTranscode: false);
+            var original = AudioByPid(source);
+            var joined = AudioByPid(output);
+            Assert.Equal(3, original.Count);
+            Assert.Equal(original.Keys.Order(), joined.Keys.Order());
+            Assert.Equal(3, original.Values.Select(frames => string.Concat(frames)).Distinct().Count());
+            foreach (var (pid, frames) in joined)
+            {
+                // 接缝可能去掉重叠的帧，其余每一帧都来自同一 PID，首尾两个文件都有内容。
+                Assert.Empty(frames.Except(original[pid]));
+                Assert.InRange(frames.Count, original[pid].Count * 2 - 4, original[pid].Count * 2);
+            }
+
+            // PID 没有一一对应时不猜测。
+            var mismatch = await Assert.ThrowsAsync<InvalidDataException>(() => JoinerExportService.InspectAsync(
+                [new(source, ranges, ExcludedStreamPids: [0x103]), new(copy, ranges, ExcludedStreamPids: [0x101])],
+                precision, "ts"));
+            Assert.Equal(JoinerExportError.TrackMatch, JoinerExportFailure.From(mismatch)?.Code);
+        }
+        finally
+        {
+            File.Delete(copy);
+            File.Delete(output);
+        }
+
+        static Dictionary<int, List<string>> AudioByPid(string path)
+        {
+            using var input = FormatContext.OpenInputUrl(path);
+            input.LoadStreamInfo();
+            var pids = input.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                .ToDictionary(stream => stream.Index, stream => stream.Id);
+            var frames = pids.Values.ToDictionary(pid => pid, _ => new List<string>());
+            foreach (var packet in input.ReadPackets())
+            {
+                if (pids.TryGetValue(packet.StreamIndex, out var pid))
+                    frames[pid].Add(PacketHash(packet));
+            }
+            return frames;
+        }
+
+        static unsafe string PacketHash(Packet packet)
+        {
+            AVPacket* raw = packet;
+            return Convert.ToHexString(SHA256.HashData(new ReadOnlySpan<byte>(raw->data, raw->size)));
+        }
     }
 
     [NativeMediaFact("remux")]

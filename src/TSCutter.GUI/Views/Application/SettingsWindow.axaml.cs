@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Data.Converters;
 using Classic.Avalonia.Theme;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Application;
 
 namespace TSCutter.GUI.Views.Application;
@@ -48,14 +49,17 @@ public partial class SettingsWindow : ClassicWindow
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        KeepContentDataContext();
         UpdateCloseRequestSource(DataContext as SettingsWindowViewModel);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (IsVisible)
-            UpdateCloseRequestSource(DataContext as SettingsWindowViewModel);
+        if (!IsVisible)
+            return;
+        KeepContentDataContext();
+        UpdateCloseRequestSource(DataContext as SettingsWindowViewModel);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -65,14 +69,28 @@ public partial class SettingsWindow : ClassicWindow
         base.OnClosed(e);
     }
 
+    /// <summary>
+    /// 切换主题可能更换窗口外壳，内容会短暂脱离窗口；由内容自己保存数据上下文，避免绑定清空后选项丢失。
+    /// 窗口显示之前不能设置，否则标签页尚未生成，初始页会丢失。
+    /// </summary>
+    private void KeepContentDataContext()
+    {
+        if (Content is Control content)
+            content.DataContext = DataContext;
+    }
+
     private void UpdateCloseRequestSource(SettingsWindowViewModel? source)
     {
         if (ReferenceEquals(_closeRequestSource, source))
             return;
         if (_closeRequestSource != null)
+        {
             _closeRequestSource.RequestClose -= Close;
+        }
         _closeRequestSource = source;
         if (_closeRequestSource != null)
+        {
             _closeRequestSource.RequestClose += Close;
+        }
     }
 }

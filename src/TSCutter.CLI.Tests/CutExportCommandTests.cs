@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using TSCutter.Core.Discs;
 using TSCutter.Core.Editing;
 using Xunit;
 
@@ -54,15 +55,16 @@ public sealed class CutExportCommandTests : IDisposable
     [InlineData("Use either --range or --points.", "cut", "{source}", "-o", "{out}", "--remove")]
     [InlineData("--remove only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}", "--remove")]
     [InlineData("--range needs -o/--output.", "cut", "{source}", "--range", "1:2")]
-    [InlineData("Use either -o/--output or --queue, not both.", "export", "{project}", "-o", "{out}", "--queue")]
-    [InlineData("--output-dir only applies to --queue.", "export", "{project}", "-o", "{out}", "--output-dir", "{dir}")]
+    [InlineData("Use only one of -o/--output, --queue, --separate and --by-name.", "export", "{project}", "-o", "{out}", "--queue")]
+    [InlineData("--output-dir only applies to --queue, --separate and --by-name.", "export", "{project}", "-o", "{out}", "--output-dir", "{dir}")]
     [InlineData("--remove", "export", "{project}", "-o", "{out}", "--remove")]
     [InlineData("--remove-null-packets needs -o/--output.", "cut", "{source}", "--remove-null-packets")]
-    [InlineData("--zero-start-time needs -o/--output or --queue.", "export", "{project}", "--zero-start-time")]
+    [InlineData("--zero-start-time needs -o/--output, --queue, --separate or --by-name.", "export", "{project}", "--zero-start-time")]
     [InlineData("--zero-start-time only applies to TS and M2TS output.", "cut", "{source}", "-o", "{out}.mkv", "--range", "1:2",
         "--zero-start-time", "--remove-null-packets")]
     [InlineData("--remove-stuffing-packets only applies to 188-byte TS output", "cut", "{source}", "-o", "{out}.m2ts",
         "--range", "1:2", "--remove-stuffing-packets")]
+    [InlineData("sources other than TS can also use .mov, .m4v or .webm.", "cut", "{source}", "-o", "{out}.mov", "--range", "1:2")]
     [InlineData("--frame-accurate only applies to --range", "cut", "{source}", "-o", "{out}", "--points", "{points}",
         "--frame-accurate")]
     [InlineData("Unrecognized command or argument: --frame-accurate", "export", "{project}", "-o", "{out}", "--frame-accurate")]
@@ -96,6 +98,45 @@ public sealed class CutExportCommandTests : IDisposable
         var summary = (await RunAsync(ExitCodes.Success, "export", projectPath)).Output.Report();
         Assert.Equal(1, summary.Number("joiner_entries"));
         Assert.Empty(summary.Rows("queue"));
+    }
+
+    [Fact]
+    public async Task DiscProjectsShowTheirTitleAndKeepTheirFormat()
+    {
+        var disc = Output("movie");
+        var project = Output("disc.tscut");
+        WriteDiscProject(project, disc);
+        var report = (await RunAsync(ExitCodes.Success, "project", project)).Output.Report();
+        Assert.Equal(("dvd", 2), (report.GetProperty("disc").GetProperty("type").GetString(), report.GetProperty("disc").GetProperty("title").GetInt32()));
+        Assert.True(report.GetProperty("source_available").GetBoolean());
+        Assert.Contains(".vob", (await RunAsync(ExitCodes.InvalidArguments, "export", project, "-o", Output("a.mkv"))).Error);
+
+        Directory.Delete(disc, recursive: true);
+        report = (await RunAsync(ExitCodes.Success, "project", project)).Output.Report();
+        Assert.False(report.GetProperty("source_available").GetBoolean());
+        Assert.Contains(disc, (await RunAsync(ExitCodes.FileError, "export", project, "-o", Output("a.vob"))).Error);
+        AssertOnlyFiles("disc.tscut");
+    }
+
+    /// <summary>写出来源为 DVD 文件夹的工程；文件夹只有结构，不能播放。</summary>
+    internal static void WriteDiscProject(string path, string disc)
+    {
+        var structure = Directory.CreateDirectory(Path.Combine(disc, "VIDEO_TS")).FullName;
+        File.WriteAllBytes(Path.Combine(structure, "VIDEO_TS.IFO"), new byte[2048]);
+        File.WriteAllBytes(Path.Combine(structure, "VTS_01_1.VOB"), new byte[20_000]);
+        var project = new CutterProject
+        {
+            Version = 9,
+            Source = new ProjectSource
+            {
+                Path = disc, Disc = ProjectDisc.From(new DiscInput(DiscKind.Dvd, disc, 2, 1, TimeSpan.FromSeconds(60), []))
+            },
+            RemuxSettings = new RemuxExportSettings { Container = "vob", StreamIndices = [0] },
+            Clips = [new ProjectClip { StartTime = 1, EndTime = 5, StartPosition = 14, EndPosition = 14, IsSelected = true }]
+        };
+        CutterProjectFile.PopulateSources(project);
+        project.AttachDiscs();
+        File.WriteAllText(path, CutterProjectFile.Serialize(project));
     }
 
     [Fact]
@@ -195,7 +236,7 @@ public sealed class CutExportCommandTests : IDisposable
     [Theory]
     [InlineData("--overwrite needs -o/--output.", "cut", "{source}", "--overwrite")]
     [InlineData("--overwrite needs -o/--output.", "copy-range", "{source}", "--overwrite")]
-    [InlineData("--overwrite needs -o/--output or --queue.", "export", "{project}", "--overwrite")]
+    [InlineData("--overwrite needs -o/--output, --queue, --separate or --by-name.", "export", "{project}", "--overwrite")]
     [InlineData("--overwrite only applies to -o/--output.", "remux", "-i", "{source}", "--overwrite")]
     public async Task OverwriteWithoutAnOutputIsRejected(string message, params string[] args)
     {
@@ -312,7 +353,8 @@ public sealed class CutExportCommandTests : IDisposable
         Assert.Equal("existing", File.ReadAllText(nested));
 
         File.Delete(nested);
-        var done = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue");
+        // 合成素材只在开头有节目表，第 2 项原样导出才能与源字节对比。
+        var done = await RunAsync(ExitCodes.Success, "export", projectPath, "--queue", "--missing-tables", "keep");
         var source = File.ReadAllBytes(Source);
         Assert.Equal(source.AsSpan(0, 188 * 20).ToArray(), File.ReadAllBytes(Output("a.ts")));
         Assert.Equal(source.AsSpan(188 * 20, 188 * 20).ToArray(), File.ReadAllBytes(nested));

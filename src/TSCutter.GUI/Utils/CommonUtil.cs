@@ -22,7 +22,7 @@ public static partial class CommonUtil
     {
         var timeSpan = TimeSpan.FromSeconds(seconds);
         var ch = forFile ? '.' : ':';
-        return $"{timeSpan.Hours:D2}{ch}{timeSpan.Minutes:D2}{ch}{timeSpan.Seconds:D2}.{timeSpan.Milliseconds:D3}";
+        return $"{(int)timeSpan.TotalHours:D2}{ch}{timeSpan.Minutes:D2}{ch}{timeSpan.Seconds:D2}.{timeSpan.Milliseconds:D3}";
     }
 
     public static bool TryParseFormattedTime(string input, out double seconds)

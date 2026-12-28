@@ -1,10 +1,5 @@
-using System;
 using System.Globalization;
-using System.IO;
-using System.Linq;
 using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -89,17 +84,16 @@ public sealed class PlaybackBenchmarkWindowTests
                 var unsupported = new PreviewAudioTrackOption(new(1, 1, null), "AV3A", false);
                 var firstAudio = new PreviewAudioTrackOption(new(2, 2, null), "AAC");
                 var secondAudio = new PreviewAudioTrackOption(new(3, 3, null), "AC3");
-                typeof(MainWindowViewModel).GetMethod("SetPlaybackTrackChoices", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, [new[] { unsupported, firstAudio, secondAudio }]);
-                Assert.Same(firstAudio, main.SelectedPreviewAudioTrack);
-                main.SelectedPreviewAudioTrack = unsupported;
-                Assert.Same(firstAudio, main.SelectedPreviewAudioTrack);
+                main.Playback.SetAudioTracks([unsupported, firstAudio, secondAudio]);
+                Assert.Same(firstAudio, main.Playback.SelectedAudioTrack);
+                main.Playback.SelectedAudioTrack = unsupported;
+                Assert.Same(firstAudio, main.Playback.SelectedAudioTrack);
                 var audioPicker = mainWindow.FindControl<ComboBox>("PreviewAudioPicker")!;
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(3, audioPicker.Items.Count);
                 Assert.False(((ComboBoxItem)audioPicker.Items[0]!).IsEnabled);
                 audioPicker.SelectedValue = secondAudio;
-                Assert.Same(secondAudio, main.SelectedPreviewAudioTrack);
+                Assert.Same(secondAudio, main.Playback.SelectedAudioTrack);
                 var tools = mainWindow.FindControl<Classic.CommonControls.ToolBarButton>("CurrentFileToolsButton")!;
                 tools.Flyout!.ShowAt(tools);
                 Dispatcher.UIThread.RunJobs();

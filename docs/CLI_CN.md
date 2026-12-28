@@ -22,7 +22,8 @@
 | `repair` | 参考源用位置参数，每个辅助源用 `--donor` | 按顺序列出参考源及已给出的辅助源 | `--analyze-only` 分析或 `-o` 写出，两者都至少需要一个辅助源 |
 | `timeline` | 一个 TS，位置参数 | 包结构和节目 | `--analyze-only` 分析或 `-o` 写出 |
 | `cut` | 一个 TS、M2TS 或可转封装的其他媒体文件（例如 MP4 或 MKV），位置参数 | TS 的节目，或其他文件的轨道 | `--range` 或 `--points`，`-o` |
-| `export` | `.tscut` 工程，位置参数 | 工程文件中的来源、模式、片段与队列 | `-o` 或 `--queue` |
+| `export` | `.tscut` 工程，位置参数 | 工程文件中的来源、模式、片段与队列，并列出时间线上的每个片段 | `-o`；`--separate` 或 `--by-name` 加 `--output-dir`；或 `--queue` |
+| `project` | `.tscut` 工程，位置参数 | 与只给工程的 `export` 相同 | 只输出报告 |
 | `remux` | 每个来源都用 `-i` | 来源与轨道；给了 `--track` 或逐轨设置时另列映射 | `-o` |
 | `mcp` | 无 | 不适用：作为 MCP 服务运行，等待客户端请求 | 由客户端调用工具写出剪辑点文件、工程或导出视频 |
 
@@ -38,7 +39,7 @@ CLI 构件由 GitHub Actions 的 `Build and Release` workflow 生成。试用时
 
 终端和重定向输出均默认使用本地化文本。使用 `--format json` 获取 JSON，也可用 `--format text` 显式选择文本。各语言使用相同的命令名、选项和退出码。诊断和进度写入标准错误。参数错误时输出诊断和应运行的帮助命令（例如 `tscutter cut --help`），选项或命令名拼错时附上最接近的名称。帮助在终端中按窗口宽度折行，重定向时每段写成一行。`tscutter --version` 输出版本号。
 
-在终端中运行较长的操作时，标准错误上会显示进度条，包含当前阶段、百分比、已用时间和预计剩余时间；同一行原地刷新，每秒最多约十次，并按窗口宽度截断。标准错误被重定向时不显示进度条。错误、警告、结果标题和检测结论会着色。`--color auto`（默认）只在输出到终端时着色，设置了 `NO_COLOR` 或 `TERM` 为 `dumb` 时不着色；`--color always` 在重定向时也保留颜色，`--color never` 关闭颜色。JSON 输出始终不着色。
+在终端中运行较长的操作时，标准错误上会显示进度条，包含当前阶段、百分比、已用时间和预计剩余时间。片段开始前读取更早的字幕超过约半秒时，进度会暂停，并在剩余时间的位置说明原因。同一行原地刷新，每秒最多约十次，并按窗口宽度截断。标准错误被重定向时不显示进度条。错误、警告、结果标题和检测结论会着色。`--color auto`（默认）只在输出到终端时着色，设置了 `NO_COLOR` 或 `TERM` 为 `dumb` 时不着色；`--color always` 在重定向时也保留颜色，`--color never` 关闭颜色。JSON 输出始终不着色。
 
 `--progress` 选择进度的输出方式，便于调用 CLI 的程序跟踪进度：
 
@@ -243,6 +244,9 @@ tscutter filter recording.ts -o selected.ts --keep-pid 0x0100 --no-service-info
 
 ```
 tscutter edit recording.ts
+tscutter edit recording.ts --detect-codecs --format json
+tscutter edit recording.ts --fix-codecs -o fixed.ts
+tscutter edit recording.ts --codec 0x01F6=ac3 --codec 0x01F7=av3a -o corrected.ts
 tscutter edit recording.ts --map-pid 0x0101=0x0201 --language 0x0101=eng -o edited.ts
 tscutter edit edited.ts
 tscutter check edited.ts
@@ -257,8 +261,15 @@ tscutter check edited.ts
 | `--map-program N=N` | 修改原节目号。 |
 | `--service-name N=名称`、`--provider-name N=名称` | 按原节目号设置服务信息。名称含空格时用引号包住整个值，只按第一个等号分割。 |
 | `--language PID=代码` | 设置三字母语言代码。 |
+| `--detect-codecs` | 比较节目表声明和实际编码。单独使用时只输出检测报告。 |
+| `--codec PID=名称` | 修改指定原始 PID 的编码声明，可重复使用。 |
+| `--fix-codecs` | 自动修正保留轨道中确认的声明错误。同一 PID 优先采用 `--codec` 指定的编码。 |
 | `--transfer PID=名称` | 改写 HEVC 已有色彩描述中的传输特性：`bt709`、`bt601`、`srgb`、`pq` 或 `hlg`。改写后参数集长度须保持不变。 |
 | `--drop-program N`、`--drop-pid PID` | 删除节目或基本流。如果删除的轨道承载保留节目的 PCR，仍保留所需时钟。 |
+
+编码名称可选 `mpeg1video`、`mpeg2video`、`mpeg4video`、`h264`、`hevc`、`cavs`、`avs2`、`avs3`、`mpeg1audio`、`mpeg2audio`、`aac` (ADTS)、`aac_latm`、`ac3`、`eac3`、`dts`、`av3a`、`dvb_subtitle`、`dvb_teletext`。
+
+检测使用 FFmpeg 9，从开头最多采样 20 MiB，结果只代表采样范围。修改编码声明直接复制压缩数据。手动指定编码通常无需 FFmpeg，缺少字幕或图文电视页号时会探测对应轨道。自动修正跳过无法确认、编码冲突或缺少页号的轨道。加扰轨道可查看检测状态，写出前须用 `--drop-pid` 排除。
 
 例如，同时指定 `--map-program 101=201` 和 `--service-name "101=News HD"` 时，改号和改名都作用于原节目 101。等号后留空可清除名称或语言。DVB 字幕和图文电视的必填语言字段清除后写为 `und`。编辑共用的基本流 PID 时，改动应用于所有引用它的保留节目。保留的节目须各自使用不同的原 PMT PID。
 
@@ -310,6 +321,8 @@ tscutter check fixed.ts
 - 能否修复；
 - 是否影响流时间戳（`timestamps=yes`）。
 
+时间是修正后时间线上的位置。录制中途换到另一台服务器时，时钟可能来回跳变多次；只要后来回到原来的时间线，中间各段都会接回去。超过 10 秒的向前跳变如果没有再回来，可能是录像缺了内容，不作修正，在报告末尾另外列出。
+
 `--analyze-only` 不创建文件，没有问题的文件同样算成功。
 
 加 `-o` 时修复 PCR，并与桌面端时间轴修复一样，在问题影响流时间戳时同步修正相应的 PTS/DTS。`--pcr-only` 只修复 PCR，不改 PTS/DTS。例如 PCR 和 PTS/DTS 在某处一起倒退 5 秒并一直保持时，默认输出把该处之后的 PCR 和 PTS/DTS 都后移 5 秒，之前的内容不变；加 `--pcr-only` 时只移动 PCR，`check` 仍会报告 PTS/DTS 倒退。
@@ -342,20 +355,24 @@ tscutter cut recording.ts -o no-ads.mkv --range 10:20 --range 35:40 --remove --f
 | 默认（关键帧） | 第 60–119 帧 |
 | `--frame-accurate` | 第 75–134 帧 |
 
-TS 来源可写成包长相同的 TS（188 字节包为 `.ts`，192 字节包为 `.m2ts`），也可写成 `.mkv` 或 `.mp4`。关键帧剪辑和帧精确剪辑都将剪出的 TS 直接送入 MKV 或 MP4 封装器，包括多段合并、删除后保留的区间、`--program` 和 `--exclude-pid`。排除的轨道在建立输出轨道时按 TS PID 去掉，结果与先剪成 TS 再封装该文件相同。音轨重建（`--dolby-e`、`--merge-stereo`）在剪出的 TS 送往封装器的途中完成，生成的轨道、PID 和 FLAC 文件与写成 TS 时相同。输出 MP4 时，封装器从实际剪出数据的有界包前缀恢复保留音轨中缺失的 AV3A 配置，再按原顺序写出这些包。如果配置尚未恢复、前缀已达到包数或字节数上限，命令会把选中的片段（已去掉排除的 PID）写入私有中间 TS，单独读取所需音轨，再从该片段开头封装；直通时已开始写的 FLAC 文件会撤回后重新生成。成功、失败或取消时回收仍属于本任务的中间文件。帧精确剪辑需要修正视频 DTS 时，无法同时重建音轨，命令会在写出前报错。TS 工程的时间线导出沿用同样的规则。MP4、MKV 来源写成 `.mkv` 或 `.mp4`。
+TS 来源可写成包长相同的 TS（188 字节包为 `.ts`，也可用 `.tp` 或 `.trp`；192 字节包为 `.m2ts`），也可写成 `.mkv` 或 `.mp4`。MP4、MOV、MKV、WebM、AVI、FLV 等其他来源写成 `.mp4`、`.mov`、`.m4v`、`.mkv` 或 `.webm`，目标容器须能放下来源的轨道；也可以写成 `.ts`（188 字节包），此时 TS 放不下的轨道（文字字幕、PGS 字幕、封面、附件、FLAC 和 PCM 音轨等）不输出，并在标准错误列出，视频为 AV1、VP9、VC-1 或 ProRes 时报错。这些来源不能写成 `.m2ts`。关键帧剪辑和帧精确剪辑都将剪出的 TS 直接送入 MKV 或 MP4 封装器，包括多段合并、删除后保留的区间、`--program` 和 `--exclude-pid`。排除的轨道在建立输出轨道时按 TS PID 去掉。除关键帧剪辑的多段合并外，结果与先剪成 TS 再封装该文件相同；多段合并时后面各段会提前接上，接缝处的画面不留空档。音轨重建（`--dolby-e`、`--merge-stereo`）在剪出的 TS 送往封装器的途中完成，生成的轨道和 PID 与写成 TS 时相同，FLAC 音轨直接放在 MKV 或 MP4 中。输出 MP4 时，封装器从实际剪出数据的有界包前缀恢复保留音轨中缺失的 AV3A 配置，再按原顺序写出这些包。如果配置尚未恢复、前缀已达到包数或字节数上限，命令会在内存中另外生成一遍同样的片段来查找配置，找到后立即停止，原来的片段继续封装。整个过程都不写中间 TS。帧精确剪辑需要修正视频 DTS 时，无法同时重建音轨，命令会在写出前报错。TS 工程的时间线导出沿用同样的规则。MP4、MKV 等来源的工程按上面这些来源的规则写出，包括 `.ts`。
 
-与桌面端导出设置一样，可以去掉轨道或移动音频：
+与桌面端导出设置一样，可以去掉轨道、设置音轨和字幕的语言或移动音频：
 
 ```
 tscutter probe recording.ts
 tscutter cut recording.ts -o clip.ts --range 10:20 --exclude-pid 0x0102 --exclude-pid 0x0103
+tscutter cut recording.ts -o clip.ts --range 10:20 --audio-language 0x0101=yue
+tscutter cut recording.ts -o clip.ts --range 10:20 --subtitle-language 0x0104=chi
 tscutter cut recording.ts -o clip.mkv --range 10:20 --audio-delay-ms 120
 ```
 
 - `--exclude-pid PID`（仅 TS 和 M2TS 来源，可重复，十进制或 `0x` 十六进制）不输出该轨道（默认的 `tscutter probe` 列出每条轨道的 TS PID）：去掉它的包和 PMT 中的条目；它承载节目的 PCR 时，PCR 保留在不带负载的包中。PID 须是输入开头节目表中列出的轨道，指定 `--program` 时须属于该节目；所剪的视频始终输出。同一 PID 给出多次（包括十进制和十六进制两种写法）只算一次。MP4、MKV 来源请用 `tscutter remux --track` 选择轨道。
+- `--audio-language 轨道=代码`（可重复）为该音轨写入三字母语言代码，例如 `0x0101=yue`，与桌面端导出设置中的轨道语言相同。TS 和 M2TS 来源的轨道写 PID（十进制或 `0x` 十六进制），MP4、MKV 等其他来源写流序号，`tscutter probe` 都会列出。只改变语言标记，声音原样复制，没有列出的音轨保持原来的语言。该轨道须是输入中的音轨，不能同时出现在 `--exclude-pid` 中；`--dolby-e`、`--merge-stereo` 生成的新音轨在它们自己的输出中写语言。
+- `--subtitle-language 轨道=代码`（可重复）为该字幕轨写入语言，写法和规则与 `--audio-language` 相同，字幕数据原样复制。一条 DVB 字幕或图文电视轨道可以按页包含多种语言，这样的轨道不能改成一种，指定时报错。
 - `--audio-delay-ms N`（-5000 到 5000，正数表示声音推后）移动音频时间戳，视频不变。TS 来源移动所剪视频所属节目的音频（指定 `--program` 时为该节目）；多节目输入无法确定是哪个节目时，要求用 `--program` 指定。
 
-两者都适用于关键帧和帧精确剪辑、`--points` 以及各种输出格式。结果中另列 `excluded-pids`、`audio-delay-ms`，TS 来源还列出 `audio-delay-program`。
+这些选项都适用于关键帧和帧精确剪辑、`--points` 以及各种输出格式。结果中另列 `excluded-pids`、`audio-languages`、`subtitle-languages`、`audio-delay-ms`，TS 来源还列出 `audio-delay-program`。
 
 与桌面端导出一样，剪辑时可以转码杜比 E，或把三条立体声音轨合并为 5.1（仅 TS 和 M2TS 来源）：
 
@@ -385,7 +402,7 @@ tscutter cut recording.ts -o clip.ts --range 10:20 --merge-stereo auto --merge-o
 
 输出写作 `编码[,布局][,码率][,语言]`：编码为 `ac3`、`eac3`、`aac`、`flac` 或 `pcm`，其余各项顺序不限。布局为 `original`、`stereo`（来源多于两个声道时）或 `mono`（`pcm` 不可用）。有损编码最多 5.1，7.1 声道组会下混。码率须是桌面端为该编码与输出声道数提供的选项，例如立体声 AC-3 为 128 到 320 kbps；FLAC 与 PCM 不接受码率。省略的项保持原声道布局、默认码率与来源音轨的语言。不适用于来源的输出会被拒绝，并列出可选的布局或码率。与保留的来源并存的新音轨使用新的 PID。
 
-FLAC 按最终目标的基本文件名另存到同一目录，例如 `clip.mkv` 对应 `clip.51.flac`。按需使用声道组、PID 和序号区分各路。文本摘要逐个列出 FLAC 文件路径，JSON 在 `output_flac` 数组中列出。仅选择 FLAC 且不保留来源音轨时，主文件可能只有视频。PCM 以 SMPTE 302M 写入 TS 或 M2TS。输出 MKV 或 MP4 时，请选择目标容器支持的编码，例如 AC-3 或 AAC。
+输出 MKV 或 MP4 时，FLAC 作为音轨直接放在文件中。TS 放不下 FLAC，输出 TS 时按最终目标的基本文件名另存到同一目录，例如 `clip.ts` 对应 `clip.51.flac`，按需使用声道组、PID 和序号区分各路。文本摘要逐个列出 FLAC 文件路径，JSON 在 `output_flac` 数组中列出。仅选择 FLAC 且不保留来源音轨时，TS 中可能只有视频。PCM 以 SMPTE 302M 写入 TS 或 M2TS。输出 MKV 或 MP4 时，请选择目标容器支持的编码，例如 AC-3 或 AAC。
 
 这些音轨不能同时出现在 `--exclude-pid` 中，指定 `--program` 时须属于该节目。结果中另列 `dolby-e-pids`、`merge-stereo` 和 `merge-verified`，并按同样的写法逐路列出实际写出的 `dolby-e-output`（`PID:声道组=输出`）或 `merge-output`，以及保留的杜比 E 轨 `dolby-e-keep` 和 `merge-keep`。导出的范围或节目中没有这些音轨时，照常写出文件，并在标准错误中说明没有转码或合并。
 
@@ -396,13 +413,16 @@ FLAC 按最终目标的基本文件名另存到同一目录，例如 `clip.mkv` 
 
 后两项可能改变码率，依赖恒定码率的设备或流程可能不兼容。输出 MKV 或 MP4 时给出其中任一项，或输出 M2TS 时给出 `--remove-stuffing-packets`，都是参数错误。`export -o` 用法相同；`export --queue` 只对写出 TS 或 M2TS 的项目应用。结果中的 `output_processing` 列出实际采用的处理。
 
-写出 TS 或 M2TS 之前，`cut` 和 `export` 与桌面端导出相同，检查片段起点附近有没有完整的节目表（PAT/PMT）。缺少时会在切点附近查找节目表，再按 `--missing-tables` 处理，可选项与桌面端提示相同：
-- `keep`（默认）原样导出，在标准错误上说明，并给出这份素材可用的处理方式。
+写出 TS 或 M2TS 之前，`cut` 和 `export` 与桌面端导出相同，检查片段起点附近有没有完整的节目表（PAT/PMT）。缺少时会在切点附近查找节目表，再按 `--missing-tables` 处理。关键帧单段导出的开头约 2.5 MB 内有完整节目表时，不论这个选项怎样设置都逐字节复制；超过时，如果关键帧前面紧挨着一组完整的节目表，就从那组节目表开始复制，同样逐字节无损，不算缺少。
+- `auto`（默认）自动选择：这份素材能补充时按 `supplement` 处理，否则按 `current-program` 处理，都不行时原样导出；在标准错误上说明采用了哪种方式。
+- `keep` 原样导出，缺少时在标准错误上说明，并给出这份素材可用的处理方式。
 - `supplement` 把切点附近找到的 PAT/PMT 补充到输出开头，需要切点附近列出的每个节目都有完整的节目表。
 - `current-program` 只写出所剪视频所在的节目并重建其节目表，其他节目不保留，需要该节目有完整的映射信息。
 - `stop` 不写出，退出码 3。
 
-以上都不重新编码。所选方式在这份素材上不可用时，报告原因且不写出（退出码 3）。`export --queue` 对所有缺少节目表的项目采用同一种方式，其中任何一项不能这样处理时一项都不写。与桌面端批量导出相同，检查时读取出错的项目跳过检查并给出提示，其错误在导出时报告。只导出一个节目的剪辑（如 `cut --program`）本就写出该节目的节目表，不做检查。输出 MKV 或 MP4 时给出 `keep` 以外的 `--missing-tables` 是参数错误。
+智能剪辑、多段合并、调整音频延迟等本来就要改写数据的导出，节目表离开头超过约 1 MB 时也会在开头补上一份，不另外提示；指定 `keep` 时不补。
+
+以上都不重新编码。所选方式在这份素材上不可用时，报告原因且不写出（退出码 3）。`export --queue` 对所有缺少节目表的项目采用指定的同一种方式，其中任何一项不能这样处理时一项都不写；`auto` 时每项各自采用可用的方式。与桌面端批量导出相同，检查时读取出错的项目跳过检查并给出提示，其错误在导出时报告。只导出一个节目的剪辑（如 `cut --program`）本就写出该节目的节目表，不做检查。TS 来源输出 MKV 或 MP4 时，缺少的节目表能在切点附近找到就自动补上，使封装时能识别全部轨道；输出文件不含节目表，因此不提示，此时给出 `auto`、`keep` 以外的 `--missing-tables` 是参数错误。
 
 删除广告有三种方式：
 
@@ -420,11 +440,26 @@ FLAC 按最终目标的基本文件名另存到同一目录，例如 `clip.mkv` 
 ```
 tscutter export highlights.tscut -o highlights.ts
 tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
+tscutter project night.tscut
+tscutter export night.tscut -o 第3集.ts --name 第3集
+tscutter export night.tscut --by-name --output-dir episodes
+tscutter export night.tscut --by-name --clip all --output-dir episodes
+tscutter export editing.tscut --separate --clip 1-4 --output-dir clips
 tscutter export editing.tscut --queue
 tscutter export editing.tscut --queue --output-dir exports
 ```
 
-`-o` 把时间线上选中的片段写成一个文件，与桌面端合并导出相同：按素材中的位置排列，重叠或相接的片段只写一次。它采用工程的保留或删除模式、剪辑方式，以及保存的设置：节目、预览轨、只输出该节目、重封装设置、音频延迟（仅在启用时）和排除的 PID。工程中保存的杜比 E 解码和声道合并使用同一套共用代码。工程无法生成的输出扩展名是参数错误。
+`-o` 把时间线上勾选的片段写成一个文件，与桌面端合并导出相同：按素材中的位置排列，重叠或相接的片段只写一次。它采用工程的保留或删除模式、剪辑方式，以及保存的设置：节目、预览轨、只输出该节目、重封装设置、音频延迟（仅在启用时）和排除的 PID。工程中保存的杜比 E 解码和声道合并使用同一套共用代码。工程无法生成的输出扩展名是参数错误。TS 工程在桌面端把导出格式换成 MP4 或 MKV 时，按该格式导出会自动排除它无法保留的轨道并列出，与桌面端相同；用 `-o` 改为另一种格式时仍要求保留全部轨道，放不下时报错。
+
+`tscutter project` 只查看工程、不导出，与只给工程的 `export` 相同：显示来源、模式、剪辑精度、保存的音频延迟、合并条目和队列，以及时间线上每个片段的序号、名称、起止时间、备注、是否勾选和边界是否待核对。
+
+`-o`、`--separate` 和 `--by-name` 默认都使用工程中勾选的片段，与桌面端相同。`--clip` 按 `project` 列出的序号选择片段（`3`、`1,3` 或 `2-5`），`--clip all` 选择全部片段，`--name` 选择所有同名的片段；两者都可重复指定，符合任意一个条件的片段都会导出。它们取代工程保存的选择，所以工程中没勾选的片段也可以导出。旧版本保存的工程中选中的片段不超过一个时，全部视为勾选，与桌面端打开时相同。删除模式下它们选择哪些删除区间生效。
+
+以下两个选项把多个文件写到 `--output-dir` 指定的文件夹，只用于保留片段的工程：
+- `--separate` 每个片段写一个文件，文件名与桌面端每个片段导出一个文件时相同：来源文件名加片段的起止时间。
+- `--by-name` 把同名的片段合并为一个以名称命名的文件。录像中每一集的片段起相同的名称（如“第3集”）时，就是每集导出一个文件。没有名称的片段各写一个文件，命名与 `--separate` 相同。各文件按每组第一个片段在素材中的位置依次写出。
+
+格式随工程：TS 或 M2TS 来源使用桌面端导出设置中选择的格式，没有更改时与来源相同，`.tp`、`.trp` 来源写成同样扩展名的文件；重封装工程用保存的容器；没有保存容器的其他工程保持来源的格式，例如 MOV 来源写成 `.mov`，来源的轨道只有 MP4 或 MKV 放得下时改用 MP4 或 MKV。在桌面端导出设置中为音轨和字幕轨选择的语言同样写入输出，导出队列的各项也一样。同一次导出中重名的文件加 `_2`、`_3` 等后缀。与 `--queue` 相同，写出任何文件前检查全部目标，已存在的文件须加 `--overwrite`，某个文件失败时已写出的文件保留。摘要列出每个文件，JSON 报告还给出每个文件中的片段。
 
 `--queue` 按保存的顺序执行导出队列，各项之间不排序也不合并。只有队列的工程也可以导出。每一项使用保存时的快照（来源、切点、节目、设置和目标），所以删除模式工程的队列不会被再取反一次。默认写到各项保存的路径；`--output-dir` 把每一项写进该文件夹，保留各自的文件名。
 
@@ -438,7 +473,9 @@ tscutter export editing.tscut --queue --output-dir exports
 
 与工程一起移动的来源按文件名在工程所在文件夹中查找，且必须与保存的指纹一致。
 
-光盘、远程工作区和需要交互确认的步骤仍只在桌面端提供。对普通本地文件，命令行不询问而按以下方式处理：
+来源为 DVD 或蓝光的工程（镜像或光盘文件夹）同样可以查看和导出，`-o` 的扩展名须与工程保存的输出格式相同。其他命令不直接读取光盘，请先在桌面端打开标题并保存工程。
+
+远程工作区和需要交互确认的步骤仍只在桌面端提供。命令行不询问而按以下方式处理：
 - 帧精确来源需要时间戳规范化时，自动规范化并在标准错误中说明。
 - 标记为需复核边界的片段照常导出，并在标准错误中报告数量。
 - 切口附近缺少节目表时给出警告。
@@ -469,7 +506,7 @@ tscutter remux -i main.mkv -i commentary.m4a -i captions.srt --track 0:0 --track
 
 读取任何来源之前，remux 对以下情况报告参数错误（退出码 1）：来源编号没有给出、多个来源时只写了流索引、同一轨道选择两次、设置的轨道不在映射中、同一轨道的同一设置给出两次。读取来源后，还会拒绝不存在或不可选择的轨道。每次运行每个来源只读取一次，列表、映射和写出都使用这次读取的结果。
 
-默认要求选中的每条轨道都能原样复制到目标容器。加上 `--convert-subtitles` 后，目标容器要求转换时可以转换引擎支持的文字字幕：SRT（SubRip）写入 MKV 时保留 SubRip，写入 MP4 时转换成 `mov_text`。若选中目标容器无法写入的轨道，例如输出 MP4 时选中了 PGS 图形字幕，命令会在创建输出前返回退出码 3。只检查选中的轨道，因此排除不兼容的字幕即可输出仅含音视频的 MP4。
+默认要求选中的每条轨道都能原样复制到目标容器。加上 `--convert-subtitles` 后，目标容器要求转换时可以转换引擎支持的文字字幕：SRT（SubRip）写入 MKV 时保留 SubRip，写入 MP4 时转换成 `mov_text`。若选中目标容器无法写入的轨道，例如输出 MP4 或 TS 时选中了 PGS 图形字幕，命令会在创建输出前返回退出码 3。只检查选中的轨道，因此排除不兼容的字幕即可输出仅含音视频的 MP4。
 
 输出不能与任何输入相同（包括没有选中轨道的来源）；已有文件只在指定 `--overwrite` 时替换。结果先写入目标旁的临时文件，完成后再发布；失败或取消时只删除本次的临时文件。其他命令使用 TS PID，例如 `extract recording.ts --pid 0x0101=audio.aac`。
 
@@ -483,30 +520,36 @@ claude mcp add tscutter -- tscutter mcp
 
 其他客户端在配置中把命令设为 `tscutter`、参数设为 `mcp`；开发构建需要 FFmpeg 运行库时另加 `--ffmpeg-root`。
 
-服务提供八个工具。工具不保存状态，每次调用按给出的绝对路径打开文件，用完即关闭；定位画面与 `cut`、`snapshot` 相同，按需读取，不扫描整个文件。服务本身不加载 FFmpeg，每次调用在单独的 `tscutter` 子进程中执行：解码器等原生库写出的日志不会进入协议，只在调用失败时附在错误说明中；解码崩溃也只结束这一次调用。
+服务提供十个工具。工具不保存状态，每次调用按给出的绝对路径打开文件，用完即关闭；定位画面与 `cut`、`snapshot` 相同，按需读取，不扫描整个文件。服务本身不加载 FFmpeg，每次调用在单独的 `tscutter` 子进程中执行：解码器等原生库写出的日志不会进入协议，只在调用失败时附在错误说明中；解码崩溃也只结束这一次调用。
 
 | 工具 | 作用 |
 |---|---|
 | `media_info` | 时长、视频格式、剪辑精度（逐帧或关键帧，及原因）、平均关键帧间隔、音轨列表，并注明视频和每条音轨能否解码；TS 录像另附频道名和文件中的 EPG 节目单 |
-| `contact_sheet` | 在一段时间内按张数或按秒数间隔取画面，拼成一张 JPEG 网格图。每格左上角标出序号和时间，文字中列出每一格的时间和 PTS，并标出几乎全黑的画面（节目与插播通常在黑场处交界）。图片不超过 1568×1568 像素、约 120 万像素，即视觉模型不再缩小的尺寸；画面越多格子越小，画面少时格子最宽 960 像素，用于看清小字 |
+| `contact_sheet` | 在一段时间内按张数或按秒数间隔取画面，拼成一张 JPEG 网格图。每格左上角标出序号和时间，文字中列出每一格的时间和 PTS，并标出几乎全黑的画面（节目与插播通常在黑场处交界）；这些格子会提亮显示，便于区分黑场与暗画面。图片不超过 1568×1568 像素、约 120 万像素，即视觉模型不再缩小的尺寸；画面越多格子越小，画面少时格子最宽 960 像素，用于看清小字 |
 | `frames_around` | 某一时刻前后的连续画面（或关键帧），前后各最多 24 张，用于确定切点 |
-| `black_frames` | 逐帧解码一段时间（最长 30 分钟），列出连续的黑场，以及每段之前最后一帧和之后第一帧有内容的画面，作为候选边界；不返回图片 |
+| `black_frames` | 逐帧解码一段时间（最长 30 分钟），列出连续的黑场，注明其中有多少帧隐约看得到画面，以及每段之前最后一帧和之后第一帧有内容的画面，作为候选边界；不返回图片 |
 | `audio_waveform` | 一条音轨在一段时间内（最长 10 分钟）的电平，画成按分贝刻度的 JPEG 波形图，文字中列出安静片段和没有音频数据的片段 |
 | `write_clip_points` | 把要保留的片段写成剪辑点文件（`.tscutpoints`） |
-| `write_project` | 把要保留的片段写成工程（`.tscut`），导出设置取默认值 |
-| `export` | 按剪辑点文件或工程导出一个视频文件，与 `cut --points`、`export` 相同 |
+| `write_project` | 把要保留的片段写成工程（`.tscut`），导出设置取默认值；`audio_delay_ms` 和 `audio_delay_enabled` 把音频延迟的数值和是否启用存入工程；`selected` 为 `false` 的片段留在工程中但不参与导出 |
+| `read_project` | 列出工程的来源、模式、剪辑精度、音频延迟、队列和时间线片段，与 `project` 相同 |
+| `export` | 按剪辑点文件或工程导出，与 `cut --points`、`export` 相同：导出一个视频文件，工程也可以每个片段或每个名称各导出一个文件 |
+| `list_files` | 列出一个文件夹中的子文件夹和文件，以及大小和修改时间 |
 
 运行库没有解码器的视频，桌面端同样打不开：`media_info` 会注明，看画面的工具和写出片段都报告没有解码器。没有解码器的音轨（例如菁彩声 AV3A）画不出波形。
 
 剪辑精度与桌面端载入视频时的判断相同：不能智能剪辑的文件只能在关键帧处剪，`frames_around` 默认只列关键帧，写出时默认按关键帧剪辑。时间是相对所选视频播放起点的秒数，也可写成 `HH:MM:SS.mmm`。工具为每一帧列出秒数和 PTS（视频流时间基下的显示时间戳；`media_info` 给出时间基和首帧的 PTS）。要精确选中列出的某一帧，就把它的 PTS 传回：`frames_around` 用 `pts`，片段用 `start_pts` 和 `end_pts`。按 PTS 查找画面与按时间查找一样，只读取该处附近的一段文件。片段的起点和终点画面都保留，与桌面端的入点、出点相同：起点时间取该时刻或之后的第一帧，终点时间取不晚于该时刻的最后一帧（按截断到毫秒的显示时间比较，照网格图标签或桌面端显示的时间填写即选中那一帧）；关键帧精度时两端都退到不晚于它的关键帧。EPG 与桌面端一样只探测文件中的几处，不读取整个文件；它的时间是电视台的排期，可能与实际节目边界相差几分钟乃至几十分钟，只能说明大致在播什么，所以字段命名为 `epg_start_seconds` 和 `epg_end_seconds`。解码不了的画面（例如录像末尾不完整的一帧）在网格图中画成打叉的格子并在文字中注明，其余格子照常返回；片段的起点或终点落在这样的画面上时，片段照常写出，只是不附该处的缩略图。服务说明要求大模型最后用 `frames_around` 确定每个边界，并传回所选画面的 PTS。`write_clip_points` 和 `write_project` 返回写入的每个片段的名称、实际边界、保留的时长和备注，并附上边界核对图：每个边界一行，片段外两帧、片段内两帧，保留的画面画绿框、剪掉的画红框，每张图最多八行；按关键帧剪辑 TS 时，按画面是否落在剪下的字节内标注。服务说明请大模型逐行查看，边界不对就改正后重新写出。片段里有工具不认识的字段（例如拼错的 `note`）时直接报错并列出片段的全部字段，不会悄悄忽略，以免备注或边界丢失。
 
-`black_frames` 判断黑场的标准与网格图中的黑场标记相同：黑场上叠着的小台标不影响判断，淡入淡出中还看得出内容的画面不算黑场。节目与插播之间的黑场常常只有几帧，按间隔取样会漏掉，所以从范围之前的关键帧起逐帧解码。电影和老剧可能频繁闪黑、每次一两帧，可用 `min_frames` 只列较长的黑场；默认为 1，因为插播交界处的黑场也可能只有几帧。几乎全黑的画面（例如只有一盏小灯的夜景）同样判为黑场，所以较长的一段可能属于节目本身，边界可能在它的任一端；还看得出较多内容的暗场不算黑场，不会列出。`contact_sheet` 的黑场标记按同一标准判断缩小后的格子，临界附近的画面可能标得不同。并非每段黑场都是边界，也并非每个边界都有黑场；服务说明请大模型先用它扫描录像，再用 `frames_around` 逐个确认候选位置。
+`black_frames` 判断黑场的标准与网格图中的黑场标记相同：黑场上叠着的小台标不影响判断，淡入淡出中还看得出内容的画面不算黑场。节目与插播之间的黑场常常只有几帧，按间隔取样会漏掉，所以从范围之前的关键帧起逐帧解码。电影和老剧可能频繁闪黑、每次一两帧，可用 `min_frames` 只列较长的黑场；默认为 1，因为插播交界处的黑场也可能只有几帧。几乎全黑的画面（例如夜景）同样判为黑场，结果中逐段注明是纯黑（plain black），还是有多少帧隐约看得到画面（faint picture）：只有几帧长的一段，或不到一半的帧如此，通常是淡入淡出；较长的一段中大多数或全部都是，则一般是属于节目本身的暗画面，边界可能在它的任一端。只有一盏小灯、其余全黑的画面与带台标的黑场分不开，仍可能注明为纯黑。还看得出较多内容的暗场不算黑场，不会列出。`contact_sheet` 的黑场标记按同一标准判断缩小后的格子，临界附近的画面可能标得不同。并非每段黑场都是边界，也并非每个边界都有黑场；服务说明请大模型先用它扫描录像，再用 `frames_around` 逐个确认候选位置。
 
 `audio_waveform` 只读取一条音轨在所请求时间段的数据，读法与桌面端导航条下方的波形相同：音轨按 `media_info` 列出的顺序编号（视频所属节目中的音轨），承载杜比 E 的音轨按杜比 E 解码，取所有声道组。波形与桌面端一样按分贝刻度画，底部为 -60 dBFS，顶部为 0 dBFS；没有音频数据的列画成灰底。文字中列出最响处、低于 -50 dBFS（可用 `quiet_db` 调整）持续至少 0.2 秒的安静片段，以及没有音频数据的片段，起止时间都在视频时间轴上。剪辑点以画面为准，工具描述中写明波形只作辅助。服务说明中暂不提到它，大模型自行选用时可用。
 
 写出的剪辑点与在桌面端同一画面上标记、导出的相同，写出的工程与在桌面端把这些片段保存成工程相同，所有片段都标为“起止尚未核对”。在桌面端通过 **文件 → 导入剪辑点…** 导入剪辑点或直接打开工程，逐一核对后再导出。大模型给出的边界只是建议，导出前应人工确认。
 
-`export` 工具的参数是剪辑点文件或工程，以及输出路径（扩展名决定格式），没有其他选项：剪辑点文件按 `cut --points` 的默认设置导出，工程按其中保存的设置导出，因此轨道、音频延迟等导出设置可以在桌面端设好后随工程保存。片段尚未核对等告警随结果返回，并附上 `cut` 或 `export` 的 JSON 结果。客户端请求进度时，`contact_sheet`、`frames_around`、`black_frames` 以及 `write_clip_points`、`write_project` 的边界核对图报告画面解码的百分比，`export` 报告当前阶段和百分比，与 `cut`、`export` 使用 `--progress json` 时输出的进度相同。取消调用会停止导出并删除写了一半的文件。不覆盖已有文件，除非调用时要求覆盖。
+`tscutter mcp` 与其他命令一样，能读写当前用户可以访问的任何文件，所以 `list_files` 要给出要列出的文件夹。AI 助手在另一台电脑上时，远程剪辑服务在 `/mcp` 上经 HTTP 提供同样的工具，每个账号使用自己的令牌，只能访问该账号的目录，见使用说明的“AI 助手（MCP）”。桌面端运行期间也可以经 HTTP 提供这些工具，供只能连接服务、不能自己启动程序的客户端使用，见使用说明的“本机 AI 助手（MCP 服务）”。
+
+`read_project` 返回与 `tscutter project` 相同的内容，并给出每个片段起止画面的 PTS，可以直接传给 `frames_around` 或 `write_project`；大模型导出前可以先查看已有工程中有哪些片段。录像中有多集时，服务说明请大模型在 `write_project` 中给同一集的所有片段起相同的名称。
+
+`export` 工具的参数是剪辑点文件或工程，以及输出路径（扩展名决定格式）。工程还可以用 `clips` 和 `names` 选择片段，与 `--clip`、`--name` 相同（`clips` 为 `all` 时选择全部片段）；都不指定时导出勾选的片段，并在结果中说明漏下了几个。`mode` 为 `separate` 或 `by_name` 时每个片段或每个名称各写一个文件到输出路径指定的文件夹，与 `--separate`、`--by-name` 相同。一次调用帧精确导出很多文件时，耗时可能超过一些客户端等待工具调用的时间，可以用 `clips` 或 `names` 分成几次调用。`missing_tables` 决定输出 TS 或 M2TS 而片段起点附近缺少完整节目表时怎么处理，取值和默认值与 `--missing-tables` 相同；结果中说明采用了哪种处理。`audio_delay_ms`（-5000 到 5000，正数表示声音推后）移动所剪视频所在节目的音频，与 `cut --audio-delay-ms` 相同。`audio_delay_enabled` 决定是否应用延迟，与桌面端的 **延迟** 勾选框相同：`false` 表示不延迟，`true` 而没有给出 `audio_delay_ms` 时使用工程中保存的数值。只给出 `audio_delay_ms` 即应用它；两者都不给时按工程保存的设置。两者只影响这次导出，工程中启用的延迟没有采用时会在结果中说明。除此之外没有其他选项：剪辑点文件按 `cut --points` 的默认设置导出，工程按其中保存的设置导出，因此轨道等导出设置可以在桌面端设好后随工程保存。片段尚未核对等告警随结果返回，后面附一段简短的 JSON 摘要：输出文件及其字节数、模式、精度、保留的区间和应用的音频延迟；写出多个文件时列出每个文件、字节数和对应的片段序号。客户端请求进度时，`contact_sheet`、`frames_around`、`black_frames` 以及 `write_clip_points`、`write_project` 的边界核对图报告画面解码的百分比，`export` 报告每个文件的写出百分比。取消调用会停止导出并删除写了一半的文件。不覆盖已有文件，除非调用时要求覆盖。
 
 ## JSON 输出
 
@@ -596,7 +639,7 @@ claude mcp add tscutter -- tscutter mcp
 | `streams` | `obj[]` | 媒体流，加扰源使用 TS 节目表 |
 | `streams[].stream_index`, `.pid` | `int?` | FFmpeg 流索引、TS PID |
 | `streams[].type`, `.codec` | `str`, `str?` | 流类型、编码名 |
-| `streams[].language`, `.title` | `str?` | 原始语言和标题元数据 |
+| `streams[].language`, `.title` | `str?` | 原始语言，以及轨道标题：取标题元数据或 MP4 轨道名，MP4 还可取 `SoundHandler` 等封装工具默认值以外的处理器名称 |
 | `streams[].duration`, `.frame_rate` | `num?` | 秒数和每秒帧数 |
 | `streams[].bit_rate`, `.width`, `.height`, `.sample_rate`, `.channels` | `int?` | bit/s、视频像素宽高、采样率（Hz）、音频声道数 |
 | `streams[].channel_layout`, `.objects` | `str?`, `int?` | 音频声道布局，以及菁彩声（AV3A）的对象数 |
@@ -737,15 +780,17 @@ claude mcp add tscutter -- tscutter mcp
 | --- | --- | --- |
 | `verdict` | `str` | 结论（pass、warning、error 或 incomplete） |
 | `packet_size`, `sync_offset`, `packets`, `errors`, `warnings` | `int` | 包布局、检查包数、错误和警告数 |
-| `events` | `obj[]` | 最多 20 条错误或警告 |
+| `events` | `obj[]` | 按检出顺序列出的错误和警告 |
 | `events[].severity`, `.type` | `str` | 级别、小写事件标识 |
+| `events[].seconds` | `num?` | PCR、PTS 或 DTS 倒退、跳变或缺口的时长（秒），多次发生时是第一次的；其他事件为 null |
 | `events[].pid` | `int?` | 所属 PID |
 | `events[].packet`, `.offset`, `.occurrences` | `int` | 起始包序号、字节偏移、发生次数 |
 | `events[].time` | `num?` | 距文件开头的秒数 |
 | `events[].source_time` | `num?` | 源时钟上的秒数 |
 | `events[].time_estimated` | `bool` | 时间取自附近时钟，而非事件自身的时间戳 |
+| `omitted_events` | `int` | 超过 20,000 条后没有列出的条数，通常为 0 |
 
-文本输出以 `时间=hh:mm:ss.mmm` 显示同一个距文件开头的时间，估算时后跟 `*`，无法确定时为 `-`。
+文本输出以 `时间=hh:mm:ss.mmm` 显示同一个距文件开头的时间，估算时后跟 `*`，无法确定时为 `-`。倒退、跳变或缺口的时长写在事件名称后面。结论和错误数写在列表之后；条目很多时可以重定向到文件查看。
 
 ```json
 {
@@ -761,6 +806,7 @@ claude mcp add tscutter -- tscutter mcp
     {
       "severity": "error",
       "type": "invalidpacketheader",
+      "seconds": null,
       "pid": 256,
       "packet": 0,
       "offset": 0,
@@ -769,7 +815,8 @@ claude mcp add tscutter -- tscutter mcp
       "time_estimated": true,
       "occurrences": 1
     }
-  ]
+  ],
+  "omitted_events": 0
 }
 ```
 
@@ -826,18 +873,21 @@ claude mcp add tscutter -- tscutter mcp
 | `tracks[].default`, `.selectable` | `bool` | 默认轨标记、remux 能否选择该轨 |
 | `mode`, `precision` | `str` | keep 或 remove，以及 keyframe 或 frame-accurate |
 | `excluded_pids`, `dolby_e_pids`, `dolby_e_keep` | `int[]` | 排除、转码杜比 E、保留杜比 E 原轨的 PID |
+| `audio_languages[].track`, `.language` | `int`, `str` | 指定了语言的音轨：TS 来源的 PID 或其他来源的流序号，以及语言代码 |
+| `subtitle_languages[].track`, `.language` | `int`, `str` | 指定了语言的字幕轨，写法同上 |
 | `dolby_e_output`, `merge_output` | `obj[]` | 启用的杜比 E 和立体声合并输出配置 |
 | `dolby_e_output[].pid`, `.program` | `int` | 输入 PID、杜比 E 声道组编号 |
 | `dolby_e_output[] / merge_output[].codec`, `.layout`, `.bitrate_kbps`, `.language` | `str`, `str`, `int?`, `str?` | 编码、声道布局、码率（kbps）、语言 |
-| `merge_stereo` | `obj[]?` | 已确定的映射，按前置、中置/低频、环绕排列，含整数 pid 和布尔 swap |
-| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | 映射是否得到确认、各组是否保留原轨 |
+| `merge_output[].program` | `int` | 被合并音轨所在的 TS 节目号 |
+| `merge_stereo` | `obj[]?` | 采用的映射，按前置、中置/低频、环绕排列，含整数 program（TS 节目号）、pid 和布尔 swap；每个合并的节目三项 |
+| `merge_verified`, `merge_keep` | `bool?`, `bool[]` | 映射是否经分析确认（按工程导出时不分析映射，为 null）、各组是否保留原轨 |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | 延迟秒数和应用该延迟的节目号 |
 | `output_processing` | `str[]` | 采用的 TS 输出处理：zero_start_time、remove_null_packets、remove_stuffing_packets |
 | `requested`, `removed`, `kept` | `obj[]` | 请求、删除和保留的区间 |
 | `requested[] / removed[] / kept[].start`, `.end` | `num`, `num?` | 秒区间，延续到文件末尾时终点为 null；`kept` 的终点是成品中的最后一帧 |
 | `requested[] / removed[] / kept[].start_pts`, `.end_pts` | `int?` | 计划可用时的原始 PTS 计数 |
 | `segments` | `int` | 写出的片段数 |
-| `output_flac` | `str[]` | 发布的 FLAC 附属文件绝对路径 |
+| `output_flac` | `str[]` | 发布的 FLAC 附属文件绝对路径；输出 MKV、MP4 时 FLAC 在文件中，此项为空 |
 | `output` | `str` | 发布文件的绝对路径 |
 | `output_bytes` | `int` | 发布文件的字节数 |
 
@@ -848,6 +898,8 @@ claude mcp add tscutter -- tscutter mcp
   "mode": "keep",
   "precision": "keyframe",
   "excluded_pids": [],
+  "audio_languages": [],
+  "subtitle_languages": [],
   "dolby_e_pids": [],
   "dolby_e_output": [],
   "dolby_e_keep": [],
@@ -884,18 +936,25 @@ claude mcp add tscutter -- tscutter mcp
 
 ### export
 
-用 `-o` 导出单项时，还返回 `cut` 写出摘要的字段。
+用 `-o` 导出单项时，还返回 `cut` 写出摘要的字段，列出这次导出从工程中采用的轨道、语言、音轨重建和延迟设置。`project` 返回的字段与只给工程的 `export` 相同。
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
 | `project` | `str` | 工程绝对路径，见工程查看和成功导出结果 |
 | `source`, `source_available` | `str?`, `bool?` | 工程保存的时间轴来源及其可用性 |
-| `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | 工程保存的列表模式、剪辑精度、总片段数和选中片段数 |
+| `saved_audio_delay_seconds`, `saved_audio_delay_enabled` | `num?`, `bool?` | 保存的音频延迟（秒），以及导出时间轴时是否应用 |
+| `disc` | `obj?` | 来源为光盘时的标题：`type`（`dvd` 或 `bluray`）与 `title`（DVD 标题号或蓝光播放列表编号）；`queue[]` 中也有此字段 |
+| `mode`, `precision`, `clips`, `selected_clips` | `str?`, `str?`, `int?`, `int?` | 工程保存的列表模式、剪辑精度、总片段数和勾选的片段数 |
+| `timeline_clips` | `obj[]?` | 查看工程时的时间线片段；没有时间线时为 null |
+| `timeline_clips[].clip`, `.name`, `.notes`, `.start`, `.end` | `int`, `str`, `str`, `num`, `num?` | 从 1 起的序号、名称、备注，以及以秒计的起止时间；片段到文件结尾时终点为 null |
+| `timeline_clips[].start_pts`, `.end_pts` | `int`, `int?` | 保留的第一帧和最后一帧在视频流时间基下的 PTS；片段到文件结尾时终点为 null |
+| `timeline_clips[].selected`, `.needs_review` | `bool`, `bool` | 是否在工程中勾选，以及边界是否尚未在桌面端核对 |
 | `queue` | `obj[]` | 查看工程时的保存队列 |
 | `queue[].queue_item`, `.output`, `.source`, `.source_available`, `.frame_accurate` | `int`, `str`, `str`, `bool`, `bool` | 从 1 起的序号、输出、来源、来源是否可用和帧精确标记 |
-| `items` | `obj[]` | 队列执行结果，含中途失败时的结果 |
+| `items` | `obj[]` | `--queue`、`--separate` 或 `--by-name` 的执行结果，含某个文件失败时的结果 |
 | `items[].index`, `.state`, `.output` | `int`, `str`, `str` | 从 1 起的序号、done/failed/skipped 状态和目标绝对路径 |
 | `items[].output_processing` | `str[]` | 该项采用的 TS 输出处理，名称与 `cut` 相同 |
+| `items[].clips` | `int[]` | 使用 `--separate` 或 `--by-name` 时，该文件中片段的序号；全部文件都写出时给出 |
 
 ```json
 {
@@ -1116,6 +1175,7 @@ claude mcp add tscutter -- tscutter mcp
 | `programs[].pcr_pid` | `int?` | PCR PID |
 | `programs[].video_pids`, `.audio_pids` | `int[]` | 当前 PMT 的视频和音频 PID |
 | `segments`, `rewritten_continuity` | `int` | 已写出片段数和改写的连续计数 |
+| `rewritten_video_headers` | `int` | 为接续画面编号而改写的视频切片头数；没有接缝需要改写时为 0 |
 | `video_pid`, `program` | `int?` | 合并基准视频 PID、所选节目 |
 | `audio_delay_seconds`, `audio_delay_program` | `num?`, `int?` | 延迟秒数和延迟所选节目 |
 | `audio_delay_all_programs`, `audio_delay_pids` | `bool`, `int[]` | 延迟是否应用于全部节目、受影响音轨的 PID |
@@ -1132,6 +1192,7 @@ claude mcp add tscutter -- tscutter mcp
   "rewritten_pcr": 50,
   "rewritten_timestamps": 120,
   "rewritten_continuity": 70,
+  "rewritten_video_headers": 0,
   "video_pid": 256,
   "program": 1,
   "audio_delay_seconds": 0.12,
@@ -1155,6 +1216,8 @@ claude mcp add tscutter -- tscutter mcp
 | `output_mode` | `str` | compact 或 preserve-packet-count |
 | `packets_written` | `int` | 已写出包数 |
 | `program_map`, `pid_map` | `obj[]` | 变更的节目号和 PID，含整数 source 和 target |
+| `codecs` | `obj[]` | 检测或修改的轨道，含原始 `program`、`pid`、原声明 `declared`、检测编码 `detected`、MPEG 音频层级 `layer` 和指定的输出声明 `output_codec`。未修改时 `output_codec` 为 null。 |
+| `codecs[].status` | `str` | `match`、`mismatch`、`unknown`、`no_payload`、`conflict`、`scrambled`、`missing_page` 或 `not_checked`，表示修改前的检测状态 |
 | `transfer` | `obj[]` | 变更的传输特性，含整数 pid 和字符串 transfer |
 | `output` | `str` | 目标绝对路径 |
 
@@ -1244,6 +1307,9 @@ claude mcp add tscutter -- tscutter mcp
 | `events[].start`, `.end`, `.correction` | `num` | 区间与校正量（秒） |
 | `events[].start_packet`, `.end_packet` | `int`, `int?` | 包区间，延续到文件末尾时终点为 null |
 | `events[].repairable`, `.timestamps` | `bool` | 是否可修复、是否影响 PTS/DTS |
+| `kept_gaps` | `obj[]` | 没有修正的向前跳变（超过 10 秒，可能缺少内容） |
+| `kept_gaps[].pcr_pid`, `.packet` | `int` | PCR PID 和跳变后的包序号 |
+| `kept_gaps[].time`, `.gap` | `num` | 跳变后的时间位置与向前跳过的时长（秒） |
 | `mode` | `str` | pcr-only 或 pcr-and-timestamps |
 | `repaired_issues`, `remaining_pcr_errors`, `remaining_pcr_warnings` | `int` | 已修问题数和剩余 PCR 错误、警告数 |
 | `rewritten_pcr`, `rewritten_timestamps` | `int` | 改写的 PCR 和 PTS/DTS 数量 |
@@ -1269,6 +1335,7 @@ claude mcp add tscutter -- tscutter mcp
       "repairable": true,
       "timestamps": true
     }
-  ]
+  ],
+  "kept_gaps": []
 }
 ```

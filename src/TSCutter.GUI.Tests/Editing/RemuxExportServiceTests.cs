@@ -1,9 +1,14 @@
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
 using Xunit;
+using TSCutter.Core.Media;
+using TSCutter.FFmpeg.Editing.AudioRebuild;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
+using TSCutter.GUI.Services.Preview;
 using TSCutter.GUI.Services.TransportStream.Analysis;
+using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels.Editing;
 
@@ -32,7 +37,11 @@ public sealed class RemuxExportServiceTests
     [Theory]
     [InlineData("mp4", true)]
     [InlineData("mkv", true)]
-    [InlineData("ts", false)]
+    [InlineData("mov", true)]
+    [InlineData("m4v", true)]
+    [InlineData("webm", true)]
+    [InlineData("ts", true)]
+    [InlineData("m2ts", false)]
     public void SettingsRejectUnsupportedContainersAndDuplicateTracks(string container, bool expected)
     {
         var settings = Settings(container, 0, 1);
@@ -54,6 +63,241 @@ public sealed class RemuxExportServiceTests
         Assert.StartsWith("sample aspect ratio", RemuxExportService.StreamMismatch(&first, &other, compareMetadata: false));
     }
 
+    [NativeMediaTheory]
+    [InlineData(true, 6, 0UL, 6, 0x60FUL, true)]
+    [InlineData(true, 6, 0x60FUL, 6, 0UL, true)]
+    [InlineData(true, 6, 0x3FUL, 6, 0x60FUL, false)]
+    [InlineData(true, 2, 0UL, 6, 0x60FUL, false)]
+    [InlineData(false, 6, 0UL, 6, 0x60FUL, false)]
+    public unsafe void UnknownChannelLayoutIsCompatibleOnlyWithinTheSameTrack(bool sameTrack, int firstChannels, ulong firstMask,
+        int otherChannels, ulong otherMask, bool compatible)
+    {
+        // 掩码为 0 表示只知道声道数、布局未知。
+        AVCodecParameters Parameters(int channels, ulong mask) => new()
+        {
+            codec_type = AVMediaType.AVMEDIA_TYPE_AUDIO, codec_id = AVCodecID.AV_CODEC_ID_AC3, sample_rate = 48000,
+            ch_layout = new AVChannelLayout
+            {
+                order = mask == 0 ? AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC : AVChannelOrder.AV_CHANNEL_ORDER_NATIVE,
+                nb_channels = channels, u = new AVChannelLayout_u { mask = mask }
+            }
+        };
+        var firstParameters = Parameters(firstChannels, firstMask);
+        var otherParameters = Parameters(otherChannels, otherMask);
+        AVStream first = new() { codecpar = &firstParameters };
+        AVStream other = new() { codecpar = &otherParameters };
+        Assert.Equal(compatible, RemuxExportService.StreamMismatch(&first, &other, compareMetadata: false, sameTrack) is null);
+    }
+
+    [NativeMediaTheory]
+    [InlineData(AVCodecID.AV_CODEC_ID_AC3, 2, 0x3UL)]
+    [InlineData(AVCodecID.AV_CODEC_ID_AC3, 3, 0UL)]
+    [InlineData(AVCodecID.AV_CODEC_ID_PCM_S16LE, 6, 0x3FUL)]
+    public unsafe void DefaultChannelLayoutIsNotGuessedForSelfDescribingAudio(AVCodecID codec, int channels, ulong expectedMask)
+    {
+        AVCodecParameters parameters = new()
+        {
+            codec_type = AVMediaType.AVMEDIA_TYPE_AUDIO, codec_id = codec,
+            ch_layout = new AVChannelLayout { order = AVChannelOrder.AV_CHANNEL_ORDER_UNSPEC, nb_channels = channels }
+        };
+        RemuxCodecTag.FillChannelLayout(&parameters);
+        Assert.Equal(channels, parameters.ch_layout.nb_channels);
+        Assert.Equal(expectedMask, parameters.ch_layout.order == AVChannelOrder.AV_CHANNEL_ORDER_NATIVE ? parameters.ch_layout.u.mask : 0);
+    }
+
+    [RemuxExportFact]
+    public async Task MergeAcceptsAudioThatStartsLate()
+    {
+        const int delay = 14;
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var audio = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        foreach (var codec in new[] { AVCodecID.AV_CODEC_ID_MP2, AVCodecID.AV_CODEC_ID_AC3 })
+        {
+            // 第一段在音轨开始之前，第二段在音轨开始之后；两段读到的声道信息详细程度不同，仍是同一条音轨。
+            using var source = new TemporaryOutput("mkv");
+            var track = audio.Streams.First(stream => stream.CodecId == codec);
+            await muxer.ExportAsync(new(source.Path, "mkv",
+                [new(video, video.Streams[0], "", "", 0, false, false), new(audio, track, "", "", delay * 1000, false, false)]));
+            Assert.InRange(FirstPacketSeconds(source.Path)[1], delay - 0.1, delay + 0.1);
+            using var target = new TemporaryOutput("mkv");
+            await new RemuxExportService().ExportAsync(new(target.Path,
+                [new(source.Path, 0, 4, Settings("mkv", 0, 1)), new(source.Path, 20, 34, Settings("mkv", 0, 1))]));
+            var written = HashPackets(target.Path, 0, 100, streamIndex: 1);
+            Assert.InRange(FirstPacketSeconds(target.Path)[1], 4, 4.2);
+            var original = HashPackets(source.Path, 20, 34, streamIndex: 1);
+            Assert.InRange(written.Length, original.Length, original.Length + 5);
+            Assert.Equal(original, written.Take(original.Length));
+        }
+    }
+
+    /// <summary>TS 的音轨在探测范围之后才有数据时，换封装前补全参数；始终没有数据的音轨不写入 MKV。</summary>
+    [RemuxExportFact]
+    public async Task TransportStreamAudioThatStartsLateIsRemuxed()
+    {
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var audio = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        using var source = new TemporaryOutput("ts");
+        await muxer.ExportAsync(new(source.Path, "ts",
+            [new(video, video.Streams[0], "", "", 0, false, false),
+             new(audio, audio.Streams.First(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_AAC), "", "", 14_000, false, false)]));
+
+        int pid;
+        long[] times;
+        using (var input = InterruptibleInputFormatContext.Open(source.Path, static () => false))
+        {
+            input.LoadStreamInfo();
+            pid = input.Streams[1].Id;
+            Assert.True(IsIncomplete(input));
+            AudioStreamParameters.Recover(input, [0, 1], default);
+            Assert.False(IsIncomplete(input));
+            input.SeekFrame(0, -1);
+            // 每个 PES 含多帧，补全之后每一帧都有各自的时间戳。
+            times = input.ReadPackets().Where(packet => packet.StreamIndex == 1).Select(packet => packet.Pts).ToArray();
+            Assert.False(IsIncomplete(input));
+        }
+        Assert.NotEmpty(times);
+        Assert.All(times.Zip(times.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, 1, 90_000 / 10));
+
+        using var target = new TemporaryOutput("mkv");
+        await muxer.ExportAsync(new(target.Path, "mkv", MediaMuxDefaults.WholeFile(await muxer.ProbeAsync(source.Path))));
+        Assert.InRange(FirstPacketSeconds(target.Path)[1], 13.9, 14.1);
+        Assert.Equal(times.Length, HashPackets(target.Path, 0, 200, streamIndex: 1).Length);
+
+        var data = File.ReadAllBytes(source.Path);
+        bool IsAudio(int offset) => ((data[offset + 1] & 0x1F) << 8 | data[offset + 2]) == pid;
+
+        // 剪辑中只有首帧的开头：剪辑本身得不到参数，从来源的其他位置取得，不影响导出。
+        var firstAudio = Enumerable.Range(0, data.Length / 188).First(index => IsAudio(index * 188)) * 188;
+        var clip = Enumerable.Range(0, data.Length / 188).Select(index => index * 188)
+            .Where(offset => offset <= firstAudio || !IsAudio(offset)).SelectMany(offset => data[offset..(offset + 188)]).ToArray();
+        await muxer.ExportTransportAsync(source.Path, target.Path, "mkv", new MemoryStream(clip), null, default,
+            reopenClip: () => new MemoryStream(clip));
+        using (var partial = InterruptibleInputFormatContext.Open(target.Path, static () => false))
+        {
+            partial.LoadStreamInfo();
+            Assert.Equal(2, partial.Streams.Count);
+        }
+
+        for (var offset = 0; offset < data.Length; offset += 188)
+            if (IsAudio(offset))
+                (data[offset + 1], data[offset + 2]) = (0x1F, 0xFF);
+        File.WriteAllBytes(source.Path, data);
+        await muxer.ExportAsync(new(target.Path, "mkv", MediaMuxDefaults.WholeFile(await muxer.ProbeAsync(source.Path))));
+        using var output = InterruptibleInputFormatContext.Open(target.Path, static () => false);
+        output.LoadStreamInfo();
+        Assert.Single(output.Streams);
+
+        static unsafe bool IsIncomplete(FormatContext input) =>
+            AudioStreamParameters.IsIncomplete(((AVFormatContext*)input)->streams[1]->codecpar);
+    }
+
+    /// <summary>
+    /// M2TS 把 AAC 声明为私有数据，剪辑中到探测范围之后才有声音时仍要识别出来；所选范围内没有声音时不写入音轨。
+    /// </summary>
+    [RemuxExportFact]
+    public async Task PrivateDataAudioThatStartsLateIsIdentified()
+    {
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var audio = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        using var source = new TemporaryOutput("m2ts");
+        await muxer.ExportAsync(new(source.Path, "m2ts",
+            [new(video, video.Streams[0], "", "", 0, false, false),
+             new(audio, audio.Streams.First(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_AAC), "", "", 14_000, false, false)]));
+        int pid;
+        int expected;
+        using (var input = InterruptibleInputFormatContext.Open(source.Path, static () => false))
+        {
+            input.LoadStreamInfo();
+            pid = input.Streams[1].Id;
+            AudioStreamParameters.Recover(input, [1], default);
+            input.SeekFrame(0, -1);
+            expected = input.ReadPackets().Count(packet => packet.StreamIndex == 1);
+        }
+        var data = File.ReadAllBytes(source.Path);
+        var firstAudio = Enumerable.Range(0, data.Length / 192).Select(index => index * 192)
+            .First(offset => ((data[offset + 5] & 0x1F) << 8 | data[offset + 6]) == pid);
+
+        using var target = new TemporaryOutput("mkv");
+        foreach (var (length, tracks) in new[] { (data.Length, 2), (firstAudio, 1) })
+        {
+            await muxer.ExportTransportAsync(source.Path, target.Path, "mkv", new MemoryStream(data, 0, length), null, default,
+                reopenClip: () => new MemoryStream(data, 0, length));
+            using var output = InterruptibleInputFormatContext.Open(target.Path, static () => false);
+            output.LoadStreamInfo();
+            Assert.Equal(tracks, output.Streams.Count);
+            if (tracks == 1)
+                continue;
+            Assert.InRange(FirstPacketSeconds(target.Path)[1], 13.9, 14.1);
+            Assert.Equal(expected, HashPackets(target.Path, 0, 200, streamIndex: 1).Length);
+        }
+    }
+
+    /// <summary>
+    /// 剪辑时把三条立体声合并为 5.1 再换封装：其他音轨或合并的来源到探测范围之后才有数据时都能导出，
+    /// 重建的 FLAC 直接放在 MKV 中，不另存文件。
+    /// </summary>
+    [NativeMediaTheory(group: "remux")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RebuiltAudioIsRemuxedWhenTracksStartLate(bool rebuiltStartsLate)
+    {
+        var muxer = new MediaMuxService();
+        var video = await muxer.ProbeAsync(Fixture("seek-subtitles.mkv"));
+        var stereo = await muxer.ProbeAsync(Fixture("channel-merge.ts"));
+        var other = await muxer.ProbeAsync(Fixture("silent-tracks.ts"));
+        var directory = Directory.CreateTempSubdirectory("tscutter-rebuild-").FullName;
+        try
+        {
+            var (stereoOffset, otherOffset) = rebuiltStartsLate ? (14_000, 0) : (0, 14_000);
+            var source = Path.Combine(directory, "source.ts");
+            await muxer.ExportAsync(new(source, "ts",
+            [
+                new(video, video.Streams[0], "", "", 0, false, false),
+                .. stereo.Streams.Where(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_MP2)
+                    .Select(stream => new MediaMuxTrack(stereo, stream, "", "", stereoOffset, false, false)),
+                new(other, other.Streams.First(stream => stream.CodecId == AVCodecID.AV_CODEC_ID_AAC), "", "", otherOffset, false, false)
+            ]));
+            // MPEG 音频在读到帧之前不能确定是哪一层，这里按“不是 AAC 的音轨”选取。
+            var pids = (await muxer.ProbeAsync(source)).Streams
+                .Where(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO && stream.CodecId != AVCodecID.AV_CODEC_ID_AAC)
+                .Select(stream => stream.Pid!.Value).ToArray();
+            Assert.Equal(3, pids.Length);
+            var rebuild = AudioRebuildPlan.Create([],
+            [
+                new ChannelMergeSettings
+                {
+                    ProgramId = 1, Merge = true, Sources = [.. pids.Select(pid => new ChannelMergeSource { Pid = pid })],
+                    Outputs = [new AudioOutput { Codec = AudioOutputCodec.Ac3 }, new AudioOutput { Codec = AudioOutputCodec.Flac }]
+                }
+            ]);
+
+            var target = Path.Combine(directory, "out.mkv");
+            await ClipExportTask.TsSingle("cut", source, target, 0, -1, null, 0, null, rebuild, null, remuxContainer: "mkv")
+                .Run(new AudioRebuildSideFiles(target), null, CancellationToken.None);
+
+            Assert.Equal(["out.mkv", "source.ts"],
+                Directory.GetFiles(directory).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+            using var output = InterruptibleInputFormatContext.Open(target, static () => false);
+            output.LoadStreamInfo();
+            Assert.Equal([AVCodecID.AV_CODEC_ID_H264, AVCodecID.AV_CODEC_ID_AC3, AVCodecID.AV_CODEC_ID_FLAC, AVCodecID.AV_CODEC_ID_AAC],
+                output.Streams.Select(stream => stream.Codecpar!.CodecId));
+            var starts = FirstPacketSeconds(target);
+            Assert.InRange(starts[1], stereoOffset / 1000d - 0.1, stereoOffset / 1000d + 0.2);
+            Assert.InRange(starts[2], starts[1] - 0.01, starts[1] + 0.01);
+            Assert.InRange(starts[3], otherOffset / 1000d - 0.1, otherOffset / 1000d + 0.2);
+            // 约 20 秒，AC-3 每帧 32 毫秒，FLAC 每帧 24 毫秒。
+            Assert.InRange(HashPackets(target, 0, 200, streamIndex: 1).Length, 610, 630);
+            Assert.InRange(HashPackets(target, 0, 200, streamIndex: 2).Length, 813, 840);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -64,8 +308,8 @@ public sealed class RemuxExportServiceTests
         var dialog = new RemuxExportOptionsViewModel();
         dialog.Initialize(settings,
             [new() { Index = 0, IsSelected = true, CanChange = false },
-             new() { Index = 1, IsSelected = true, IsTextSubtitle = true },
-             new() { Index = 2, IsSelected = true, Description = "PGS" }], isMatroskaSource);
+             new() { Index = 1, IsSelected = true, UsesSubtitleSeek = true },
+             new() { Index = 2, IsSelected = true, Description = "PGS" }], isMatroskaSource ? "mkv" : "mp4", matchesFile: true);
         Assert.Equal(isMatroskaSource, dialog.CanUseFastSubtitleSeek);
         dialog.Container = "mp4";
         Assert.Equal(isMatroskaSource, dialog.CanUseFastSubtitleSeek);
@@ -657,6 +901,26 @@ public sealed class RemuxExportServiceTests
         AssertMonotonicDts(target.Path, allowMissingInitialVideoDts: true);
     }
 
+    /// <summary>跨越多段的字幕在智能剪辑中写出多次，编号仍须唯一，否则播放器会当作重复的丢掉。</summary>
+    [RemuxExportFact]
+    public async Task MergedSmartCutsNumberRepeatedSubtitlesUniquely()
+    {
+        var source = Fixture("seek-subtitles.mkv");
+        using var index = MediaClipIndex.Open(source);
+        FrameAccurateExportSettings settings;
+        using (var input = Open(source))
+            settings = ClipExportSettings.CreateFrameAccurate(input, 0, Settings("mkv", 0, 1), "mkv");
+        using var target = new TemporaryOutput("mkv");
+        await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(target.Path,
+            new[] { (Start: 60.2, End: 65.2), (Start: 61, End: 66) }.Select(range => new FrameAccurateExportSegment(source,
+                index.ToPts(range.Start), index.ToPts(range.End), settings, EndExclusive: true)).ToArray()));
+        Assert.Equal([
+            (0, 4.8, "Recent subtitle"), (0.3, 1.3, "Overlapping subtitle"), (1.8, 2.8, "After cut"),
+            (5, 9, "Recent subtitle"), (5, 5.5, "Overlapping subtitle"), (6, 7, "After cut")
+        ], ReadAssCues(target.Path));
+        AssertUniqueAssEvents(target.Path);
+    }
+
     private static unsafe List<(double Start, double End, string Text)> ReadAssCues(string path)
     {
         using var input = Open(path);
@@ -710,24 +974,24 @@ public sealed class RemuxExportServiceTests
     }
 
     [RemuxExportFact]
-    public async Task AnimatedAssEventsMustBeRetainedInFull()
+    public async Task AnimatedAssEventsAreClippedWithTheirFades()
     {
         var source = Fixture("animated.mkv");
         var settings = Settings("mkv", 0, 1, 2);
         settings.TimelineOriginSeconds = VideoStart(source);
         using var target = new TemporaryOutput("mkv");
-        var error = await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(
-            new RemuxExportRequest(target.Path, [new(source, 2, 4, settings)])));
-        Assert.Equal(RemuxExportError.SubtitleTiming, error.Code);
-        Assert.False(File.Exists(target.Path));
+        await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path, [new(source, 2, 4, settings)]));
+        // 素材在 1 秒到 5 秒之间显示，淡入淡出各 0.5 秒。
+        Assert.Equal([(0, 2.04, @"{\fade(255,0,255,-1000,-500,2500,3000)}Animated subtitle")], ReadAssCues(target.Path));
+        File.Delete(target.Path);
         await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path, [new(source, 0, 6, settings)]));
         AssertSubtitleRange(target.Path, 0, 6);
     }
 
     /// <summary>
     /// 开放 GOP 的切点：终点关键帧之后、显示更早的前导画面属于片段，随截止帧写入；起点的前导画面缺少参考帧，
-    /// 能丢弃时丢弃（HEVC 的 RASL、H.264 的非参考 B 帧），其中有参考画面时拒绝、不写文件，并给出附近可用的关键帧。
-    /// 输出的数据包与源文件中显示时间在片段内的包逐个相同。整个文件仍可完整复制。
+    /// 能丢弃时丢弃（HEVC 的 RASL、H.264 的非参考 B 帧），输出的数据包与源文件中显示时间在片段内的包逐个相同。
+    /// 整个文件仍可完整复制。
     /// </summary>
     [RemuxExportFact]
     public async Task OpenGopBoundariesKeepEndLeadingPicturesAndDropDisposableStartOnes()
@@ -753,24 +1017,87 @@ public sealed class RemuxExportServiceTests
         await AssertCopied("open-gop.mp4", "mp4", 2, 4, 0.04);
         // H.264 不用 B 金字塔：2 秒关键帧之后的 3 个前导 B 帧都不被参考。
         await AssertCopied("open-gop-h264-flat.mkv", "mkv", 2, 4, 1 / 24.0);
-        // H.264 B 金字塔（时间轴原点 10 秒）：前导 B 帧中有参考帧，不能从 2 秒起剪；终点仍可落在这样的关键帧上。
+        // H.264 B 金字塔（时间轴原点 10 秒）：终点可以落在前导 B 帧中有参考帧的关键帧上。
         await AssertCopied("open-gop-h264-pyramid.mkv", "mkv", 0, 2, 1 / 24.0, origin: 10);
-        var pyramid = Fixture("open-gop-h264-pyramid.mkv");
-        using (var rejected = new TemporaryOutput("mkv"))
-        {
-            var error = await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(
-                new RemuxExportRequest(rejected.Path, [new(pyramid, 2, 4, Timeline("mkv", 10))])));
-            Assert.Equal(RemuxExportError.UnsafeGop, error.Code);
-            Assert.False(File.Exists(rejected.Path));
-            // 之前只有文件开头的关键帧可用；4 秒的关键帧同样有参考前导画面。建议的时间与片段同一时间轴（相对原点）。
-            Assert.Equal(0, Assert.Single(error.UsableStarts), 3);
-        }
 
         var whole = Fixture("open-gop.mp4");
         using var target = new TemporaryOutput("mp4");
         await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path,
             [new(whole, 0, null, Settings("mp4", 0))]));
         Assert.Equal(HashPackets(whole, 0, double.MaxValue), HashPackets(target.Path, 0, double.MaxValue));
+    }
+
+    /// <summary>
+    /// H.264 B 金字塔：起点关键帧的前导画面中有参考帧，丢弃后起点改写为 IDR，其后的画面与完整解码时逐帧相同。
+    /// 单段、多段以及 MP4 输出都适用；从文件开头开始的片段不改写。
+    /// </summary>
+    [RemuxExportFact]
+    public async Task H264StartsWithReferencedLeadingPicturesAreRewritten()
+    {
+        var source = Fixture("open-gop-h264-pyramid.mkv");
+        var frames = DecodeVideoFrames(source).Select(frame => frame.Hash).ToList();
+        foreach (var container in new[] { "mkv", "mp4" })
+        {
+            var settings = Settings(container, 0);
+            settings.TimelineOriginSeconds = 10;
+            await AssertFrames(true, true, (48, 96));
+            await AssertFrames(true, true, (96, 143));
+            await AssertFrames(true, false, (0, 48), (96, 143));
+            await AssertFrames(true, true, (48, 96), (48, 96));
+            await AssertFrames(false, false, (0, 96));
+
+            async Task AssertFrames(bool rewritten, bool firstRewritten, params (int First, int Last)[] clips)
+            {
+                using var target = new TemporaryOutput(container);
+                var modifiers = await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path,
+                    [.. clips.Select(clip => new RemuxExportSegment(source, clip.First / 24.0, clip.Last == 143 ? null : clip.Last / 24.0, settings))]));
+                Assert.Equal(rewritten, modifiers.HasFlag(ExportModifiers.StartKeyframeRewritten));
+                Assert.Equal(clips.SelectMany(clip => frames.GetRange(clip.First, clip.Last - clip.First + 1)),
+                    DecodeVideoFrames(target.Path).Select(frame => frame.Hash));
+                Assert.Equal(firstRewritten ? HashPackets(source, 10, 10.01).Length : 0,
+                    HashPackets(target.Path, 0, 0.01).Except(clips.SelectMany(clip =>
+                        HashPackets(source, 10 + clip.First / 24.0, 10.01 + clip.First / 24.0))).Count());
+            }
+        }
+    }
+
+    /// <summary>其后的画面依赖起点之前的画面时不能开始复制：不写文件，并给出附近可用的关键帧（与片段同一时间轴）。</summary>
+    [RemuxExportFact]
+    public async Task H264StartsThatDependOnEarlierPicturesAreRejected()
+    {
+        using var source = new TemporaryOutput("mkv");
+        ClearReference(Fixture("open-gop-h264-pyramid.mkv"), source.Path, 12);
+        var settings = Settings("mkv", 0);
+        settings.TimelineOriginSeconds = 10;
+        using var target = new TemporaryOutput("mkv");
+        var error = await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(
+            new RemuxExportRequest(target.Path, [new(source.Path, 2, 4, settings)])));
+        Assert.Equal(RemuxExportError.UnsafeGop, error.Code);
+        Assert.False(File.Exists(target.Path));
+        Assert.Equal(0, Assert.Single(error.UsableStarts), 3);
+    }
+
+    /// <summary>复制 MKV，把指定时间的 I 帧改为不作参考的画面（nal_ref_idc 为 0）：其后的画面只能参考它之前的画面。</summary>
+    internal static unsafe void ClearReference(string source, string target, double time)
+    {
+        var bytes = File.ReadAllBytes(source);
+        using (var input = Open(source))
+            foreach (var packet in input.ReadPackets())
+            {
+                AVPacket* raw = packet;
+                var stream = input.Streams[packet.StreamIndex];
+                if (stream.Codecpar!.CodecType != AVMediaType.AVMEDIA_TYPE_VIDEO ||
+                    Math.Abs(raw->pts * (double)stream.TimeBase.num / stream.TimeBase.den - time) > 0.002)
+                    continue;
+                var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+                var position = bytes.AsSpan().IndexOf(data);
+                foreach (var range in VideoBitstream.EnumerateNals(data, 4))
+                    if ((data[range][0] & 0x1F) == 1)
+                        bytes[position + range.Start.Value] &= 0x9F;
+                File.WriteAllBytes(target, bytes);
+                return;
+            }
+        Assert.Fail("The picture was not found.");
     }
 
     [RemuxExportFact]
@@ -806,15 +1133,17 @@ public sealed class RemuxExportServiceTests
         Assert.Equal(3, frames.Count);
         Assert.Equal(0, frames[0].Time, 3);
         Assert.Equal(0.08, frames[^1].Time, 3);
+        Assert.Equal(0, FrameAccurateExportTests.EncoderSettingsCount(target.Path));
     }
 
     [RemuxExportFact]
     public async Task OpenGopStartSuggestionsStayWithinTwentySeconds()
     {
-        var source = Fixture("open-gop-h264-sparse.mkv");
+        using var source = new TemporaryOutput("mkv");
+        ClearReference(Fixture("open-gop-h264-sparse.mkv"), source.Path, 24);
         using var target = new TemporaryOutput("mkv");
         var error = await Assert.ThrowsAsync<RemuxExportException>(() => new RemuxExportService().ExportAsync(
-            new RemuxExportRequest(target.Path, [new(source, 24, 48, Settings("mkv", 0))])));
+            new RemuxExportRequest(target.Path, [new(source.Path, 24, 48, Settings("mkv", 0))])));
         Assert.Equal(RemuxExportError.UnsafeGop, error.Code);
         Assert.Empty(error.UsableStarts);
     }
@@ -897,8 +1226,9 @@ public sealed class RemuxExportServiceTests
         using var target = new TemporaryOutput("mp4");
         await new RemuxExportService().ExportAsync(new RemuxExportRequest(target.Path,
             [new(source, 0, null, settings)]));
-        Assert.Equal(HashPackets(source, settings.TimelineOriginSeconds, double.MaxValue, audio.Index),
-            HashPackets(target.Path, 0, double.MaxValue, 1));
+        // 素材可能以开放 GOP 开头：首个关键帧之前显示的前导画面缺少参考帧，画面与声音都从关键帧开始。
+        var start = Assert.Single(VideoKeyframeTimes(source, 1));
+        Assert.Equal(HashPackets(source, start, double.MaxValue, audio.Index), HashPackets(target.Path, 0, double.MaxValue, 1));
         AssertAv3aParameters(source, audio.Index, target.Path);
         AssertMonotonicDts(target.Path);
         using var mkv = new TemporaryOutput("mkv");

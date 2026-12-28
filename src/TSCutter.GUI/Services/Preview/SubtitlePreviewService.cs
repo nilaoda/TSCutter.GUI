@@ -26,7 +26,7 @@ internal sealed unsafe class SubtitlePreviewService : IDisposable
     private const long MaximumCacheBytes = 128L * 1024 * 1024;
     private const int MaximumEvents = 200_000;
     private const int MaximumBitmapPixels = 16 * 1024 * 1024;
-    private readonly object sync = new();
+    private readonly Lock sync = new();
     private readonly List<BitmapCue> bitmapCues = [];
     private bool useDefaultTextStyle;
     private readonly PixelSize codedSize;

@@ -1,0 +1,67 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:classic="clr-namespace:Classic.Avalonia.Theme;assembly=Classic.Avalonia.Theme">
+    <!-- 默认值取自 Win32 对话框规范（96 DPI）：按钮 75x23，按钮之间 7，内容与按钮之间约 11。
+         适用于 Classic、Luna、Aero、Windows 8 和 Windows 10；圆角主题在文件末尾单独取值。 -->
+    <!-- 对话框底部操作栏：只用留白与内容分开，不画分隔线。这里的内边距与窗口自身的行距相加。 -->
+    <Style Selector="Border.dialog-footer">
+        <Setter Property="Padding" Value="0,3,0,0" />
+    </Style>
+    <!-- 底部按钮统一最小尺寸，文字更长时自然变宽，避免出现大小不一的固定宽度。 -->
+    <Style Selector="Button.dialog-action">
+        <Setter Property="MinWidth" Value="75" />
+        <Setter Property="MinHeight" Value="23" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- 底部右侧按钮组：右对齐，间距随主题变化。 -->
+    <Style Selector="StackPanel.dialog-actions">
+        <Setter Property="Orientation" Value="Horizontal" />
+        <Setter Property="Spacing" Value="7" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="WrapPanel.dialog-actions">
+        <Setter Property="ItemSpacing" Value="7" />
+        <Setter Property="LineSpacing" Value="7" />
+        <Setter Property="ItemsAlignment" Value="End" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- 以标签页为主体的窗口按系统属性页排版：标签页和按钮都贴近窗口边缘。 -->
+    <Style Selector="TabControl.property-sheet">
+        <Setter Property="Margin" Value="6,7,6,0" />
+    </Style>
+    <Style Selector="Border.dialog-footer.property-sheet">
+        <Setter Property="Padding" Value="6,6,6,7" />
+    </Style>
+    <Style Selector="Border.dialog-footer.property-sheet StackPanel.dialog-actions">
+        <Setter Property="Spacing" Value="6" />
+    </Style>
+    <!-- Windows 11 与 macOS 主题：按钮与同主题的其他按钮等高，间距取 WinUI 对话框的 8。 -->
+    <Style Selector=":is(classic|ClassicWindow).fluent">
+        <Style Selector="^ Border.dialog-footer">
+            <Setter Property="Padding" Value="0,4,0,0" />
+        </Style>
+        <Style Selector="^ Button.dialog-action">
+            <Setter Property="MinHeight" Value="28" />
+        </Style>
+        <Style Selector="^ StackPanel.dialog-actions">
+            <Setter Property="Spacing" Value="8" />
+        </Style>
+        <Style Selector="^ WrapPanel.dialog-actions">
+            <Setter Property="ItemSpacing" Value="8" />
+            <Setter Property="LineSpacing" Value="8" />
+        </Style>
+        <Style Selector="^ TabControl.property-sheet">
+            <Setter Property="Margin" Value="8,8,8,0" />
+        </Style>
+        <Style Selector="^ Border.dialog-footer.property-sheet">
+            <Setter Property="Padding" Value="8" />
+        </Style>
+        <Style Selector="^ Border.dialog-footer.property-sheet StackPanel.dialog-actions">
+            <Setter Property="Spacing" Value="8" />
+        </Style>
+    </Style>
+</Styles>

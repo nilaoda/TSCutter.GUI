@@ -11,6 +11,7 @@ using TSCutter.Core.IO;
 using TSCutter.Core.Media;
 using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
+using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 using TSCutter.FFmpeg.Media;
 
 namespace TSCutter.CLI;
@@ -68,7 +69,7 @@ internal static partial class Commands
         {
             if (LoadFFmpeg(text, ffmpegRoot) is { } unavailable)
                 return unavailable;
-            using var index = OpenIndex(text, inputPath, null, videoPid, programId, token);
+            using var index = OpenIndex(inputPath, null, videoPid, programId, token);
             var frames = ResolveSnapshotFrames(text, index, request);
             var paths = SnapshotPaths(index, frames, inputPath, outputPath, folder, imageFormat);
 
@@ -159,9 +160,7 @@ internal static partial class Commands
             if (seconds >= index.Duration + ClipRangePlanner.BoundaryTolerance)
                 throw new ClipPlanException(text.String_Snapshot_TimeBeyondEnd(TsTime(seconds), TsTime(index.Duration)),
                     ExitCodes.InvalidInput);
-            var pts = index.ToPts(seconds);
-            frames.Add(request.KeyFrame ? index.KeyFrameAtOrBefore(pts)
-                : index.FrameAtOrAfter(pts) ?? index.FrameAtOrBefore(pts) ?? index.KeyFrameAtOrBefore(pts));
+            frames.Add(FrameAt(index, seconds, request.KeyFrame));
         }
         return frames.DistinctBy(frame => frame.Pts).OrderBy(frame => frame.Pts).ToArray();
     }

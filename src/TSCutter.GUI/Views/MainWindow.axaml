@@ -59,6 +59,9 @@
             </Style>
         </ControlTheme>
         <ControlTheme x:Key="ClipExportStatusTheme" TargetType="Button" BasedOn="{StaticResource PreviewStatusTextTheme}">
+            <Style Selector="^ /template/ TextBlock#StatusText">
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
             <Style Selector="^.export-warning">
                 <Setter Property="Foreground" Value="{DynamicResource AppStatusWarningForegroundBrush}" />
             </Style>
@@ -99,6 +102,18 @@
             <Style Selector="^:disabled">
                 <Setter Property="Foreground" Value="{DynamicResource {x:Static commonControls:SystemColors.GrayTextBrushKey}}" />
             </Style>
+        </ControlTheme>
+        <ControlTheme x:Key="ClipExportButtonTheme" TargetType="Button" BasedOn="{StaticResource ClipEditButtonTheme}">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="2">
+                        <Path Width="12" Height="12" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              Stroke="{TemplateBinding Foreground}" StrokeThickness="1.2" StrokeJoin="Round"
+                              Data="M 2,2 L 10,2 L 12,4 L 12,12 L 2,12 Z M 4.5,2 L 4.5,5 L 9,5 L 9,2 M 4,12 L 4,8 L 10,8 L 10,12" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
         </ControlTheme>
     </Window.Resources>
 
@@ -186,7 +201,8 @@
     <!-- Don't know why NativeMenuItem's Gesture only works on macOS, so here add KeyBindings -->
     <Window.KeyBindings>
         <KeyBinding Gesture="{OnPlatform Ctrl+O, macOS=⌘+O}" Command="{Binding LoadVideoClickCommand}"/>
-        <KeyBinding Gesture="{OnPlatform Ctrl+S, macOS=⌘+S}" Command="{Binding SaveClipCommand}"/>
+        <KeyBinding Gesture="{OnPlatform Ctrl+S, macOS=⌘+S}" Command="{Binding ClipExport.Command}"/>
+        <KeyBinding Gesture="{OnPlatform Ctrl+E, macOS=⌘+E}" Command="{Binding ClipExport.ExportCurrentCommand}"/>
         <KeyBinding Gesture="{OnPlatform Ctrl+Z, macOS=⌘+Z}" Command="{Binding UndoCommand}"/>
         <KeyBinding Gesture="{OnPlatform Ctrl+Y, macOS=⌘+Shift+Z}" Command="{Binding RedoCommand}"/>
         <!-- 窗口快捷键先于焦点控件处理按键。不带 Ctrl 的单键快捷键经窗口命令转发，焦点在输入框中时让给输入。 -->
@@ -245,35 +261,16 @@
                         <MenuItem Header="{DynamicResource String.Disc.OpenFolder}"
                                   Command="{Binding OpenDiscFolderCommand}" />
                         <MenuItem Header="{DynamicResource String.Project.Open}"
-                                  Command="{Binding OpenProjectCommand}" />
+                                  Command="{Binding Project.OpenCommand}" />
                         <!-- 条目由窗口代码按最近打开列表生成 -->
                         <MenuItem x:Name="RecentMenu" Header="{DynamicResource String.Recent.Menu}" />
                         <MenuItem Header="{DynamicResource String.Project.Save}"
-                                  Command="{Binding SaveProjectCommand}" />
+                                  Command="{Binding Project.SaveCommand}" />
                         <MenuItem Header="{DynamicResource String.Project.SaveAs}"
-                                  Command="{Binding SaveProjectAsCommand}" />
+                                  Command="{Binding Project.SaveAsCommand}" />
                         <Separator />
-                        <MenuItem Header="{Binding SaveClipMenuText}"
-                                  Command="{Binding SaveClipCommand}"
-                                  InputGesture="{OnPlatform Ctrl+S, macOS=⌘+S}" />
-                        <MenuItem Header="{DynamicResource String.Menu.KeyFrameOverview}"
-                                  Command="{Binding KeyFrameOverviewClickCommand}" />
-                        <MenuItem Header="{DynamicResource String.Menu.ThumbnailSheet}"
-                                  Command="{Binding ThumbnailSheetClickCommand}" />
-                        <MenuItem Header="{DynamicResource String.AddToQueue}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToQueueCommand}" />
-                        <MenuItem Header="{Binding AddToJoinerMenuText}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
-                        <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding MergeSelectedClipsCommand}" />
-                        <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
-                                  IsVisible="{Binding ShowsExportSettings}" Command="{Binding RemuxExportOptionsCommand}" />
                         <MenuItem Header="{DynamicResource String.ClipPoints.Export}" Command="{Binding ExportClipPointsCommand}"/>
                         <MenuItem Header="{DynamicResource String.ClipPoints.Import}" Command="{Binding ImportClipPointsCommand}"/>
-                        <MenuItem Header="{DynamicResource String.Menu.ExportQueue}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding BatchExportQueueCommand}" />
-                        <MenuItem Header="{DynamicResource String.Menu.ExportRecords}"
-                                  Command="{Binding ShowExportRecordsCommand}" />
                         <Separator />
                         <MenuItem Header="{DynamicResource String.Menu.CloseVideo}"
                                   Command="{Binding CloseVideoClickCommand}"/>
@@ -288,6 +285,32 @@
                                   Command="{Binding RedoCommand}"
                                   InputGesture="{OnPlatform Ctrl+Y, macOS=⌘+Shift+Z}" />
                     </MenuItem>
+                    <MenuItem Header="{DynamicResource String.Menu.Export}">
+                        <MenuItem Header="{Binding ClipExport.MenuText}"
+                                  Command="{Binding ClipExport.Command}"
+                                  InputGesture="{OnPlatform Ctrl+S, macOS=⌘+S}" />
+                        <MenuItem Header="{Binding ClipExport.CurrentClipMenuText}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.ExportCurrentCommand}"
+                                  InputGesture="{OnPlatform Ctrl+E, macOS=⌘+E}" />
+                        <MenuItem Header="{DynamicResource String.AddToQueue}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportQueue.AddCommand}" />
+                        <MenuItem Header="{Binding AddToJoinerMenuText}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
+                        <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
+                        <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.MergeCommand}" />
+                        <MenuItem Header="{DynamicResource String.ExportAll.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.ExportSeparatelyCommand}" />
+                        <MenuItem Header="{DynamicResource String.ExportByName.Menu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.ExportByNameCommand}" />
+                        <Separator />
+                        <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
+                                  IsVisible="{Binding ExportSettings.Format.IsAvailable}" Command="{Binding ExportSettings.Format.ConfigureCommand}" />
+                        <MenuItem Header="{DynamicResource String.Menu.ExportQueue}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportQueue.ExportCommand}" />
+                        <MenuItem Header="{DynamicResource String.Menu.ExportRecords}"
+                                  Command="{Binding ExportResults.ShowAllRecordsCommand}" />
+                    </MenuItem>
                     <MenuItem Header="{DynamicResource String.Menu.Tools}">
                         <MenuItem Header="{DynamicResource String.FrameSearch.Menu}"
                                   Command="{Binding FrameSearchClickCommand}" />
@@ -295,40 +318,40 @@
                         <MenuItem Header="{DynamicResource String.Menu.ToolGroupAnalyze}">
                             <MenuItem Header="{DynamicResource String.Menu.TsCheck}">
                                 <MenuItem Header="{DynamicResource String.Menu.TsCheck.Single}"
-                                          Command="{Binding TsCheckClickCommand}" />
+                                          Command="{Binding Tools.TsCheckClickCommand}" />
                                 <MenuItem Header="{DynamicResource String.Menu.TsCheck.Batch}"
-                                          Command="{Binding TsBatchCheckClickCommand}" />
+                                          Command="{Binding Tools.TsBatchCheckClickCommand}" />
                             </MenuItem>
                             <MenuItem Header="{DynamicResource String.Menu.TsPacketViewer}"
-                                      Command="{Binding TsPacketViewerClickCommand}" />
+                                      Command="{Binding Tools.TsPacketViewerClickCommand}" />
                             <MenuItem x:Name="OpenPlaybackBenchmarkItem" Header="{DynamicResource String.Menu.PlaybackBenchmark}"
                                       Command="{Binding PlaybackBenchmarkClickCommand}" />
                         </MenuItem>
                         <MenuItem Header="{DynamicResource String.Menu.ToolGroupExtract}">
                             <MenuItem Header="{DynamicResource String.Menu.RawCutter}"
-                                      Command="{Binding RawCutterClickCommand}" />
+                                      Command="{Binding Tools.RawCutterClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsFilterPid}"
-                                      Command="{Binding TsFilterClickCommand}" />
+                                      Command="{Binding Tools.TsFilterClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsFilterService}"
-                                      Command="{Binding TsServiceFilterClickCommand}" />
+                                      Command="{Binding Tools.TsServiceFilterClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsEsExtractor}"
-                                      Command="{Binding TsEsExtractorClickCommand}" />
+                                      Command="{Binding Tools.TsEsExtractorClickCommand}" />
                         </MenuItem>
                         <MenuItem Header="{DynamicResource String.Menu.ToolGroupEdit}">
                             <MenuItem Header="{DynamicResource String.Menu.TsRemux}"
-                                      Command="{Binding TsRemuxClickCommand}" />
+                                      Command="{Binding Tools.TsRemuxClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsTimelineRepair}"
-                                      Command="{Binding TsTimelineRepairClickCommand}" />
+                                      Command="{Binding Tools.TsTimelineRepairClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsMultiSourceRepair}"
-                                      Command="{Binding TsMultiSourceRepairClickCommand}" />
+                                      Command="{Binding Tools.TsMultiSourceRepairClickCommand}" />
                         </MenuItem>
                         <MenuItem Header="{DynamicResource String.Menu.ToolGroupMerge}">
                             <MenuItem Header="{DynamicResource String.Joiner.Title}"
                                       Command="{Binding OpenJoinerCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.MediaMux}"
-                                      Command="{Binding MediaMuxClickCommand}" />
+                                      Command="{Binding Tools.MediaMuxClickCommand}" />
                             <MenuItem Header="{DynamicResource String.Menu.TsBinaryMerge}"
-                                      Command="{Binding TsBinaryMergeClickCommand}" />
+                                      Command="{Binding Tools.TsBinaryMergeClickCommand}" />
                         </MenuItem>
                         <Separator />
                         <MenuItem x:Name="WebUiMenu" Header="{DynamicResource String.WebUi.Menu}" Click="WebUiMenu_OnClick" />
@@ -341,21 +364,34 @@
                                   ToggleType="CheckBox" IsChecked="{Binding #CutterMainWindow.IsVideoFullScreen, Mode=OneWay}"
                                   InputGesture="{OnPlatform F11, macOS=Ctrl+⌘+F}" />
                         <Separator />
-                        <MenuItem Header="{DynamicResource String.Menu.ZoomIn}" Command="{Binding ZoomInCommand}"/>
-                        <MenuItem Header="{DynamicResource String.Menu.ZoomOut}" Command="{Binding ZoomOutCommand}"/>
-                        <MenuItem Header="{DynamicResource String.Menu.OriginalSize}" Command="{Binding ZoomNoneCommand}"/>
+                        <MenuItem Header="{DynamicResource String.Menu.ZoomIn}" Command="{Binding ZoomInCommand, ElementName=ImageViewer}"/>
+                        <MenuItem Header="{DynamicResource String.Menu.ZoomOut}" Command="{Binding ZoomOutCommand, ElementName=ImageViewer}"/>
+                        <MenuItem Header="{DynamicResource String.Menu.OriginalSize}" Command="{Binding ActualSizeCommand, ElementName=ImageViewer}"/>
                         <MenuItem Header="{DynamicResource String.Menu.Fit}" Command="{Binding FitCommand, ElementName=ImageViewer}"/>
+                        <Separator />
+                        <MenuItem Header="{DynamicResource String.Menu.KeyFrameOverview}"
+                                  Command="{Binding KeyFrameOverviewClickCommand}" />
+                        <MenuItem Header="{DynamicResource String.Menu.ThumbnailSheet}"
+                                  Command="{Binding ThumbnailSheetClickCommand}" />
                         <Separator />
                         <MenuItem Header="{DynamicResource String.Menu.ImageNavigator}"
                                   ToggleType="CheckBox" IsChecked="{Binding ShowImageNavigator, Mode=TwoWay}" />
                         <MenuItem Header="{DynamicResource String.Menu.KeyFrameStrip}"
-                                  ToggleType="CheckBox" IsChecked="{Binding ShowKeyFrameStrip, Mode=TwoWay}" />
+                                  ToggleType="CheckBox" IsChecked="{Binding Strip.ShowKeyFrames, Mode=TwoWay}" />
                         <MenuItem Header="{DynamicResource String.Menu.AudioWaveform}"
-                                  ToggleType="CheckBox" IsChecked="{Binding ShowAudioWaveform, Mode=TwoWay}"
-                                  IsEnabled="{Binding ShowKeyFrameStrip}" />
+                                  ToggleType="CheckBox" IsChecked="{Binding Strip.ShowWaveform, Mode=TwoWay}"
+                                  IsEnabled="{Binding Strip.ShowKeyFrames}" />
                         <MenuItem Header="{DynamicResource String.Menu.TimelineSegments}"
-                                  ToggleType="CheckBox" IsChecked="{Binding ShowTimelineSegments, Mode=TwoWay}" />
-                        <MenuItem Header="{DynamicResource String.Menu.Theme}" ItemsSource="{Binding ThemeMenuItems}" />
+                                  ToggleType="CheckBox" IsChecked="{Binding Segments.IsEnabled, Mode=TwoWay}" />
+                        <MenuItem Header="{DynamicResource String.Menu.Theme}" ItemsSource="{Binding ThemeMenu.Items}" />
+                    </MenuItem>
+                    <MenuItem x:Name="McpMenu" Header="{DynamicResource String.Mcp.Menu}">
+                        <MenuItem x:Name="McpServiceMenu" Header="{DynamicResource String.Mcp.LocalService}"
+                                  Command="{Binding ShowMcpServiceCommand}" />
+                        <MenuItem x:Name="McpAccountTokensMenu" Header="{DynamicResource String.Mcp.AccountTokens}"
+                                  Click="McpAccountTokensMenu_OnClick" />
+                        <MenuItem x:Name="McpOwnTokensMenu" Header="{DynamicResource String.Mcp.OwnTokens}"
+                                  Click="McpOwnTokensMenu_OnClick" />
                     </MenuItem>
                     <MenuItem Header="{DynamicResource String.Menu.Help}">
                         <MenuItem Header="{DynamicResource String.Menu.CheckUpdate}"
@@ -409,6 +445,30 @@
                     <Button Content="{DynamicResource String.WebUi.Manage}" Click="WebUiMenu_OnClick" MinWidth="72" />
                 </StackPanel>
             </Border>
+            <Border x:Name="DurationNoticeBar" DockPanel.Dock="Top" IsVisible="{Binding DurationNotice.IsVisible}"
+                    BorderThickness="0,0,0,1"
+                    BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.ControlDarkBrushKey}}"
+                    Background="{DynamicResource AppStatusWarningBackgroundBrush}"
+                    Padding="8,4">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0"
+                                VerticalAlignment="Center">
+                        <Button Content="{DynamicResource String.TsCheck.Timeline.Repair}" MinWidth="72"
+                                IsVisible="{Binding DurationNotice.CanRepair}"
+                                Command="{Binding Tools.TsTimelineRepairClickCommand}"
+                                CommandParameter="{Binding VideoPath}" />
+                        <Button Content="{DynamicResource String.DurationNotice.Dismiss}" MinWidth="72"
+                                Command="{Binding DurationNotice.DismissCommand}">
+                            <ToolTip.Tip>
+                                <TextBlock Text="{DynamicResource String.DurationNotice.DismissToolTip}" MaxWidth="320"
+                                           TextWrapping="Wrap" />
+                            </ToolTip.Tip>
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Text="{Binding DurationNotice.Text}" TextWrapping="Wrap" VerticalAlignment="Center"
+                               Foreground="{DynamicResource AppStatusWarningForegroundBrush}" />
+                </DockPanel>
+            </Border>
             <!-- 状态栏 -->
             <commonControls:StatusBar x:Name="EditorStatusBar" DockPanel.Dock="Bottom"
                                       VerticalAlignment="Center">
@@ -423,27 +483,27 @@
                                Text="{Binding StatusInfoText}">
                     </TextBlock>
                 </commonControls:StatusBarItem>
-                <commonControls:StatusBarItem IsVisible="{Binding IsCheckingExportTimestamps}">
+                <commonControls:StatusBarItem IsVisible="{Binding ExportPreparation.IsCheckingTimestamps}">
                     <Button Classes="desktop-template-button" Theme="{StaticResource PreviewStatusTextTheme}"
-                            Content="{DynamicResource String.Cancel}" Command="{Binding CancelExportTimestampCheckCommand}" />
+                            Content="{DynamicResource String.Cancel}" Command="{Binding ExportPreparation.CancelCommand}" />
                 </commonControls:StatusBarItem>
-                <commonControls:StatusBarItem IsVisible="{Binding HasTimelineSegments}">
-                    <TextBlock VerticalAlignment="Center" Text="{Binding TimelineSegmentSummaryText}" />
+                <commonControls:StatusBarItem IsVisible="{Binding Segments.HasItems}">
+                    <TextBlock VerticalAlignment="Center" Text="{Binding Segments.SummaryText}" />
                 </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem>
                     <Button x:Name="HardwareDecodingToggle" Classes="desktop-template-button"
                             Theme="{StaticResource PreviewStatusTextTheme}"
-                            Content="{Binding DecodeModeText}"
-                            Command="{Binding ToggleHardwareDecodingCommand}"
+                            Content="{Binding Preview.DecodeModeText}"
+                            Command="{Binding Preview.ToggleHardwareDecodingCommand}"
                             ToolTip.Tip="{DynamicResource String.Status.ToggleHardwareDecodingTip}" />
                 </commonControls:StatusBarItem>
-                <commonControls:StatusBarItem IsVisible="{Binding IsPlaybackActive}">
+                <commonControls:StatusBarItem IsVisible="{Binding Playback.IsActive}">
                     <TextBlock Name="PlaybackFps" MinWidth="104" TextAlignment="Center" VerticalAlignment="Center"
                                FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                               FontFeatures="tnum" Text="{Binding PlaybackFpsText}"
-                               Classes.smooth="{Binding IsPlaybackSmooth}"
-                               Classes.limited="{Binding IsPlaybackLimited}"
-                               Classes.slow="{Binding IsPlaybackSlow}">
+                               FontFeatures="tnum" Text="{Binding Playback.FpsText}"
+                               Classes.smooth="{Binding Playback.IsSmooth}"
+                               Classes.limited="{Binding Playback.IsLimited}"
+                               Classes.slow="{Binding Playback.IsSlow}">
                         <TextBlock.Styles>
                             <Style Selector="TextBlock.smooth">
                                 <Setter Property="Foreground" Value="{DynamicResource AppStatusSuccessForegroundBrush}" />
@@ -457,11 +517,11 @@
                         </TextBlock.Styles>
                     </TextBlock>
                 </commonControls:StatusBarItem>
-                <commonControls:StatusBarItem IsVisible="{Binding HasHdrPreview}">
+                <commonControls:StatusBarItem IsVisible="{Binding Preview.HasHdr}">
                     <Button x:Name="ToneMappingToggle" Classes="desktop-template-button"
                             Theme="{StaticResource PreviewStatusTextTheme}"
-                            Content="{Binding ToneMappingStatusText}"
-                            Command="{Binding ToggleSdrToneMappingCommand}"
+                            Content="{Binding Preview.ToneMappingStatusText}"
+                            Command="{Binding Preview.ToggleSdrToneMappingCommand}"
                             ToolTip.Tip="{DynamicResource String.Status.ToggleSdrToneMappingTip}" />
                 </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem commonControls:StatusBar.Size="*">
@@ -487,17 +547,17 @@
                                                       LargeIcon="/Assets/magnifying_glass_4-zoom-in.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.zoom-in}"
                                                       Text="{DynamicResource String.ToolBar.ZoomIn}"
-                                                      Command="{Binding ZoomInCommand}" />
+                                                      Command="{Binding ZoomInCommand, ElementName=ImageViewer}" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.ZoomOut}"
                                                       LargeIcon="/Assets/magnifying_glass_4-zoom-out.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.zoom-out}"
                                                       Text="{DynamicResource String.ToolBar.ZoomOut}"
-                                                      Command="{Binding ZoomOutCommand}" />
+                                                      Command="{Binding ZoomOutCommand, ElementName=ImageViewer}" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.OriginalSize}"
                                                       LargeIcon="/Assets/original.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.original}"
                                                       Text="{DynamicResource String.ToolBar.OriginalSize}"
-                                                      Command="{Binding ZoomNoneCommand}" />
+                                                      Command="{Binding ActualSizeCommand, ElementName=ImageViewer}" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.Fit}"
                                                       LargeIcon="/Assets/fit.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.fit}"
@@ -532,30 +592,30 @@
                                               IsEnabled="{Binding CanUsePlaybackBenchmark}" />
                                     <Separator />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsCheck}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsCheckClickCommand}"
+                                              Command="{Binding Tools.TsCheckClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsPacketViewer}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsPacketViewerClickCommand}"
+                                              Command="{Binding Tools.TsPacketViewerClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <Separator />
                                     <MenuItem Header="{DynamicResource String.FileTools.RawCutter}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding RawCutterClickCommand}"
+                                              Command="{Binding Tools.RawCutterClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsFilterPid}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsFilterClickCommand}"
+                                              Command="{Binding Tools.TsFilterClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsFilterService}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsServiceFilterClickCommand}"
+                                              Command="{Binding Tools.TsServiceFilterClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsEsExtractor}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsEsExtractorClickCommand}"
+                                              Command="{Binding Tools.TsEsExtractorClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <Separator />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsRemux}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsRemuxClickCommand}"
+                                              Command="{Binding Tools.TsRemuxClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                     <MenuItem Header="{DynamicResource String.FileTools.TsTimelineRepair}" IsEnabled="{Binding CanUseCurrentFileTools}"
-                                              Command="{Binding TsTimelineRepairClickCommand}"
+                                              Command="{Binding Tools.TsTimelineRepairClickCommand}"
                                               CommandParameter="{Binding VideoPath}" />
                                 </MenuFlyout>
                             </commonControls:ToolBarButton.Flyout>
@@ -577,8 +637,8 @@
                         <!-- 已开启智能剪辑但当前视频不支持：开关禁用，旁边的警告图标说明原因。 -->
                         <Border x:Name="FrameAccurateWarning" HorizontalAlignment="Right" VerticalAlignment="Center"
                                 Background="Transparent" Padding="3"
-                                IsVisible="{Binding ShowFrameAccurateWarning}"
-                                ToolTip.Tip="{Binding FrameAccurateWarningToolTip}">
+                                IsVisible="{Binding ExportSettings.CutMode.ShowsWarning}"
+                                ToolTip.Tip="{Binding ExportSettings.CutMode.WarningToolTip}">
                             <Viewbox Width="16" Height="16">
                                 <Canvas Width="16" Height="16">
                                     <Path Data="M8,1.5 L15,14.5 L1,14.5 Z" Fill="#FFC83D" Stroke="#8A6100"
@@ -589,13 +649,13 @@
                             </Viewbox>
                         </Border>
                         <commonControls:ToolBarButton x:Name="CutFrameAccurateButton"
-                                                      ToolTip.Tip="{Binding FrameAccurateToolTip}"
+                                                      ToolTip.Tip="{Binding ExportSettings.CutMode.ToolTip}"
                                                       ToolTip.ShowOnDisabled="True"
                                                       LargeIcon="/Assets/cut_frame.png" Classes="themed-icon"
                                                       themes:ThemeIcons.Source="{DynamicResource Icon.cut-frame}"
                                                       Text="{DynamicResource String.ToolBar.CutFrameAccurate}"
                                                       IsToggleButton="True"
-                                                      Command="{Binding ToggleFrameAccurateCommand}"
+                                                      Command="{Binding ExportSettings.CutMode.ToggleCommand}"
                                                       HorizontalAlignment="Right" />
                         <Separator HorizontalAlignment="Right" />
                         <commonControls:ToolBarButton ToolTip.Tip="{DynamicResource String.ToolBar.MediaInfoTip}"
@@ -610,165 +670,179 @@
                             <!-- 图片预览区域 -->
                             <ClassicBorderDecorator Grid.Column="0" Classes="app-preview-frame" BorderStyle="Etched">
                                 <Grid x:Name="PreviewImageHost" RowDefinitions="Auto,*">
-                                    <Grid Grid.Row="0" Margin="6,4" IsVisible="{Binding ShowPreviewTrackSelector}">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="{Binding ShowPreviewProgramSelector, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="220" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.OptionalWideTrackColumnWidthConverter}}" />
-                                            <ColumnDefinition Width="{Binding HasPreviewSubtitles, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="300" />
-                                            <ColumnDefinition Width="*" MinWidth="360" MaxWidth="420" />
-                                            <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.TrackSpacerColumnWidthConverter}}" />
-                                        </Grid.ColumnDefinitions>
-                                        <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
-                                              IsVisible="{Binding ShowPreviewProgramSelector}">
-                                            <TextBlock Grid.Column="0" VerticalAlignment="Center"
-                                                       Text="{DynamicResource String.PreviewTrack.Program}" />
-                                            <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
-                                                      IsEnabled="{Binding CanSelectPreviewProgram}"
-                                                      ItemsSource="{Binding PreviewPrograms}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewProgram.DisplayText}"
-                                                      SelectedItem="{Binding SelectedPreviewProgram, Mode=TwoWay}">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="modelsPreview:PreviewProgramOption">
-                                                        <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding DisplayText}" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
+                                    <DockPanel Grid.Row="0">
+                                        <!-- 预览成片时的横条，与编辑合并条目的横条样式一致。 -->
+                                        <Grid DockPanel.Dock="Top" Name="ResultPreviewBar" IsVisible="{Binding ResultPreview.IsActive}">
+                                            <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
+                                            <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,4">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                    <TextBlock Text="{Binding ResultPreview.Text}" FontWeight="SemiBold" FontFeatures="tnum"
+                                                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <Button Grid.Column="1" Name="ExitResultPreviewButton" Padding="6,3" VerticalAlignment="Center"
+                                                            Content="{DynamicResource String.ResultPreview.Exit}" Command="{Binding ResultPreview.ExitCommand}" />
+                                                </Grid>
+                                            </Border>
                                         </Grid>
-                                        <CheckBox Grid.Column="1" Margin="0,0,12,0" IsVisible="{Binding ShowProgramExportChoice}"
-                                                  IsEnabled="{Binding CanChooseProgramExport}"
-                                                  IsChecked="{Binding ExportCurrentProgramOnly, Mode=TwoWay}"
-                                                  Content="{DynamicResource String.PreviewTrack.ExportCurrentProgramOnly}"
-                                                  ToolTip.Tip="{DynamicResource String.PreviewTrack.ExportTip}" />
-                                        <Grid Grid.Column="2" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
-                                              IsVisible="{Binding ShowPreviewVideoSelector}">
-                                            <TextBlock VerticalAlignment="Center"
-                                                       Text="{DynamicResource String.PreviewTrack.Video}" />
-                                            <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
-                                                      IsEnabled="{Binding CanSelectPreviewVideo}"
-                                                      ItemsSource="{Binding PreviewVideoTracks}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewVideoTrack.DisplayText}"
-                                                      SelectedItem="{Binding SelectedPreviewVideoTrack, Mode=TwoWay}">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="modelsPreview:PreviewVideoTrackOption">
-                                                        <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding DisplayText}" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
+                                        <Grid Margin="6,4" IsVisible="{Binding ShowPreviewTrackSelector}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="{Binding ShowPreviewProgramSelector, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="220" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.OptionalWideTrackColumnWidthConverter}}" />
+                                                <ColumnDefinition Width="{Binding Subtitles.HasTracks, Converter={x:Static views:MainWindow.OptionalTrackColumnWidthConverter}}" MaxWidth="300" />
+                                                <ColumnDefinition Width="*" MinWidth="360" MaxWidth="420" />
+                                                <ColumnDefinition Width="{Binding ShowPreviewVideoSelector, Converter={x:Static views:MainWindow.TrackSpacerColumnWidthConverter}}" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
+                                                  IsVisible="{Binding ShowPreviewProgramSelector}">
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                                                           Text="{DynamicResource String.PreviewTrack.Program}" />
+                                                <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
+                                                          IsEnabled="{Binding CanSelectPreviewProgram}"
+                                                          ItemsSource="{Binding PreviewPrograms}"
+                                                          ToolTip.Tip="{Binding SelectedPreviewProgram.DisplayText}"
+                                                          SelectedItem="{Binding SelectedPreviewProgram, Mode=TwoWay}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="modelsPreview:PreviewProgramOption">
+                                                            <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip.Tip="{Binding DisplayText}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </Grid>
+                                            <CheckBox Grid.Column="1" Margin="0,0,12,0" IsVisible="{Binding ShowProgramExportChoice}"
+                                                      IsEnabled="{Binding CanChooseProgramExport}"
+                                                      IsChecked="{Binding ExportCurrentProgramOnly, Mode=TwoWay}"
+                                                      Content="{DynamicResource String.PreviewTrack.ExportCurrentProgramOnly}"
+                                                      ToolTip.Tip="{DynamicResource String.PreviewTrack.ExportTip}" />
+                                            <Grid Grid.Column="2" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
+                                                  IsVisible="{Binding ShowPreviewVideoSelector}">
+                                                <TextBlock VerticalAlignment="Center"
+                                                           Text="{DynamicResource String.PreviewTrack.Video}" />
+                                                <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
+                                                          IsEnabled="{Binding CanSelectPreviewVideo}"
+                                                          ItemsSource="{Binding PreviewVideoTracks}"
+                                                          ToolTip.Tip="{Binding SelectedPreviewVideoTrack.DisplayText}"
+                                                          SelectedItem="{Binding SelectedPreviewVideoTrack, Mode=TwoWay}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="modelsPreview:PreviewVideoTrackOption">
+                                                            <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip.Tip="{Binding DisplayText}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </Grid>
+                                            <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
+                                                  IsVisible="{Binding Subtitles.HasTracks}">
+                                                <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.SubtitlePreview.Label}"
+                                                           ToolTip.Tip="{DynamicResource String.SubtitlePreview.Tip}" />
+                                                <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
+                                                          IsEnabled="{Binding Subtitles.CanSelect}"
+                                                          ItemsSource="{Binding Subtitles.Tracks}"
+                                                          SelectedItem="{Binding Subtitles.SelectedTrack, Mode=TwoWay}"
+                                                          ToolTip.Tip="{Binding Subtitles.SelectedTrack.DisplayText}">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="modelsPreview:PreviewSubtitleTrackOption">
+                                                            <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
+                                                                       ToolTip.Tip="{Binding DisplayText}" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                                <ProgressBar Grid.Column="1" Height="2" MinHeight="0" VerticalAlignment="Bottom"
+                                                             BorderThickness="0" Padding="0" ClipToBounds="True"
+                                                             IsIndeterminate="True" IsVisible="{Binding Subtitles.IsLoading}"
+                                                             ToolTip.Tip="{DynamicResource String.SubtitlePreview.Loading}" />
+                                            </Grid>
+                                            <Grid Grid.Column="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                                                <TextBlock VerticalAlignment="Center" IsVisible="{Binding Playback.HasAudioTracks}"
+                                                           Text="{DynamicResource String.PreviewTrack.AudioLabel}" />
+                                                <TextBlock Grid.ColumnSpan="2" VerticalAlignment="Center" IsVisible="{Binding !Playback.HasAudioTracks}"
+                                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedPreviewProgram.AudioDescription}">
+                                                    <Run Text="{DynamicResource String.PreviewTrack.Audio}" />
+                                                    <Run Text="{Binding SelectedPreviewProgram.AudioDescription}" />
+                                                </TextBlock>
+                                                <ComboBox Grid.Column="1" Name="PreviewAudioPicker" IsVisible="{Binding Playback.HasAudioTracks}"
+                                                          MinHeight="28" ItemsSource="{Binding Playback.AudioTracks, Converter={x:Static views:MainWindow.AudioTrackItemsConverter}}"
+                                                          IsEnabled="{Binding Playback.CanSelectAudio}"
+                                                          SelectedValue="{Binding Playback.SelectedAudioTrack, Mode=TwoWay}"
+                                                          SelectedValueBinding="{CompiledBinding Tag, DataType={x:Type ComboBoxItem}}"
+                                                          PlaceholderText="{DynamicResource String.Playback.AudioTrackUnsupported}"
+                                                          ToolTip.Tip="{Binding Playback.SelectedAudioTrack.DisplayText}">
+                                                </ComboBox>
+                                                <!-- 杜比 E：只在文件含杜比 E 轨时显示，设置导出时的转码；设置后带一个圆点。 -->
+                                                <Button Grid.Column="2" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
+                                                        IsVisible="{Binding ExportSettings.DolbyE.HasTracks}"
+                                                        IsEnabled="{Binding !IsEditingJoinerEntry}"
+                                                        Command="{Binding ExportSettings.DolbyE.ConfigureCommand}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.DolbyE.Button}" />
+                                                        <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                                                 IsVisible="{Binding ExportSettings.DolbyE.IsConfigured}"
+                                                                 Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                    </StackPanel>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding ExportSettings.DolbyE.ButtonTip}" />
+                                                    </ToolTip.Tip>
+                                                </Button>
+                                                <!-- 多轨合并：当前节目有三条以上同采样率的立体声音轨时显示，设置导出时合并为 5.1；设置后带一个圆点。 -->
+                                                <Button Grid.Column="3" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
+                                                        IsVisible="{Binding ExportSettings.ChannelMerge.HasCandidates}"
+                                                        IsEnabled="{Binding !IsEditingJoinerEntry}"
+                                                        Command="{Binding ExportSettings.ChannelMerge.ConfigureCommand}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.ChannelMerge.Button}" />
+                                                        <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                                                 IsVisible="{Binding ExportSettings.ChannelMerge.IsConfigured}"
+                                                                 Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                    </StackPanel>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding ExportSettings.ChannelMerge.ButtonTip}" />
+                                                    </ToolTip.Tip>
+                                                </Button>
+                                                <!-- 音频延迟：勾选后生效，正数让声音推后；导出时只改写音轨时间戳。 -->
+                                                <CheckBox Grid.Column="4" VerticalAlignment="Center" MinWidth="0"
+                                                          IsVisible="{Binding Playback.HasAudioTracks}"
+                                                          IsChecked="{Binding ExportSettings.AudioDelay.IsEnabled, Mode=TwoWay}"
+                                                          Content="{DynamicResource String.AudioDelay.Label}">
+                                                    <CheckBox.IsEnabled>
+                                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                            <Binding Path="IsVideoInitialized" />
+                                                            <Binding Path="!IsEditingJoinerEntry" />
+                                                        </MultiBinding>
+                                                    </CheckBox.IsEnabled>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                                                                   Text="{DynamicResource String.AudioDelay.Tip}" />
+                                                    </ToolTip.Tip>
+                                                </CheckBox>
+                                                <NumericUpDown Grid.Column="5" Width="80" MinHeight="28" VerticalAlignment="Center"
+                                                               IsVisible="{Binding Playback.HasAudioTracks}"
+                                                               Value="{Binding ExportSettings.AudioDelay.Milliseconds, Mode=TwoWay}"
+                                                               Minimum="{Binding ExportSettings.AudioDelay.Minimum}" Maximum="{Binding ExportSettings.AudioDelay.Maximum}"
+                                                               Increment="10" FormatString="+0;-0;0"
+                                                               ParsingNumberStyle="Integer">
+                                                    <NumericUpDown.IsEnabled>
+                                                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                            <Binding Path="ExportSettings.AudioDelay.IsEnabled" />
+                                                            <Binding Path="!IsEditingJoinerEntry" />
+                                                        </MultiBinding>
+                                                    </NumericUpDown.IsEnabled>
+                                                    <ToolTip.Tip>
+                                                        <TextBlock MaxWidth="320" TextWrapping="Wrap"
+                                                                   Text="{DynamicResource String.AudioDelay.Tip}" />
+                                                    </ToolTip.Tip>
+                                                    <NumericUpDown.ContextMenu>
+                                                        <ContextMenu>
+                                                            <MenuItem Header="{DynamicResource String.AudioDelay.Reset}"
+                                                                      Command="{Binding ExportSettings.AudioDelay.ClearCommand}" />
+                                                        </ContextMenu>
+                                                    </NumericUpDown.ContextMenu>
+                                                </NumericUpDown>
+                                                <TextBlock Grid.Column="6" VerticalAlignment="Center"
+                                                           IsVisible="{Binding Playback.HasAudioTracks}"
+                                                           Text="{DynamicResource String.AudioDelay.Unit}" />
+                                            </Grid>
                                         </Grid>
-                                        <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="6" Margin="0,0,12,0"
-                                              IsVisible="{Binding HasPreviewSubtitles}">
-                                            <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.SubtitlePreview.Label}"
-                                                       ToolTip.Tip="{DynamicResource String.SubtitlePreview.Tip}" />
-                                            <ComboBox Grid.Column="1" MinHeight="28" HorizontalAlignment="Stretch"
-                                                      IsEnabled="{Binding CanSelectPreviewSubtitle}"
-                                                      ItemsSource="{Binding PreviewSubtitleTracks}"
-                                                      SelectedItem="{Binding SelectedPreviewSubtitleTrack, Mode=TwoWay}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewSubtitleTrack.DisplayText}">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="modelsPreview:PreviewSubtitleTrackOption">
-                                                        <TextBlock Text="{Binding DisplayText}" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding DisplayText}" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
-                                            <ProgressBar Grid.Column="1" Height="2" MinHeight="0" VerticalAlignment="Bottom"
-                                                         BorderThickness="0" Padding="0" ClipToBounds="True"
-                                                         IsIndeterminate="True" IsVisible="{Binding IsSubtitleLoading}"
-                                                         ToolTip.Tip="{DynamicResource String.SubtitlePreview.Loading}" />
-                                        </Grid>
-                                        <Grid Grid.Column="4" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
-                                            <TextBlock VerticalAlignment="Center" IsVisible="{Binding HasPreviewAudioTracks}"
-                                                       Text="{DynamicResource String.PreviewTrack.AudioLabel}" />
-                                            <TextBlock Grid.ColumnSpan="2" VerticalAlignment="Center" IsVisible="{Binding !HasPreviewAudioTracks}"
-                                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SelectedPreviewProgram.AudioDescription}">
-                                                <Run Text="{DynamicResource String.PreviewTrack.Audio}" />
-                                                <Run Text="{Binding SelectedPreviewProgram.AudioDescription}" />
-                                            </TextBlock>
-                                            <ComboBox Grid.Column="1" Name="PreviewAudioPicker" IsVisible="{Binding HasPreviewAudioTracks}"
-                                                      MinHeight="28" ItemsSource="{Binding PreviewAudioTracks, Converter={x:Static views:MainWindow.AudioTrackItemsConverter}}"
-                                                      IsEnabled="{Binding CanSelectPreviewAudio}"
-                                                      SelectedValue="{Binding SelectedPreviewAudioTrack, Mode=TwoWay}"
-                                                      SelectedValueBinding="{CompiledBinding Tag, DataType={x:Type ComboBoxItem}}"
-                                                      PlaceholderText="{DynamicResource String.Playback.AudioTrackUnsupported}"
-                                                      ToolTip.Tip="{Binding SelectedPreviewAudioTrack.DisplayText}">
-                                            </ComboBox>
-                                            <!-- 杜比 E：只在文件含杜比 E 轨时显示，设置导出时的转码；设置后带一个圆点。 -->
-                                            <Button Grid.Column="2" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
-                                                    IsVisible="{Binding HasDolbyETracks}"
-                                                    IsEnabled="{Binding !IsEditingJoinerEntry}"
-                                                    Command="{Binding ConfigureDolbyECommand}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.DolbyE.Button}" />
-                                                    <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                             IsVisible="{Binding IsDolbyEConfigured}"
-                                                             Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                </StackPanel>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding DolbyEButtonTip}" />
-                                                </ToolTip.Tip>
-                                            </Button>
-                                            <!-- 多轨合并：当前节目有三条以上同采样率的立体声音轨时显示，设置导出时合并为 5.1；设置后带一个圆点。 -->
-                                            <Button Grid.Column="3" MinHeight="28" Padding="8,0" VerticalAlignment="Center"
-                                                    IsVisible="{Binding HasChannelMergeCandidates}"
-                                                    IsEnabled="{Binding !IsEditingJoinerEntry}"
-                                                    Command="{Binding ConfigureChannelMergeCommand}">
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.ChannelMerge.Button}" />
-                                                    <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                             IsVisible="{Binding IsChannelMergeConfigured}"
-                                                             Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                </StackPanel>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{Binding ChannelMergeButtonTip}" />
-                                                </ToolTip.Tip>
-                                            </Button>
-                                            <!-- 音频延迟：勾选后生效，正数让声音推后；导出时只改写音轨时间戳。 -->
-                                            <CheckBox Grid.Column="4" VerticalAlignment="Center" MinWidth="0"
-                                                      IsVisible="{Binding HasPreviewAudioTracks}"
-                                                      IsChecked="{Binding AudioDelayEnabled, Mode=TwoWay}"
-                                                      Content="{DynamicResource String.AudioDelay.Label}">
-                                                <CheckBox.IsEnabled>
-                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                        <Binding Path="IsVideoInitialized" />
-                                                        <Binding Path="!IsEditingJoinerEntry" />
-                                                    </MultiBinding>
-                                                </CheckBox.IsEnabled>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap"
-                                                               Text="{DynamicResource String.AudioDelay.Tip}" />
-                                                </ToolTip.Tip>
-                                            </CheckBox>
-                                            <NumericUpDown Grid.Column="5" Width="80" MinHeight="28" VerticalAlignment="Center"
-                                                           IsVisible="{Binding HasPreviewAudioTracks}"
-                                                           Value="{Binding AudioDelayMs, Mode=TwoWay}"
-                                                           Minimum="{Binding AudioDelayMinimum}" Maximum="{Binding AudioDelayMaximum}"
-                                                           Increment="10" FormatString="+0;-0;0"
-                                                           ParsingNumberStyle="Integer">
-                                                <NumericUpDown.IsEnabled>
-                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                        <Binding Path="AudioDelayEnabled" />
-                                                        <Binding Path="!IsEditingJoinerEntry" />
-                                                    </MultiBinding>
-                                                </NumericUpDown.IsEnabled>
-                                                <ToolTip.Tip>
-                                                    <TextBlock MaxWidth="320" TextWrapping="Wrap"
-                                                               Text="{DynamicResource String.AudioDelay.Tip}" />
-                                                </ToolTip.Tip>
-                                                <NumericUpDown.ContextMenu>
-                                                    <ContextMenu>
-                                                        <MenuItem Header="{DynamicResource String.AudioDelay.Reset}"
-                                                                  Command="{Binding ResetAudioDelayCommand}" />
-                                                    </ContextMenu>
-                                                </NumericUpDown.ContextMenu>
-                                            </NumericUpDown>
-                                            <TextBlock Grid.Column="6" VerticalAlignment="Center"
-                                                       IsVisible="{Binding HasPreviewAudioTracks}"
-                                                       Text="{DynamicResource String.AudioDelay.Unit}" />
-                                        </Grid>
-                                    </Grid>
+                                    </DockPanel>
                                     <controls:ImageViewer Grid.Row="1" Name="ImageViewer"
                                                           IsEnabled="{Binding IsVideoInitialized}"
                                                           MaxZoomFactor="{Binding MaxZoomFactor}"
@@ -778,13 +852,13 @@
                                                           ShowNavigator="{Binding ViewerPreferences.ShowImageNavigator}"
                                                           WheelAction="{Binding ViewerPreferences.Input.PreviewWheelAction}"
                                                           WheelNavigationRequested="WheelNavigation_OnRequested"
-                                                          Image="{Binding DecodedBitmap}"
-                                                          GpuFrame="{Binding DecodedGpuFrame}"
-                                                          SourcePixelSize="{Binding DecodedFrameSourceSize}"
-                                                          SubtitleOverlay="{Binding SubtitleOverlay}"
+                                                          Image="{Binding Preview.DecodedBitmap}"
+                                                          GpuFrame="{Binding Preview.DecodedGpuFrame}"
+                                                          SourcePixelSize="{Binding Preview.FrameSourceSize}"
+                                                          SubtitleOverlay="{Binding Subtitles.Overlay}"
                                                           Zoom="{Binding ZoomFactor, Mode=TwoWay}">
                                     </controls:ImageViewer>
-                                    <Border Grid.Row="1" Name="ExportPreparationPanel" IsVisible="{Binding ShowExportPreparation}"
+                                    <Border Grid.Row="1" Name="ExportPreparationPanel" IsVisible="{Binding ExportPreparation.ShowProgress}"
                                             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
                                             Background="#EE202124" CornerRadius="8" Padding="24,18" ZIndex="10">
                                         <StackPanel Spacing="14">
@@ -792,11 +866,11 @@
                                                        HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="300" />
                                             <ProgressBar IsIndeterminate="True" Width="200" Height="3" MinHeight="0"
                                                          BorderThickness="0" Background="#30FFFFFF" Foreground="White" />
-                                            <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelExportTimestampCheckCommand}"
+                                            <Button Content="{DynamicResource String.Cancel}" Command="{Binding ExportPreparation.CancelCommand}"
                                                     HorizontalAlignment="Center" MinWidth="90" />
                                         </StackPanel>
                                     </Border>
-                                    <Border Grid.Row="1" Name="PlaybackLoadingPanel" IsVisible="{Binding ShowPlaybackLoading}"
+                                    <Border Grid.Row="1" Name="PlaybackLoadingPanel" IsVisible="{Binding Playback.ShowLoading}"
                                             HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
                                             Background="#DD202124" CornerRadius="8" Padding="18,12" IsHitTestVisible="False">
                                         <StackPanel Spacing="10">
@@ -822,7 +896,7 @@
                                                 HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6" Margin="16">
                                         <TextBlock Text="{DynamicResource String.Recent.StartHint}" Foreground="#E8EAED" FontSize="14"
                                                    HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
-                                        <TextBlock Text="{Binding StartShortcutHint}" Foreground="#9AA0A6"
+                                        <TextBlock Text="{Binding RecentItems.StartShortcutHint}" Foreground="#9AA0A6"
                                                    HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </Grid>
@@ -839,7 +913,7 @@
                                                     <Run Text="{DynamicResource String.Clips}" />
                                                 </TextBlock>
                                             </TabItem.Header>
-                                            <DockPanel>
+                                            <DockPanel IsEnabled="{Binding !ResultPreview.IsActive}">
                                                 <Grid DockPanel.Dock="Top" IsVisible="{Binding IsEditingJoinerEntry}" Margin="0,0,0,5">
                                                     <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
                                                     <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,6">
@@ -854,40 +928,30 @@
                                                     </Border>
                                                 </Grid>
                                                 <!-- 底部按钮先停靠，始终贴底，与导出队列页的按钮同一高度；导出设置排在按钮上方。 -->
-                                                <Grid DockPanel.Dock="Bottom"
-                                                      ColumnDefinitions="*,*"
-                                                      ColumnSpacing="4"
-                                                      Margin="0,2,0,0">
-                                                    <Button Classes.editing="{Binding IsEditingJoinerEntry}"
-                                                            Command="{Binding SelectAllClipsCommand}"
+                                                <Grid DockPanel.Dock="Bottom" IsVisible="{Binding !IsEditingJoinerEntry}"
+                                                      ColumnDefinitions="*,*" ColumnSpacing="4" Margin="0,2,0,0">
+                                                    <Button Command="{Binding SelectAllClipsCommand}" HorizontalAlignment="Stretch"
                                                             ToolTip.Tip="{DynamicResource String.Clips.SelectAllTip}">
-                                                        <Button.Styles>
-                                                            <Style Selector="Button.editing">
-                                                                <Setter Property="Grid.ColumnSpan" Value="2" />
-                                                            </Style>
-                                                        </Button.Styles>
                                                         <TextBlock Text="{DynamicResource String.Clips.SelectAll}" />
                                                     </Button>
-                                                    <Button Grid.Column="1"
-                                                            Command="{Binding ExportAllCommand}" IsVisible="{Binding !IsEditingJoinerEntry}"
-                                                            HorizontalAlignment="Stretch"
-                                                            ToolTip.Tip="{DynamicResource String.ExportAllTip}">
-                                                        <TextBlock Text="{DynamicResource String.ExportAll}" />
+                                                    <Button Grid.Column="1" Command="{Binding SelectNoClipsCommand}" HorizontalAlignment="Stretch"
+                                                            ToolTip.Tip="{DynamicResource String.Clips.SelectNoneTip}">
+                                                        <TextBlock Text="{DynamicResource String.Clips.SelectNone}" />
                                                     </Button>
                                                 </Grid>
-                                                <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding ShowsExportSettings}" Margin="0,4,0,4">
-                                                    <StackPanel Spacing="4" IsVisible="{Binding IsRemuxExport}">
+                                                <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding ExportSettings.Format.IsAvailable}" Margin="0,4,0,4">
+                                                    <StackPanel Spacing="4" IsVisible="{Binding ExportSettings.Format.IsRemux}">
                                                         <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" />
-                                                        <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding RemuxExportOptionsCommand}" />
+                                                        <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding ExportSettings.Format.ConfigureCommand}" />
                                                     </StackPanel>
-                                                    <!-- TS 原包导出：显示输出轨道数；排除部分轨道时，按钮上显示圆点。 -->
-                                                    <StackPanel Spacing="4" IsVisible="{Binding IsTsTrackExport}">
-                                                        <TextBlock Text="{Binding TsTrackSummary}" TextWrapping="Wrap" FontSize="11" />
-                                                        <Button Command="{Binding RemuxExportOptionsCommand}">
+                                                    <!-- TS 导出：显示换成的封装与输出轨道数；换了封装或排除部分轨道时，按钮上显示圆点。 -->
+                                                    <StackPanel Spacing="4" IsVisible="{Binding ExportSettings.Format.IsTsTrackExport}">
+                                                        <TextBlock Text="{Binding ExportSettings.Format.TrackSummary}" TextWrapping="Wrap" FontSize="11" />
+                                                        <Button Command="{Binding ExportSettings.Format.ConfigureCommand}">
                                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                                 <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.RemuxExport.Options}" />
                                                                 <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                                         IsVisible="{Binding HasTsTrackSelection}"
+                                                                         IsVisible="{Binding ExportSettings.Format.HasCustomTs}"
                                                                          Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
                                                             </StackPanel>
                                                         </Button>
@@ -910,7 +974,7 @@
                                                                 <Border Margin="0,0,0,4"
                                                                         Padding="4" BorderThickness="2"
                                                                         Classes="clip-card"
-                                                                        Classes.selected="{Binding IsSelected}"
+                                                                        Classes.active="{Binding IsActive}" Classes.excluded="{Binding !IsSelected}"
                                                                         Classes.removal="{Binding IsRemoval}"
                                                                         PointerPressed="ClipCard_OnPointerPressed">
                                                                     <Border.Styles>
@@ -918,19 +982,28 @@
                                                                             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static commonControls:SystemColors.ControlDarkBrushKey}}" />
                                                                             <Setter Property="Background" Value="Transparent" />
                                                                         </Style>
-                                                                        <Style Selector="Border.clip-card.selected">
+                                                                        <Style Selector="Border.clip-card.active">
                                                                             <Setter Property="Background" Value="{DynamicResource ClipSelectionBackgroundBrush}" />
                                                                             <Setter Property="BorderBrush" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
                                                                         </Style>
-                                                                        <Style Selector="Border.clip-card.removal.selected">
+                                                                        <Style Selector="Border.clip-card.removal.active">
                                                                             <Setter Property="BorderBrush" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
                                                                             <Setter Property="Background" Value="{DynamicResource AppStatusErrorBackgroundBrush}" />
                                                                         </Style>
+                                                                        <!-- 不参与导出的片段变淡，复选框保持清晰。 -->
+                                                                        <Style Selector="Border.clip-card.excluded :is(Control).clip-content">
+                                                                            <Setter Property="Opacity" Value="0.45" />
+                                                                        </Style>
                                                                     </Border.Styles>
+                                                                    <Border.ContextMenu>
+                                                                        <ContextMenu Opening="ClipCardMenu_OnOpening">
+                                                                            <MenuItem Header="{DynamicResource String.Clips.ExportOnly}" Click="ExportOnlyClip_OnClick" />
+                                                                        </ContextMenu>
+                                                                    </Border.ContextMenu>
                                                                     <Grid>
                                                                         <Border Width="3" Background="{DynamicResource AppStatusErrorForegroundBrush}"
                                                                                 HorizontalAlignment="Left" IsHitTestVisible="False"
-                                                                                IsVisible="{Binding IsRemoval}" />
+                                                                                IsVisible="{Binding IsRemoval}" Classes="clip-content" />
                                                                         <!-- Content -->
                                                                         <Grid Margin="4"
                                                                               RowDefinitions="Auto,64,Auto,Auto"
@@ -939,6 +1012,7 @@
                                                                                   RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,0,0,4">
                                                                                 <CheckBox IsChecked="{Binding IsSelected, Mode=OneWay}"
                                                                                           Click="ClipSelection_OnClick"
+                                                                                          IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
                                                                                           MinWidth="0" MinHeight="20" Padding="0" Margin="0,0,6,0"
                                                                                           VerticalAlignment="Center"
                                                                                           AutomationProperties.Name="{DynamicResource String.Clips.Select}"
@@ -976,7 +1050,7 @@
                                                                                            IsVisible="{Binding NeedsBoundaryReview}" MaxLines="1" TextTrimming="CharacterEllipsis"
                                                                                            Foreground="{DynamicResource AppStatusWarningForegroundBrush}" Margin="0,0,0,3" />
                                                                             </Grid>
-                                                                            <Button Grid.Row="1" Grid.Column="0" Padding="2"
+                                                                            <Button Grid.Row="1" Grid.Column="0" Padding="2" Classes="clip-content"
                                                                                     MinWidth="0"
                                                                                     HorizontalContentAlignment="Stretch"
                                                                                     VerticalContentAlignment="Stretch"
@@ -994,7 +1068,7 @@
                                                                                                VerticalAlignment="Center" />
                                                                                 </Grid>
                                                                             </Button>
-                                                                            <Button Grid.Row="1" Grid.Column="2" Padding="2"
+                                                                            <Button Grid.Row="1" Grid.Column="2" Padding="2" Classes="clip-content"
                                                                                     MinWidth="0"
                                                                                     HorizontalContentAlignment="Stretch"
                                                                                     VerticalContentAlignment="Stretch"
@@ -1015,14 +1089,14 @@
 
                                                                             <Button Grid.Row="2" Grid.Column="0"
                                                                                     Content="{Binding StartBoundaryTimeStr}"
-                                                                                    Classes="hyperlink"
+                                                                                    Classes="hyperlink clip-content"
                                                                                     HorizontalAlignment="Center"
                                                                                     IsEnabled="{Binding HasStartThumbnail}"
                                                                                     Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToStartTimeCommand}"
                                                                                     CommandParameter="{Binding}" />
                                                                             <Button Grid.Row="2" Grid.Column="2"
                                                                                     Content="{Binding EndBoundaryTimeStr}"
-                                                                                    Classes="hyperlink"
+                                                                                    Classes="hyperlink clip-content"
                                                                                     HorizontalAlignment="Center"
                                                                                     IsEnabled="{Binding HasEndThumbnail}"
                                                                                     Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToEndTimeCommand}"
@@ -1030,32 +1104,40 @@
                                                                             <!-- 大小、导出状态与输出路径。 -->
                                                                             <Grid Grid.Row="3" Grid.ColumnSpan="3"
                                                                                   IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
-                                                                                  ColumnDefinitions="Auto,Auto,*" MinHeight="20" Margin="0,2,0,0">
-                                                                                <TextBlock Text="{Binding EstimatedSizeStr}"
-                                                                                           IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ShowRawClipSizeEstimate}"
-                                                                                           VerticalAlignment="Center"
-                                                                                           Margin="0,0,8,0" />
-                                                                                <TextBlock Text="{Binding ExportSizeStr}"
-                                                                                           IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsProgramExportFiltered}"
-                                                                                           VerticalAlignment="Center"
-                                                                                           Margin="0,0,8,0" />
-                                                                                <Button Grid.Column="1" Theme="{StaticResource ClipExportStatusTheme}" Classes="desktop-template-button"
-                                                                                        Classes.export-warning="{Binding HasExportWarning}" Classes.export-error="{Binding HasExportError}"
-                                                                                        Content="{Binding StatusText}" IsVisible="{Binding HasExportStatus}"
-                                                                                        IsEnabled="{Binding HasExportCheck}" VerticalAlignment="Center"
-                                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).OpenExportResultCommand}"
-                                                                                        CommandParameter="{Binding}">
-                                                                                    <ToolTip.Tip>
-                                                                                        <TextBlock Text="{Binding ExportCheckTooltip}" MaxWidth="420" TextWrapping="Wrap" />
-                                                                                    </ToolTip.Tip>
-                                                                                </Button>
-                                                                                <Button Grid.Column="2"
-                                                                                        Content="{Binding OutputFilePathStr}"
-                                                                                        Classes="hyperlink"
-                                                                                        HorizontalContentAlignment="Stretch"
-                                                                                        IsVisible="{Binding OutputFileInfo, Converter={x:Static converters:NullToVisibilityConverter.Instance}}"
-                                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).FindFileCommand}"
-                                                                                        CommandParameter="{Binding OutputFileInfo}" />
+                                                                                  ColumnDefinitions="*,Auto" MinHeight="20" Margin="0,2,0,0">
+                                                                                <!-- 宽度不够时先省略状态文字，保存图标始终完整。 -->
+                                                                                <DockPanel>
+                                                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding EstimatedSizeStr}"
+                                                                                               IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ShowRawClipSizeEstimate}"
+                                                                                               VerticalAlignment="Center"
+                                                                                               Margin="0,0,8,0" />
+                                                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding ExportSizeStr}"
+                                                                                               IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsProgramExportFiltered}"
+                                                                                               VerticalAlignment="Center"
+                                                                                               Margin="0,0,8,0" />
+                                                                                    <Button DockPanel.Dock="Left" Theme="{StaticResource ClipExportStatusTheme}" Classes="desktop-template-button"
+                                                                                            Classes.export-warning="{Binding HasExportWarning}" Classes.export-error="{Binding HasExportError}"
+                                                                                            Content="{Binding StatusText}" IsVisible="{Binding HasExportStatus}"
+                                                                                            IsEnabled="{Binding HasExportCheck}" VerticalAlignment="Center"
+                                                                                            Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ExportResults.OpenClipRecordCommand}"
+                                                                                            CommandParameter="{Binding}">
+                                                                                        <ToolTip.Tip>
+                                                                                            <TextBlock Text="{Binding ExportCheckTooltip}" MaxWidth="420" TextWrapping="Wrap" />
+                                                                                        </ToolTip.Tip>
+                                                                                    </Button>
+                                                                                    <Button Content="{Binding OutputFilePathStr}"
+                                                                                            Classes="hyperlink"
+                                                                                            HorizontalContentAlignment="Stretch"
+                                                                                            IsVisible="{Binding OutputFileInfo, Converter={x:Static converters:NullToVisibilityConverter.Instance}}"
+                                                                                            Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).FindFileCommand}"
+                                                                                            CommandParameter="{Binding OutputFileInfo}" />
+                                                                                </DockPanel>
+                                                                                <!-- 单独导出这一段，不改变勾选；删除模式的片段是要删除的范围，不单独导出。 -->
+                                                                                <Button Grid.Column="1" Theme="{StaticResource ClipExportButtonTheme}" Classes="desktop-template-button"
+                                                                                        IsVisible="{Binding !IsRemoval}" VerticalAlignment="Center"
+                                                                                        AutomationProperties.Name="{DynamicResource String.Clips.ExportOnlyTip}"
+                                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ClipExport.ExportOnlyCommand}"
+                                                                                        CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource String.Clips.ExportOnlyTip}" />
                                                                             </Grid>
                                                                         </Grid>
                                                                     </Grid>
@@ -1078,11 +1160,11 @@
                                                             HorizontalAlignment="Center"
                                                             BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                                                             BorderThickness="1"
-                                                            IsVisible="{Binding HasExportQueue}">
+                                                            IsVisible="{Binding ExportQueue.HasItems}">
                                                         <TextBlock FontSize="10"
                                                                    FontWeight="Bold"
                                                                    HorizontalAlignment="Center"
-                                                                   Text="{Binding ExportQueueCount}" />
+                                                                   Text="{Binding ExportQueue.Count}" />
                                                     </Border>
                                                 </StackPanel>
                                             </TabItem.Header>
@@ -1098,11 +1180,11 @@
                                                         </Style>
                                                     </Grid.Styles>
                                                     <Button Grid.Column="0"
-                                                            Command="{Binding ClearQueueCommand}">
+                                                            Command="{Binding ExportQueue.ClearCommand}">
                                                         <TextBlock Text="{DynamicResource String.ClearQueue}" />
                                                     </Button>
                                                     <Button Grid.Column="1"
-                                                            Command="{Binding BatchExportQueueCommand}"
+                                                            Command="{Binding ExportQueue.ExportCommand}"
                                                             Classes="accent">
                                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                                             <Image Classes="theme-icon" Height="16" Margin="0,-1" Source="{DynamicResource Icon.save}" />
@@ -1112,7 +1194,7 @@
                                                         </StackPanel>
                                                     </Button>
                                                 </Grid>
-                                                <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,4,0,4" IsVisible="{Binding HasRemuxQueue}">
+                                                <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,4,0,4" IsVisible="{Binding ExportQueue.HasRemuxItems}">
                                                     <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap"
                                                                FontSize="11" />
                                                 </StackPanel>
@@ -1122,11 +1204,11 @@
                                                                HorizontalAlignment="Center"
                                                                VerticalAlignment="Center"
                                                                Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                                                               IsVisible="{Binding HasExportQueue, Converter={x:Static local:App.InverseBoolConverter}}" />
+                                                               IsVisible="{Binding ExportQueue.HasItems, Converter={x:Static local:App.InverseBoolConverter}}" />
                                                     <!-- Queue cards -->
                                                     <ScrollViewer HorizontalScrollBarVisibility="Disabled"
-                                                                  IsVisible="{Binding HasExportQueue}">
-                                                        <ItemsControl Name="ExportQueueList" ItemsSource="{Binding ExportQueue}">
+                                                                  IsVisible="{Binding ExportQueue.HasItems}">
+                                                        <ItemsControl Name="ExportQueueList" ItemsSource="{Binding ExportQueue.Items}">
                                                         <ItemsControl.ItemsPanel>
                                                             <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
                                                         </ItemsControl.ItemsPanel>
@@ -1194,36 +1276,79 @@
                         </Grid>
                         <!-- 时间刻度、剪辑范围、播放头、总览与缩放共用同一套坐标换算。 -->
                         <StackPanel Grid.Row="1">
-                            <controls:KeyFrameStripControl Name="KeyFrameStripView" Items="{Binding KeyFrameStrip.Items}"
-                                                          RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
-                                                          Ranges="{Binding KeyFrameStripRanges}"
-                                                          ClipBrush="{DynamicResource AppStatusSuccessForegroundBrush}"
-                                                          TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
-                                                          BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
-                                                          AccentBrush="{DynamicResource AppRepairMapSelectionBrush}"
-                                                          IsVisible="{Binding IsKeyFrameStripVisible}"
-                                                          IsEnabled="{Binding IsVideoInitialized}"
-                                                          WheelStep="{Binding ViewerPreferences.Input.WheelStep}"
-                                                          ShiftWheelStep="{Binding ViewerPreferences.Input.ShiftWheelStep}"
-                                                          ReverseWheel="{Binding ViewerPreferences.Input.ReverseWheel}"
-                                                          ThumbnailSize="{Binding KeyFrameStripThumbnailSize}"
-                                                          Waveform="{Binding KeyFrameStripWaveform}"
-                                                          ShowWaveform="{Binding KeyFrameStripWaveform.IsAvailable}"
-                                                          WaveformVersion="{Binding KeyFrameStripWaveform.Version}"
-                                                          WaveformBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
-                                                          SizeChanged="KeyFrameStrip_OnSizeChanged"
-                                                          SeekRequested="KeyFrameStrip_OnSeekRequested"
-                                                          WheelStepRequested="KeyFrameStrip_OnWheelStepRequested" />
+                            <!-- 右端按钮把导航条原地展开成三行：上方、下方各多一行，按阅读顺序连续排列。 -->
+                            <Grid ColumnDefinitions="*, Auto" IsVisible="{Binding Strip.IsVisible}">
+                                <controls:KeyFrameStripControl Name="KeyFrameStripView" Items="{Binding Strip.KeyFrames.Items}"
+                                                              RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
+                                                              Ranges="{Binding KeyFrameStripRanges}"
+                                                              ClipBrush="{DynamicResource AppStatusSuccessForegroundBrush}"
+                                                              TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
+                                                              BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                                              AccentBrush="{DynamicResource AppRepairMapSelectionBrush}"
+                                                              IsVisible="{Binding Strip.IsVisible}"
+                                                              IsEnabled="{Binding IsVideoInitialized}"
+                                                              WheelStep="{Binding ViewerPreferences.Input.WheelStep}"
+                                                              ShiftWheelStep="{Binding ViewerPreferences.Input.ShiftWheelStep}"
+                                                              ReverseWheel="{Binding ViewerPreferences.Input.ReverseWheel}"
+                                                              ThumbnailSize="{Binding Strip.ThumbnailSize}"
+                                                              Waveform="{Binding Strip.Waveform}"
+                                                              ShowWaveform="{Binding Strip.Waveform.IsAvailable}"
+                                                              WaveformVersion="{Binding Strip.Waveform.Version}"
+                                                              WaveformBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                                              SizeChanged="KeyFrameStrip_OnSizeChanged"
+                                                              SeekRequested="KeyFrameStrip_OnSeekRequested"
+                                                              WheelStepRequested="KeyFrameStrip_OnWheelStepRequested" />
+                                <Button Grid.Column="1" Name="KeyFrameStripExpandButton" Width="20" MinWidth="0" MinHeight="0"
+                                        Padding="0" Margin="0,3,2,3" VerticalAlignment="Stretch"
+                                        IsEnabled="{Binding IsVideoInitialized}"
+                                        Click="KeyFrameStripExpand_OnClick">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.KeyFrameStrip.Expand}" />
+                                    </ToolTip.Tip>
+                                    <Path Width="10" Height="14" Stretch="Uniform" StrokeThickness="1.5"
+                                          Stroke="{Binding $parent[Button].Foreground}" Data="M 1,5 L 5,1 L 9,5 M 1,9 L 5,13 L 9,9" />
+                                </Button>
+                                <Popup Name="KeyFrameStripPopup" PlacementTarget="{Binding #KeyFrameStripView}"
+                                       Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="BottomRight"
+                                       IsLightDismissEnabled="True" Closed="KeyFrameStripPopup_OnClosed">
+                                    <Border Name="KeyFrameStripPopupFrame"
+                                            Background="{DynamicResource {x:Static commonControls:SystemColors.ControlBrushKey}}"
+                                            BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                            BorderThickness="1">
+                                        <Grid ColumnDefinitions="*, Auto">
+                                            <controls:KeyFrameStripControl Name="KeyFrameStripExpandedView" Rows="3"
+                                                                          Items="{Binding Strip.KeyFrames.Items}"
+                                                                          RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
+                                                                          Ranges="{Binding KeyFrameStripRanges}"
+                                                                          ClipBrush="{DynamicResource AppStatusSuccessForegroundBrush}"
+                                                                          TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
+                                                                          BorderBrush="{DynamicResource {x:Static commonControls:SystemColors.GrayTextColorKey}}"
+                                                                          AccentBrush="{DynamicResource AppRepairMapSelectionBrush}"
+                                                                          ThumbnailSize="{Binding Strip.ThumbnailSize}"
+                                                                          ReverseWheel="{Binding ViewerPreferences.Input.ReverseWheel}"
+                                                                          SeekRequested="KeyFrameStripExpanded_OnSeekRequested"
+                                                                          WheelStepRequested="KeyFrameStripExpanded_OnWheelStepRequested" />
+                                            <Button Grid.Column="1" Width="20" MinWidth="0" MinHeight="0" Padding="0"
+                                                    Margin="0,3,2,3" VerticalAlignment="Stretch"
+                                                    ToolTip.Tip="{DynamicResource String.KeyFrameStrip.Collapse}"
+                                                    Click="KeyFrameStripCollapse_OnClick">
+                                                <Path Width="10" Height="14" Stretch="Uniform" StrokeThickness="1.5"
+                                                      Stroke="{Binding $parent[Button].Foreground}" Data="M 1,1 L 5,5 L 9,1 M 1,13 L 5,9 L 9,13" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </Popup>
+                            </Grid>
                             <!-- 节目带：章节或 EPG 节目，与时间轴主轨道共用横向坐标，有分段时才显示。 -->
                             <controls:TimelineSegmentBandControl Name="TimelineSegmentBand" Height="18" Margin="0,2,0,0"
-                                                                 IsVisible="{Binding HasTimelineSegments}"
+                                                                 IsVisible="{Binding Segments.HasItems}"
                                                                  IsEnabled="{Binding IsVideoInitialized}"
-                                                                 Segments="{Binding TimelineSegments}"
+                                                                 Segments="{Binding Segments.Items}"
                                                                  Minimum="0"
-                                                                 Maximum="{Binding DurationMax}"
-                                                                 ViewportStart="{Binding TimelineViewport.ViewStart}"
-                                                                 ViewportEnd="{Binding TimelineViewport.ViewEnd}"
-                                                                 CurrentTime="{Binding CurrentTime}"
+                                                                 Maximum="{Binding Preview.DurationMax}"
+                                                                 ViewportStart="{Binding Preview.TimelineViewport.ViewStart}"
+                                                                 ViewportEnd="{Binding Preview.TimelineViewport.ViewEnd}"
+                                                                 CurrentTime="{Binding Preview.CurrentTime}"
                                                                  CurrentBrush="{DynamicResource AppRepairMapSelectionBrush}"
                                                                  SegmentBrush="{DynamicResource AppTimelineTrackBrush}"
                                                                  TextBrush="{DynamicResource {x:Static commonControls:SystemColors.WindowTextColorKey}}"
@@ -1232,14 +1357,14 @@
                                                                  SeekRequested="TimelineSegmentBand_OnSeekRequested">
                                 <controls:TimelineSegmentBandControl.ContextMenu>
                                     <ContextMenu>
-                                        <MenuItem Header="{Binding SegmentJumpToStartText}"
-                                                  Command="{Binding JumpToSegmentStartCommand}"
+                                        <MenuItem Header="{Binding Segments.JumpToStartText}"
+                                                  Command="{Binding Segments.JumpToStartCommand}"
                                                   CommandParameter="{Binding #TimelineSegmentBand.ContextSegment}" />
-                                        <MenuItem Header="{Binding SegmentJumpToEndText}"
-                                                  Command="{Binding JumpToSegmentEndCommand}"
+                                        <MenuItem Header="{Binding Segments.JumpToEndText}"
+                                                  Command="{Binding Segments.JumpToEndCommand}"
                                                   CommandParameter="{Binding #TimelineSegmentBand.ContextSegment}" />
                                         <Separator />
-                                        <MenuItem Header="{Binding SegmentAddClipText}"
+                                        <MenuItem Header="{Binding Segments.AddClipText}"
                                                   Command="{Binding AddClipFromSegmentCommand}"
                                                   CommandParameter="{Binding #TimelineSegmentBand.ContextSegment}" />
                                     </ContextMenu>
@@ -1253,12 +1378,16 @@
                                                       Margin="0,2"
                                                       HorizontalAlignment="Stretch"
                                                       Minimum="0"
-                                                      Maximum="{Binding DurationMax}"
-                                                      Value="{Binding CurrentTime}"
-                                                      ViewportStart="{Binding TimelineViewport.ViewStart}"
-                                                      ViewportEnd="{Binding TimelineViewport.ViewEnd}"
-                                                      ZoomLevel="{Binding TimelineViewport.ZoomLevel}"
-                                                      Ranges="{Binding SelectedClipRanges}"
+                                                      Maximum="{Binding Preview.DurationMax}"
+                                                      Value="{Binding Preview.CurrentTime}"
+                                                      ViewportStart="{Binding Preview.TimelineViewport.ViewStart}"
+                                                      ViewportEnd="{Binding Preview.TimelineViewport.ViewEnd}"
+                                                      ZoomLevel="{Binding Preview.TimelineViewport.ZoomLevel}"
+                                                      Ranges="{Binding ClipRanges}"
+                                                      ResultRanges="{Binding ResultPreview.Ranges}"
+                                                      ActiveJoint="{Binding ResultPreview.ActiveJoint}"
+                                                      JointTip="{DynamicResource String.ResultPreview.JointTip}"
+                                                      JointRequested="Timeline_OnJointRequested"
                                                       RemovedBrush="{DynamicResource AppStatusErrorForegroundBrush}"
                                                       ScrubStarted="Timeline_OnScrubStarted"
                                                       ScrubPositionChanged="Timeline_OnScrubPositionChanged"
@@ -1310,7 +1439,8 @@
                                     <Setter Property="MinHeight" Value="0" />
                                 </Style>
                             </Grid.Styles>
-                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="0" VerticalAlignment="Center">
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="0" VerticalAlignment="Center"
+                                        IsVisible="{Binding !ResultPreview.IsActive}">
                                 <Button Command="{Binding MarkClipStartCommand}"
                                         Classes="LeftBtn"
                                         ToolTip.Tip="{DynamicResource String.Navigate.MarkStart}">
@@ -1331,7 +1461,40 @@
                                         ToolTip.Tip="{DynamicResource String.Navigate.RemoveClip}">
                                     -
                                 </Button>
+                                <!-- 窄窗口右侧放不下“预览”按钮，只在这里留图标，避免压住静音按钮。 -->
+                                <Button Name="CompactResultPreviewButton" Command="{Binding ResultPreview.StartCommand}" Classes="LeftBtn"
+                                        IsVisible="{Binding !#ResultPreviewSlot.IsVisible}" Padding="0" HorizontalContentAlignment="Center"
+                                        AutomationProperties.Name="{DynamicResource String.ResultPreview.Start}">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.StartTip}" />
+                                    </ToolTip.Tip>
+                                    <Image Classes="theme-icon" Height="16" Source="{DynamicResource Icon.preview}" />
+                                </Button>
                             </StackPanel>
+                            <!-- 预览成片时标记按钮的位置换成预览选项，避免误改片段。 -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                                        IsVisible="{Binding ResultPreview.IsActive}">
+                                <ToggleButton Name="JointsOnlyButton"
+                                              IsEnabled="{Binding ResultPreview.HasJoints}" IsChecked="{Binding ResultPreview.JointsOnly, Mode=TwoWay}"
+                                              Content="{DynamicResource String.ResultPreview.JointsOnly}" Height="32" MinHeight="0" Padding="8,0"
+                                              VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                              ToolTip.Placement="Top" ToolTip.VerticalOffset="-6">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.JointsOnlyTip}" />
+                                    </ToolTip.Tip>
+                                </ToggleButton>
+                                <Button Name="AdjustJointButton" Command="{Binding ResultPreview.AdjustJointCommand}" Height="32" MinHeight="0"
+                                        Padding="8,0"
+                                        ToolTip.ShowOnDisabled="True" VerticalAlignment="Center" VerticalContentAlignment="Center">
+                                    <ToolTip.Tip>
+                                        <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.AdjustJointTip}" />
+                                    </ToolTip.Tip>
+                                    <TextBlock Text="{DynamicResource String.ResultPreview.AdjustJoint}" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock Grid.Row="0" Grid.Column="0" IsVisible="{Binding ResultPreview.IsActive}" Text="{Binding ResultPreview.DurationText}"
+                                       ToolTip.Tip="{Binding ResultPreview.DurationText}" FontSize="11" Margin="34,0,0,0" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
                             <Button Grid.Row="0" Grid.Column="0" Name="VideoFullScreenButton"
                                     Command="{Binding #CutterMainWindow.ToggleVideoFullScreenCommand}"
                                     ToolTip.Tip="{DynamicResource String.Playback.FullScreen}" Width="28" Height="26"
@@ -1340,113 +1503,179 @@
                                       Data="M 5,0 H 0 V 5 M 9,0 H 14 V 5 M 0,9 V 14 H 5 M 9,14 H 14 V 9" />
                             </Button>
                             <Button Grid.Row="0" Grid.Column="1" Name="PlaybackTimeButton" Width="150" Height="26"
-                                    Content="{Binding CurrentTime, Converter={StaticResource SecondsConverter}}"
+                                    Content="{Binding ResultPreview.DisplayedTime, Converter={StaticResource SecondsConverter}}"
                                     Command="{Binding JumpToClickCommand}" Classes="hyperlink"
                                     ToolTip.Tip="{DynamicResource String.Navigate.JumpTo}"
                                     FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             <StackPanel Grid.Row="1" Grid.Column="1" Name="PlaybackNavigationControls" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Button Command="{Binding Prev20GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Previous20}" Content="&lt;&lt;&lt;" />
-                                <Button Command="{Binding Prev10GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Previous10}" Content="&lt;&lt;" />
-                                <Button Command="{Binding PrevGopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Previous}" Content="&lt;" />
-                                <Button Command="{Binding PreviousFrameCommand}" Classes="CenterBtn"
-                                        IsVisible="{Binding UsesFrameAccurateCut}"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.PreviousFrame}" Content="|&lt;" />
-                                <Button Name="PlayPauseButton" Command="{Binding TogglePlaybackCommand}"
+                                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !ResultPreview.IsActive}">
+                                    <!-- 智能剪辑多两个逐帧按钮，窄窗口放不下时先收起跨度最大的一对。 -->
+                                    <Button Command="{Binding Preview.Prev20GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Previous20}" Content="&lt;&lt;&lt;">
+                                        <Button.IsVisible>
+                                            <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                <Binding Path="#ResultPreviewSlot.IsVisible" />
+                                                <Binding Path="!ExportSettings.CutMode.UsesFrameAccurate" />
+                                            </MultiBinding>
+                                        </Button.IsVisible>
+                                    </Button>
+                                    <Button Command="{Binding Preview.Prev10GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Previous10}" Content="&lt;&lt;" />
+                                    <Button Command="{Binding Preview.PrevGopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Previous}" Content="&lt;" />
+                                    <Button Command="{Binding Preview.PreviousFrameCommand}" Classes="CenterBtn"
+                                            IsVisible="{Binding ExportSettings.CutMode.UsesFrameAccurate}"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.PreviousFrame}" Content="|&lt;" />
+                                </StackPanel>
+                                <Button Command="{Binding ResultPreview.PreviousJointCommand}" Classes="CenterBtn" IsVisible="{Binding ResultPreview.IsActive}"
+                                        ToolTip.Tip="{DynamicResource String.ResultPreview.PreviousJointTip}"
+                                        Content="{DynamicResource String.ResultPreview.PreviousJoint}" Padding="8,6" />
+                                <Button Name="PlayPauseButton" Command="{Binding Playback.ToggleCommand}"
                                         Classes="CenterBtn" Width="38" Margin="4,0"
-                                        ToolTip.Tip="{Binding PlaybackButtonToolTip}">
+                                        ToolTip.Tip="{Binding Playback.ButtonToolTip}">
                                     <Grid Width="14" Height="14">
-                                        <Grid IsVisible="{Binding !IsPlaybackStarting}">
+                                        <Grid IsVisible="{Binding !Playback.IsStarting}">
                                             <Path Data="M 2,0 L 14,7 L 2,14 Z" Stretch="Uniform"
-                                                  Fill="{Binding $parent[Button].Foreground}" IsVisible="{Binding !IsPlaybackActive}" />
+                                                  Fill="{Binding $parent[Button].Foreground}" IsVisible="{Binding !Playback.IsActive}" />
                                             <Path Data="M 1,0 L 5,0 L 5,14 L 1,14 Z M 9,0 L 13,0 L 13,14 L 9,14 Z"
                                                   Stretch="Uniform" Fill="{Binding $parent[Button].Foreground}"
-                                                  IsVisible="{Binding IsPlaybackActive}" />
+                                                  IsVisible="{Binding Playback.IsActive}" />
                                         </Grid>
                                         <Border Width="9" Height="9" Background="{Binding $parent[Button].Foreground}"
-                                                IsVisible="{Binding IsPlaybackStarting}" />
+                                                IsVisible="{Binding Playback.IsStarting}" />
                                     </Grid>
                                     <Button.ContextMenu>
                                         <ContextMenu>
                                             <MenuItem Header="{DynamicResource String.Playback.PlayClip}"
-                                                      Command="{Binding PlaySelectedClipCommand}" />
+                                                      Command="{Binding Playback.PlayClipCommand}" />
                                         </ContextMenu>
                                     </Button.ContextMenu>
                                 </Button>
-                                <Button Command="{Binding NextFrameCommand}" Classes="CenterBtn"
-                                        IsVisible="{Binding UsesFrameAccurateCut}"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.NextFrame}" Content="&gt;|" />
-                                <Button Command="{Binding NextGopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Next}" Content="&gt;" />
-                                <Button Command="{Binding Next10GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Next10}" Content="&gt;&gt;" />
-                                <Button Command="{Binding Next20GopClickCommand}" Classes="CenterBtn"
-                                        ToolTip.Tip="{DynamicResource String.Navigate.Next20}" Content="&gt;&gt;&gt;" />
+                                <Button Command="{Binding ResultPreview.NextJointCommand}" Classes="CenterBtn" IsVisible="{Binding ResultPreview.IsActive}"
+                                        ToolTip.Tip="{DynamicResource String.ResultPreview.NextJointTip}"
+                                        Content="{DynamicResource String.ResultPreview.NextJoint}" Padding="8,6" />
+                                <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding !ResultPreview.IsActive}">
+                                    <Button Command="{Binding Preview.NextFrameCommand}" Classes="CenterBtn"
+                                            IsVisible="{Binding ExportSettings.CutMode.UsesFrameAccurate}"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.NextFrame}" Content="&gt;|" />
+                                    <Button Command="{Binding Preview.NextGopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Next}" Content="&gt;" />
+                                    <Button Command="{Binding Preview.Next10GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Next10}" Content="&gt;&gt;" />
+                                    <Button Command="{Binding Preview.Next20GopClickCommand}" Classes="CenterBtn"
+                                            ToolTip.Tip="{DynamicResource String.Navigate.Next20}" Content="&gt;&gt;&gt;">
+                                        <Button.IsVisible>
+                                            <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                                <Binding Path="#ResultPreviewSlot.IsVisible" />
+                                                <Binding Path="!ExportSettings.CutMode.UsesFrameAccurate" />
+                                            </MultiBinding>
+                                        </Button.IsVisible>
+                                    </Button>
+                                </StackPanel>
                             </StackPanel>
                             <TextBlock Grid.Row="0" Grid.Column="2" HorizontalAlignment="Left" Text="!" Width="28" TextAlignment="Center" VerticalAlignment="Center"
-                                       IsVisible="{Binding HasPlaybackAudioProblem}"
-                                       ToolTip.Tip="{Binding PlaybackAudioStatusText}" />
+                                       IsVisible="{Binding Playback.HasAudioProblem}"
+                                       ToolTip.Tip="{Binding Playback.AudioStatusText}" />
                             <!-- 摘要放在保存按钮上方；窄窗口截断文字，不挤占播放操作。 -->
                             <Grid Grid.Row="0" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="6"
-                                  MaxWidth="240" Margin="34,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SelectedClipsSummaryStr}" FontSize="11"
+                                  Margin="34,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                  IsVisible="{Binding !ResultPreview.IsActive}">
+                                <TextBlock Name="ClipSummaryText" Text="{Binding SelectedClipsSummaryStr}" FontSize="11"
                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                            ToolTip.Tip="{Binding SelectedClipsSummaryStr}"
                                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
                                 <TextBlock Grid.Column="1" Text="{Binding SelectedClipEstimatedSizeStr, Mode=OneWay}"
                                            FontSize="11" VerticalAlignment="Center" />
                             </Grid>
+                            <TextBlock Grid.Row="0" Grid.Column="2" IsVisible="{Binding ResultPreview.IsActive}" Text="{Binding ResultPreview.SourceTimeText}"
+                                       FontSize="11" FontFeatures="tnum" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
                             <Grid Grid.Row="1" Grid.Column="2" ColumnDefinitions="*,Auto" ColumnSpacing="10"
                                   VerticalAlignment="Center">
                                 <Grid Name="PlaybackAudioControls" ColumnDefinitions="28,*"
                                       HorizontalAlignment="Stretch" VerticalAlignment="Center" ColumnSpacing="6">
-                                    <Button Command="{Binding TogglePreviewMuteCommand}" Name="PreviewMuteButton"
+                                    <Button Command="{Binding Playback.ToggleMuteCommand}" Name="PreviewMuteButton"
                                             Padding="3" Width="28" Height="32" MinHeight="0" MinWidth="0"
-                                            ToolTip.Tip="{Binding MuteButtonToolTip}">
+                                            ToolTip.Tip="{Binding Playback.MuteToolTip}">
                                         <Grid Width="15" Height="14">
                                             <Path Data="M 0,5 L 4,5 L 9,1 L 9,13 L 4,9 L 0,9 Z"
                                                   Stretch="Uniform" Fill="{Binding $parent[Button].Foreground}" />
                                             <Path Data="M 0,0 L 14,14 M 0,14 L 14,0" StrokeThickness="1.5"
-                                                  Stroke="{Binding $parent[Button].Foreground}" IsVisible="{Binding PreviewMuted}" />
+                                                  Stroke="{Binding $parent[Button].Foreground}" IsVisible="{Binding Playback.Muted}" />
                                         </Grid>
                                     </Button>
                                     <Grid Grid.Column="1" Name="PreviewVolumeSlot" SizeChanged="PreviewVolumeSlot_OnSizeChanged">
                                         <Slider Name="PreviewVolumeSlider" MinWidth="24" MaxWidth="72"
                                                 Width="72" Minimum="0" Maximum="1"
-                                                SmallChange="0.05" Value="{Binding PreviewVolume, Mode=TwoWay}"
+                                                SmallChange="0.05" Value="{Binding Playback.Volume, Mode=TwoWay}"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center"
                                                 ToolTip.Tip="{DynamicResource String.Playback.Volume}" />
                                     </Grid>
                                 </Grid>
-                                <Button Grid.Column="1" Command="{Binding ClipOutputCommand}"
-                                        Classes="accent" Classes.apply-joiner="{Binding IsEditingJoinerEntry}" Height="32" MinHeight="0"
-                                        HorizontalAlignment="Right" VerticalAlignment="Center"
-                                        VerticalContentAlignment="Center"
-                                        ToolTip.Tip="{Binding ClipOutputToolTip}">
-                                    <Button.Styles>
-                                        <Style Selector="Button.apply-joiner:not(:disabled)">
-                                            <Setter Property="Background" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                            <Setter Property="Foreground" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightTextBrushKey}}" />
-                                            <Setter Property="BorderBrush" Value="Transparent" />
-                                        </Style>
-                                        <Style Selector="Button.apply-joiner:pointerover:not(:disabled)">
-                                            <Setter Property="Opacity" Value="0.9" />
-                                        </Style>
-                                        <Style Selector="Button.apply-joiner:pressed:not(:disabled)">
-                                            <Setter Property="Opacity" Value="0.8" />
-                                        </Style>
-                                    </Button.Styles>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Image Classes="theme-icon" Height="16" Source="{DynamicResource Icon.save}"
-                                               IsVisible="{Binding !IsEditingJoinerEntry}" />
-                                        <Path Data="M1,7 L5.5,11.5 L14,2.5" Width="16" Height="14" VerticalAlignment="Center"
-                                              Fill="Transparent" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2"
-                                              IsVisible="{Binding IsEditingJoinerEntry}" />
-                                        <TextBlock VerticalAlignment="Center" Text="{Binding ClipOutputText}" Margin="4,0,0,0" />
-                                    </StackPanel>
-                                </Button>
+                                <Grid Grid.Column="1" ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="2"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Panel Name="ResultPreviewSlot">
+                                        <Button Name="ResultPreviewButton" Command="{Binding ResultPreview.StartCommand}" Height="32" MinHeight="0" MinWidth="0"
+                                                AutomationProperties.Name="{DynamicResource String.ResultPreview.Start}"
+                                                IsVisible="{Binding !ResultPreview.IsActive}" Padding="8,0" Margin="0,0,4,0"
+                                                VerticalAlignment="Center" VerticalContentAlignment="Center">
+                                            <ToolTip.Tip>
+                                                <TextBlock MaxWidth="320" TextWrapping="Wrap" Text="{DynamicResource String.ResultPreview.StartTip}" />
+                                            </ToolTip.Tip>
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Image Classes="theme-icon" Height="16" VerticalAlignment="Center" Source="{DynamicResource Icon.preview}" />
+                                                <TextBlock Text="{DynamicResource String.ResultPreview.Start}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Panel>
+                                    <Button Grid.Column="1" Command="{Binding ClipExport.Command}"
+                                            Classes="accent" Classes.apply-joiner="{Binding IsEditingJoinerEntry}" Height="32" MinHeight="0"
+                                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                                            VerticalContentAlignment="Center"
+                                            ToolTip.Tip="{Binding ClipExport.ToolTip}">
+                                        <Button.Styles>
+                                            <Style Selector="Button.apply-joiner:not(:disabled)">
+                                                <Setter Property="Background" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                <Setter Property="Foreground" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightTextBrushKey}}" />
+                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                            </Style>
+                                            <Style Selector="Button.apply-joiner:pointerover:not(:disabled)">
+                                                <Setter Property="Opacity" Value="0.9" />
+                                            </Style>
+                                            <Style Selector="Button.apply-joiner:pressed:not(:disabled)">
+                                                <Setter Property="Opacity" Value="0.8" />
+                                            </Style>
+                                        </Button.Styles>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Image Classes="theme-icon" Height="16" Source="{DynamicResource Icon.save}"
+                                                   IsVisible="{Binding !IsEditingJoinerEntry}" />
+                                            <Path Data="M1,7 L5.5,11.5 L14,2.5" Width="16" Height="14" VerticalAlignment="Center"
+                                                  Fill="Transparent" Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="2"
+                                                  IsVisible="{Binding IsEditingJoinerEntry}" />
+                                            <TextBlock VerticalAlignment="Center" Text="{Binding ClipExport.Text}" Margin="4,0,0,0" />
+                                        </StackPanel>
+                                    </Button>
+                                    <!-- 勾选多个片段时选择导出方式；只切换方式，不立即导出。 -->
+                                    <Button Grid.Column="2" Name="OutputModeButton" IsVisible="{Binding ClipExport.CanChooseMode}"
+                                            Classes="accent" Width="22" Height="32" MinWidth="0" MinHeight="0" Padding="0"
+                                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                            AutomationProperties.Name="{DynamicResource String.ClipOutput.ModeTip}"
+                                            ToolTip.ServiceEnabled="{Binding !#OutputModeButton.Flyout.IsOpen}"
+                                            ToolTip.Tip="{DynamicResource String.ClipOutput.ModeTip}">
+                                        <Button.Flyout>
+                                            <MenuFlyout Placement="TopEdgeAlignedRight">
+                                                <MenuItem Header="{DynamicResource String.ClipOutput.MergeItem}" ToggleType="Radio" GroupName="ClipOutput"
+                                                          IsChecked="{Binding ClipExport.IsMerge, Mode=TwoWay}" />
+                                                <MenuItem Header="{DynamicResource String.ClipOutput.SeparateItem}" ToggleType="Radio" GroupName="ClipOutput"
+                                                          IsChecked="{Binding ClipExport.IsSeparate, Mode=TwoWay}" />
+                                                <MenuItem Header="{DynamicResource String.ClipOutput.ByNameItem}" ToggleType="Radio" GroupName="ClipOutput"
+                                                          IsChecked="{Binding ClipExport.IsByName, Mode=TwoWay}" />
+                                            </MenuFlyout>
+                                        </Button.Flyout>
+                                        <Path Data="M0,0 L4,4 L8,0" Width="9" Height="6" Stretch="Uniform" StrokeThickness="1.5"
+                                              Stroke="{Binding $parent[Button].Foreground}" />
+                                    </Button>
+                                </Grid>
                             </Grid>
                         </Grid>
                     </Grid>
@@ -1455,13 +1684,13 @@
         </DockPanel>
         <Grid Grid.RowSpan="2"
               ZIndex="99"
-              IsVisible="{Binding IsDecoding}"
+              IsVisible="{Binding Preview.IsDecoding}"
               Background="Transparent"
               PointerWheelChanged="DecodingOverlay_OnPointerWheelChanged" />
         </Grid>
         <Grid Name="FullScreenSurface" Grid.RowSpan="2" ZIndex="100" Background="Black" IsVisible="False" Focusable="True">
             <Border Name="FullScreenVideoHost" />
-            <Border Name="FullScreenExportPreparationPanel" IsVisible="{Binding ShowExportPreparation}"
+            <Border Name="FullScreenExportPreparationPanel" IsVisible="{Binding ExportPreparation.ShowProgress}"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
                     Background="#EE202124" CornerRadius="8" Padding="24,18" ZIndex="10">
                 <StackPanel Spacing="14">
@@ -1469,11 +1698,11 @@
                                HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="300" />
                     <ProgressBar IsIndeterminate="True" Width="200" Height="3" MinHeight="0"
                                  BorderThickness="0" Background="#30FFFFFF" Foreground="White" />
-                    <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelExportTimestampCheckCommand}"
+                    <Button Content="{DynamicResource String.Cancel}" Command="{Binding ExportPreparation.CancelCommand}"
                             HorizontalAlignment="Center" MinWidth="90" />
                 </StackPanel>
             </Border>
-            <Border Name="FullScreenPlaybackLoadingPanel" IsVisible="{Binding ShowPlaybackLoading}"
+            <Border Name="FullScreenPlaybackLoadingPanel" IsVisible="{Binding Playback.ShowLoading}"
                     HorizontalAlignment="Center" VerticalAlignment="Center" Margin="16"
                     Background="#DD202124" CornerRadius="8" Padding="18,12" IsHitTestVisible="False">
                 <StackPanel Spacing="10">
@@ -1494,41 +1723,41 @@
                     <Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.15" /></Transitions>
                 </Border.Transitions>
                 <Grid RowDefinitions="Auto,Auto" RowSpacing="8" MaxWidth="1200">
-                    <Slider Name="FullScreenSeekSlider" Focusable="True" Minimum="0" Maximum="{Binding DurationMax}"
-                            Value="{Binding CurrentTime, Mode=OneWay}" SmallChange="5" LargeChange="30"
+                    <Slider Name="FullScreenSeekSlider" Focusable="True" Minimum="0" Maximum="{Binding ResultPreview.DisplayedDuration}"
+                            Value="{Binding ResultPreview.DisplayedTime, Mode=OneWay}" SmallChange="5" LargeChange="30"
                             HorizontalAlignment="Stretch" Foreground="White" />
                     <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="16">
                         <Button Name="FullScreenPlayPauseButton" Classes="fullscreen-action"
-                                Command="{Binding TogglePlaybackCommand}" ToolTip.Tip="{Binding PlaybackButtonToolTip}">
+                                Command="{Binding Playback.ToggleCommand}" ToolTip.Tip="{Binding Playback.ButtonToolTip}">
                             <Grid Width="16" Height="16">
-                                <Grid IsVisible="{Binding !IsPlaybackStarting}">
-                                    <Path Data="M 2,0 L 16,8 L 2,16 Z" Fill="White" IsVisible="{Binding !IsPlaybackActive}" />
+                                <Grid IsVisible="{Binding !Playback.IsStarting}">
+                                    <Path Data="M 2,0 L 16,8 L 2,16 Z" Fill="White" IsVisible="{Binding !Playback.IsActive}" />
                                     <Path Data="M 2,0 H 6 V 16 H 2 Z M 10,0 H 14 V 16 H 10 Z"
-                                          Fill="White" IsVisible="{Binding IsPlaybackActive}" />
+                                          Fill="White" IsVisible="{Binding Playback.IsActive}" />
                                 </Grid>
-                                <Border Width="10" Height="10" Background="White" IsVisible="{Binding IsPlaybackStarting}" />
+                                <Border Width="10" Height="10" Background="White" IsVisible="{Binding Playback.IsStarting}" />
                             </Grid>
                         </Button>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock Foreground="White" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                                       FontFeatures="tnum" Text="{Binding CurrentTime, Converter={StaticResource SecondsConverter}}" />
+                                       FontFeatures="tnum" Text="{Binding ResultPreview.DisplayedTime, Converter={StaticResource SecondsConverter}}" />
                             <TextBlock Foreground="#BFC3CA" Text="/" />
                             <TextBlock Foreground="#BFC3CA" FontFamily="Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, $Default"
-                                       FontFeatures="tnum" Text="{Binding DurationMax, Converter={StaticResource SecondsConverter}}" />
-                            <TextBlock Foreground="#FFD287" Text="!" IsVisible="{Binding HasPlaybackAudioProblem}"
-                                       ToolTip.Tip="{Binding PlaybackAudioStatusText}" />
+                                       FontFeatures="tnum" Text="{Binding ResultPreview.DisplayedDuration, Converter={StaticResource SecondsConverter}}" />
+                            <TextBlock Foreground="#FFD287" Text="!" IsVisible="{Binding Playback.HasAudioProblem}"
+                                       ToolTip.Tip="{Binding Playback.AudioStatusText}" />
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button Name="FullScreenMuteButton" Classes="fullscreen-action" Command="{Binding TogglePreviewMuteCommand}"
-                                    ToolTip.Tip="{Binding MuteButtonToolTip}">
+                            <Button Name="FullScreenMuteButton" Classes="fullscreen-action" Command="{Binding Playback.ToggleMuteCommand}"
+                                    ToolTip.Tip="{Binding Playback.MuteToolTip}">
                                 <Grid Width="16" Height="16">
                                     <Path Data="M 0,5 H 4 L 9,1 V 15 L 4,11 H 0 Z" Fill="White" />
                                     <Path Data="M 1,1 L 15,15 M 1,15 L 15,1" Stroke="White" StrokeThickness="1.5"
-                                          IsVisible="{Binding PreviewMuted}" />
+                                          IsVisible="{Binding Playback.Muted}" />
                                 </Grid>
                             </Button>
                             <Slider Name="FullScreenVolumeSlider" Focusable="True" Width="88" Minimum="0" Maximum="1" SmallChange="0.05"
-                                    Value="{Binding PreviewVolume, Mode=TwoWay}" VerticalAlignment="Center"
+                                    Value="{Binding Playback.Volume, Mode=TwoWay}" VerticalAlignment="Center"
                                     ToolTip.Tip="{DynamicResource String.Playback.Volume}" />
                         </StackPanel>
                         <Button Grid.Column="3" Classes="fullscreen-action" Name="ExitVideoFullScreenButton"
@@ -1540,7 +1769,7 @@
                     </Grid>
                 </Grid>
             </Border>
-            <Border IsVisible="{Binding IsDecoding}" Background="Transparent" />
+            <Border IsVisible="{Binding Preview.IsDecoding}" Background="Transparent" />
         </Grid>
     </Grid>
 </Window>

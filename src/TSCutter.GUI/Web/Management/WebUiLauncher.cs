@@ -14,7 +14,6 @@ using Avalonia.Threading;
 using Classic.Avalonia.Theme;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.ViewModels;
 
 namespace TSCutter.GUI.Web;
@@ -22,7 +21,7 @@ namespace TSCutter.GUI.Web;
 internal static partial class WebUiLauncher
 {
     private static WebUiServer? server;
-    private static Window? panel;
+    private static WebUiSettingsWindow? panel;
     private static WebUiLoginStore? logins;
     private static MediaWorkspace? previousWorkspace;
     private static string[] links = [];
@@ -32,10 +31,13 @@ internal static partial class WebUiLauncher
 
     private sealed record DirectoryDraft(bool UseDefaultSource, string SourcePath, bool UseDefaultOutput, string OutputPath);
 
-    public static async Task ShowAsync(Window owner)
+    /// <param name="accounts">为 true 时打开用户管理页，例如从“MCP”菜单管理账号的令牌。</param>
+    public static async Task ShowAsync(Window owner, bool accounts = false)
     {
         if (panel is not null)
         {
+            if (accounts)
+                panel.SettingsTabs.SelectedIndex = 1;
             panel.Activate();
             return;
         }
@@ -62,10 +64,20 @@ internal static partial class WebUiLauncher
         window.EnableIpv6.IsChecked = config.WebUiEnableIpv6;
         window.EnableIpv6.IsEnabled = config.WebUiAllowLan;
         window.AllowLan.IsCheckedChanged += (_, _) => window.EnableIpv6.IsEnabled = window.AllowLan.IsChecked == true;
+        window.McpSelfService.IsChecked = config.WebUiMcpSelfService;
+        // 这一项只决定账号能否自行管理令牌，勾选后立即生效，服务运行时也不必重启。
+        window.McpSelfService.IsCheckedChanged += (_, _) =>
+        {
+            config.WebUiMcpSelfService = window.McpSelfService.IsChecked == true;
+            configService.Save();
+            if (server is not null)
+                server.McpSelfService = config.WebUiMcpSelfService;
+        };
         var busy = false;
         var updating = false;
         var directoryError = string.Empty;
         string? selectAfterRefresh = null;
+        string? renderedTokens = null;
         WebUiUserStatus[] shown = [];
         var drafts = new System.Collections.Generic.Dictionary<string, DirectoryDraft>();
         var rows = new System.Collections.Generic.Dictionary<string, WebUiAccountRow>();
@@ -133,6 +145,16 @@ internal static partial class WebUiLauncher
                 window.SaveUserDirectory.IsEnabled = !busy && changed && !selected.Exporting;
                 window.DirectoryError.Text = directoryError;
                 window.DirectoryError.IsVisible = directoryError.Length != 0;
+                var tokens = account.McpTokens ?? [];
+                window.AddMcpToken.IsEnabled = !busy && tokens.Length < WebUiMcpTokens.MaxPerAccount;
+                // 状态刷新很频繁，令牌没有变化时不重建列表，避免打断正在点击的按钮。
+                var tokenView = $"{account.Id}:{busy}:{string.Join(',', tokens.Select(token => token.Id))}";
+                if (tokenView != renderedTokens)
+                {
+                    renderedTokens = tokenView;
+                    RenderMcpTokens(window.McpTokenList,
+                        [.. tokens.Select(token => new WebUiMcpTokenInfo(token.Name, token.Created))], busy, RevokeMcpToken);
+                }
                 if (rows.TryGetValue(account.Id, out var row))
                     row.HasChanges = changed;
             }
@@ -191,6 +213,36 @@ internal static partial class WebUiLauncher
             window.Status.Text = message ?? strings.String_WebUi_DirectoryAuthorityHint;
             window.Status.IsVisible = true;
             window.Status.Classes.Set("error", error);
+        }
+
+        // 令牌对话框中的地址：服务运行时用选中的链接，否则按当前设置推算。
+        string McpAddress()
+        {
+            var link = IsRunning ? window.Addresses.SelectedItem as string ?? links.FirstOrDefault() : null;
+            if (link is null)
+            {
+                var addresses = WebUiHttp.GetAddresses(config.WebUiAllowLan, config.WebUiEnableIpv6)
+                    .Select(address => new UriBuilder("http", address.ToString(), config.WebUiPort).Uri.AbsoluteUri).ToArray();
+                link = config.WebUiAllowLan && addresses.Length > 1 ? addresses[1] : addresses.FirstOrDefault() ?? $"http://127.0.0.1:{config.WebUiPort}/";
+            }
+            return new Uri(new Uri(link), WebUiServer.McpPath.TrimStart('/')).AbsoluteUri;
+        }
+
+        async void RevokeMcpToken(WebUiMcpTokenInfo token)
+        {
+            if (Selected() is not { } selected || busy || !await ConfirmRevokeMcpTokenAsync(window, token.Name))
+                return;
+            await RunAsync(async () =>
+            {
+                var index = config.WebUiAccounts.FindIndex(account => account.Id == selected.Id);
+                if (index < 0)
+                    return;
+                config.WebUiAccounts[index] = config.WebUiAccounts[index] with
+                {
+                    McpTokens = [.. (config.WebUiAccounts[index].McpTokens ?? []).Where(item => !string.Equals(item.Name, token.Name, StringComparison.OrdinalIgnoreCase))]
+                };
+                await SaveAccountsAsync();
+            });
         }
 
         async Task SaveAccountsAsync()
@@ -461,6 +513,30 @@ internal static partial class WebUiLauncher
                 await SaveAccountsAsync();
             });
         };
+        window.AddMcpToken.Click += async (_, _) =>
+        {
+            if (Selected() is not { } selected || busy || Account(selected.Id) is not { } account)
+                return;
+            var name = await AskMcpTokenNameAsync(window, account.UserName, (account.McpTokens ?? []).Select(token => token.Name).ToArray());
+            if (name is null)
+                return;
+            string? secret = null;
+            await RunAsync(async () =>
+            {
+                var index = config.WebUiAccounts.FindIndex(item => item.Id == account.Id);
+                if (index < 0)
+                    return;
+                var current = config.WebUiAccounts[index].McpTokens ?? [];
+                if (current.Length >= WebUiMcpTokens.MaxPerAccount || current.Any(token => string.Equals(token.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    return;
+                var created = WebUiMcpTokens.Create(name);
+                config.WebUiAccounts[index] = config.WebUiAccounts[index] with { McpTokens = [.. current, created.Token] };
+                await SaveAccountsAsync();
+                secret = created.Secret;
+            });
+            if (secret is not null)
+                await ShowMcpTokenAsync(window, $"{LocalizationManager.Instance.String_WebUi_McpTokens} - {account.UserName}", name, secret, McpAddress());
+        };
         window.ResetPassword.Click += async (_, _) =>
         {
             if (Selected() is not { } selected || busy)
@@ -543,9 +619,11 @@ internal static partial class WebUiLauncher
             var editor = owner.DataContext as MainWindowViewModel;
             var theme = ThemeModel.AllThemes.Concat(ThemeModel.AllDarkThemes).FirstOrDefault(item => item.Variant == Avalonia.Application.Current?.ActualThemeVariant);
             var next = new WebUiServer(new WebUiServerOptions(workspace, port, config.WebUiAllowLan, config.WebUiMaxWorkers,
-                WebUiPreferences.CreateSnapshot(config, editor?.CutMode, editor?.ClipMode), theme?.Name, config.Language, theme?.IsDarkTheme == true, EnableIpv6: config.WebUiEnableIpv6), logins);
+                WebUiPreferences.CreateSnapshot(config, editor?.ExportSettings.CutMode.Mode, editor?.ClipMode), theme?.Name, config.Language, theme?.IsDarkTheme == true, EnableIpv6: config.WebUiEnableIpv6), logins);
             next.UsersChanged += OnUsersChanged;
             next.PreferencesChanged += OnPreferencesChanged;
+            next.McpSelfService = config.WebUiMcpSelfService;
+            next.McpTokensEditor = (id, change) => EditMcpTokensAsync(next, id, change);
             try
             {
                 await next.StartAsync();
@@ -567,6 +645,8 @@ internal static partial class WebUiLauncher
         UsersChanged += RefreshUsers;
         ShowStatus(null);
         Refresh();
+        if (accounts)
+            window.SettingsTabs.SelectedIndex = 1;
         try
         {
             await window.ShowDialog(owner);
@@ -574,14 +654,18 @@ internal static partial class WebUiLauncher
         finally { UsersChanged -= RefreshUsers; panel = null; }
     }
 
-    public static Task<bool> ConfirmOwnerCloseAsync(Window owner)
+    public static Task<bool> ConfirmOwnerCloseAsync(Window owner) =>
+        ConfirmCloseAsync(owner, LocalizationManager.Instance.String_WebUi_Title, LocalizationManager.Instance.String_WebUi_ExitWarning);
+
+    /// <summary>退出会停止仍在工作的服务时询问，默认按钮是取消。</summary>
+    public static Task<bool> ConfirmCloseAsync(Window owner, string title, string message)
     {
         var strings = LocalizationManager.Instance;
         var exit = new Button { Content = strings.String_WebUi_ExitAndStop, MinWidth = 90 };
         var cancel = new Button { Content = strings.String_Cancel, MinWidth = 80, IsDefault = true, IsCancel = true };
         var dialog = new ClassicWindow
         {
-            Title = strings.String_WebUi_Title,
+            Title = title,
             Width = 420,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -595,7 +679,7 @@ internal static partial class WebUiLauncher
                 Spacing = 14,
                 Children =
                 {
-                    new TextBlock { Text = strings.String_WebUi_ExitWarning, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
@@ -711,6 +795,32 @@ internal static partial class WebUiLauncher
         };
         configService.Save();
     });
+
+    // 账号在网页端自行修改令牌：在界面线程上按最新的账号设置修改并保存，与远程剪辑窗口中的修改依次进行。
+    private static Task EditMcpTokensAsync(WebUiServer target, string id, Func<WebUiMcpToken[], WebUiMcpToken[]> change) =>
+        Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            if (App.ConfigService is not { } configService)
+                throw new InvalidOperationException("The configuration is unavailable.");
+            var accounts = configService.CurrentConfig.WebUiAccounts;
+            var index = accounts.FindIndex(account => account.Id == id);
+            if (index < 0)
+                throw new InvalidOperationException("The account no longer exists.");
+            var previous = accounts[index];
+            accounts[index] = previous with { McpTokens = change(previous.McpTokens ?? []) };
+            try
+            {
+                await target.UpdateAccountsAsync(accounts);
+            }
+            catch
+            {
+                // 只撤回令牌：等待期间远程剪辑窗口可能改了这个账号的其他设置。
+                if (accounts.FindIndex(account => account.Id == id) is >= 0 and var restore)
+                    accounts[restore] = accounts[restore] with { McpTokens = previous.McpTokens };
+                throw;
+            }
+            configService.Save();
+        });
 
     internal static void UpdateTheme(string theme)
     {

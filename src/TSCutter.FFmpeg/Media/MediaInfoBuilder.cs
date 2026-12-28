@@ -106,6 +106,7 @@ public static partial class MediaInfoBuilder
         IReadOnlyDictionary<int, ScanTypeProbe>? scanTypes = null)
     {
         var mpegts = fc.InputFormat?.Name == "mpegts";
+        var mov = fc.InputFormat?.Name?.StartsWith("mov,", StringComparison.Ordinal) == true;
         var streams = new List<MediaInfoStream>();
         foreach (var stream in fc.Streams)
         {
@@ -137,7 +138,7 @@ public static partial class MediaInfoBuilder
                 Height = cp.Height > 0 ? cp.Height : null,
                 FrameRate = ValidRate(stream.AvgFrameRate) ? stream.AvgFrameRate.ToDouble() : null,
                 Language = stream.Metadata.TryGetValue("language", out var language) ? language : null,
-                Title = stream.Metadata.TryGetValue("title", out var name) ? name : null,
+                Title = ReadTitle(stream, mov).Title,
                 StreamTypes = tsStream?.Types.Order().Select(type => (int)type).ToArray() ?? [],
                 Languages = tsStream?.Languages.ToArray() ?? [],
                 LanguagesChanged = tsStream?.LanguagesChanged ?? false
@@ -145,8 +146,8 @@ public static partial class MediaInfoBuilder
             streams.Add(cp.CodecType switch
             {
                 AVMediaType.AVMEDIA_TYPE_VIDEO => ReadVideo(common, stream, cp, fc, fileSize, ts,
-                    hdrMetadata?.GetValueOrDefault(stream.Index), scanTypes?.GetValueOrDefault(stream.Index)),
-                AVMediaType.AVMEDIA_TYPE_AUDIO => ReadAudio(common, stream, cp, fc, fileSize, ts),
+                    hdrMetadata?.GetValueOrDefault(stream.Index), scanTypes?.GetValueOrDefault(stream.Index), mov),
+                AVMediaType.AVMEDIA_TYPE_AUDIO => ReadAudio(common, stream, cp, fc, fileSize, ts, mov),
                 _ => common
             });
         }
@@ -219,7 +220,8 @@ public static partial class MediaInfoBuilder
 
     #region ----- Video -----
     private static unsafe MediaInfoStream ReadVideo(MediaInfoStream common, MediaStream stream, CodecParameters cp,
-        FormatContext fc, long? fileSize, TsMediaInfoProbe? ts, HdrMetadataProbe? hdrMetadata, ScanTypeProbe? scanType)
+        FormatContext fc, long? fileSize, TsMediaInfoProbe? ts, HdrMetadataProbe? hdrMetadata, ScanTypeProbe? scanType,
+        bool mov)
     {
         AVCodecParameters* raw = cp;
         var profile = Marshal.PtrToStringUTF8((IntPtr)FF.avcodec_profile_name(cp.CodecId, raw->profile));
@@ -281,14 +283,14 @@ public static partial class MediaInfoBuilder
             BitsPerPixelFrame = cp.BitRate > 0 && cp.Width > 0 && cp.Height > 0 && common.FrameRate is { } fps
                 ? cp.BitRate / (cp.Width * cp.Height * fps) : null,
             StreamSize = StreamSize(stream, fileSize),
-            Metadata = OtherMetadata(stream, "language", "title")
+            Metadata = OtherMetadata(stream, "language", "title", ReadTitle(stream, mov).Key)
         };
     }
     #endregion
 
     #region ----- Audio -----
     private static MediaInfoStream ReadAudio(MediaInfoStream common, MediaStream stream, CodecParameters cp,
-        FormatContext fc, long? fileSize, TsMediaInfoProbe? ts)
+        FormatContext fc, long? fileSize, TsMediaInfoProbe? ts, bool mov)
     {
         var av3a = ReadAv3aLayout(cp);
         long? delay = null;
@@ -317,7 +319,7 @@ public static partial class MediaInfoBuilder
             DelayRelativeToVideo = delay,
             StreamSize = StreamSize(stream, fileSize),
             ServiceKind = ac3 && stream.Metadata.TryGetValue("service_type", out var kind) ? kind : null,
-            Metadata = OtherMetadata(stream, "language", "title", "service_type")
+            Metadata = OtherMetadata(stream, "language", "title", ReadTitle(stream, mov).Key, "service_type")
         };
     }
     #endregion
@@ -325,14 +327,34 @@ public static partial class MediaInfoBuilder
     #region ----- Utility -----
     private static bool ValidRate(AVRational rate) => rate.num > 0 && rate.den > 0;
 
-    private static KeyValuePair<string, string>[] OtherMetadata(MediaStream stream, params string[] excluded)
+    private static KeyValuePair<string, string>[] OtherMetadata(MediaStream stream, params string?[] excluded)
     {
         var entries = new List<KeyValuePair<string, string>>();
         foreach (var entry in stream.Metadata)
-            if (!excluded.Contains(entry.Key))
+            if (!excluded.Contains(entry.Key, StringComparer.OrdinalIgnoreCase))
                 entries.Add(entry);
         return entries.ToArray();
     }
+
+    /// <summary>
+    /// 轨道标题及其所在的元数据键：依次取 title、MP4 的轨道名（name）；MP4 都没有时取处理器名称，
+    /// 但跳过各封装工具写入的默认名称（如 SoundHandler）。没有标题时两者均为空。
+    /// </summary>
+    private static (string? Title, string? Key) ReadTitle(MediaStream stream, bool mov)
+    {
+        foreach (var key in (ReadOnlySpan<string>)["title", "name"])
+            if (stream.Metadata.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
+                return (value, key);
+        if (mov && stream.Metadata.TryGetValue("handler_name", out var handler) && !string.IsNullOrWhiteSpace(handler) &&
+            !IsDefaultHandlerName(handler))
+            return (handler, "handler_name");
+        return (null, null);
+    }
+
+    private static bool IsDefaultHandlerName(string name) =>
+        name.Contains("Handler", StringComparison.Ordinal) || name.Contains(" handler", StringComparison.Ordinal) ||
+        name.StartsWith("Gestionnaire ", StringComparison.Ordinal) || name.StartsWith("Module ", StringComparison.Ordinal) ||
+        name.StartsWith("Gestor ", StringComparison.Ordinal) || name.StartsWith("Procedura ", StringComparison.Ordinal);
 
     private static string CodecId(CodecParameters cp, int pid, TsMediaInfoProbe? ts) =>
         ts?.Streams.TryGetValue(pid, out var stream) == true

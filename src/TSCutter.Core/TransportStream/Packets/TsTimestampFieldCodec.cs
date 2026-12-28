@@ -86,7 +86,9 @@ public static class TsTimestampFieldCodec
             return false;
 
         var payload = packet[payloadOffset..];
-        if (payload.Length < 9 || payload[0] != 0 || payload[1] != 0 || payload[2] != 1)
+        // 填充流、节目流映射等类型没有可选 PES 头，后面的字节是内容或填充，不能当作时间戳。
+        if (payload.Length < 9 || payload[0] != 0 || payload[1] != 0 || payload[2] != 1 ||
+            payload[3] is 0xBC or 0xBE or 0xBF or 0xF0 or 0xF1 or 0xF2 or 0xF8 or 0xFF)
             return false;
 
         var flags = (payload[7] >> 6) & 0x03;

@@ -15,7 +15,7 @@ using TSCutter.Core.TransportStream.Processing;
 
 namespace TSCutter.Core.TransportStream.Repair;
 
-public sealed class TsTimelineRepairService
+public sealed partial class TsTimelineRepairService
 {
     private const int PacketSize = TsStreamAnalyzer.PacketSize;
     private const int ReadPacketCount = 32_768;
@@ -28,7 +28,8 @@ public sealed class TsTimelineRepairService
         string filePath,
         TsCheckResult? existingCheckResult = null,
         IProgress<TsTimelineRepairProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool joinClockSwitches = true)
     {
         var fullPath = Path.GetFullPath(filePath);
         var layout = await Task.Run(() => TsSourceFiles.DetectLayout(fullPath, cancellationToken, Math.Max(0, existingCheckResult?.SyncOffset ?? 0)), cancellationToken).ConfigureAwait(false);
@@ -65,7 +66,7 @@ public sealed class TsTimelineRepairService
             fullPath, finalCheckResult.SyncOffset, fileSize, performsBaseAnalysis,
             stopwatch, progress, cancellationToken)
             .ConfigureAwait(false);
-        return BuildAnalysisFromPcrSamples(fullPath, finalCheckResult, samples);
+        return BuildAnalysisFromPcrSamples(fullPath, finalCheckResult, samples, joinClockSwitches);
     }
 
     // 多源修复的参考源会在主扫描中同时收集 PCR 样本，因此不能再从网络盘单独读取一遍。
@@ -73,7 +74,8 @@ public sealed class TsTimelineRepairService
     internal static TsTimelineRepairAnalysis BuildAnalysisFromPcrSamples(
         string filePath,
         TsCheckResult checkResult,
-        IReadOnlyDictionary<int, List<PcrSample>> samples)
+        IReadOnlyDictionary<int, List<PcrSample>> samples,
+        bool joinClockSwitches = true)
     {
         var fullPath = Path.GetFullPath(filePath);
         checkResult.PacketLayout.EnsureSupported(standardOnly: true);
@@ -86,9 +88,20 @@ public sealed class TsTimelineRepairService
         };
         foreach (var pair in samples)
         {
-            BuildPidPlan(pair.Key, pair.Value, checkResult, analysis);
-            ValidatePidPlan(pair.Key, pair.Value, analysis);
+            var hasSwitches = BuildPidPlan(pair.Key, pair.Value, checkResult, analysis, joinClockSwitches);
+            var valid = ValidatePidPlan(pair.Key, pair.Value, analysis);
+            // 含时钟切换的方案没有通过预演时，退回只处理各个独立异常的方案。
+            if (!valid && hasSwitches)
+            {
+                analysis.KeptGaps.RemoveAll(item => item.PcrPid == pair.Key);
+                BuildPidPlan(pair.Key, pair.Value, checkResult, analysis, false);
+                valid = ValidatePidPlan(pair.Key, pair.Value, analysis);
+            }
+            // 方案已移除时按原始时钟换算保留缺口的位置。
+            if (!valid)
+                ValidatePidPlan(pair.Key, pair.Value, analysis);
         }
+        analysis.Issues.Sort(static (left, right) => left.StartPacket.CompareTo(right.StartPacket));
         return analysis;
     }
 
@@ -177,7 +190,7 @@ public sealed class TsTimelineRepairService
                         state.WrapOffset90k = unwrapped - rawPcr90k;
                         var correction = FindCorrection(analysis.Segments, pid, packetIndex);
                         var corrected = unwrapped + correction;
-                        if (correction != 0)
+                        if (correction % TimestampWrap != 0)
                         {
                             TsTimestampFieldCodec.WritePcrBase(
                                 packet.Slice(pcrOffset, 5), corrected);
@@ -320,7 +333,7 @@ public sealed class TsTimelineRepairService
                     ? FindCorrection(_segments, pid, packetIndex)
                     : 0;
                 var corrected = unwrapped + correction;
-                if (correction != 0)
+                if (correction % TimestampWrap != 0)
                 {
                     TsTimestampFieldCodec.WritePcrBase(packet.Slice(pcrOffset, 5), corrected);
                     RewrittenPcrCount++;
@@ -420,14 +433,16 @@ public sealed class TsTimelineRepairService
         return result;
     }
 
-    private static void BuildPidPlan(
+    /// <summary>返回方案中是否含有时钟切换。</summary>
+    private static bool BuildPidPlan(
         int pid,
         List<PcrSample> samples,
         TsCheckResult checkResult,
-        TsTimelineRepairAnalysis analysis)
+        TsTimelineRepairAnalysis analysis,
+        bool allowSwitches)
     {
         if (samples.Count < 3)
-            return;
+            return false;
         var intervals = new List<long>(samples.Count - 1);
         for (var index = 1; index < samples.Count; index++)
         {
@@ -438,7 +453,7 @@ public sealed class TsTimelineRepairService
         intervals.Sort();
         if (!TsPcrCadence.TryGetInterval(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(intervals),
                 out var interval90k))
-            return;
+            return false;
         MarkTransportDamageIntervals(pid, samples, checkResult);
         var boundaries = new List<int>();
         // PCR 与同包 DTS 一起正向跨越的点：单独出现时按真实媒体缺口保留，不作为修复边界；
@@ -456,8 +471,12 @@ public sealed class TsTimelineRepairService
                 (forwardGaps ??= []).Add(index);
             }
         }
-        if (boundaries.Count == 0)
-            return;
+        var jumps = CollectClockJumps(samples, interval90k);
+        if (jumps is null)
+            return false;
+        var switches = allowSwitches
+            ? AddClockSwitches(pid, samples, jumps, interval90k, checkResult, analysis)
+            : [];
         // 部分广播流在规则采样之间还插入短 PCR，按中位周期累计会有系统性偏差。
         // 正常短间隔的均值仅用于估计回溯的不确定度，不用包速率推断时钟。
         long normalSum = 0;
@@ -471,11 +490,17 @@ public sealed class TsTimelineRepairService
             normalCount++;
         }
         var cadenceBias90k = Math.Abs(interval90k - normalSum / (double)normalCount);
+        var recovered = new HashSet<int>();
+        var nextSwitch = 0;
         var lastBoundary = 0;
         var nextDiscontinuity = 0;
         for (var boundaryIndex = 0; boundaryIndex < boundaries.Count; boundaryIndex++)
         {
             var first = boundaries[boundaryIndex];
+            while (nextSwitch < switches.Count && switches[nextSwitch].End < first)
+                lastBoundary = Math.Max(lastBoundary, switches[nextSwitch++].End);
+            if (nextSwitch < switches.Count && first >= switches[nextSwitch].Start)
+                continue;
             if (forwardGaps?.Contains(first) == true)
                 continue;
             var firstError = GetIntervalError(samples, first, interval90k);
@@ -493,7 +518,8 @@ public sealed class TsTimelineRepairService
                     Math.Max(Math.Abs(firstError), Math.Abs(candidateError)) * 0.05);
                 // 只配对相邻边界，不能跨过其他独立异常寻找远处的闭合点。普通配对限于 MaximumPairedDurationSeconds；
                 // PCR 与 DTS 一起回到原时间线的恢复点本身就是闭合证据，偏移持续多久都按恢复处结束。
-                if ((estimatedDuration <= MaximumPairedDurationSeconds || recovery) &&
+                if ((nextSwitch >= switches.Count || candidate < switches[nextSwitch].Start) &&
+                    (estimatedDuration <= MaximumPairedDurationSeconds || recovery) &&
                     Math.Sign(firstError) != Math.Sign(candidateError) &&
                     Math.Abs(firstError + candidateError) <= tolerance &&
                     !HasUncertainInterval(samples, first, candidate) &&
@@ -506,6 +532,7 @@ public sealed class TsTimelineRepairService
                 AddInterpolatedSegment(pid, samples, first, paired,
                     TsTimelineIssueKind.TemporaryPcrOffset, firstError,
                     checkResult, analysis);
+                recovered.Add(paired);
                 boundaryIndex++;
                 lastBoundary = paired;
                 continue;
@@ -524,9 +551,25 @@ public sealed class TsTimelineRepairService
             // 下一显式边界只向前查找一次，避免每个持续段反复扫描文件余下样本。
             if (nextDiscontinuity >= 0 && nextDiscontinuity <= first)
                 nextDiscontinuity = samples.FindIndex(first + 1, static sample => sample.Discontinuity);
-            AddPersistentSegment(pid, samples, first, nextDiscontinuity, firstError, checkResult, analysis);
+            AddPersistentSegment(pid, samples, first, nextDiscontinuity, firstError,
+                HasMatchingTimestampIssue(checkResult, pid, samples[first].PacketIndex, samples[first].PacketIndex, firstError),
+                analysis);
             lastBoundary = first;
         }
+
+        nextSwitch = 0;
+        foreach (var jump in jumps)
+        {
+            while (nextSwitch < switches.Count && switches[nextSwitch].End < jump.Index)
+                nextSwitch++;
+            if (jump.Kept && jump.Error90k >= LongGapThreshold90k && !recovered.Contains(jump.Index) &&
+                (nextSwitch >= switches.Count || jump.Index < switches[nextSwitch].Start))
+                analysis.KeptGaps.Add(new TsTimelineKeptGap
+                {
+                    PcrPid = pid, PacketIndex = samples[jump.Index].PacketIndex, GapSeconds = jump.Error90k / 90_000.0
+                });
+        }
+        return switches.Count > 0;
     }
 
     private static long GetIntervalError(List<PcrSample> samples, int index, long interval90k)
@@ -613,11 +656,25 @@ public sealed class TsTimelineRepairService
         return true;
     }
 
-    private static void ValidatePidPlan(int pid, List<PcrSample> samples, TsTimelineRepairAnalysis analysis)
+    /// <summary>预演方案，同时把各问题和缺口的位置换算到修正后的时间线。方案会新增时钟异常时将其移除并返回 false。</summary>
+    private static bool ValidatePidPlan(int pid, List<PcrSample> samples, TsTimelineRepairAnalysis analysis)
     {
         var segments = analysis.Segments.Where(item => item.PcrPid == pid).ToList();
-        if (segments.Count == 0)
-            return;
+        var issues = analysis.Issues.Where(item => item.PcrPid == pid).ToList();
+        var gaps = analysis.KeptGaps.Where(item => item.PcrPid == pid).ToList();
+        if (segments.Count == 0 && gaps.Count == 0)
+            return true;
+        var lastPacket = samples[^1].PacketIndex;
+        var times = new Dictionary<long, double>();
+        foreach (var issue in issues)
+        {
+            times[issue.StartPacket] = 0;
+            times[Math.Min(issue.EndPacket, lastPacket)] = 0;
+        }
+        foreach (var gap in gaps)
+            times[gap.PacketIndex] = 0;
+        // 显式不连续标记之后的时钟与之前无关，位置从标记前接着计算。
+        long timeOrigin = samples[0].Pcr90k, previousTime = 0;
         segments.Sort(static (left, right) => left.StartPacket.CompareTo(right.StartPacket));
         var nextSegment = 0;
         long constantCorrection = 0, constantTimestampCorrection = 0;
@@ -669,7 +726,13 @@ public sealed class TsTimelineRepairService
             }
             var corrected = sample.Pcr90k + correction;
             if (sample.Discontinuity)
+            {
                 mediaOffset = null;
+                timeOrigin = corrected - previousTime;
+            }
+            previousTime = corrected - timeOrigin;
+            if (times.ContainsKey(sample.PacketIndex))
+                times[sample.PacketIndex] = Math.Max(0, previousTime / 90_000.0);
             if (!sample.Discontinuity && previousCorrected is { } previous)
             {
                 var rawDelta = sample.Pcr90k - samples[index - 1].Pcr90k;
@@ -678,7 +741,7 @@ public sealed class TsTimelineRepairService
                     correctedDelta > Math.Max(45_000, rawDelta))
                 {
                     Reject();
-                    return;
+                    return false;
                 }
             }
             if (sample.DecodeTimestamp90k is { } dts)
@@ -689,11 +752,19 @@ public sealed class TsTimelineRepairService
                 if (correctedError > rawError + 90)
                 {
                     Reject();
-                    return;
+                    return false;
                 }
             }
             previousCorrected = corrected;
         }
+        foreach (var issue in issues)
+        {
+            issue.StartTimeSeconds = times[issue.StartPacket];
+            issue.EndTimeSeconds = times[Math.Min(issue.EndPacket, lastPacket)];
+        }
+        foreach (var gap in gaps)
+            gap.TimeSeconds = times[gap.PacketIndex];
+        return true;
 
         void Reject()
         {
@@ -793,8 +864,6 @@ public sealed class TsTimelineRepairService
             PcrPid = pid,
             StartPacket = samples[startIndex].PacketIndex,
             EndPacket = samples[endIndex].PacketIndex,
-            StartTimeSeconds = EstimateTime(samples, startIndex),
-            EndTimeSeconds = EstimateTime(samples, endIndex),
             CorrectionSeconds = kind == TsTimelineIssueKind.GradualPcrDrift
                 ? boundaryError90k / 90_000.0
                 : -boundaryError90k / 90_000.0,
@@ -808,12 +877,10 @@ public sealed class TsTimelineRepairService
         int boundary,
         int end,
         double boundaryError90k,
-        TsCheckResult checkResult,
+        bool affectsTimestamps,
         TsTimelineRepairAnalysis analysis)
     {
         var correction = (long)Math.Round(-boundaryError90k);
-        var affectsTimestamps = HasMatchingTimestampIssue(
-            checkResult, pid, samples[boundary].PacketIndex, samples[boundary].PacketIndex, boundaryError90k);
         analysis.Segments.Add(new TsTimelineCorrectionSegment
         {
             PcrPid = pid,
@@ -831,8 +898,6 @@ public sealed class TsTimelineRepairService
             PcrPid = pid,
             StartPacket = samples[boundary].PacketIndex,
             EndPacket = end < 0 ? long.MaxValue : samples[end].PacketIndex,
-            StartTimeSeconds = EstimateTime(samples, boundary),
-            EndTimeSeconds = EstimateTime(samples, end < 0 ? samples.Count - 1 : end),
             CorrectionSeconds = correction / 90_000.0,
             AffectsStreamTimestamps = affectsTimestamps
         });
@@ -923,12 +988,14 @@ public sealed class TsTimelineRepairService
         if (known)
             correction = ChooseBoundaryCorrection(segments, packetIndex, raw, previous, correction);
         previous = Modulo(raw + correction);
+        if (correction % TimestampWrap == 0)
+            return 0;
         return TsTimestampFieldCodec.RewritePesTimestamps(
             packet, correction, ptsOffset, dtsOffset);
     }
 
     /// <summary>
-    /// 跳变点附近的 PES：比较“加上该区段修正量”与“不加”两种结果，哪一种与同一 PID 上一个时间戳衔接得明显更好就用哪一种。
+    /// 跳变点附近的 PES：比较采用跳变点两侧修正量的两种结果，哪一种与同一 PID 上一个时间戳衔接得明显更好就用哪一种。
     /// 远离所有边界的 PES 只做边界距离判断，不分配内存。
     /// </summary>
     private static long ChooseBoundaryCorrection(
@@ -947,15 +1014,13 @@ public sealed class TsTimelineRepairService
                 var boundary = side == 0 ? segment.StartPacket : segment.EndPacketExclusive;
                 if (boundary == long.MaxValue || Math.Abs(packetIndex - boundary) > BoundaryWindowPackets)
                     continue;
-                // 区段在边界内侧的修正量：包在区段内时去掉它，在区段外时加上它。
-                var inside = packetIndex >= segment.StartPacket && packetIndex < segment.EndPacketExclusive;
-                var edge = side == 0 ? segment.StartPacket : segment.EndPacketExclusive - 1;
-                var value = segment.GetCorrection90k(inside ? packetIndex : edge);
+                // 边界两侧总修正量之差：前后区段首尾相接时，直接换到相邻区段的修正量。
+                var value = FindTimestampCorrection(segments, boundary) - FindTimestampCorrection(segments, boundary - 1);
                 if (Math.Abs(value) < BoundaryMinimumCorrection90k)
                     continue;
                 if (bestDistance < 0)
                     bestDistance = Distance(raw + correction, previous);
-                var alternative = inside ? correction - value : correction + value;
+                var alternative = packetIndex >= boundary ? correction - value : correction + value;
                 var distance = Distance(raw + alternative, previous);
                 if (distance < bestDistance && bestDistance - distance > Math.Abs(value) / 2)
                 {
@@ -1033,9 +1098,6 @@ public sealed class TsTimelineRepairService
         states[pid] = state;
         return state;
     }
-
-    private static double EstimateTime(List<PcrSample> samples, int index) =>
-        Math.Max(0, (samples[index].Pcr90k - samples[0].Pcr90k) / 90_000.0);
 
     private static StringComparison PathComparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;

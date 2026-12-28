@@ -333,11 +333,11 @@ internal sealed unsafe class SkiaVideoFramePresenter : IDisposable
                 if (validate)
                 {
                     uniforms["validation"] = 1f;
-                    validation = effect.ToShader(true, uniforms, children)
+                    validation = VideoColorShader.CreateShader(effect, uniforms, children)
                         ?? throw new NotSupportedException("Cannot create the GPU validation shader.");
                 }
                 uniforms["validation"] = 0f;
-                return new ShaderPair(effect.ToShader(true, uniforms, children)
+                return new ShaderPair(VideoColorShader.CreateShader(effect, uniforms, children)
                     ?? throw new NotSupportedException("Cannot create the video shader."), validation);
             }
             catch

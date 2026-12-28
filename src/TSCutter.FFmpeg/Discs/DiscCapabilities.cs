@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Discs;
@@ -11,7 +12,7 @@ namespace TSCutter.FFmpeg.Discs;
 /// </summary>
 internal static class DiscCapabilities
 {
-    private static readonly object SyncRoot = new();
+    private static readonly Lock SyncRoot = new();
     private static bool? dvdVideoDemuxer;
 
     public static bool HasBluraySupport
@@ -74,14 +75,12 @@ internal static class DiscCapabilities
               + "）。使用启用 libbluray/libdvdnav/libdvdread 的 FFmpeg 运行库后重试。";
     }
 
-#if TSCUTTER_FFMPEG_STATIC
-    // Missing static entry points are link errors; there are no optional DLL handles.
-    public static bool HasBlurayLibrary => true;
-    public static bool HasDvdReadLibrary => true;
-#else
-    public static bool HasBlurayLibrary => FFmpegNativeBootstrapper.TryGetOptionalLibrary("bluray", out _);
+    // 静态链接时光盘接口直接链入可执行文件，没有可选的动态库句柄。
+    // 用运行时开关判断：TSCUTTER_FFMPEG_STATIC 只在可执行项目定义，类库中不生效。
+    public static bool HasBlurayLibrary => FFmpegNativeBootstrapper.IsStaticallyLinked ||
+        FFmpegNativeBootstrapper.TryGetOptionalLibrary("bluray", out _);
 
-    public static bool HasDvdReadLibrary => FFmpegNativeBootstrapper.TryGetOptionalLibrary("dvdread", out _);
-#endif
+    public static bool HasDvdReadLibrary => FFmpegNativeBootstrapper.IsStaticallyLinked ||
+        FFmpegNativeBootstrapper.TryGetOptionalLibrary("dvdread", out _);
 
 }

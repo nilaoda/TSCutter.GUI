@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <RootNamespace>TSCutter.Mcp</RootNamespace>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <LangVersion>preview</LangVersion>
+        <!-- 剪辑录像的 MCP 工具与子进程协议，供命令行和桌面端共用；不依赖界面和命令行，须保持可被 NativeAOT 裁剪。 -->
+        <IsAotCompatible>true</IsAotCompatible>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 只用核心包，不引入托管与依赖注入。 -->
+        <PackageReference Include="ModelContextProtocol.Core" Version="2.4.1" />
+        <ProjectReference Include="..\TSCutter.Core\TSCutter.Core.csproj" />
+        <ProjectReference Include="..\TSCutter.FFmpeg\TSCutter.FFmpeg.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="tscutter" />
+        <InternalsVisibleTo Include="TSCutter.CLI.Tests" />
+        <InternalsVisibleTo Include="TSCutterGUI" />
+        <InternalsVisibleTo Include="TSCutter.GUI.Tests" />
+    </ItemGroup>
+</Project>

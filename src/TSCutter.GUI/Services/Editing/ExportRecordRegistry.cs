@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using TSCutter.GUI.Models.Editing;
 
 namespace TSCutter.GUI.Services.Editing;
@@ -18,7 +19,7 @@ public sealed class ExportRecordRegistry
     /// <summary>完整 TsCheckResult 的保留数量；只有最近几条保留详细结果。</summary>
     public const int MaxRetainedResults = 8;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<ExportRecord> _records = [];
     private long _nextId = 1;
 

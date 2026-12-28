@@ -10,7 +10,6 @@ using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
 using TSCutter.GUI.Controls;
 using TSCutter.GUI.Models.Application;
-using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Preview;
@@ -215,14 +214,14 @@ public sealed class StripWaveformTests
             {
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!
                     .Invoke(vm, [null])!);
-                Assert.InRange(vm.DurationMax, jumpSeconds, jumpSeconds + 20);
-                await vm.KeyFrameStrip.IdleTask;
-                var items = vm.KeyFrameStrip.Items.Where(item => !item.IsPlaceholder).ToArray();
+                Assert.InRange(vm.Preview.DurationMax, jumpSeconds, jumpSeconds + 20);
+                await vm.Strip.KeyFrames.IdleTask;
+                var items = vm.Strip.KeyFrames.Items.Where(item => !item.IsPlaceholder).ToArray();
                 Assert.Contains(items, item => item.Timestamp.TotalSeconds < 6);
                 Assert.Contains(items, item => item.Timestamp.TotalSeconds > jumpSeconds);
 
-                var waveform = vm.KeyFrameStripWaveform;
-                var spans = StripWaveformViewModel.GetSpans(vm.KeyFrameStrip.Items);
+                var waveform = vm.Strip.Waveform;
+                var spans = StripWaveformViewModel.GetSpans(vm.Strip.KeyFrames.Items);
                 var probes = spans.Select(span => span.Start + 0.1).ToArray();
                 for (var attempt = 0; attempt < 100 && !probes.All(second => waveform.TryGetPeak(second, second + 0.1, out _)); attempt++)
                 {
@@ -250,8 +249,8 @@ public sealed class StripWaveformTests
             finally
             {
                 vm.Close();
-                await vm.KeyFrameStrip.IdleTask;
-                await vm.KeyFrameStripWaveform.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
+                await vm.Strip.Waveform.IdleTask;
                 Dispatcher.UIThread.RunJobs();
             }
             return true;
@@ -337,12 +336,12 @@ public sealed class StripWaveformTests
             {
                 Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", flags)!
                     .Invoke(vm, [null])!);
-                await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(6));
-                await vm.KeyFrameStrip.IdleTask;
-                var waveform = vm.KeyFrameStripWaveform;
+                await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(6));
+                await vm.Strip.KeyFrames.IdleTask;
+                var waveform = vm.Strip.Waveform;
                 Assert.True(waveform.IsAvailable);
                 // 导航条每格实际覆盖范围的中点，范围跨过回绕点。
-                var seconds = StripWaveformViewModel.GetSpans(vm.KeyFrameStrip.Items)
+                var seconds = StripWaveformViewModel.GetSpans(vm.Strip.KeyFrames.Items)
                     .Select(span => (span.Start + span.End) / 2).ToArray();
                 Assert.Contains(seconds, second => second < 3.7);
                 Assert.Contains(seconds, second => second > 3.7);
@@ -365,14 +364,14 @@ public sealed class StripWaveformTests
                     new Binding(nameof(StripWaveformViewModel.IsAvailable)) { Source = waveform });
                 var height = strip.Height;
                 var settings = new SettingsWindowViewModel(config, locale) { ShowAudioWaveform = false };
-                Assert.True(vm.ShowAudioWaveform);
+                Assert.True(vm.Strip.ShowWaveform);
                 settings.ApplyCommand.Execute(null);
                 await waveform.IdleTask;
-                Assert.False(vm.ShowAudioWaveform);
+                Assert.False(vm.Strip.ShowWaveform);
                 Assert.False(waveform.IsAvailable);
                 Assert.Equal(height - KeyFrameStripControl.WaveformHeight, strip.Height);
                 Assert.False(waveform.TryGetPeak(seconds[0], seconds[0] + 0.1, out _));
-                vm.ShowAudioWaveform = true;
+                vm.Strip.ShowWaveform = true;
                 await waveform.IdleTask;
                 Dispatcher.UIThread.RunJobs();
                 Assert.True(new SettingsWindowViewModel(config, locale).ShowAudioWaveform);
@@ -381,15 +380,15 @@ public sealed class StripWaveformTests
                 Assert.True(waveform.TryGetPeak(seconds[0], seconds[0] + 0.1, out _));
 
                 // 所有音轨都不能解码时，整条波形不存在。
-                var unsupported = new PreviewAudioTrackOption(vm.SelectedPreviewAudioTrack!.Selection, "", canDecode: false);
-                typeof(MainWindowViewModel).GetMethod("SetPlaybackTrackChoices", flags)!.Invoke(vm, [new[] { unsupported }]);
+                var unsupported = new PreviewAudioTrackOption(vm.Playback.SelectedAudioTrack!.Selection, "", canDecode: false);
+                vm.Playback.SetAudioTracks([unsupported]);
                 Assert.False(waveform.IsAvailable);
             }
             finally
             {
                 vm.Close();
-                await vm.KeyFrameStrip.IdleTask;
-                await vm.KeyFrameStripWaveform.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
+                await vm.Strip.Waveform.IdleTask;
                 Dispatcher.UIThread.RunJobs();
             }
             return true;

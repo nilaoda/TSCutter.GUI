@@ -19,6 +19,9 @@ public partial class VideoInstance
     /// </summary>
     internal const int StepCacheHardwareFrameLimit = 4;
 
+    /// <summary>保留的关键包记录条数。解码器提前读的包远少于此，更早的记录不会用到。</summary>
+    internal const int StepKeyPacketLimit = 64;
+
     private readonly List<StepFrame> stepFrames = [];
     private long stepFrameBytes;
     private bool stepCaching;
@@ -30,6 +33,39 @@ public partial class VideoInstance
     /// 任何定位都会重新确定读取位置，同时清除此标记。
     /// </summary>
     private long? stepReadPositionPts;
+
+    /// <summary>
+    /// 上次定位之后，完整解码已读过的关键包。解码器提前读包，读取位置会越过显示画面之后的几个包，
+    /// 其中可能有下一个关键帧。只保留最近 <see cref="StepKeyPacketLimit"/> 条。
+    /// </summary>
+    private readonly Queue<(long Pts, long Position)> stepKeyPackets = new();
+
+    /// <summary>关键包记录的条数（测试用）。</summary>
+    internal int StepKeyPacketCount => stepKeyPackets.Count;
+
+    private void RememberStepKeyPacket(Packet packet)
+    {
+        if (stepKeyPackets.Count == StepKeyPacketLimit)
+            stepKeyPackets.Dequeue();
+        stepKeyPackets.Enqueue((packet.Pts, packet.Position));
+    }
+
+    /// <summary>定位重新确定读取位置，逐帧解码留下的位置记录随之作废。</summary>
+    private void ResetStepReadPosition()
+    {
+        stepReadPositionPts = null;
+        stepKeyPackets.Clear();
+    }
+
+    /// <summary>已读过的关键包中，显示在 anchor 之后的第一个；返回 null 时下一个关键帧还在读取位置之后。</summary>
+    private (long Pts, long Position)? FindReadKeyPacketAfter(long anchorPts)
+    {
+        (long Pts, long Position)? next = null;
+        foreach (var key in stepKeyPackets)
+            if (key.Pts > anchorPts && (next is null || key.Pts < next.Value.Pts))
+                next = key;
+        return next;
+    }
 
     private sealed record StepFrame(long Pts, Frame Frame, long Bytes);
 

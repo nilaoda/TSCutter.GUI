@@ -1,13 +1,17 @@
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
 using Splat;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
+using TSCutter.GUI.Themes;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Web;
 using Xunit;
@@ -148,6 +152,115 @@ public sealed class WebUiSettingsWindowTests
                 finally { window.Close(); await showing; }
             }
         }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task McpTokensAreShownOnceAndRevokedInEveryTheme()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var languages = new LocalizationService();
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(languages);
+            languages.SwitchLanguage("en-US");
+            var capture = Environment.GetEnvironmentVariable("TSCUTTER_WEB_SETTINGS_CAPTURE");
+            var themes = string.IsNullOrEmpty(capture) ? [CustomTheme.Windows11] : new[]
+            {
+                ClassicTheme.Standard, CustomTheme.DarkStandard,
+                CustomTheme.Windows10, CustomTheme.Windows10Dark,
+                CustomTheme.Windows11, CustomTheme.Windows11Dark,
+                CustomTheme.MacOS, CustomTheme.MacOSDark
+            };
+            var owner = new ClassicWindow();
+            owner.Show();
+            var originalTheme = Avalonia.Application.Current!.RequestedThemeVariant;
+            try
+            {
+                foreach (var theme in themes)
+                {
+                    Avalonia.Application.Current.RequestedThemeVariant = theme;
+                    var configuration = new SavedConfiguration(new AppConfig
+                    {
+                        WebUiAllowLan = false,
+                        WebUiPort = 5360,
+                        WebUiAccounts = [new WebUiAccount { UserName = "alice", PasswordHash = WebUiPassword.Hash("test-password") }]
+                    });
+                    Locator.CurrentMutable.RegisterConstant<IConfigurationService>(configuration);
+                    var showing = WebUiLauncher.ShowAsync(owner);
+                    var settings = owner.OwnedWindows.OfType<WebUiSettingsWindow>().Single();
+                    try
+                    {
+                        settings.SettingsTabs.SelectedIndex = 1;
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.Contains(settings.McpTokenList.GetVisualDescendants().OfType<TextBlock>(),
+                            block => block.Text == languages.GetString("String.WebUi.NoMcpTokens"));
+                        settings.AddMcpToken.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var ask = await OpenedDialog(settings);
+                        var name = ask.GetVisualDescendants().OfType<TextBox>().Single();
+                        var create = ask.GetVisualDescendants().OfType<Button>().Single(button => button.IsDefault);
+                        name.Text = "bad name";
+                        Assert.False(create.IsEnabled);
+                        name.Text = "claude-code";
+                        Assert.True(create.IsEnabled);
+                        create.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                        var shown = await OpenedDialog(settings, ask);
+                        var fields = shown.GetVisualDescendants().OfType<TextBox>().Select(box => box.Text ?? string.Empty).ToArray();
+                        var secret = Assert.Single(fields, text => text.StartsWith(WebUiMcpTokens.Prefix, StringComparison.Ordinal));
+                        Assert.Contains("http://127.0.0.1:5360/mcp", fields);
+                        Assert.Contains(fields, text => text.Contains("\"Bearer " + secret + "\"", StringComparison.Ordinal));
+                        var saved = Assert.Single(configuration.Reload().CurrentConfig.WebUiAccounts.Single().McpTokens!);
+                        Assert.Equal("claude-code", saved.Name);
+                        Assert.Equal(WebUiMcpTokens.Digest(secret), saved.Hash);
+                        if (!string.IsNullOrEmpty(capture))
+                        {
+                            Save(shown, Path.Combine(capture, theme.Key + "-token.png"));
+                        }
+                        shown.Close();
+                        Dispatcher.UIThread.RunJobs();
+                        var revoke = settings.McpTokenList.GetVisualDescendants().OfType<Button>().Single();
+                        if (!string.IsNullOrEmpty(capture))
+                            Save(settings, Path.Combine(capture, theme.Key + "-settings.png"));
+                        revoke.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        var confirm = await OpenedDialog(settings);
+                        confirm.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, languages.GetString("String.WebUi.RevokeMcpToken")))
+                            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        while (configuration.Reload().CurrentConfig.WebUiAccounts.Single().McpTokens is { Length: > 0 })
+                            await Task.Delay(10, timeout.Token);
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.Empty(settings.McpTokenList.GetVisualDescendants().OfType<Button>());
+                    }
+                    finally { settings.Close(); await showing; }
+                }
+                return true;
+            }
+            finally { owner.Close(); Avalonia.Application.Current.RequestedThemeVariant = originalTheme; }
+        }, CancellationToken.None);
+
+        static async Task<Window> OpenedDialog(Window owner, Window? previous = null)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (true)
+            {
+                Dispatcher.UIThread.RunJobs();
+                if (owner.OwnedWindows.FirstOrDefault(window => window.IsVisible && window != previous) is { } dialog)
+                    return dialog;
+                await Task.Delay(10, timeout.Token);
+            }
+        }
+
+        static void Save(Window window, string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            window.UpdateLayout();
+            using var bitmap = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width * 2,
+                (int)window.Bounds.Height * 2), new Vector(192, 192));
+            bitmap.Render(window);
+            bitmap.Save(path);
+        }
     }
 
     [Fact]

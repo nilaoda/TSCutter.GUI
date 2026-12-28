@@ -42,6 +42,7 @@ python tools/prepare-test-media.py --group remux subtitles
 | `remux` | MP4/MKV 导出、多音轨、文字/PGS 字幕、分数帧率 HEVC、章节、附件、封面、HDR 和 open GOP |
 | `subtitles` | mov_text、ASS 动画、PGS 和 DVB 字幕的预览、局部定位、稀疏/空轨道和切换 |
 | `frameaccurate` | 帧精确剪辑：画面内绘制帧序号，TS/M2TS/MP4/MKV 中带 B 帧的闭合 GOP H.264、带 RADL 的 10 位 HEVC（HLG/HDR10）、只有 CRA 关键帧且带 RASL 前导画面的开放 GOP HEVC（TS 与 MP4）、隔行开放 GOP MPEG-2、分数帧率、很大及回绕的 TS PTS、mov_text、H.264 High 4:2:2 与 HEVC 4:2:2（HEVC：带 RADL 的 10 位 TS、8 位 MP4；H.264：8 位；10 位开放 GOP、B 帧金字塔且 SPS 不声明重排序深度；隔行 MBAFF）、MP4/MKV 中的 AV1（8 位带 Opus 音频、10 位；含隐藏帧，每个关键帧带序列头）、MP4/MKV 中的 VP9（两遍编码的 8 位带 Opus 音频、10 位 Profile 2；含带隐藏替代参考帧的超帧）、PCM 音频未声明声道布局的 MOV、带接收中断的录制（PES 不完整、时间戳跳变 90 秒、参考帧缺失），只有普通 I 帧的开放 GOP H.264（CABAC、CAVLC、MBAFF，以及前导画面中有作参考 B 帧的 B 帧金字塔），以及应被拒绝的 4:4:4 素材 |
+| `avi` | AVI 来源的显示时间、定位、剪辑、混流与音画同步：带帧序号的 H.264（无 B 帧、带 B 帧、开放 GOP）、HEVC、Xvid、DivX（带 B 帧、打包 B 帧、文件头不说明有 B 帧）、MPEG-2，以及只能预览的 WMV 8 |
 
 各组生成器也能单独运行；不传目录时使用相同的默认位置。`--font` 可以为字幕附件测试指定 TTF/OTF 字体。
 生成脚本只负责测试数据，不下载工具，不修改应用配置，也不会在每次 `dotnet test` 时重新编码。
@@ -111,6 +112,7 @@ FFmpeg 解码和重采样仍复用上文所述的现有运行库。
 | `TSCUTTER_AV3A_TEST_SAMPLE` | 可选的 Audio Vivid MP4，用于 AV3A 导出检查 |
 | `TSCUTTER_AVS_STARTUP_TEST_SAMPLE` | 可选的 CAVS TS，片头关键帧密集且排空输出的 PTS 有偏差，至少 30 秒并含可解码音频；检查初次缩略图、波形读取及恢复并行扫描 |
 | `TSCUTTER_SUBTITLE_REAL_SAMPLE` | 可选的 MP4，恰有一个字幕轨道且 2.5 秒处有活动字幕 |
+| `TSCUTTER_DISC_PROJECT_SAMPLE` | 可选的真实 DVD 或蓝光 ISO／光盘文件夹；标记片段、保存工程后重新打开，核对桌面端与 CLI 的导出内容与保存前相同，并在不同的帧上用智能剪辑合并两段输出 MKV；另外核对往后跳到标题结尾时停在最后一个关键帧。`TSCUTTER_DISC_PROJECT_TITLE` 指定标题编号，默认使用推荐标题 |
 | `TSCUTTER_GRADUAL_REFRESH_H264_SAMPLE` | 可选的逐行刷新 H.264 TS 的完整路径（全片没有 IDR 与 I 帧，只有 P 画面上的恢复点），至少 40 秒；在 20–30 秒之间智能剪辑，检查复制区画面接近原片并在 8 秒内与之完全一致 |
 | `TSCUTTER_GRADUAL_REFRESH_MPEG2_SAMPLE` | 可选的逐行刷新 MPEG-2 TS 的完整路径（全片没有 I 帧，只在部分 P 帧前重复序列头），检查同上 |
 | `TSCUTTER_DOLBY_E_SAMPLES` | 可选目录，放每个都含一条杜比 E（SMPTE 302M 承载）轨的 TS，用于识别、按声道组解码、静音检测和 TS 重组检查（重组检查截取每个文件开头 24 MB 并注入传输错误） |

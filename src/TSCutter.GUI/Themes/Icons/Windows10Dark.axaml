@@ -147,6 +147,18 @@
             </DrawingGroup>
         </DrawingImage.Drawing>
     </DrawingImage>
+    <DrawingImage x:Key="Icon.preview">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing Brush="Transparent" Geometry="M0,0 H32 V32 H0 Z" />
+                <GeometryDrawing Geometry="F0 M2 5h28v22H2Z M6 7h4v2H6Z M14 7h4v2h-4Z M22 7h4v2h-4Z M6 23h4v2H6Z M14 23h4v2h-4Z M22 23h4v2h-4Z M12 11v10l9-5Z">
+                    <GeometryDrawing.Brush>
+                        <SolidColorBrush Color="#60CDFF" Opacity="1" />
+                    </GeometryDrawing.Brush>
+                </GeometryDrawing>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
     <DrawingImage x:Key="Icon.cut-frame">
         <DrawingImage.Drawing>
             <DrawingGroup>

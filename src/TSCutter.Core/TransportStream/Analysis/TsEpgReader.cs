@@ -45,7 +45,7 @@ internal static class TsEpgReader
     public static Task<EpgGuide> ReadAsync(string path, int videoPid, int? serviceId, long firstFramePts,
         double durationSeconds, long anchorOffset, CancellationToken token) => Task.Run(() =>
     {
-        using var stream = MediaFileUtil.OpenRead(path, 1, FileOptions.RandomAccess, allowConcurrentWrite: true);
+        using var stream = MediaFileUtil.OpenRead(path, 1, FileOptions.RandomAccess);
         return Read(stream, videoPid, serviceId, firstFramePts, durationSeconds, anchorOffset, token);
     }, token);
 

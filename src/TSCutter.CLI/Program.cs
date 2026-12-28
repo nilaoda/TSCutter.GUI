@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using TSCutter.CLI;
+using TSCutter.Core.IO;
 
 Console.OutputEncoding = new UTF8Encoding(false);
 using var cancellation = new CancellationTokenSource();
@@ -19,6 +20,7 @@ Console.CancelKeyPress += (_, e) =>
 using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, StopOnFirstSignal);
 using var hangUp = PosixSignalRegistration.Create(PosixSignal.SIGHUP, StopOnFirstSignal);
 
+TemporaryOutputLog.Enable();
 return await CommandLine.RunAsync(args, cancellation.Token);
 
 void StopOnFirstSignal(PosixSignalContext context)

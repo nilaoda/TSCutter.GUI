@@ -25,7 +25,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
     private const int MaximumCacheEntries = 96;
     private const int MaximumQueuedRequests = 64;
     private readonly KeyFrameOverviewService service = new();
-    private readonly object queueSync = new();
+    private readonly Lock queueSync = new();
     private readonly Queue<int> queue = new();
     private readonly HashSet<int> queued = [];
     private readonly LinkedList<int> cacheOrder = [];
@@ -325,7 +325,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
             Bitmap? bitmap = null;
             try
             {
-                bitmap = await service.DecodeThumbnailAsync(
+                (bitmap, var timestamp) = await service.DecodeThumbnailAsync(
                     entry, ThumbnailWidth, ThumbnailHeight, requestToken).ConfigureAwait(false);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
@@ -335,7 +335,7 @@ public sealed partial class KeyFrameOverviewWindowViewModel : ViewModelBase,
                         bitmap = null;
                         return;
                     }
-                    tile.SetThumbnail(bitmap);
+                    tile.SetThumbnail(bitmap, timestamp: timestamp);
                     bitmap = null;
                     TouchCache(index);
                 });

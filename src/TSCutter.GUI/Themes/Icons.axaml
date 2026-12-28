@@ -66,6 +66,7 @@
             <Bitmap x:Key="Icon.tools">avares://TSCutterGUI/Assets/file_tools.png</Bitmap>
             <Bitmap x:Key="Icon.info">avares://TSCutterGUI/Assets/file_eye.png</Bitmap>
             <Bitmap x:Key="Icon.save">avares://TSCutterGUI/Assets/save.gif</Bitmap>
+            <Bitmap x:Key="Icon.preview">avares://TSCutterGUI/Assets/preview_result.png</Bitmap>
         </ResourceDictionary>
         <ResourceDictionary x:Key="{x:Static local:CustomTheme.LunaBlue}">
             <ResourceDictionary.MergedDictionaries>

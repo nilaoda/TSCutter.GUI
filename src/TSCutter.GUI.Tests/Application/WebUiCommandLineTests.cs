@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using TSCutter.GUI.Web;
@@ -26,12 +27,70 @@ public sealed class WebUiCommandLineTests
     [Theory]
     [InlineData("--ipv6")]
     [InlineData("--accounts --accounts")]
+    [InlineData("--lan --lan")]
+    [InlineData("--accounts --config --lan")]
+    [InlineData("--accounts --max-workers 0")]
+    [InlineData("extra")]
     [InlineData("--max-workers 2")]
     [InlineData("--accounts --max-workers 17")]
     [InlineData("--accounts --config")]
     public void InvalidLaunchOptionsAreRejected(string options) =>
         Assert.Throws<ArgumentException>(() => WebUiCommandLine.ParseLaunch(
             new[] { "--web-ui", "0", "input", "output" }.Concat(options.Split(' ')).ToArray()));
+
+    [Theory]
+    [InlineData("0 input")]
+    [InlineData("80 input output")]
+    [InlineData("65536 input output")]
+    [InlineData("+5360 input output")]
+    public void InvalidLaunchArgumentsAreRejected(string arguments) =>
+        Assert.Throws<ArgumentException>(() => WebUiCommandLine.ParseLaunch(["--web-ui", .. arguments.Split(' ')]));
+
+    [Fact]
+    public void LaunchAcceptsOptionsInAnyPositionAndShowsHelp()
+    {
+        var options = WebUiCommandLine.ParseLaunch(["--web-ui", "--accounts", "5360", "input", "--config=users.json", "output"]);
+        Assert.Equal(5360, options.Port);
+        Assert.Equal("output", options.OutputDirectory);
+        Assert.Equal("users.json", options.ConfigPath);
+        using var help = new StringWriter();
+        Assert.False(WebUiCommandLine.WriteLaunchHelp(["--web-ui", "0", "input", "output"], help));
+        Assert.True(WebUiCommandLine.WriteLaunchHelp(["--web-ui", "--help"], help));
+        Assert.Contains("--max-workers <count>", help.ToString());
+    }
+
+    [Fact]
+    public async Task HelpAndDiagnosticsStayInEnglishAndResponseFilesAreNotRead()
+    {
+        using var files = new AccountFiles();
+        var previous = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = new CultureInfo("zh-CN");
+        try
+        {
+            var missing = Assert.Throws<ArgumentException>(() => WebUiCommandLine.ParseLaunch(["--web-ui", "0", "input"]));
+            Assert.Contains("Required argument 'output-directory' missing", missing.Message);
+            Assert.Contains("--web-ui --help", missing.Message);
+            using var help = new StringWriter();
+            Assert.Equal(0, await WebUiCommandLine.RunUsersAsync(["--web-user", "help", "token-add"], StringReader.Null, help));
+            Assert.Contains("<token-name>", help.ToString());
+            Assert.Contains("Show help and usage information", help.ToString());
+            Assert.Equal("zh-CN", CultureInfo.CurrentUICulture.Name);
+        }
+        finally { CultureInfo.CurrentUICulture = previous; }
+
+        // @ 开头的参数是普通取值，不展开成参数文件。
+        File.WriteAllText(Path.Combine(files.Root.FullName, "arguments.rsp"), "list");
+        var response = await Assert.ThrowsAsync<ArgumentException>(() => WebUiCommandLine.RunUsersAsync(
+            ["--web-user", "@" + Path.Combine(files.Root.FullName, "arguments.rsp")], StringReader.Null, files.Output));
+        Assert.Contains("Unrecognized command or argument '@", response.Message);
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("add", "bob", "--password-stdin", "--password-stdin"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("list", "extra"));
+        var empty = await Assert.ThrowsAsync<ArgumentException>(() => WebUiCommandLine.RunUsersAsync(
+            ["--web-user", "list", "--config", " "], StringReader.Null, files.Output));
+        Assert.StartsWith("Missing value for --config.", empty.Message);
+        await Assert.ThrowsAsync<ArgumentException>(() => WebUiCommandLine.RunUsersAsync(["--web-user"], StringReader.Null, files.Output));
+        Assert.Empty(files.Store.Read().Accounts);
+    }
 
     [Fact]
     public async Task CommandsManageAccountsAndOnlyPersistPasswordHashes()
@@ -249,6 +308,39 @@ public sealed class WebUiCommandLineTests
             if (value == "Could not reload Web UI accounts: The remote editing configuration is empty.")
                 emptyConfiguration.TrySetResult();
         }
+    }
+
+    [Fact]
+    public async Task TokenCommandsShowATokenOnceAndOnlyPersistItsDigest()
+    {
+        using var files = new AccountFiles();
+        await files.Command("add", "alice", "--password-stdin");
+        await files.Command("token-add", "alice", "claude");
+        var printed = files.Output.ToString();
+        var secret = printed.Split('\n').Select(line => line.Trim()).Single(line => line.StartsWith(WebUiMcpTokens.Prefix, StringComparison.Ordinal));
+        var token = Assert.Single(Assert.Single(files.Store.Read().Accounts).McpTokens!);
+        Assert.Equal("claude", token.Name);
+        Assert.Equal(WebUiMcpTokens.Digest(secret), token.Hash);
+        Assert.DoesNotContain(secret, File.ReadAllText(files.Store.PathName));
+        var logins = new WebUiLoginStore();
+        logins.UpdateAccounts(files.Store.Read().Accounts);
+        Assert.Equal("alice", logins.AuthenticateMcp(secret)?.UserName);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-add", "alice", "CLAUDE"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-add", "alice", "bad name"));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-add", "missing", "claude"));
+        using (var listing = new StringWriter())
+        {
+            await WebUiCommandLine.RunUsersAsync(["--web-user", "token-list", "alice", "--config", files.Store.PathName], StringReader.Null, listing);
+            Assert.Contains("claude", listing.ToString());
+            Assert.DoesNotContain(secret, listing.ToString());
+            Assert.DoesNotContain(token.Hash, listing.ToString());
+        }
+        await Assert.ThrowsAsync<ArgumentException>(() => files.Command("token-revoke", "alice", "other"));
+        await files.Command("token-revoke", "alice", "Claude");
+        Assert.Empty(Assert.Single(files.Store.Read().Accounts).McpTokens!);
+        logins.UpdateAccounts(files.Store.Read().Accounts);
+        Assert.Null(logins.AuthenticateMcp(secret));
     }
 
     private sealed class AccountFiles : IDisposable

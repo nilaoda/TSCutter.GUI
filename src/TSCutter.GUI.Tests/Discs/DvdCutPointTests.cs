@@ -2,11 +2,9 @@ using System.Reflection;
 using System.Security.Cryptography;
 using FFmpeg.AutoGen.Abstractions;
 using Splat;
-using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Discs;
-using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.ViewModels;
@@ -57,20 +55,18 @@ public sealed class DvdCutPointTests
                     // 跳到 VOBU 中间的时刻：预览显示该 VOBU 的关键帧，但时间戳是请求的时刻。
                     foreach (var fraction in new[] { 0.35, 0.65 })
                     {
-                        await vm.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(duration * fraction + 0.13));
+                        await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(duration * fraction + 0.13));
                         await RemoveModeWorkflowTests.Settle();
                         await vm.AddClipCommand.ExecuteAsync(null);
                         await RemoveModeWorkflowTests.Settle();
                     }
                     // 删除模式：保留段止于删除起点，导出段带上该关键帧的签名。
                     var removed = vm.Clips.OrderBy(clip => clip.StartTime).ToArray();
-                    var kept = typeof(MainWindowViewModel).GetMethod("CreateKeptRanges", Private)!.Invoke(vm, [removed])!;
-                    var snapshot = typeof(MainWindowViewModel).GetMethod("CaptureRemoveExportSnapshot", Private)!
-                        .Invoke(vm, [removed, kept, false])!;
-                    var segment = Assert.Single((IReadOnlyList<RemuxExportSegment>)snapshot.GetType()
-                        .GetProperty("RemuxSegments")!.GetValue(snapshot)!);
+                    var kept = vm.ClipTasks.CreateKeptRanges(removed);
+                    var snapshot = vm.ClipTasks.CreateRemoveSnapshot(removed, kept, false);
+                    var segment = Assert.Single(snapshot.RemuxSegments!);
                     Assert.Equal(removed[0].StartSignature, segment.EndSignature);
-                    var video = (VideoInstance)typeof(MainWindowViewModel).GetField("_videoInstance", Private)!.GetValue(vm)!;
+                    var video = vm.Preview.Video!;
                     var settings = video.CreateExportSettings();
                     var service = new RemuxExportService();
                     foreach (var clip in vm.Clips.ToArray())

@@ -84,6 +84,7 @@ internal sealed class MacOSMenuBar : IDisposable
     {
         private readonly ItemsControl _source;
         private readonly List<ItemProjection> _children = [];
+        private readonly List<SeparatorProjection> _separators = [];
         private readonly bool _recreateOnHeaderChange;
         private bool _rebuildQueued;
         private bool _disposed;
@@ -131,9 +132,7 @@ internal sealed class MacOSMenuBar : IDisposable
 
         private void Rebuild()
         {
-            foreach (var child in _children) child.Dispose();
-            _children.Clear();
-            Menu.Items.Clear();
+            DisposeChildren();
             foreach (var item in _source.Items)
             {
                 if (item is MenuItem source)
@@ -142,9 +141,22 @@ internal sealed class MacOSMenuBar : IDisposable
                     _children.Add(child);
                     Menu.Add(child.Item);
                 }
-                else if (item is Separator)
-                    Menu.Add(new NativeMenuItemSeparator());
+                else if (item is Separator separator)
+                {
+                    var child = new SeparatorProjection(separator);
+                    _separators.Add(child);
+                    Menu.Add(child.Item);
+                }
             }
+        }
+
+        private void DisposeChildren()
+        {
+            foreach (var child in _children) child.Dispose();
+            foreach (var separator in _separators) separator.Dispose();
+            _children.Clear();
+            _separators.Clear();
+            Menu.Items.Clear();
         }
 
         public void Dispose()
@@ -152,10 +164,30 @@ internal sealed class MacOSMenuBar : IDisposable
             _disposed = true;
             _source.Items.CollectionChanged -= ItemsChanged;
             Menu.NeedsUpdate -= MenuNeedsUpdate;
-            foreach (var child in _children) child.Dispose();
-            _children.Clear();
-            Menu.Items.Clear();
+            DisposeChildren();
         }
+    }
+
+    /// <summary>分隔线随源菜单显示或隐藏，避免某组条目全部隐藏时出现相邻的两条分隔线。</summary>
+    private sealed class SeparatorProjection : IDisposable
+    {
+        private readonly Separator _source;
+        public NativeMenuItemSeparator Item { get; } = new();
+
+        public SeparatorProjection(Separator source)
+        {
+            _source = source;
+            Item.IsVisible = source.IsVisible;
+            source.PropertyChanged += SourcePropertyChanged;
+        }
+
+        private void SourcePropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property == Visual.IsVisibleProperty)
+                Item.IsVisible = _source.IsVisible;
+        }
+
+        public void Dispose() => _source.PropertyChanged -= SourcePropertyChanged;
     }
 
     private sealed class ItemProjection : IDisposable, ICommand

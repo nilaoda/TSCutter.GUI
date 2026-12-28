@@ -25,6 +25,7 @@ internal sealed unsafe class InterruptibleInputFormatContext : MediaInputFile
     /// </summary>
     protected override void CompleteStreamInfo()
     {
+        base.CompleteStreamInfo();
         if (DvdTimeline is null)
             return;
         AVFormatContext* context = this;

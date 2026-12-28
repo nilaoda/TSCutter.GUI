@@ -23,7 +23,7 @@ public static class ClipExportSettings
 
     /// <summary>
     /// 帧精确导出：容器取封装设置的容器，没有封装设置时取 <paramref name="defaultContainer"/>（源 TS 的 ts 或 m2ts）。
-    /// 轨道取封装设置的轨道，否则取所选视频所属节目的轨道；数据轨道和容器无法表达的字幕不输出，
+    /// 轨道取封装设置的轨道，否则取所选视频所属节目的轨道；数据轨道和容器无法表达的字幕、封面不输出，
     /// TS 输出时 <paramref name="excludedPids"/> 中的轨道不输出。
     /// </summary>
     public static FrameAccurateExportSettings CreateFrameAccurate(FormatContext input, int videoIndex,
@@ -38,11 +38,15 @@ public static class ClipExportSettings
         // 数据轨道（如 SCTE-35）和容器无法表达的字幕不输出。
         var indices = candidates.Where(stream => stream.Codecpar?.CodecType switch
         {
-            AVMediaType.AVMEDIA_TYPE_VIDEO => stream.Index == videoIndex || stream.IsAttachedPicture && !ts,
-            AVMediaType.AVMEDIA_TYPE_AUDIO => true,
+            AVMediaType.AVMEDIA_TYPE_VIDEO => stream.Index == videoIndex ||
+                stream.IsAttachedPicture && CoverArt.Supports(container, stream.Codecpar.CodecId),
+            AVMediaType.AVMEDIA_TYPE_AUDIO => remux is null || container != "ts" || RemuxExportService.CanCopyTrack(container, stream),
+            // MP4、MKV 等来源只有 DVB 字幕与图文电视能写入 TS。
+            AVMediaType.AVMEDIA_TYPE_SUBTITLE when remux is not null && disc is null && ts =>
+                container == "ts" && RemuxExportService.CanCopyTrack(container, stream),
             AVMediaType.AVMEDIA_TYPE_SUBTITLE => FrameAccurateExportService.IsTextSubtitle(stream.Codecpar.CodecId) && !ts ||
                 ts && stream.Codecpar.CodecId is AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-                FrameAccurateExportService.IsDiscSubtitle(disc, container, stream.Codecpar.CodecId),
+                FrameAccurateExportService.IsBitmapSubtitle(disc, container, stream.Codecpar.CodecId),
             AVMediaType.AVMEDIA_TYPE_ATTACHMENT => container == "mkv",
             _ => false
         } && (remux is not null || excludedPids?.Contains(stream.Id) != true)).Select(stream => stream.Index).ToList();
@@ -50,7 +54,8 @@ public static class ClipExportSettings
             indices.Insert(0, videoIndex);
         return new FrameAccurateExportSettings
         {
-            Container = container, VideoIndex = videoIndex, StreamIndices = indices, Disc = disc
+            Container = container, VideoIndex = videoIndex, StreamIndices = indices, Disc = disc,
+            AudioLanguages = AudioTrackLanguages.Snapshot(remux?.AudioLanguages)
         };
     }
 }

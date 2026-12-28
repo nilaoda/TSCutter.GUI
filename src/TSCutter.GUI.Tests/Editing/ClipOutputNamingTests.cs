@@ -1,14 +1,24 @@
 using System.Text;
 using Xunit;
-using TSCutter.GUI.Utils.Editing;
 
 namespace TSCutter.GUI.Tests.Editing;
 
 public sealed class ClipOutputNamingTests
 {
+    [Fact]
+    public void GroupsByTrimmedNameAndKeepsUnnamedClipsApart()
+    {
+        var clips = new[] { ("Ep2", 60.0), ("", 30.0), (" Ep1", 10.0), ("Ep2 ", 80.0), ("  ", 40.0), ("ep1", 20.0) };
+        var groups = ClipOutputNaming.GroupByName(clips, clip => clip.Item1, clip => clip.Item2);
+        Assert.Equal([[10.0], [20.0], [30.0], [40.0], [60.0, 80.0]],
+            groups.Select(group => group.Select(clip => clip.Item2).ToArray()).ToArray());
+        Assert.Equal("Ep2.ts", ClipOutputNaming.GenerateGroupName("Ep2", "Recording.ts", 1, 60, 90, "ts"));
+    }
+
     [Theory]
     [InlineData("mp4")]
     [InlineData("mkv")]
+    [InlineData("vob")]
     public void RemuxNamesUseTheOutputContainerAndAvoidSourceCollisions(string extension)
     {
         Assert.Equal("source_(00.00.00.000-00.00.02.000)." + extension,
@@ -27,6 +37,22 @@ public sealed class ClipOutputNamingTests
             ClipOutputNaming.Generate("{name}_{end}", "Recording.ts", " ", 3, 0, 60, "ts"));
         Assert.Equal("25.01.01.125.ts",
             ClipOutputNaming.Generate("{start}", "Recording.ts", "", 1, 90_061.125, -1, "ts"));
+    }
+
+    [Theory]
+    [InlineData("Recording.tp", "ts", "tp")]
+    [InlineData("Recording.TRP", "ts", "trp")]
+    [InlineData("Recording.tp", "mkv", "mkv")]
+    [InlineData("Recording.ts", "ts", "ts")]
+    [InlineData("Recording.m2t", "ts", "ts")]
+    [InlineData("Recording.mts", "m2ts", "m2ts")]
+    [InlineData(null, "ts", "ts")]
+    public void TpSourcesKeepTheirExtension(string? source, string container, string expected)
+    {
+        var extension = RemuxContainers.FileExtension(container, source);
+        Assert.Equal(expected, extension);
+        Assert.Equal(container, RemuxContainers.OfFile("out." + extension));
+        Assert.EndsWith("." + expected, ClipOutputNaming.Generate("{source}_{index}", "Recording.ts", "", 1, 0, 1, extension));
     }
 
     [Theory]

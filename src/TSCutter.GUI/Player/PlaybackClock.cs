@@ -14,7 +14,7 @@ public sealed class PlaybackClock
 {
     private readonly Stopwatch stopwatch = new();
     private readonly Stopwatch activeTime = new();
-    private readonly object sync = new();
+    private readonly Lock sync = new();
     private double anchorMediaSeconds;
     private double pausedMediaSeconds;
     private bool paused;

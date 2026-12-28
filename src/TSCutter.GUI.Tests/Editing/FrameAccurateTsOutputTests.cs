@@ -514,6 +514,205 @@ public sealed class FrameAccurateTsOutputTests
     }
 
     /// <summary>
+    /// 片段之前丢包时，解复用器用首个 PES 开头的数据补足残缺的上一帧，读出的首帧从帧中间开始。
+    /// 输出仍从源数据中的帧头开始：没有上一帧残尾的 PES 原样写出，有残尾时只去掉残尾；只保留 PES 的前几帧时相同。
+    /// 没有丢包时，残尾照常去掉。
+    /// </summary>
+    [Theory]
+    [InlineData("adts", 0, 1, 1, 52)]
+    [InlineData("adts", 0, 3, 3, 52)]
+    [InlineData("adts", 0, 3, 2, 52)]
+    [InlineData("adts", 100, 1, 1, 52)]
+    [InlineData("adts", 100, 3, 3, 52)]
+    [InlineData("adts", 100, 3, 2, 52)]
+    [InlineData("adts", 100, 1, 1, 0)]
+    [InlineData("adts", 100, 3, 3, 0)]
+    [InlineData("latm", 0, 1, 1, 52)]
+    [InlineData("latm", 100, 1, 1, 52)]
+    [InlineData("latm", 100, 1, 1, 0)]
+    [InlineData("mpeg", 0, 1, 1, 52)]
+    [InlineData("mpeg", 100, 1, 1, 52)]
+    [InlineData("mpeg", 100, 1, 1, 0)]
+    [InlineData("av3a", 0, 1, 1, 52)]
+    [InlineData("av3a", 100, 1, 1, 52)]
+    [InlineData("av3a", 100, 1, 1, 0)]
+    public void FirstAudioFrameStartsAtItsHeaderAfterLostPackets(string codec, int tail, int frameCount, int kept, int borrowed)
+    {
+        const int video = 256, audio = 257, pts = 90_000, step = 1920;
+        var source = Temporary(".ts");
+        var output = Temporary(".ts");
+        // 帧头都是 48 kHz；MPEG-1 Layer II 为 192 kb/s，菁彩声为立体声 96 kb/s。其余字节不含同步字。
+        (int length, byte[] header) = codec switch
+        {
+            "adts" => (300, new byte[] { 0xFF, 0xF1, 0x4C, 0x80, 300 >> 3, (300 & 7) << 5 | 0x1F, 0xFC }),
+            "latm" => (300, [0x56, 0xE0 | 297 >> 8, 297 & 0xFF]),
+            "mpeg" => (576, [0xFF, 0xFD, 0xA4, 0x00]),
+            _ => (256, [0xFF, 0xF2, 0x10, 0x40, 0x00, 0x45, 0x00, 0x00, 0x00])
+        };
+        var frames = Enumerable.Range(0, frameCount).Select(index =>
+            header.Concat(Enumerable.Range(header.Length, length - header.Length).Select(i => (byte)((i * 7 + index) % 200))).ToArray()).ToArray();
+        var payload = Enumerable.Range(0, tail).Select(i => (byte)(i % 100 + 100)).Concat(frames.SelectMany(frame => frame)).ToArray();
+        var packets = Pes(video, 0xE0, [1, 2, 3]).Concat(Pes(audio, 0xC0, payload)).Concat(Pes(video, 0xE0, [4, 5, 6])).ToArray();
+        try
+        {
+            File.WriteAllBytes(source, packets.SelectMany(packet => packet).ToArray());
+            using (var writer = new FrameAccurateTsOutput(source, output, new TsPacketLayout(188, 0), video, [video, audio], [],
+                       false, false, null, audioPids: [audio]))
+            {
+                writer.BeginSegment(0, null, 0);
+                writer.Demuxed(video, 0);
+                writer.Video(TsVideoPiece.Source, 0, [1, 2, 3], pts, pts, true);
+                for (var index = 0; index < frameCount; index++)
+                {
+                    writer.Demuxed(audio, 188);
+                    if (index < kept)
+                        writer.Other(188, index == 0 ? frames[0].AsSpan(borrowed) : frames[index], pts + index * step, pts + index * step);
+                }
+                writer.Demuxed(video, (packets.Length - 1) * 188);
+                writer.EndSegment();
+                writer.Complete();
+            }
+
+            Assert.Equal(frames.Take(kept).SelectMany(frame => frame), AudioData(output, audio));
+            if (tail == 0 && kept == frameCount)
+                Assert.Equal(packets.SkipLast(1).SelectMany(packet => packet), File.ReadAllBytes(output));
+        }
+        finally { File.Delete(source); File.Delete(output); }
+
+        static IEnumerable<byte[]> Pes(int pid, byte streamId, byte[] payload)
+        {
+            byte[] pes = [0, 0, 1, streamId, (byte)((payload.Length + 8) >> 8), (byte)(payload.Length + 8), 0x80, 0x80, 5, 0x21, 0, 1, 0, 1, .. payload];
+            TsTimestampFieldCodec.WritePesTimestamp(pes.AsSpan(9), pts, preserveFirstMarkerBit: true);
+            for (int offset = 0, index = 0; offset < pes.Length; index++)
+            {
+                var size = Math.Min(184, pes.Length - offset);
+                var packet = Enumerable.Repeat((byte)0xFF, 188).ToArray();
+                (packet[0], packet[1], packet[2]) = (0x47, (byte)((offset == 0 ? 0x40 : 0) | pid >> 8), (byte)pid);
+                packet[3] = (byte)((size < 184 ? 0x30 : 0x10) | index);
+                if (size < 184)
+                {
+                    packet[4] = (byte)(183 - size);
+                    if (size < 183)
+                        packet[5] = 0;
+                }
+                pes.AsSpan(offset, size).CopyTo(packet.AsSpan(188 - size));
+                offset += size;
+                yield return packet;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 音频帧跨 PES 时，各片段的音频恰好是源中连续的完整帧：片段开头没有上一帧的后半截，接缝前后的帧不残缺、不重复。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(0x101)] // AC-3
+    [InlineData(0x102)] // AAC
+    public async Task AudioFramesAcrossPesStayWholeAtTheCuts(int pid)
+    {
+        var aligned = Fixture("joiner-split-ac3.ts");
+        var source = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            File.WriteAllBytes(source, Media.MediaMuxServiceTests.StartAudioInsideFrame(aligned, pid));
+            var frames = FrameAccurateExportTests.Decode(source, out _, explode: false).Select(frame => frame.Pts).Order().ToList();
+            var settings = FrameAccurateExportTests.Settings(source);
+            var audio = AudioFrames(aligned, pid);
+            // 起止点依次移动，覆盖切点在 PES 中的各种位置。
+            for (var shift = 0; shift < 8; shift++)
+            {
+                await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [
+                    new(source, frames[10 + shift], frames[35 + shift], settings),
+                    new(source, frames[60 + shift], frames[80 + shift], settings.Snapshot())
+                ]));
+
+                var data = AudioData(output, pid);
+                var kept = new List<int>();
+                for (var offset = 0; offset < data.Length; offset += audio[kept[^1]].Length)
+                {
+                    var next = audio.FindIndex(kept.Count == 0 ? 0 : kept[^1] + 1, frame => data.AsSpan(offset).StartsWith(frame));
+                    Assert.True(next >= 0, $"shift {shift}: incomplete audio frame at {offset} of {data.Length}");
+                    kept.Add(next);
+                }
+                Assert.Single(kept.Zip(kept.Skip(1)), pair => pair.Second != pair.First + 1);
+                File.Delete(output);
+            }
+        }
+        finally { File.Delete(source); File.Delete(output); }
+
+        static unsafe List<byte[]> AudioFrames(string path, int pid)
+        {
+            using var input = TSCutter.FFmpeg.FormatContext.OpenInputUrl(path);
+            input.LoadStreamInfo();
+            var result = new List<byte[]>();
+            foreach (var packet in input.ReadPackets().Where(packet => input.Streams[packet.StreamIndex].Id == pid))
+            {
+                AVPacket* raw = packet;
+                result.Add(new ReadOnlySpan<byte>(raw->data, raw->size).ToArray());
+            }
+            return result;
+        }
+    }
+
+    /// <summary>片段之前的音频 PES 丢包时，解复用器会借用后面的数据补足残缺的帧；完整保留的首个 PES 仍从帧头开始。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task LostAudioBeforeTheCutKeepsTheFirstFrame()
+    {
+        const int pid = 0x102;
+        var source = Fixture("joiner-split-ac3.ts");
+        var damaged = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            var frames = FrameAccurateExportTests.Decode(source, out _, explode: false).Select(frame => frame.Pts).Order().ToList();
+            var packets = File.ReadAllBytes(source).Chunk(188).ToList();
+            var checkedCuts = 0;
+            for (var shift = 0; shift < 12; shift++)
+            {
+                await Cut(source, shift);
+                var first = AudioData(output, pid).AsSpan(0, 64).ToArray();
+                // 片段首帧所在的 PES 之前，最近一个该 PID 的非首包。
+                var audio = Enumerable.Range(0, packets.Count).Where(index => Pid(packets[index]) == pid).ToList();
+                var start = audio.FindIndex(index => packets[index].AsSpan().IndexOf(first.AsSpan(0, 16)) >= 0);
+                // 只看片段从 PES 的第一帧开始的情况。
+                if (start <= 0 || (packets[audio[start]][1] & 0x40) == 0)
+                    continue;
+                checkedCuts++;
+                var lost = audio[start - 1];
+                File.WriteAllBytes(damaged, packets.Where((_, index) => index != lost).SelectMany(packet => packet).ToArray());
+
+                await Cut(damaged, shift);
+
+                Assert.Equal(first, AudioData(output, pid).AsSpan(0, first.Length).ToArray());
+            }
+            Assert.True(checkedCuts > 0);
+
+            Task Cut(string path, int shift) => new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [new(path, frames[20 + shift], frames[60 + shift], FrameAccurateExportTests.Settings(path))]));
+        }
+        finally { File.Delete(damaged); File.Delete(output); }
+
+        static int Pid(byte[] packet) => (packet[1] & 0x1F) << 8 | packet[2];
+    }
+
+    private static byte[] AudioData(string path, int pid)
+    {
+        var result = new List<byte>();
+        foreach (var packet in File.ReadAllBytes(path).Chunk(188))
+        {
+            if (((packet[1] & 0x1F) << 8 | packet[2]) != pid || (packet[3] & 0x10) == 0)
+                continue;
+            var start = 4 + ((packet[3] & 0x20) != 0 ? 1 + packet[4] : 0);
+            if ((packet[1] & 0x40) != 0)
+                start += 9 + packet[start + 8];
+            result.AddRange(packet.AsSpan(start));
+        }
+        return [.. result];
+    }
+
+    /// <summary>
     /// 帧精确 TS 输出写入调用方的流（命令行直接送往封装器）与写入文件的字节完全相同：按传输包写出的单节目与多节目输出，
     /// 以及修正 DTS 时由复用器写出的输出。写入流时不创建输出文件。
     /// </summary>

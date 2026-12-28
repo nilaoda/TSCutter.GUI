@@ -50,7 +50,7 @@ public static class TsClipBoundaryResolver
         if (!signature.IsValid)
             throw new InvalidDataException("The selected frame has no compressed packet boundary.");
         await using var stream = MediaFileUtil.OpenRead(path, 1,
-            FileOptions.Asynchronous | FileOptions.SequentialScan, allowConcurrentWrite: true);
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
         var layout = TsPacketLayout.Detect(stream, cancellationToken, framePosition);
         layout.RequireSupported();
         var keepThroughPts90k = framePts90k;

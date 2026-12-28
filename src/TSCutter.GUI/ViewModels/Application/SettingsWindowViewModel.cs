@@ -8,7 +8,6 @@ using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Application;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.ViewModels;
 
@@ -19,11 +18,11 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOutputTemplateValid), nameof(OutputNamePreview))]
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(OkCommand))]
-    private string _clipOutputTemplate = Utils.Editing.ClipOutputNaming.DefaultTemplate;
+    private string _clipOutputTemplate = ClipOutputNaming.DefaultTemplate;
 
-    public bool IsOutputTemplateValid => Utils.Editing.ClipOutputNaming.IsValidTemplate(ClipOutputTemplate);
+    public bool IsOutputTemplateValid => ClipOutputNaming.IsValidTemplate(ClipOutputTemplate);
     public string OutputNamePreview => IsOutputTemplateValid
-        ? Utils.Editing.ClipOutputNaming.Generate(ClipOutputTemplate, "Recording.ts", "Highlight", 1, 10, 20, "ts")
+        ? ClipOutputNaming.Generate(ClipOutputTemplate, "Recording.ts", "Highlight", 1, 10, 20, "ts")
         : "";
 
     private readonly IConfigurationService _configService;
@@ -77,6 +76,8 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
     private bool _showTimelineSegments;
     [ObservableProperty]
     private bool _tsCheckOnExport;
+    [ObservableProperty]
+    private bool _tsSupplementTables;
     [ObservableProperty]
     private bool _tsZeroStartTime;
     [ObservableProperty]
@@ -235,8 +236,8 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         _configService = configurationService;
         _locService = localizationService;
         _strings = new LocalizationManager(localizationService);
-        ClipOutputTemplate = Utils.Editing.ClipOutputNaming.IsValidTemplate(_configService.CurrentConfig.ClipOutputTemplate)
-            ? _configService.CurrentConfig.ClipOutputTemplate : Utils.Editing.ClipOutputNaming.DefaultTemplate;
+        ClipOutputTemplate = ClipOutputNaming.IsValidTemplate(_configService.CurrentConfig.ClipOutputTemplate)
+            ? _configService.CurrentConfig.ClipOutputTemplate : ClipOutputNaming.DefaultTemplate;
         AutoDetectLanguage = _configService.CurrentConfig.AutoDetectLanguage;
         AutoCheckForUpdates = _configService.CurrentConfig.AutoCheckForUpdates;
         EnableInPlaceUpdates = _configService.CurrentConfig.EnableInPlaceUpdates;
@@ -258,6 +259,7 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         EnableSdrToneMapping = _configService.CurrentConfig.EnableSdrToneMapping;
         ShowTimelineSegments = _configService.CurrentConfig.ShowTimelineSegments;
         TsCheckOnExport = _configService.CurrentConfig.TsCheckOnExport;
+        TsSupplementTables = _configService.CurrentConfig.TsSupplementTables;
         TsZeroStartTime = _configService.CurrentConfig.TsZeroStartTime;
         TsRemoveNullPackets = _configService.CurrentConfig.TsRemoveNullPackets;
         TsRemoveStuffingPackets = _configService.CurrentConfig.TsRemoveStuffingPackets;
@@ -438,6 +440,7 @@ public partial class SettingsWindowViewModel : ViewModelBase, IModalDialogViewMo
         _configService.CurrentConfig.EnableSdrToneMapping = EnableSdrToneMapping;
         _configService.CurrentConfig.ShowTimelineSegments = ShowTimelineSegments;
         _configService.CurrentConfig.TsCheckOnExport = TsCheckOnExport;
+        _configService.CurrentConfig.TsSupplementTables = TsSupplementTables;
         _configService.CurrentConfig.TsZeroStartTime = TsZeroStartTime;
         _configService.CurrentConfig.TsRemoveNullPackets = TsRemoveNullPackets;
         _configService.CurrentConfig.TsRemoveStuffingPackets = TsRemoveStuffingPackets;

@@ -8,7 +8,6 @@ using TSCutter.GUI.Models.Preview;
 using System.Diagnostics;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.Discs;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Rendering.Gpu;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
@@ -152,7 +151,7 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
 
     /// <summary>播放区间终点（原始 PTS）；null 表示播到文件尾。</summary>
     public double? AudioEndSeconds => options.EndSeconds is { } end
-        ? end + FrameDurationSeconds : options.Disc?.Duration.TotalSeconds;
+        ? options.EndExclusive ? end : end + FrameDurationSeconds : options.Disc?.Duration.TotalSeconds;
 
     private double FrameDurationSeconds => videoStream.AvgFrameRate.num > 0 && videoStream.AvgFrameRate.den > 0
         ? videoStream.AvgFrameRate.den / (double)videoStream.AvgFrameRate.num : 1.0 / 25;
@@ -254,7 +253,7 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
         reusableDecodeFrame?.Unref();
         reusableSoftwareFrame?.Unref();
         reusableFilteredFrame?.Unref();
-        endPts = options.EndSeconds is { } end ? TimelineSecondsToPts(end) : null;
+        endPts = ResolveEndPts();
         reachedInputEof = reachedEndBoundary = prerollCompleted = audioTailRead = false;
         waitingForKeyFrame = true;
         hardwareNoFrameCount = 0;
@@ -409,9 +408,12 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
         firstPts = (long)Math.Round(options.TimelineOriginSeconds * timeBase.den / (double)timeBase.num);
         keyFrameGapPts = Math.Max(1, (long)Math.Round(
             options.EstimatedKeyFrameIntervalSeconds * timeBase.den / (double)timeBase.num));
-        if (options.EndSeconds is { } endSeconds)
-            endPts = TimelineSecondsToPts(endSeconds);
+        endPts = ResolveEndPts();
     }
+
+    // endPts 是最后一个可以显示的时间戳；不含终点时取终点画面之前。
+    private long? ResolveEndPts() => options.EndSeconds is { } end
+        ? TimelineSecondsToPts(end) - (options.EndExclusive ? 1 : 0) : null;
 
     private void OpenVideoDecoder()
     {
@@ -513,11 +515,11 @@ internal sealed class VideoPlaybackEngine : IAsyncDisposable
     {
         var codecId = videoStream.Codecpar?.CodecId
             ?? throw new InvalidOperationException("视频流缺少编码参数。");
-        // 与导航一致：只把必须配合硬件加速的解码器放到最后。
+        // 与导航一致：保持倒序，只有 AV1 的候选按速度调整先后。
         var candidates = Codec.FindDecoders(codecId)
             .Where(decoder => HardwareDeviceTags.All(tag => !decoder.Name.Contains(tag, StringComparison.OrdinalIgnoreCase)))
             .Reverse()
-            .OrderBy(decoder => decoder.RequiresHardwareAcceleration)
+            .OrderBy(decoder => decoder.SoftwareDecodingOrder)
             .ToList();
         if (candidates.Count == 0)
             throw new VideoDecoderUnavailableException(codecId.ToString());

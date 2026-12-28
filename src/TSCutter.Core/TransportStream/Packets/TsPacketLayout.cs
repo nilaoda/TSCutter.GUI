@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.IO;
 using System.Threading;
+using TSCutter.Core.TransportStream.Analysis;
 
 namespace TSCutter.Core.TransportStream.Packets;
 
@@ -71,7 +72,7 @@ public readonly record struct TsPacketLayout(int PacketSize, long SyncOffset)
     }
 
     /// <summary>
-    /// 从 <paramref name="startPosition"/> 起在可定位流中探测包步长和同步点；未找到时返回 default。
+    /// 从 <paramref name="startPosition"/> 起在可定位流中探测包步长和同步点；未找到，或文件头表明是 MP4、MKV 等容器时返回 default。
     /// 返回或取消时都会恢复流原来的位置。
     /// </summary>
     public static TsPacketLayout Detect(Stream input, CancellationToken token = default, long startPosition = 0)
@@ -82,6 +83,9 @@ public readonly record struct TsPacketLayout(int PacketSize, long SyncOffset)
         var buffer = ArrayPool<byte>.Shared.Rent(capacity);
         try
         {
+            // 压缩数据中也可能碰巧出现间隔与 TS 包长相同的同步字节。
+            if (TsScramblingDetector.HasContainerHeader(input))
+                return default;
             input.Position = Math.Clamp(startPosition, 0, input.Length);
             var scanStart = input.Position;
             TsPacketLayout shortCandidate = default;

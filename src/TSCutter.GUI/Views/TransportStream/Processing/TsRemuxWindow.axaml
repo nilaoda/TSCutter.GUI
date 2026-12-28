@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:themes="using:TSCutter.GUI.Themes"
+        xmlns:controls="using:TSCutter.GUI.Controls"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:viewModels="clr-namespace:TSCutter.GUI.ViewModels.TransportStream.Processing"
@@ -8,8 +9,22 @@
         x:Class="TSCutter.GUI.Views.TransportStream.Processing.TsRemuxWindow"
         x:DataType="viewModels:TsRemuxWindowViewModel"
         Title="{Binding WindowTitle}"
-        Width="920" Height="600" MinWidth="760" MinHeight="500"
+        Width="1080" Height="600" MinWidth="760" MinHeight="500"
         WindowStartupLocation="CenterScreen">
+    <Window.Styles>
+        <Style Selector="TextBlock.codecMismatch">
+            <Setter Property="Foreground" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource AppStatusErrorBackgroundBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="DataGridRow:selected TextBlock.codecMismatch">
+            <Setter Property="Foreground" Value="{Binding $parent[DataGridRow].Foreground}" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector=":is(Window).fluent DataGridRow:selected ComboBox /template/ Border#Windows11ComboBorder">
+            <Setter Property="Background" Value="{DynamicResource Windows11SurfaceBrush}" />
+        </Style>
+    </Window.Styles>
         <Grid Margin="12" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
         <ClassicBorderDecorator Grid.Row="0" BorderThickness="1" BorderStyle="Etched" Padding="8">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="4">
@@ -113,8 +128,11 @@
 
             <ClassicBorderDecorator Grid.Row="1" BorderThickness="1" BorderStyle="Etched" Padding="8">
                 <Grid RowDefinitions="Auto,*" RowSpacing="8" IsEnabled="{Binding CanEdit}">
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="6">
                         <TextBlock Text="{DynamicResource String.TsRemux.Tracks}" FontWeight="Bold" VerticalAlignment="Center" />
+                        <Button Grid.Column="5" Content="{DynamicResource String.TsRemux.Codec.Detect}" Command="{Binding DetectCodecsCommand}" MinWidth="85"
+                                ToolTip.Tip="{DynamicResource String.TsRemux.Codec.DetectHint}" />
+                        <Button Grid.Column="6" Content="{DynamicResource String.TsRemux.Codec.Apply}" Command="{Binding ApplyDetectedCodecsCommand}" MinWidth="115" />
                         <Button Grid.Column="1" Content="{DynamicResource String.TsRemux.SelectAll}" Command="{Binding SelectAllTracksCommand}" MinWidth="68" />
                         <Button Grid.Column="2" Content="{DynamicResource String.TsRemux.ClearAll}" Command="{Binding ClearAllTracksCommand}" MinWidth="68" />
                         <Button Grid.Column="3" Content="{DynamicResource String.TsRemux.MoveUp}" Command="{Binding MoveTrackUpCommand}" MinWidth="58" />
@@ -134,15 +152,35 @@
                             </DataGridTemplateColumn>
                             <DataGridTextColumn Header="{DynamicResource String.TsRemux.Column.SourcePid}" Binding="{Binding SourcePidText}" Width="90" IsReadOnly="True" />
                             <DataGridTextColumn Header="{DynamicResource String.TsRemux.Column.Type}" Binding="{Binding TypeText}" Width="*" IsReadOnly="True" />
-                            <DataGridTextColumn Header="{DynamicResource String.TsRemux.Column.Role}" Binding="{Binding RoleText}" Width="150" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="{DynamicResource String.TsRemux.Codec.Result}" Width="170">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding DetectedCodecText}" ToolTip.Tip="{Binding DetectedCodecText}"
+                                                   Classes.codecMismatch="{Binding HasCodecMismatch}" Padding="3,0"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="{DynamicResource String.TsRemux.Column.OutputCodec}" Width="165">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding CodecOptions}"
+                                                  SelectedItem="{Binding SelectedOutputCodec, Mode=TwoWay}"
+                                                  IsEnabled="{Binding CanEditCodec}"
+                                                  DisplayMemberBinding="{Binding DisplayName}"
+                                                  ToolTip.Tip="{DynamicResource String.TsRemux.Codec.Hint}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="{DynamicResource String.TsRemux.Column.Role}" Binding="{Binding RoleText}" Width="120" IsReadOnly="True" />
                             <DataGridTextColumn Header="{DynamicResource String.TsRemux.Column.Bitrate}" Binding="{Binding BitrateText}" Width="105" IsReadOnly="True" />
                             <DataGridTemplateColumn Header="{DynamicResource String.TsRemux.Column.Language}" Width="135">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding LanguageOptions}"
-                                                  SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
-                                                  IsEnabled="{Binding !IsPcrOnly}"
-                                                  DisplayMemberBinding="{Binding DisplayName}" />
+                                        <controls:LanguagePicker Language="{Binding Language, Mode=TwoWay}"
+                                                                 KnownLanguages="{Binding KnownLanguages}"
+                                                                 IsEnabled="{Binding !IsPcrOnly}"
+                                                                 AutomationProperties.Name="{DynamicResource String.TsRemux.Column.Language}" />
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -153,14 +191,16 @@
             </ClassicBorderDecorator>
         </Grid>
 
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <TextBlock Text="{Binding ChangeSummaryText}" Opacity="0.75" VerticalAlignment="Center" TextWrapping="Wrap" />
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                <Button Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" Width="100" />
-                <Button Content="{DynamicResource String.TsRemux.Output}" Command="{Binding OutputCommand}" Width="130" />
-                <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
-                        Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
-            </StackPanel>
-        </Grid>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{Binding ChangeSummaryText}" Opacity="0.75" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.TsRemux.Output}" Command="{Binding OutputCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                            Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

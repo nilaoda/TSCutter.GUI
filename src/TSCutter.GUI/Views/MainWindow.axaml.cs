@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Avalonia.Controls;
@@ -18,9 +19,11 @@ using TSCutter.GUI.Themes;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
+using TSCutter.GUI.Services.Mcp;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Web;
 using TSCutter.GUI.ViewModels;
+using TSCutter.GUI.ViewModels.Editing.Export;
 using TSCutter.GUI.ViewModels.Preview;
 
 namespace TSCutter.GUI.Views;
@@ -64,17 +67,21 @@ public partial class MainWindow : ClassicWindow
         AddClipShortcutCommand = YieldToTextEntry(vm => vm.AddClipCommand);
         MarkStartShortcutCommand = YieldToTextEntry(vm => vm.MarkClipStartShortcutCommand);
         MarkEndShortcutCommand = YieldToTextEntry(vm => vm.MarkClipEndShortcutCommand);
-        PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.PrevGopClickCommand);
-        Back10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Prev10GopClickCommand);
-        NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.NextGopClickCommand);
-        Forward10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Next10GopClickCommand);
-        PreviousFrameShortcutCommand = YieldToTextEntry(vm => vm.PreviousFrameCommand);
-        NextFrameShortcutCommand = YieldToTextEntry(vm => vm.NextFrameCommand);
+        PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.ResultPreview.IsActive ? vm.ResultPreview.PreviousJointCommand : vm.Preview.PrevGopClickCommand);
+        Back10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Preview.Prev10GopClickCommand);
+        NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.ResultPreview.IsActive ? vm.ResultPreview.NextJointCommand : vm.Preview.NextGopClickCommand);
+        Forward10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Preview.Next10GopClickCommand);
+        PreviousFrameShortcutCommand = YieldToTextEntry(vm => vm.Preview.PreviousFrameCommand);
+        NextFrameShortcutCommand = YieldToTextEntry(vm => vm.Preview.NextFrameCommand);
         ToggleVideoFullScreenCommand = new(ToggleVideoFullScreen,
             () => IsVideoFullScreen || !IsLocalEditorLocked && DataContext is MainWindowViewModel { IsVideoInitialized: true });
         InitializeComponent();
         WebUiMenu.IsVisible = WebUiSession.Current is null;
         ExitMenu.IsEnabled = WebUiMenu.IsVisible;
+        // 桌面端管理本机服务和远程剪辑账号的令牌；网页端只有多用户账号模式能管理本账号的令牌，单用户配对模式不提供 MCP。
+        McpServiceMenu.IsVisible = McpAccountTokensMenu.IsVisible = WebUiMenu.IsVisible;
+        McpOwnTokensMenu.IsVisible = WebUiSession.HasAccountTokens;
+        McpMenu.IsVisible = WebUiMenu.IsVisible || McpOwnTokensMenu.IsVisible;
         Classes.Set("web-ui-main-window", !WebUiMenu.IsVisible);
         if (WebUiMenu.IsVisible)
         {
@@ -83,6 +90,7 @@ public partial class MainWindow : ClassicWindow
             Closed += (_, _) => WebUiLauncher.RunningChanged -= UpdateWebUiRunningNotice;
         }
         InitializeFullScreenPlayback();
+        InitializeExpandedKeyFrameStrip();
         // 缩略图大小改变时立即按新尺寸更新可见数量：主窗口随后按新尺寸重新解码，直接使用新数量，不必等到重新布局。
         KeyFrameStripView.PropertyChanged += (_, e) =>
         {
@@ -115,10 +123,12 @@ public partial class MainWindow : ClassicWindow
         // XAML 可能已在 InitializeComponent 中设置 DataContext，首次创建也需要绑定。
         BindViewModel(DataContext as MainWindowViewModel);
         Closed += (_, _) => BindViewModel(null);
-        ImageViewer.SizeChanged += (_, _) => (DataContext as MainWindowViewModel)?.UpdatePlaybackPresentationSize();
+        ImageViewer.SizeChanged += (_, _) => (DataContext as MainWindowViewModel)?.Playback.UpdatePresentationSize();
         // 窗口变窄时先隐藏缩放比例文字，让工具栏右侧的剪辑方式按钮成对留在工具栏上，不被收进溢出菜单。
-        SizeChanged += (_, e) => ZoomFactorText.IsVisible = e.NewSize.Width >= CompactToolbarWidth;
-        ScalingChanged += (_, _) => (DataContext as MainWindowViewModel)?.UpdatePlaybackPresentationSize();
+        // “预览”按钮同时改为标记按钮旁的图标，为静音按钮和导出按钮让出位置。
+        SizeChanged += (_, e) =>
+            ZoomFactorText.IsVisible = ResultPreviewSlot.IsVisible = e.NewSize.Width >= CompactToolbarWidth;
+        ScalingChanged += (_, _) => (DataContext as MainWindowViewModel)?.Playback.UpdatePresentationSize();
         Activated += MainWindow_OnActivated;
         Deactivated += (_, _) =>
         {
@@ -162,7 +172,7 @@ public partial class MainWindow : ClassicWindow
             HideDropMask();
             if (IsVideoFullScreen)
                 ToggleVideoFullScreen();
-            _boundViewModel?.PauseWebUiPreview();
+            _boundViewModel?.Playback.Pause(navigation: false);
         }
         else
         {
@@ -171,7 +181,8 @@ public partial class MainWindow : ClassicWindow
             _suspendedEditorShortcuts = null;
         }
 
-        AppMenu.IsEnabled = EditorControls.IsEnabled = EditorStatusBar.IsEnabled = FullScreenSurface.IsEnabled = !running;
+        AppMenu.IsEnabled = EditorControls.IsEnabled = EditorStatusBar.IsEnabled = FullScreenSurface.IsEnabled =
+            DurationNoticeBar.IsEnabled = !running;
         DragDrop.SetAllowDrop(this, !running);
         WebUiRunningNotice.IsVisible = running;
         ToggleVideoFullScreenCommand.NotifyCanExecuteChanged();
@@ -182,6 +193,14 @@ public partial class MainWindow : ClassicWindow
         if (WebUiSession.Current is null)
             await WebUiLauncher.ShowAsync(this);
     }
+
+    private async void McpAccountTokensMenu_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (WebUiSession.Current is null)
+            await WebUiLauncher.ShowAsync(this, accounts: true);
+    }
+
+    private async void McpOwnTokensMenu_OnClick(object? sender, RoutedEventArgs e) => await WebUiLauncher.ShowOwnMcpTokensAsync(this);
 
     private Avalonia.PixelSize GetPlaybackTargetSize() => new(
         Math.Max(1, (int)Math.Ceiling(ImageViewer.Bounds.Width * RenderScaling)),
@@ -194,22 +213,32 @@ public partial class MainWindow : ClassicWindow
         if (_boundViewModel is { } previous)
         {
             previous.Clips.CollectionChanged -= OnClipsCollectionChanged;
-            previous.RecentItems.CollectionChanged -= OnRecentItemsChanged;
+            previous.RecentItems.Items.CollectionChanged -= OnRecentItemsChanged;
             previous.PropertyChanged -= FullScreenViewModelChanged;
             previous.PropertyChanged -= EditorViewModelChanged;
-            if (previous.PlaybackTargetSizeProvider == GetPlaybackTargetSize)
-                previous.PlaybackTargetSizeProvider = null;
+            previous.ExportSettings.CutMode.PropertyChanged -= CutModeChanged;
+            previous.PropertyChanged -= CollapseKeyFrameStripWhenUnavailable;
+            previous.Strip.PropertyChanged -= CollapseKeyFrameStripWhenUnavailable;
+            previous.Playback.PropertyChanged -= CollapseKeyFrameStripWhenUnavailable;
+            previous.Playback.PropertyChanged -= FullScreenPlaybackChanged;
+            if (previous.Playback.TargetSizeProvider == GetPlaybackTargetSize)
+                previous.Playback.TargetSizeProvider = null;
         }
         _boundViewModel = vm;
         ToggleVideoFullScreenCommand.NotifyCanExecuteChanged();
         if (vm is null)
             return;
-        vm.PlaybackTargetSizeProvider = GetPlaybackTargetSize;
-        vm.UpdatePlaybackPresentationSize();
+        vm.Playback.TargetSizeProvider = GetPlaybackTargetSize;
+        vm.Playback.UpdatePresentationSize();
         vm.Clips.CollectionChanged += OnClipsCollectionChanged;
-        vm.RecentItems.CollectionChanged += OnRecentItemsChanged;
+        vm.RecentItems.Items.CollectionChanged += OnRecentItemsChanged;
         vm.PropertyChanged += FullScreenViewModelChanged;
         vm.PropertyChanged += EditorViewModelChanged;
+        vm.ExportSettings.CutMode.PropertyChanged += CutModeChanged;
+        vm.PropertyChanged += CollapseKeyFrameStripWhenUnavailable;
+        vm.Strip.PropertyChanged += CollapseKeyFrameStripWhenUnavailable;
+        vm.Playback.PropertyChanged += CollapseKeyFrameStripWhenUnavailable;
+        vm.Playback.PropertyChanged += FullScreenPlaybackChanged;
         SyncJoinerEditMode();
         SyncCutModeButton();
         SyncKeyFrameStripCapacity();
@@ -224,7 +253,7 @@ public partial class MainWindow : ClassicWindow
     {
         var vm = _boundViewModel;
         RecentMenu.Items.Clear();
-        if (vm is null || vm.RecentItems.Count == 0)
+        if (vm is null || !vm.RecentItems.HasItems)
         {
             RecentMenu.Items.Add(new MenuItem
             {
@@ -233,12 +262,12 @@ public partial class MainWindow : ClassicWindow
             });
             return;
         }
-        foreach (var row in vm.RecentItems)
+        foreach (var row in vm.RecentItems.Items)
         {
             var item = new MenuItem
             {
                 Header = row.MenuHeader,
-                Command = vm.OpenRecentItemCommand,
+                Command = vm.RecentItems.OpenCommand,
                 CommandParameter = row
             };
             ToolTip.SetTip(item, row.ToolTip);
@@ -248,16 +277,20 @@ public partial class MainWindow : ClassicWindow
         RecentMenu.Items.Add(new MenuItem
         {
             Header = LocalizationManager.Instance.String_Recent_Clear,
-            Command = vm.ClearRecentItemsCommand
+            Command = vm.RecentItems.ClearCommand
         });
     }
 
     private void EditorViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainWindowViewModel.IsFrameAccurateMode))
-            SyncCutModeButton();
-        else if (e.PropertyName == nameof(MainWindowViewModel.IsEditingJoinerEntry))
+        if (e.PropertyName == nameof(MainWindowViewModel.IsEditingJoinerEntry))
             SyncJoinerEditMode();
+    }
+
+    private void CutModeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CutModeViewModel.IsFrameAccurateMode))
+            SyncCutModeButton();
     }
 
     private void SyncJoinerEditMode()
@@ -285,7 +318,7 @@ public partial class MainWindow : ClassicWindow
 
     // 帧精确开关的选中状态始终取自实际模式：点击只请求切换，按钮自身的翻转不作数；
     // 切换被拦截或素材不支持时，按钮回到原状态。
-    private void SyncCutModeButton() => CutFrameAccurateButton.IsChecked = _boundViewModel?.IsFrameAccurateMode == true;
+    private void SyncCutModeButton() => CutFrameAccurateButton.IsChecked = _boundViewModel?.ExportSettings.CutMode.IsFrameAccurateMode == true;
 
     private void MainWindow_OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
@@ -296,12 +329,12 @@ public partial class MainWindow : ClassicWindow
             e.Handled = true;
             return;
         }
-        if (HandleFullScreenKey(e))
+        if (HandleExpandedKeyFrameStripKey(e) || HandleFullScreenKey(e))
             return;
         if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None)
             return;
         var vm = DataContext as MainWindowViewModel;
-        if (vm is null || !vm.CanTogglePlayback)
+        if (vm is null || !vm.Playback.CanToggle)
             return;
         if (IsTextInputFocused())
             return;
@@ -309,12 +342,23 @@ public partial class MainWindow : ClassicWindow
         TogglePlaybackFromSpace();
     }
 
+    // 弹出的菜单和下拉框先用 Esc 关闭自己，没有控件处理时才退出成片预览。
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None ||
+            DataContext is not MainWindowViewModel { ResultPreview.IsActive: true } vm)
+            return;
+        vm.ResultPreview.ExitCommand.Execute(null);
+        e.Handled = true;
+    }
+
     private void TogglePlaybackFromSpace()
     {
         if (_playbackSpacePressed)
             return;
         _playbackSpacePressed = true;
-        ViewModel.TogglePlaybackCommand.Execute(null);
+        ViewModel.Playback.ToggleCommand.Execute(null);
     }
 
     private void MainWindow_OnPreviewKeyUp(object? sender, KeyEventArgs e)
@@ -439,7 +483,8 @@ public partial class MainWindow : ClassicWindow
         }
         HideDropMask();
         var remoteRunning = WebUiLauncher.IsRunning;
-        if (!_closeApproved && (_closePromptActive || remoteRunning || ViewModel.IsEditingJoinerEntry || ViewModel.HasUnsavedProjectChanges))
+        var mcpRunning = DesktopMcpService.Current?.Status.State == DesktopMcpState.Running;
+        if (!_closeApproved && (_closePromptActive || remoteRunning || mcpRunning || ViewModel.IsEditingJoinerEntry || ViewModel.Project.HasUnsavedChanges))
         {
             e.Cancel = true;
             if (_closePromptActive)
@@ -449,7 +494,10 @@ public partial class MainWindow : ClassicWindow
             {
                 if (remoteRunning && !await WebUiLauncher.ConfirmOwnerCloseAsync(this))
                     return;
-                if (!await ViewModel.ConfirmProjectReplacementAsync())
+                if (mcpRunning && !await WebUiLauncher.ConfirmCloseAsync(this, LocalizationManager.Instance.String_Mcp_ServiceTitle,
+                        LocalizationManager.Instance.String_Mcp_ExitWarning))
+                    return;
+                if (!await ViewModel.Project.ConfirmReplacementAsync())
                     return;
 
                 _closeApproved = true;
@@ -464,7 +512,7 @@ public partial class MainWindow : ClassicWindow
         }
         // 正常关闭：删除本实例的恢复文件，下次启动不再提示恢复。
         ViewModel.StopJoinerUpdates();
-        ViewModel.DiscardRecoveryOnExit();
+        ViewModel.Project.Recovery.DiscardOnExit();
         ViewModel.Close();
     }
 
@@ -477,7 +525,7 @@ public partial class MainWindow : ClassicWindow
             .FirstOrDefault(border => border.Classes.Contains("clip-card"));
         if (card?.DataContext is not PickedClip clip)
             return;
-        // 修饰键点击只改变选择，避免缩略图按钮随后跳转并覆盖多选结果。
+        // 修饰键点击只改变勾选，避免缩略图按钮随后跳转。
         ViewModel.SelectClip(clip, e.KeyModifiers);
         e.Handled = true;
     }
@@ -487,7 +535,7 @@ public partial class MainWindow : ClassicWindow
         if (sender is not Border { DataContext: PickedClip clip } card ||
             !e.GetCurrentPoint(card).Properties.IsLeftButtonPressed)
             return;
-        // 复选框和缩略图按钮各自处理点击，避免一次操作同时切换两次选择状态。
+        // 复选框和缩略图按钮各自处理点击：点复选框不改变当前编辑的片段。
         if (e.Source is Avalonia.Visual source &&
             (source is Button || source.GetVisualAncestors().OfType<Button>().Any()))
             return;
@@ -503,16 +551,26 @@ public partial class MainWindow : ClassicWindow
         }
     }
 
+    private void ClipCardMenu_OnOpening(object? sender, CancelEventArgs e) => e.Cancel = !ViewModel.ClipExport.CanExportOnly;
+
+    private void ExportOnlyClip_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { DataContext: PickedClip clip })
+            ViewModel.ClipExport.ExportOnlyCommand.Execute(clip);
+    }
+
     private void QueueRemove_OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is TextBlock { DataContext: ExportQueueItem item })
         {
-            ViewModel.RemoveFromQueueCommand.Execute(item);
+            ViewModel.ExportQueue.RemoveCommand.Execute(item);
         }
     }
 
     private async void Timeline_OnSeekRequested(object? sender, double time) =>
-        await SeekPreviewAsync(time, () => ViewModel.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(time)));
+        await SeekPreviewAsync(time, () => ViewModel.ResultPreview.SeekSourceTimeAsync(time));
+
+    private async void Timeline_OnJointRequested(object? sender, int joint) => await ViewModel.ResultPreview.GoToJointAsync(joint);
 
     private async Task SeekPreviewAsync(double time, Func<Task> seek)
     {
@@ -525,11 +583,11 @@ public partial class MainWindow : ClassicWindow
         try
         {
             MainTimeline.IsEnabled = false;
-            if (!ViewModel.IsTimelineScrubActive)
-                ViewModel.BeginTimelineScrub();
-            ViewModel.BeginKeyFrameStripScrub();
-            ViewModel.RequestKeyFrameStrip(time, immediate: true);
-            await ViewModel.CompleteScrubPreviewAsync();
+            if (!ViewModel.Playback.IsTimelineScrubActive)
+                ViewModel.Playback.BeginTimelineScrub();
+            ViewModel.Strip.BeginScrub();
+            ViewModel.Strip.Request(time, immediate: true);
+            await ViewModel.Preview.Scrub.CompleteAsync();
             await seek();
         }
         catch (Exception ex)
@@ -538,8 +596,8 @@ public partial class MainWindow : ClassicWindow
         }
         finally
         {
-            ViewModel.EndKeyFrameStripScrub(ViewModel.CurrentTime);
-            ViewModel.EndTimelineScrub();
+            ViewModel.Strip.EndScrub(ViewModel.Preview.CurrentTime);
+            ViewModel.Playback.EndTimelineScrub();
             MainTimeline.CompletePendingSeek();
             MainTimeline.IsEnabled = true;
         }
@@ -547,19 +605,21 @@ public partial class MainWindow : ClassicWindow
 
     private void Timeline_OnScrubStarted(object? sender, EventArgs e)
     {
-        ViewModel.BeginTimelineScrub();
-        ViewModel.BeginKeyFrameStripScrub();
-        ViewModel.BeginScrubPreview();
+        ViewModel.Playback.BeginTimelineScrub();
+        ViewModel.Strip.BeginScrub();
+        ViewModel.Preview.Scrub.Begin();
     }
 
     private void Timeline_OnScrubPositionChanged(object? sender, double time) =>
-        ViewModel.RequestKeyFrameStrip(time);
+        ViewModel.Strip.Request(time);
 
     private const double CompactToolbarWidth = 860;
 
     private void PreviewVolumeSlot_OnSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         // 模板直接使用 Width 布置轨道，必须先限制实际传入值，避免滑块被放到可见区域之外。
+        // 放不下最短的音量条时只留静音按钮，避免与导出按钮重叠。
+        PreviewVolumeSlider.IsVisible = e.NewSize.Width >= PreviewVolumeSlider.MinWidth;
         PreviewVolumeSlider.Width = Math.Clamp(e.NewSize.Width, PreviewVolumeSlider.MinWidth, PreviewVolumeSlider.MaxWidth);
     }
 
@@ -568,22 +628,23 @@ public partial class MainWindow : ClassicWindow
     private void SyncKeyFrameStripCapacity()
     {
         if (DataContext is MainWindowViewModel vm && KeyFrameStripView.Bounds.Width >= 24)
-            vm.KeyFrameStrip.SetVisibleCount(KeyFrameStripView.VisibleCapacity);
+            vm.Strip.KeyFrames.SetVisibleCount(KeyFrameStripView.VisibleCapacity * KeyFrameStripRows);
     }
 
     private async void KeyFrameStrip_OnSeekRequested(object? sender, KeyFrameStripItem frame)
     {
-        if (MainTimeline.IsEffectivelyEnabled && !ViewModel.IsDecoding && ViewModel.CanTogglePreviewOptions)
-            await SeekPreviewAsync(frame.Timestamp.TotalSeconds, () => ViewModel.SeekToKeyFrameAndDrawFrameAsync(frame.Pts));
+        if (MainTimeline.IsEffectivelyEnabled && !ViewModel.Preview.IsDecoding && ViewModel.Preview.CanToggleOptions)
+            await SeekPreviewAsync(frame.Timestamp.TotalSeconds, () => ViewModel.ResultPreview.IsActive
+                ? ViewModel.ResultPreview.SeekSourceTimeAsync(frame.Timestamp.TotalSeconds) : ViewModel.Preview.SeekToKeyFrameAndDrawFrameAsync(frame.Pts));
     }
 
     // 单击节目带上的一段：与点击时间轴相同地跳到它的开始。
     private async void TimelineSegmentBand_OnSeekRequested(object? sender, TimelineSegmentItem item)
     {
-        if (!MainTimeline.IsEffectivelyEnabled || ViewModel.IsDecoding || !ViewModel.CanTogglePreviewOptions)
+        if (!MainTimeline.IsEffectivelyEnabled || ViewModel.Preview.IsDecoding || !ViewModel.Preview.CanToggleOptions)
             return;
         var time = item.JumpStartSeconds;
-        await SeekPreviewAsync(time, () => ViewModel.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(time)));
+        await SeekPreviewAsync(time, () => ViewModel.ResultPreview.SeekSourceTimeAsync(time));
     }
 
     // 解码期间的透明遮罩拦截全部输入；滚轮落在导航条上，或落在设为滚轮定位的预览画面、时间轴上时，
@@ -616,7 +677,7 @@ public partial class MainWindow : ClassicWindow
             return;
         try
         {
-            await ViewModel.ScrollKeyFrameStripAsync(steps);
+            await ViewModel.Strip.ScrollAsync(steps);
         }
         catch (Exception exception)
         {
@@ -625,7 +686,7 @@ public partial class MainWindow : ClassicWindow
     }
 
     private void Timeline_OnScrubPreviewRequested(object? sender, double time) =>
-        ViewModel.RequestScrubPreview(time, ImageViewer.GetDecodeTargetSize());
+        ViewModel.Preview.Scrub.Request(time, ImageViewer.GetDecodeTargetSize());
 
     private async void Timeline_OnScrubCanceled(object? sender, EventArgs e)
     {
@@ -633,7 +694,7 @@ public partial class MainWindow : ClassicWindow
         try
         {
             // 取消拖动也需等预览工作退出，避免恢复播放后旧预览再覆盖画面。
-            await vm.CompleteScrubPreviewAsync();
+            await vm.Preview.Scrub.CompleteAsync();
         }
         catch (Exception exception)
         {
@@ -641,19 +702,19 @@ public partial class MainWindow : ClassicWindow
         }
         finally
         {
-            vm.EndKeyFrameStripScrub(vm.CurrentTime);
-            vm.EndTimelineScrub();
+            vm.Strip.EndScrub(vm.Preview.CurrentTime);
+            vm.Playback.EndTimelineScrub();
         }
     }
 
     private void Timeline_OnPanRequested(object? sender, double start) =>
-        ViewModel.TimelineViewport.ViewStart = start;
+        ViewModel.Preview.TimelineViewport.ViewStart = start;
 
     private void Timeline_OnZoomRequested(object? sender, TimelineZoomRequestEventArgs e) =>
-        ViewModel.TimelineViewport.SetZoomLevel(e.ZoomLevel, e.AnchorTime);
+        ViewModel.Preview.TimelineViewport.SetZoomLevel(e.ZoomLevel, e.AnchorTime);
 
     private void Timeline_OnFitRequested(object? sender, EventArgs e) =>
-        ViewModel.TimelineViewport.Fit();
+        ViewModel.Preview.TimelineViewport.Fit();
 
     public void RestoreFocusAfterOverview()
     {

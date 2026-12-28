@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using HanumanInstitute.MvvmDialogs;
+using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.ViewModels.Editing;
@@ -33,7 +34,7 @@ public sealed class TsExportWarningViewModel : ViewModelBase, IModalDialogViewMo
     public string Hint => CanSupplement ? LocalizationManager.Instance.String_TsExport_SupplementHint
         : CanExportCurrentProgram ? LocalizationManager.Instance.String_TsExport_CurrentProgramHint
         : LocalizationManager.Instance.String_TsExport_UnrecoverableTablesHint;
-    internal TsProgramTableExportChoice Choice { get; private set; }
+    internal ProgramTablesChoice Choice { get; private set; }
     public bool? DialogResult { get; private set; }
 
     internal void SetWarnings(IReadOnlyList<TsProgramTableWarning> value)
@@ -46,11 +47,11 @@ public sealed class TsExportWarningViewModel : ViewModelBase, IModalDialogViewMo
         OnPropertyChanged(nameof(Hint));
     }
 
-    internal void Select(TsProgramTableExportChoice choice)
+    internal void Select(ProgramTablesChoice choice)
     {
-        Choice = choice == TsProgramTableExportChoice.Supplement && !CanSupplement ||
-                 choice == TsProgramTableExportChoice.CurrentProgram && !CanExportCurrentProgram
-            ? TsProgramTableExportChoice.Cancel : choice;
-        DialogResult = Choice != TsProgramTableExportChoice.Cancel;
+        Choice = choice == ProgramTablesChoice.Supplement && !CanSupplement ||
+                 choice == ProgramTablesChoice.CurrentProgram && !CanExportCurrentProgram
+            ? ProgramTablesChoice.Cancel : choice;
+        DialogResult = Choice != ProgramTablesChoice.Cancel;
     }
 }

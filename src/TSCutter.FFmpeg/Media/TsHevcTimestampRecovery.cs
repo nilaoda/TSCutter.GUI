@@ -63,7 +63,7 @@ internal sealed unsafe class TsHevcTimestampRecovery(MediaInputFile input, strin
             return;
         try
         {
-            using var source = MediaFileUtil.OpenRead(path, 64 * 1024, allowConcurrentWrite: true);
+            using var source = MediaFileUtil.OpenRead(path, 64 * 1024);
             if (!TryMatch(source, anchor, data, aud, out var pts, out var dts, out var position) ||
                 (packet->dts != TimelinePts.None && packet->dts != dts))
                 return;

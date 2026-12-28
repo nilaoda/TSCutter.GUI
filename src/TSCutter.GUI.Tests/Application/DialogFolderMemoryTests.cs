@@ -231,6 +231,29 @@ public sealed class DialogFolderMemoryTests : IDisposable
         Assert.Null(await dialogs.ShowOpenFolderAtExportFolderAsync(owner, new OpenFolderDialogSettings(), null));
     }
 
+    private sealed class PreparingOwner : ViewModelBase, IPickerOwner
+    {
+        public int Prepared { get; private set; }
+        public Task PrepareForPickerAsync()
+        {
+            Prepared++;
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task EveryFileDialogLetsItsOwnerPrepareFirst()
+    {
+        var dialogs = new DialogService(DispatchProxy.Create<IDialogManager, ClosedOwnerDialogs>());
+        var owner = new PreparingOwner();
+        await dialogs.ShowOpenFilesAtImportFolderAsync(owner, new OpenFileDialogSettings());
+        await dialogs.ShowOpenFolderAtImportFolderAsync(owner, new OpenFolderDialogSettings());
+        await dialogs.ShowSaveFileAtExportFolderAsync(owner, new SaveFileDialogSettings(), null);
+        await dialogs.ShowOpenFolderAtExportFolderAsync(owner, new OpenFolderDialogSettings(), null);
+        await dialogs.ShowSaveFileInFolderAsync(owner, new SaveFileDialogSettings());
+        Assert.Equal(5, owner.Prepared);
+    }
+
     [Fact]
     public void NetworkPathsAreRecognisedWithoutTouchingTheFolder()
     {

@@ -19,6 +19,8 @@ public sealed class CommandSyntaxTests : IDisposable
     [InlineData("merge", "--segment", "0:188:0:1")]
     [InlineData("filter", "--keep-pid", "256")]
     [InlineData("edit", "--map-pid", "256=512")]
+    [InlineData("edit", "--codec", "256=ac3")]
+    [InlineData("edit", "--fix-codecs")]
     [InlineData("cut", "--range", "10:20")]
     public async Task OutputIsOnlyTheOptionAndJobOptionsNeedIt(string command, params string[] options)
     {
@@ -63,6 +65,8 @@ public sealed class CommandSyntaxTests : IDisposable
     [InlineData("Specify at least one edit or output policy")]
     [InlineData("--map-pid specifies input identifier 0x0101 more than once", "--map-pid", "257=513", "--map-pid", "0x101=514")]
     [InlineData("--pmt-pid cannot use reserved PID 0x0011", "--pmt-pid", "1=0x11")]
+    [InlineData("Invalid value for --codec", "--codec", "0x101=unknown")]
+    [InlineData("--codec specifies input identifier 0x0101 more than once", "--codec", "257=ac3", "--codec", "0x101=aac")]
     [InlineData("Invalid value for --language", "--language", "0x101=english")]
     public async Task InvalidEditOptionsAreRejectedBeforeReadingTheInput(string diagnostic, params string[] options)
     {
@@ -70,6 +74,33 @@ public sealed class CommandSyntaxTests : IDisposable
         var error = await RunAsync(1, ["edit", Path.Combine(_directory, "missing.ts"), "-o", output, .. options]);
         Assert.Contains(diagnostic, error);
         Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    [FFmpegMediaFact]
+    public async Task EditDetectsWrongAudioAndHonoursManualOverridesBySourcePid()
+    {
+        var source = FFmpegMediaFactAttribute.Sample;
+        var wrong = Path.Combine(_directory, "wrong.ts");
+        var fixedPath = Path.Combine(_directory, "fixed.ts");
+        var manual = Path.Combine(_directory, "manual.ts");
+        await RunAsync(0, "edit", source, "--codec", "0x101=AC3", "-o", wrong);
+        var report = await RunOutputAsync(0, "edit", wrong, "--detect-codecs");
+        var audio = report.Report().Rows("codecs").Single(row => row.Number("pid") == 257);
+        Assert.Equal("ac3", audio.Text("declared"));
+        Assert.Equal("aac", audio.Text("detected"));
+        Assert.Equal("mismatch", audio.Text("status"));
+        Assert.Null(audio.Text("output_codec"));
+        Assert.Single(Directory.GetFiles(_directory));
+
+        await RunAsync(0, "edit", wrong, "--fix-codecs", "-o", fixedPath);
+        report = await RunOutputAsync(0, "edit", fixedPath, "--detect-codecs");
+        Assert.Equal("match", report.Report().Rows("codecs").Single(row => row.Number("pid") == 257).Text("status"));
+
+        await RunAsync(0, "edit", wrong, "--fix-codecs", "--codec", "257=av3a", "--map-pid", "257=513", "-o", manual);
+        report = await RunOutputAsync(0, "edit", manual, "--detect-codecs");
+        audio = report.Report().Rows("codecs").Single(row => row.Number("pid") == 513);
+        Assert.Equal("av3a", audio.Text("declared"));
+        Assert.Equal("aac", audio.Text("detected"));
     }
 
     [Fact]

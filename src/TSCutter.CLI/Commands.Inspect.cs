@@ -1,14 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using TSCutter.Core.Discs;
 using TSCutter.Core.Editing;
 using TSCutter.Core.IO;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Packets;
 using TSCutter.Core.TransportStream.Processing;
+using TSCutter.FFmpeg.Editing.Export;
 using System.Text.Json.Nodes;
 
 namespace TSCutter.CLI;
@@ -37,8 +40,6 @@ internal enum InputRole
 
 internal static partial class Commands
 {
-    private const int MaxListedEvents = 20;
-
     internal static async Task<int> ProbeAsync(CLIText text, string path, bool programs, JsonObject? json, CancellationToken token,
         string? ffmpegRoot = null)
     {
@@ -170,6 +171,7 @@ internal static partial class Commands
             status.End();
         }
 
+        var events = result.Events.Where(item => item.Severity != TsCheckSeverity.Info).ToArray();
         if (json is not null)
         {
             json["verdict"] = result.Verdict.ToString().ToLowerInvariant();
@@ -178,11 +180,12 @@ internal static partial class Commands
             json["packets"] = result.PacketCount;
             json["errors"] = result.ErrorCount;
             json["warnings"] = result.WarningCount;
-            json["events"] = JsonRows(result.Events.Where(item => item.Severity != TsCheckSeverity.Info).Take(MaxListedEvents),
+            json["events"] = JsonRows(events,
                 item => new JsonObject
                 {
                     ["severity"] = item.Severity.ToString().ToLowerInvariant(),
                     ["type"] = item.Type.ToString().ToLowerInvariant(),
+                    ["seconds"] = EventSeconds(item) is { } seconds ? JsonSeconds(seconds) : null,
                     ["pid"] = item.Pid >= 0 ? item.Pid : (int?)null,
                     ["packet"] = item.StartPacket,
                     ["offset"] = item.FileOffset,
@@ -191,9 +194,25 @@ internal static partial class Commands
                     ["time_estimated"] = item.IsEstimatedTime,
                     ["occurrences"] = item.Occurrences
                 });
+            json["omitted_events"] = result.OmittedEventCount;
         }
         else
         {
+            // 条目可能很多，结论写在列表之后，命令结束时仍留在屏幕上。
+            foreach (var item in events)
+            {
+                var repeat = item.Occurrences > 1 ? FormattableString.Invariant($" x{item.Occurrences}") : "";
+                var name = EventText(text, item.Type);
+                if (EventSeconds(item) is { } seconds)
+                    name = text.String_Check_EventSeconds(name, seconds.ToString("0.000", CultureInfo.InvariantCulture));
+                Console.WriteLine(text.String_Check_EventLine(CLIStyle.Paint(SeverityText(text, item.Severity),
+                        item.Severity == TsCheckSeverity.Error ? Tone.Error : Tone.Warning), name,
+                        item.PidText, item.StartPacket, item.FileOffset, repeat, EventTime(item)));
+            }
+            if (result.OmittedEventCount > 0)
+                Console.WriteLine(text.String_Check_OmittedEvents(Invariant(result.OmittedEventCount)));
+            if (events.Length > 0)
+                Console.WriteLine();
             WriteTextField(text.String_Check_Verdict, VerdictText(text, result.Verdict), result.Verdict switch
             {
                 TsCheckVerdict.Pass => Tone.Success,
@@ -205,13 +224,6 @@ internal static partial class Commands
             WriteTextField(text.String_Check_Packets, Invariant(result.PacketCount));
             WriteTextField(text.String_Check_Errors, Invariant(result.ErrorCount), result.ErrorCount > 0 ? Tone.Error : null);
             WriteTextField(text.String_Check_Warnings, Invariant(result.WarningCount), result.WarningCount > 0 ? Tone.Warning : null);
-            foreach (var item in result.Events.Where(item => item.Severity != TsCheckSeverity.Info).Take(MaxListedEvents))
-            {
-                var repeat = item.Occurrences > 1 ? FormattableString.Invariant($" x{item.Occurrences}") : "";
-                Console.WriteLine(text.String_Check_EventLine(CLIStyle.Paint(SeverityText(text, item.Severity),
-                        item.Severity == TsCheckSeverity.Error ? Tone.Error : Tone.Warning), EventText(text, item.Type),
-                        item.PidText, item.StartPacket, item.FileOffset, repeat, EventTime(item)));
-            }
         }
         if (result.WasCancelled)
             return ExitCodes.Cancelled;
@@ -222,6 +234,12 @@ internal static partial class Commands
     private static string EventTime(TsCheckEvent item) => item.TimeSeconds is { } seconds
         ? TsCheckEvent.FormatTime(seconds) + (item.IsEstimatedTime ? "*" : "")
         : "-";
+
+    /// <summary>时钟倒退、跳变或缺口的时长（秒）；合并了多次发生时是第一次的时长，其他事件为 null。</summary>
+    private static double? EventSeconds(TsCheckEvent item) => item.Type is TsCheckEventType.PcrBackward or
+        TsCheckEventType.PcrJump or TsCheckEventType.PcrGap or TsCheckEventType.PtsBackward or TsCheckEventType.PtsJump or
+        TsCheckEventType.DtsBackward or TsCheckEventType.DtsAfterPts or TsCheckEventType.StreamGap &&
+        item.MessageArguments is [double seconds, ..] ? seconds : null;
 
     private static string VerdictText(CLIText text, TsCheckVerdict verdict) => verdict switch
     {
@@ -358,21 +376,25 @@ internal static partial class Commands
         return ExitCodes.Success;
     }
 
+    private static JsonObject? JsonDisc(ProjectDisc? disc) => disc is null ? null : new JsonObject
+    {
+        ["type"] = disc.Kind == DiscKind.Dvd ? "dvd" : "bluray",
+        ["title"] = disc.Title
+    };
+
     /// <summary>
-    /// export 仅指定工程文件时，显示源文件、保留或删除模式、剪辑方式、片段数、合并条目数和导出队列。
+    /// 查看工程（project 命令、export 仅指定工程文件时与 MCP 的 read_project）：显示源文件、保留或删除模式、剪辑方式、
+    /// 片段数、合并条目数、导出队列和时间线上的每个片段。片段的序号从 1 起，与 export 的 --clip 一致。
     /// 源文件不在时照常显示，并标明它是否可用（原位置或工程文件夹中的同名文件）。
     /// </summary>
     internal static async Task<int> DescribeProjectAsync(CLIText text, string projectPath, JsonObject? json, CancellationToken token)
     {
         projectPath = Path.GetFullPath(projectPath);
         await OpenSource(projectPath).DisposeAsync();
-        CutterProject project;
+        ProjectSummary summary;
         try
         {
-            if (new FileInfo(projectPath).Length > CutterProjectFile.MaximumProjectBytes)
-                throw new InvalidDataException("The project file is too large.");
-            project = CutterProjectFile.Deserialize(await File.ReadAllTextAsync(projectPath, token).ConfigureAwait(false), out _);
-            CutterProjectFile.Validate(project, checkSourceFiles: false);
+            summary = await ProjectSummary.LoadAsync(projectPath, token).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is InvalidDataException or System.Text.Json.JsonException)
         {
@@ -380,57 +402,91 @@ internal static partial class Commands
             return ExitCodes.InvalidInput;
         }
 
-        var joinerEntries = project.Joiner?.Entries.Count ?? 0;
-        var folder = Path.GetDirectoryName(projectPath)!;
-        bool Available(ProjectSource source) => File.Exists(source.Path) ||
-            File.Exists(Path.Combine(folder, Path.GetFileName(source.Path)));
-
+        var timeline = summary.SourcePath is not null;
         if (json is not null)
         {
             json["project"] = projectPath;
-            json["source"] = project.Source?.Path;
-            json["source_available"] = project.Source is { } source ? Available(source) : (bool?)null;
-            json["mode"] = project.Source is null ? null : project.ClipMode == ClipListMode.Remove ? "remove" : "keep";
-            json["precision"] = project.Source is null ? null : project.CutMode == ClipCutMode.FrameAccurate ? "frame-accurate" : "keyframe";
-            json["clips"] = project.Source is null ? (int?)null : project.Clips.Count;
-            json["selected_clips"] = project.Source is null ? (int?)null : project.Clips.Count(clip => clip.IsSelected);
-            json["joiner_entries"] = joinerEntries;
-            json["queue"] = JsonRows(project.Queue.Select((item, index) => (item, index)), entry => new JsonObject
+            json["source"] = summary.SourcePath;
+            json["disc"] = JsonDisc(summary.Disc);
+            json["source_available"] = timeline ? summary.SourceAvailable : (bool?)null;
+            json["mode"] = !timeline ? null : summary.Remove ? "remove" : "keep";
+            json["precision"] = !timeline ? null : summary.FrameAccurate ? "frame-accurate" : "keyframe";
+            json["saved_audio_delay_seconds"] = timeline ? summary.AudioDelayMs / 1000.0 : (double?)null;
+            json["saved_audio_delay_enabled"] = timeline ? summary.AudioDelayEnabled : (bool?)null;
+            json["clips"] = timeline ? summary.Clips.Count : (int?)null;
+            json["selected_clips"] = timeline ? summary.SelectedClips : (int?)null;
+            json["joiner_entries"] = summary.JoinerEntries;
+            json["timeline_clips"] = !timeline ? null : JsonRows(summary.Clips, clip => new JsonObject
             {
-                ["queue_item"] = entry.index + 1,
-                ["output"] = entry.item.OutputFilePath.Length > 0 ? entry.item.OutputFilePath : entry.item.GeneratedFileName,
-                ["source"] = entry.item.Source.Path,
-                ["source_available"] = Available(entry.item.Source),
-                ["frame_accurate"] = entry.item.FrameAccurate is not null
+                ["clip"] = clip.Number,
+                ["name"] = clip.Name,
+                ["notes"] = clip.Notes,
+                ["start"] = JsonSeconds(clip.Start),
+                ["end"] = clip.End is { } end ? JsonSeconds(end) : null,
+                ["start_pts"] = clip.StartPts,
+                ["end_pts"] = clip.EndPts,
+                ["selected"] = clip.Selected,
+                ["needs_review"] = clip.NeedsReview
+            });
+            json["queue"] = JsonRows(summary.Queue, item => new JsonObject
+            {
+                ["queue_item"] = item.Number,
+                ["output"] = item.Output,
+                ["source"] = item.SourcePath,
+                ["disc"] = JsonDisc(item.Disc),
+                ["source_available"] = item.SourceAvailable,
+                ["frame_accurate"] = item.FrameAccurate
             });
             return ExitCodes.Success;
         }
 
         WriteTextField(text.String_Export_Project, projectPath);
-        if (project.Source is { } timelineSource)
+        if (timeline)
         {
-            WriteTextField(text.String_Inspect_Source, timelineSource.Path);
-            WriteTextField(text.String_Inspect_SourceAvailable, YesNo(text, Available(timelineSource)),
-                Available(timelineSource) ? null : Tone.Error);
-            var remove = project.ClipMode == ClipListMode.Remove;
-            WriteTextField(text.String_Cut_Mode, remove ? text.String_Cut_ModeRemove : text.String_Cut_ModeKeep);
-            var exact = project.CutMode == ClipCutMode.FrameAccurate;
-            WriteTextField(text.String_Cut_Precision, exact ? text.String_Cut_PrecisionFrame : text.String_Cut_PrecisionKeyFrame);
-            WriteTextField(text.String_Inspect_Clips, Invariant(project.Clips.Count));
-            WriteTextField(text.String_Inspect_SelectedClips, Invariant(project.Clips.Count(clip => clip.IsSelected)));
+            WriteTextField(text.String_Inspect_Source, summary.SourcePath!);
+            if (summary.Disc is { } disc)
+                WriteTextField(text.String_Inspect_DiscTitle, ProjectSummary.DescribeDisc(disc));
+            WriteTextField(text.String_Inspect_SourceAvailable, YesNo(text, summary.SourceAvailable),
+                summary.SourceAvailable ? null : Tone.Error);
+            WriteTextField(text.String_Cut_Mode, summary.Remove ? text.String_Cut_ModeRemove : text.String_Cut_ModeKeep);
+            WriteTextField(text.String_Cut_Precision,
+                summary.FrameAccurate ? text.String_Cut_PrecisionFrame : text.String_Cut_PrecisionKeyFrame);
+            if (summary.AudioDelayMs != 0)
+            {
+                WriteTextField(text.String_Merge_AudioDelayLabel, Invariant(summary.AudioDelayMs));
+                WriteTextField(text.String_Inspect_AudioDelayEnabled, YesNo(text, summary.AudioDelayEnabled));
+            }
+            WriteTextField(text.String_Inspect_Clips, Invariant(summary.Clips.Count));
+            WriteTextField(text.String_Inspect_SelectedClips, Invariant(summary.SelectedClips));
         }
-        WriteTextField(text.String_Inspect_JoinerEntries, Invariant(joinerEntries));
-        WriteTextField(text.String_Inspect_Queue, Invariant(project.Queue.Count));
-        for (var index = 0; index < project.Queue.Count; index++)
+        WriteTextField(text.String_Inspect_JoinerEntries, Invariant(summary.JoinerEntries));
+        WriteTextField(text.String_Inspect_Queue, Invariant(summary.Queue.Count));
+        if (summary.Clips.Count > 0)
         {
-            var item = project.Queue[index];
-            CLIConsole.Heading(text.String_Inspect_QueueHeading(index + 1));
-            WriteTextField("  " + text.String_Merge_Output,
-                item.OutputFilePath.Length > 0 ? item.OutputFilePath : item.GeneratedFileName);
-            WriteTextField("  " + text.String_Inspect_Source, item.Source.Path);
-            WriteTextField("  " + text.String_Inspect_SourceAvailable, YesNo(text, Available(item.Source)),
-                Available(item.Source) ? null : Tone.Error);
-            WriteTextField("  " + text.String_Inspect_FrameAccurate, YesNo(text, item.FrameAccurate is not null));
+            CLIConsole.Heading(text.String_Inspect_ClipsHeading);
+            foreach (var clip in summary.Clips)
+            {
+                var flags = new List<string>();
+                if (clip.Selected)
+                    flags.Add(text.String_Inspect_ClipSelected);
+                if (clip.NeedsReview)
+                    flags.Add(text.String_Inspect_ClipNeedsReview);
+                Console.WriteLine(text.String_Inspect_ClipLine(clip.Number, clip.Name.Length > 0 ? clip.Name : text.String_Inspect_ClipUnnamed,
+                    ClipTime(text, clip.Start), ClipTime(text, clip.End), flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : ""));
+                if (!string.IsNullOrWhiteSpace(clip.Notes))
+                    Console.WriteLine(text.String_Inspect_ClipNotes(clip.Notes.Trim().ReplaceLineEndings(" ")));
+            }
+        }
+        foreach (var item in summary.Queue)
+        {
+            CLIConsole.Heading(text.String_Inspect_QueueHeading(item.Number));
+            WriteTextField("  " + text.String_Merge_Output, item.Output);
+            WriteTextField("  " + text.String_Inspect_Source, item.SourcePath);
+            if (item.Disc is { } itemDisc)
+                WriteTextField("  " + text.String_Inspect_DiscTitle, ProjectSummary.DescribeDisc(itemDisc));
+            WriteTextField("  " + text.String_Inspect_SourceAvailable, YesNo(text, item.SourceAvailable),
+                item.SourceAvailable ? null : Tone.Error);
+            WriteTextField("  " + text.String_Inspect_FrameAccurate, YesNo(text, item.FrameAccurate));
         }
         return ExitCodes.Success;
     }

@@ -147,7 +147,7 @@
         <Style Selector="^ Button:not(.hyperlink):not(.desktop-template-button):disabled, ^ RepeatButton:not(.desktop-template-button):disabled, ^ ToggleButton:not(.desktop-template-button):disabled">
             <Setter Property="BorderBrush" Value="{DynamicResource Windows11StrokeBrush}" />
         </Style>
-        <Style Selector="^ Button /template/ Border#DesktopButtonBorder, ^ Button /template/ Border#DesktopButtonHighlight">
+        <Style Selector="^ Button /template/ Border#DesktopButtonBorder, ^ Button /template/ Border#DesktopButtonHighlight, ^ ToggleButton /template/ Border#DesktopButtonBorder, ^ ToggleButton /template/ Border#DesktopButtonHighlight">
             <Setter Property="CornerRadius" Value="4" />
         </Style>
         <Style Selector="^ Button:not(.hyperlink):not(.desktop-template-button):focus-visible /template/ Border#DesktopButtonHighlight">
@@ -611,23 +611,6 @@
     <Style Selector="ToolTip.fluent /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Margin" Value="6,4,6,8" />
         <Setter Property="BoxShadow" Value="0 3 8 0 #26000000" />
-    </Style>
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBox">
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <!-- 自定义语言列表位于独立弹出根，需与窗口内列表使用同一套 Fluent 行样式。 -->
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBoxItem">
-        <Setter Property="Template" Value="{StaticResource Windows11ListItemTemplate}" />
-        <Setter Property="Padding" Value="10,5" />
-        <Setter Property="Margin" Value="0,1" />
-    </Style>
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBoxItem:pointerover:not(:disabled), FlyoutPresenter.language-picker.fluent ListBoxItem:selected:not(:disabled)">
-        <Setter Property="Foreground" Value="{DynamicResource {x:Static common:SystemColors.ControlTextBrushKey}}" />
-        <Setter Property="Background" Value="{DynamicResource Windows11SubtleBrush}" />
-    </Style>
-    <Style Selector="FlyoutPresenter.language-picker.fluent ListBoxItem:selected /template/ Border#Windows11SelectionIndicator">
-        <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="FlyoutPresenter.fluent">
         <Setter Property="Template" Value="{StaticResource Windows11FlyoutTemplate}" />

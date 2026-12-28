@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Linq;
+using System.Threading;
 using Avalonia;
 using SkiaSharp;
 
@@ -10,7 +11,7 @@ namespace TSCutter.GUI.Web;
 
 internal sealed class WebUiRecordedWindow
 {
-    private readonly object gate = new();
+    private readonly Lock gate = new();
     private sealed record PendingPicture(SKPicture Picture, PixelSize Size, Rect[]? Replacement);
     private static readonly Counter<long> CoalescedPictures = WebUiSession.FrameMeter.CreateCounter<long>("webui.render.coalesced.pictures");
     private readonly List<PendingPicture> pending = [];

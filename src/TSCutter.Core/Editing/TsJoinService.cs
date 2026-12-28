@@ -160,11 +160,9 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
         layout.EnsureSupported(standardOnly: true);
         var start = span.StartPosition == 0 ? layout.PacketOffset : span.StartPosition;
         var end = span.EndPosition <= 0 ? length : Math.Min(span.EndPosition, length);
-        if (start < layout.PacketOffset || start >= end || !layout.IsAligned(start))
-            throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
         if (end == length)
-            end = layout.AlignPosition(end);
-        if (start >= end || !layout.IsAligned(end))
+            end = TsPacketRecovery.CompleteEnd(source, layout, length);
+        if (start < layout.PacketOffset || start >= end)
             throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
 
         var range = span with { SourcePath = path, StartPosition = start, EndPosition = end, TrackPids = orderedPids };
@@ -178,10 +176,18 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
         {
             token.ThrowIfCancellationRequested();
             var count = (int)Math.Min(BufferSize, end - position);
+            count -= count % TsPacket.Size;
+            if (count == 0)
+                throw new TsClipMergeException(TsClipMergeErrorCode.InvalidRange);
             await source.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
             for (var offset = 0; offset < count; offset += TsPacket.Size)
             {
                 var packet = buffer.AsSpan(offset, TsPacket.Size);
+                if (packet[0] != TsPacket.SyncByte && position + offset != start)
+                {
+                    await TsPacketRecovery.ResumeAsync(source, position + offset, end, token).ConfigureAwait(false);
+                    break;
+                }
                 var pid = ReadPid(packet, position + offset);
                 if (tables.IsTablePid(pid))
                 {
@@ -237,7 +243,7 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
                         track.ObserveHeader(pes, hasDts);
                 }
             }
-            position += count;
+            position = source.Position;
         }
 
         if (prepared is null || !prepared.Tracks[span.VideoPid].Timeline.HasPts)
@@ -547,7 +553,7 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
     private static bool SameDefinition(TsStreamDefinition left, TsStreamDefinition right) =>
         left.StreamType == right.StreamType && left.Descriptors.AsSpan().SequenceEqual(right.Descriptors);
 
-    private static bool IsProgramPid(int pid) => pid is >= 0x20 and < 0x1FFF;
+    private static bool IsProgramPid(int pid) => pid is >= 0x10 and < 0x1FFF;
 
     private static InvalidDataException ProgramError(TsJoinError code, string path, string message,
         int? pid = null, int? trackNumber = null) =>
@@ -565,7 +571,7 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
     internal static FileStream OpenSource(IMediaFileAccess access, string path)
     {
         access.DemandReadable(path);
-        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, BufferSize,
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
     }
 
@@ -617,7 +623,9 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
 
         public void CheckSource(FileStream source)
         {
-            if (source.Length != length || File.GetLastWriteTimeUtc(source.SafeFileHandle) != lastWriteTime)
+            // 正在录制的文件会在末尾继续追加；文件变短，或长度不变却被改写，才说明来源被改动。
+            var current = source.Length;
+            if (current < length || current == length && File.GetLastWriteTimeUtc(source.SafeFileHandle) != lastWriteTime)
                 throw new TsClipMergeException(TsClipMergeErrorCode.SourceChanged);
         }
 

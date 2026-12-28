@@ -225,12 +225,14 @@
             </Grid>
         </ClassicBorderDecorator>
 
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Grid.Column="0" Text="{Binding HintText}" TextWrapping="Wrap"
-                       Foreground="{DynamicResource {x:Static common:SystemColors.GrayTextColorKey}}"
-                       VerticalAlignment="Center" />
-            <Button Grid.Column="1" Content="{DynamicResource String.Window.Close}" Width="100"
-                    Click="Close_OnClick" />
-        </Grid>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Grid.Column="0" Text="{Binding HintText}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource {x:Static common:SystemColors.GrayTextColorKey}}"
+                           VerticalAlignment="Center" />
+                <Button Grid.Column="1" Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                        Click="Close_OnClick" />
+            </Grid>
+        </Border>
     </Grid>
 </Window>

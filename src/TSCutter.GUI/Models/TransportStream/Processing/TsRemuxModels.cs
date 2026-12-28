@@ -3,13 +3,15 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TSCutter.Core.TransportStream.Processing;
+using TSCutter.FFmpeg.Media;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 
 namespace TSCutter.GUI.Models.TransportStream.Processing;
 
-public sealed record TsRemuxLanguageOption(string Code, string DisplayName);
 
 public sealed record TsRemuxTransferOption(TsRemuxTransferCharacteristic? Value, string DisplayName);
+
+public sealed record TsRemuxCodecOption(TsRemuxStreamCodec? Value, string DisplayName);
 
 public readonly record struct TsRemuxChangeSummary(
     int SelectedServices,
@@ -17,6 +19,7 @@ public readonly record struct TsRemuxChangeSummary(
     int ChangedIdentifiers,
     int ChangedMetadata,
     int ChangedLanguages,
+    int ChangedCodecs,
     int ReorderedTracks);
 
 public sealed record TsRemuxServiceTypeOption(byte? Value, string DisplayName);
@@ -80,11 +83,30 @@ public sealed partial class TsRemuxTrackItem : ObservableObject
     public required bool IsPcrOnly { get; init; }
     public required TsStreamDefinition? Definition { get; init; }
     public required int OriginalOrder { get; init; }
-    public required IReadOnlyList<TsRemuxLanguageOption> LanguageOptions { get; init; }
-    public bool CanEditTransferCharacteristic => Definition?.StreamType == TsStreamTypes.Hevc;
+    /// <summary>来源各轨道的语言，便于用于其他轨道。</summary>
+    public IReadOnlyList<string> KnownLanguages { get; init; } = [];
+    public IReadOnlyList<TsRemuxCodecOption> CodecOptions { get; init; } = [];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCodecMismatch))]
+    private TsCodecDetectionResult? _codecDetection;
+
+    public bool HasCodecMismatch => CodecDetection is { Status: TsCodecDetectionStatus.Detected, Codec: { } codec } &&
+        Definition is not null && !TsStreamCodecDetector.MatchesDeclaration(Definition, codec);
+
+    public bool CanEditCodec => IsSelected && !IsPcrOnly;
+    public bool CanEditTransferCharacteristic => SelectedOutputCodec?.Value is { } codec
+        ? codec == TsRemuxStreamCodec.Hevc : Definition?.StreamType == TsStreamTypes.Hevc;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditCodec))]
     private bool _isSelected = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanEditTransferCharacteristic))]
+    private TsRemuxCodecOption? _selectedOutputCodec;
+
+    [ObservableProperty]
+    private string _detectedCodecText = "-";
 
     [ObservableProperty]
     private string _outputPidText = string.Empty;
@@ -102,7 +124,7 @@ public sealed partial class TsRemuxTrackItem : ObservableObject
     private string _bitrateText = "-";
 
     [ObservableProperty]
-    private TsRemuxLanguageOption? _selectedLanguage;
+    private string _language = string.Empty;
 
     [ObservableProperty]
     private TsRemuxTransferOption? _selectedTransferCharacteristic;
@@ -111,6 +133,8 @@ public sealed partial class TsRemuxTrackItem : ObservableObject
 
     partial void OnIsSelectedChanged(bool value) => SelectionChanged?.Invoke();
     partial void OnOutputPidTextChanged(string value) => SelectionChanged?.Invoke();
-    partial void OnSelectedLanguageChanged(TsRemuxLanguageOption? value) => SelectionChanged?.Invoke();
+    partial void OnLanguageChanged(string value) => SelectionChanged?.Invoke();
+
+    partial void OnSelectedOutputCodecChanged(TsRemuxCodecOption? value) => SelectionChanged?.Invoke();
     partial void OnSelectedTransferCharacteristicChanged(TsRemuxTransferOption? value) => SelectionChanged?.Invoke();
 }

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
@@ -69,6 +70,37 @@ public sealed class FrameAccurateExportTests
             }
             finally { File.Delete(output); }
         }
+    }
+
+    /// <summary>重编码画面不带编码器的参数说明；复制区保留源视频自带的说明。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task ReencodedVideoCarriesNoEncoderSettings()
+    {
+        foreach (var (name, start, end) in new[]
+                 {
+                     ("h264.ts", 40, 200), ("h264.mp4", 40, 200), ("h264.mkv", 65, 80), ("h264.ts", 0, 200), ("hevc-hlg.ts", 60, 70)
+                 })
+        {
+            var source = Fixture(name);
+            var frames = Decode(source, out _);
+            var output = Temporary(name);
+            try
+            {
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[start].Pts, frames[end].Pts, Settings(source))]));
+                Assert.True(Assert.Single(service.Reports).EncodedFrames > 0, $"{name} {start}-{end}");
+                // 从首帧开始的片段直接复制开头，其中有源视频自带的一份说明。
+                Assert.Equal(start == 0 ? 1 : 0, EncoderSettingsCount(output));
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
+    internal static int EncoderSettingsCount(string path)
+    {
+        var data = File.ReadAllBytes(path).AsSpan();
+        return data.Count("x264 - core"u8) + data.Count("x265 (build"u8);
     }
 
     /// <summary>
@@ -246,6 +278,39 @@ public sealed class FrameAccurateExportTests
         Assert.Equal(expectMastering, mastering);
     }
 
+    /// <summary>MPEG-2 按固定量化编码，每帧都要带上起始量化值，否则编码器从 0 起逐级重编整帧。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public unsafe void Mpeg2FramesCarryTheStartingQuantizer()
+    {
+        using var input = FormatContext.OpenInputUrl(Fixture("mpeg2.ts"));
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
+        decoder.FillParameters(new CodecParameters(stream->codecpar));
+        FFmpegException.Check(FF.avcodec_open2(decoder, FF.avcodec_find_decoder(stream->codecpar->codec_id), null));
+        using var frame = new Frame();
+        AVFrame* raw = frame;
+        FrameAccurateVideoEncoder? encoder = null;
+        var encoded = 0;
+        try
+        {
+            foreach (var packet in input.ReadPackets().Where(packet => packet.StreamIndex == stream->index).Take(20))
+            {
+                FFmpegException.Check(FF.avcodec_send_packet(decoder, packet));
+                if (FF.avcodec_receive_frame(decoder, frame) < 0)
+                    continue;
+                encoder ??= FrameAccurateVideoEncoder.Open(stream, 0, hevc: false, highTier: false,
+                    FrameAccurateExportService.FieldOrder(raw), 0);
+                raw->pts = encoded++;
+                raw->quality = 0;
+                encoder.Send(raw, _ => { });
+                Assert.Equal(ffmpeg.FF_QP2LAMBDA, raw->quality);
+            }
+        }
+        finally { encoder?.Dispose(); }
+        Assert.True(encoded > 0);
+    }
+
     /// <summary>首个解码画面的传输特性、像素格式，以及是否带有母版显示元数据。</summary>
     private static unsafe (AVColorTransferCharacteristic Transfer, AVPixelFormat Format, bool Mastering) FirstFrameHdr(string path)
     {
@@ -381,6 +446,8 @@ public sealed class FrameAccurateExportTests
             WriteDolbyTransportStream(sample, transport);
             foreach (var container in new[] { "mp4", "mkv", "ts" })
                 await CutDolbyVision(container == "ts" ? transport : sample, container, profile, compatibility);
+            // MP4 直接写成 TS，描述符由配置记录生成。
+            await CutDolbyVision(sample, "ts", profile, compatibility);
         }
         finally { File.Delete(transport); }
         await MergeDolbyVision(sample, profile, compatibility);
@@ -394,8 +461,8 @@ public sealed class FrameAccurateExportTests
         {
             var settings = Settings(source);
             settings.Container = container;
-            // MP4 源中的 mov_text 字幕不能写入 MKV。
-            if (container == "mkv")
+            // MP4 源中的 mov_text 字幕不能写入 MKV 与 TS。
+            if (container is "mkv" or "ts")
                 settings.StreamIndices = settings.StreamIndices.Where(index => !IsSubtitle(source, index)).ToList();
             var output = Temporary("." + container);
             try
@@ -437,6 +504,33 @@ public sealed class FrameAccurateExportTests
                 // TS：按传输包写出，不新增传输层异常。
                 if (container == "ts")
                     Assert.Equal(0, (await new TsStreamAnalyzer().AnalyzeAsync(output)).TotalErrorCount);
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
+    [NativeMediaFact("remux")]
+    public async Task KeepsTrackNamesInMp4AndMkv()
+    {
+        foreach (var container in new[] { "mp4", "mkv" })
+        {
+            var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), "multi." + container);
+            var frames = SourceFramePts(source, 1, 7);
+            var output = Temporary("." + container);
+            try
+            {
+                var settings = Settings(source);
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[5], frames[^5], settings)]));
+                Assert.True(Assert.Single(service.Reports).EncodedFrames > 0);
+                using var input = FormatContext.OpenInputUrl(output);
+                input.LoadStreamInfo();
+                // MP4 把轨道名读作 name，MKV 读作 title。
+                var titles = input.Streams.Select(stream =>
+                    stream.Metadata.TryGetValue("title", out var title) || stream.Metadata.TryGetValue("name", out title)
+                        ? title : null).ToArray();
+                Assert.Equal([null, "English", "Japanese", "简体中文字幕"], titles);
             }
             finally { File.Delete(output); }
         }
@@ -499,7 +593,7 @@ public sealed class FrameAccurateExportTests
             byte[] record = [1, 0, (byte)profile, 6, 1, (byte)(enhancementLayer ? 1 : 0), 1, (byte)compatibility, (byte)compression];
             record.CopyTo(new Span<byte>(side->data, record.Length));
             var settings = Settings(path);
-            foreach (var container in settings.Container == "ts" ? new[] { "ts" } : ["mp4", "mkv"])
+            foreach (var container in settings.Container == "ts" ? new[] { "ts" } : ["mp4", "mkv", "ts"])
                 Assert.Equal(expected, FrameAccurateExportService.CheckSupport(input, settings.VideoIndex, settings.StreamIndices, container));
         }
     }
@@ -967,6 +1061,140 @@ public sealed class FrameAccurateExportTests
             AssertTimestamps(merged, audioTolerance: 1152 / 48000.0);
         }
         finally { File.Delete(merged); }
+    }
+
+    /// <summary>
+    /// MPEG-2 软下拉：重新编码的画面保留源画面的重复标记、场序与逐行标志，显示时间和时长与源一致，复制区逐字节不变。
+    /// 覆盖隔行序列中的重复场、逐行序列中的重复帧，以及重编码段跨过电影与隔行视频交界的混编素材。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("mpeg2-pulldown.ts", 40, 160)]
+    [InlineData("mpeg2-pulldown.ts", 41, 162)]
+    [InlineData("mpeg2-pulldown.ts", 29, 34)]
+    [InlineData("mpeg2-pulldown.ts", 59, 59)]
+    [InlineData("mpeg2-pulldown.mkv", 40, 239)]
+    [InlineData("mpeg2-pulldown.mp4", 43, 161)]
+    [InlineData("mpeg2-pulldown.mp4", 41, 120)]
+    [InlineData("mpeg2-pulldown.mp4", 41, 123)]
+    [InlineData("mpeg2-pulldown-frames.ts", 40, 160)]
+    [InlineData("mpeg2-pulldown-frames.ts", 41, 163)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 97, 191)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 97, 104)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 40, 101)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 187, 250)]
+    [InlineData("mpeg2-pulldown-mixed.ts", 110, 150)]
+    public async Task KeepsMpeg2SoftPulldown(string name, int start, int end)
+    {
+        var source = Fixture(name);
+        var frames = DecodeFrames(source);
+        var output = Temporary(name);
+        try
+        {
+            var service = new FrameAccurateExportService();
+            await service.ExportAsync(new FrameAccurateExportRequest(output,
+                [new FrameAccurateExportSegment(source, frames[start], frames[end], Settings(source))]));
+            var report = Assert.Single(service.Reports);
+            Assert.Equal(Enumerable.Range(start, end - start + 1), DecodeNumbers(output));
+            var expected = Repeats(source).GetRange(start, end - start + 1);
+            var actual = Repeats(output);
+            Assert.Equal(expected.Select(frame => frame.Flags), actual.Select(frame => frame.Flags));
+            // MKV 的时间精度为 1 毫秒。
+            for (var i = 0; i < expected.Count; i++)
+                Assert.Equal(expected[i].Seconds - expected[0].Seconds, actual[i].Seconds - actual[0].Seconds,
+                    name.EndsWith("mkv", StringComparison.Ordinal) ? 0.0011 : 0.00003);
+            if (report.CopyStartPts is { } copyStart)
+                AssertSlicesCopied(source, output, copyStart, report.CopyEndPts);
+            if (name.EndsWith("ts", StringComparison.Ordinal))
+                AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+            Assert.Equal(DeclaredMpeg2FrameRates(source), DeclaredMpeg2FrameRates(output));
+            if (name.EndsWith("mp4", StringComparison.Ordinal))
+                Assert.Equal(Repeats(source)[end + 1].Seconds - expected[0].Seconds, Mp4VideoDuration(output), 0.0011);
+        }
+        finally { File.Delete(output); }
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task MergesMpeg2SoftPulldownSegments()
+    {
+        var source = Fixture("mpeg2-pulldown.ts");
+        var frames = DecodeFrames(source);
+        var output = Temporary("mpeg2-pulldown.ts");
+        try
+        {
+            var settings = Settings(source);
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+            [
+                new FrameAccurateExportSegment(source, frames[31], frames[90], settings),
+                new FrameAccurateExportSegment(source, frames[130], frames[201], settings.Snapshot())
+            ]));
+            Assert.Equal(Enumerable.Range(31, 60).Concat(Enumerable.Range(130, 72)), DecodeNumbers(output));
+            var flags = Repeats(source).Select(frame => frame.Flags).ToList();
+            Assert.Equal(flags.GetRange(31, 60).Concat(flags.GetRange(130, 72)), Repeats(output).Select(frame => frame.Flags));
+            AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+        }
+        finally { File.Delete(output); }
+    }
+
+    /// <summary>按显示顺序读出各画面的时间（秒）与重复次数、逐行、首场标志。</summary>
+    internal static unsafe List<(double Seconds, (int Repeat, bool Interlaced, bool TopFirst) Flags)> Repeats(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
+        decoder.FillParameters(new CodecParameters(stream->codecpar));
+        FFmpegException.Check(FF.avcodec_open2(decoder, FF.avcodec_find_decoder(stream->codecpar->codec_id), null));
+        var result = new List<(double, (int, bool, bool))>();
+        using var frame = new Frame();
+        void Receive()
+        {
+            while (FF.avcodec_receive_frame(decoder, frame) >= 0)
+            {
+                AVFrame* raw = frame;
+                result.Add((raw->pts * (double)stream->time_base.num / stream->time_base.den,
+                    (raw->repeat_pict, (raw->flags & (1 << 3)) != 0, (raw->flags & (1 << 4)) != 0)));
+                frame.Unref();
+            }
+        }
+        foreach (var packet in input.ReadPackets())
+        {
+            if (packet.StreamIndex != stream->index)
+                continue;
+            FFmpegException.Check(FF.avcodec_send_packet(decoder, packet));
+            Receive();
+        }
+        FF.avcodec_send_packet(decoder, null);
+        Receive();
+        return result;
+    }
+
+    /// <summary>MP4 视频轨（首条轨道）编辑列表给出的显示总长（秒），精度为 1 毫秒。</summary>
+    internal static double Mp4VideoDuration(string path)
+    {
+        var data = File.ReadAllBytes(path).AsSpan();
+        var movie = data[data.LastIndexOf("moov"u8)..];
+        var scale = BinaryPrimitives.ReadUInt32BigEndian(movie[(movie.IndexOf("mvhd"u8) + 16)..]);
+        var edits = movie[(movie.IndexOf("elst"u8) + 8)..];
+        long total = 0;
+        for (var i = 0; i < BinaryPrimitives.ReadInt32BigEndian(edits); i++)
+            total += BinaryPrimitives.ReadUInt32BigEndian(edits[(4 + 12 * i)..]);
+        return total / (double)scale;
+    }
+
+    /// <summary>码流中全部序列头声明的帧率。</summary>
+    private static unsafe HashSet<(int, int)?> DeclaredMpeg2FrameRates(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        var video = input.GetVideoStream().Index;
+        var result = new HashSet<(int, int)?>();
+        foreach (var packet in input.ReadPackets())
+        {
+            AVPacket* raw = packet;
+            if (packet.StreamIndex == video && VideoBitstream.ReadMpeg2Sequence(new ReadOnlySpan<byte>(raw->data, raw->size)) is { } units)
+                result.Add(units.FrameRate);
+        }
+        return result;
     }
 
     /// <summary>
@@ -1442,6 +1670,78 @@ public sealed class FrameAccurateExportTests
         }
     }
 
+    [NativeMediaFact("frameaccurate")]
+    public async Task ReencodedSpsDeclaresTheSourceFrameRate()
+    {
+        // 有的播放器只按码流开头的 SPS 确定帧率：重编码段与源一样声明固定或可变帧率，固定帧率时帧率与源相同。
+        foreach (var name in new[] { "interlaced.ts", "interlaced-fixed-rate.ts" })
+        {
+            var source = Fixture(name);
+            var expected = Assert.Single(DeclaredFrameDurations(source));
+            var frames = DecodeFrames(source);
+            var output = Temporary(name);
+            try
+            {
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[10], frames[80], Settings(source))]));
+                Assert.True(Assert.Single(service.Reports).EncodedFrames > 0);
+                Assert.Equal(expected, Assert.Single(DeclaredFrameDurations(output)));
+            }
+            finally { File.Delete(output); }
+        }
+        Assert.Null(Assert.Single(DeclaredFrameDurations(Fixture("interlaced.ts"))));
+        Assert.NotNull(Assert.Single(DeclaredFrameDurations(Fixture("interlaced-fixed-rate.ts"))));
+    }
+
+    /// <summary>码流中各 SPS 声明的固定帧时长（秒）；没有声明固定帧率的 SPS 记为 null。</summary>
+    private static unsafe HashSet<double?> DeclaredFrameDurations(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* stream = input.GetVideoStream();
+        var result = new HashSet<double?>();
+        foreach (var packet in input.ReadPackets())
+        {
+            if (packet.StreamIndex != stream->index)
+                continue;
+            AVPacket* raw = packet;
+            var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+            foreach (var range in VideoBitstream.SplitNals(data, 0))
+                if ((data[range][0] & 0x1F) == 7)
+                    result.Add(H264Splice.ReadTiming(data[range]) is { FixedFrameRate: true } timing
+                        ? 2.0 * timing.NumUnitsInTick / timing.TimeScale : null);
+        }
+        return result;
+    }
+
+    [NativeMediaFact("frameaccurate")]
+    public async Task CutsFieldPairsSharingOnePes()
+    {
+        // 场编码（PAFF）的一帧两个场同在一个 PES，第二场解复用后没有时间戳：
+        // 起点在 GOP 中间（片头重新编码后复制到末尾）、恰好一个完整 GOP（全部复制）、首尾都重新编码且中间复制。
+        var source = Fixture("field-pair-pes.ts");
+        var frames = DecodeFrames(source);
+        foreach (var (start, end) in new (int, int?)[] { (30, null), (25, 49), (10, 60) })
+        {
+            var output = Temporary("field-pair-pes.ts");
+            try
+            {
+                var service = new FrameAccurateExportService();
+                await service.ExportAsync(new FrameAccurateExportRequest(output,
+                    [new FrameAccurateExportSegment(source, frames[start], end is { } e ? frames[e] : null, Settings(source))]));
+                Assert.Equal(Enumerable.Range(start, (end ?? frames.Count - 1) - start + 1), DecodeNumbers(output));
+                var report = Assert.Single(service.Reports);
+                Assert.True(report.CopiedPackets > 0);
+                Assert.Equal(start % 25 == 0 && end is { } last && (last + 1) % 25 == 0, report.EncodedFrames == 0);
+                AssertSlicesCopied(source, output, report.CopyStartPts!.Value, report.CopyEndPts);
+                AssertTimestamps(output);
+                AssertFieldFlags(output, FieldFlags(source).Single());
+            }
+            finally { File.Delete(output); }
+        }
+    }
+
     /// <summary>输出每一帧的隔行/场序标志（AV_FRAME_FLAG_INTERLACED、TOP_FIELD_FIRST）都与源一致。</summary>
     private static void AssertFieldFlags(string path, int expected)
     {
@@ -1576,7 +1876,7 @@ public sealed class FrameAccurateExportTests
             Assert.Equal(2, layout.nb_channels);
         }
         var frames = Decode(source, out _).OrderBy(frame => frame.Pts).ToList();
-        foreach (var container in new[] { "mp4", "mkv" })
+        foreach (var container in new[] { "mp4", "mkv", "mov" })
         {
             var smart = Temporary("out." + container);
             var key = Temporary("out." + container);
@@ -1694,12 +1994,37 @@ public sealed class FrameAccurateExportTests
             var written = UnitsByPts(output, long.MinValue, null);
             Assert.NotEmpty(copied);
             Assert.All(copied, unit => Assert.Contains(written, item => item.SequenceEqual(unit)));
-            // VP9 复制区确实包含超帧（末尾为超帧索引）。
+            // VP9 复制区确实包含超帧（末尾为超帧索引）；AV1 重编码段用三层参考结构，每个样本最多三帧（含隐藏帧），编码器只缓存少量画面。
             if (name.StartsWith("vp9", StringComparison.Ordinal))
                 Assert.Contains(copied, unit => (unit[^1] & 0xE0) == 0xC0);
+            else
+                Assert.All(written.Where(unit => !copied.Exists(item => item.SequenceEqual(unit))), unit => Assert.InRange(Av1FrameCount(unit), 1, 3));
             AssertTimestamps(output, audioTolerance: 0.03);
         }
         finally { File.Delete(output); }
+    }
+
+    /// <summary>AV1 时间单元（各 OBU 都带长度）中帧的数量，含隐藏帧与 show_existing_frame。</summary>
+    private static int Av1FrameCount(ReadOnlySpan<byte> unit)
+    {
+        var count = 0;
+        while (!unit.IsEmpty)
+        {
+            // OBU 类型 3 为帧头，6 为帧头与数据合在一起的帧。
+            if (((unit[0] >> 3) & 0x0F) is 3 or 6)
+                count++;
+            var offset = (unit[0] & 0x04) != 0 ? 2 : 1;
+            var size = 0;
+            for (var shift = 0; ; shift += 7)
+            {
+                var value = unit[offset++];
+                size |= (value & 0x7F) << shift;
+                if ((value & 0x80) == 0)
+                    break;
+            }
+            unit = unit[(offset + size)..];
+        }
+        return count;
     }
 
     /// <summary>显示时间在 [from, to) 内的视频包（AV1 时间单元、VP9 样本）数据。</summary>
@@ -1717,6 +2042,141 @@ public sealed class FrameAccurateExportTests
             result.Add(new ReadOnlySpan<byte>(p->data, p->size).ToArray());
         }
         return result;
+    }
+
+    /// <summary>
+    /// HEVC 录像丢失参考画面后，后面的画面虽在文件中却解不出来：起点选在这些画面上时，从之后第一个能解码的画面开始；
+    /// 终点附近解不出来的画面不影响导出。输出的画面与直接解码来源得到的相同，音频与画面仍然对齐。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(28, 120, false)]
+    [InlineData(29, 60, false)]
+    [InlineData(33, 120, false)]
+    [InlineData(48, 120, false)]
+    [InlineData(49, 74, false)]
+    [InlineData(10, 36, false)]
+    [InlineData(10, 48, false)]
+    [InlineData(10, 49, false)]
+    [InlineData(10, 52, false)]
+    [InlineData(48, 52, false)]
+    [InlineData(29, 60, true)]
+    [InlineData(33, 120, true)]
+    [InlineData(10, 36, true)]
+    [InlineData(10, 49, true)]
+    [InlineData(10, 52, true)]
+    [InlineData(48, 52, true)]
+    public async Task CutsAtUndecodablePictures(int start, int end, bool corrupt)
+    {
+        var damaged = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            // 编号 30 的参考画面整个丢失，或切片头损坏并标为传输错误（显示时间没有缺口），
+            // 到下一个关键帧（编号 50）之前引用它的画面都解不出来。
+            var frames = DecodeFrames(Fixture("hevc-cra.ts"));
+            if (corrupt)
+                CorruptPicture(Fixture("hevc-cra.ts"), damaged, frames[30]);
+            else
+                RemovePackets(Fixture("hevc-cra.ts"), damaged, frames[30], null);
+            var decodable = Decode(damaged, out _, explode: false).Select(frame => frame.Number).ToList();
+            Assert.DoesNotContain(29, decodable);
+
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [new(damaged, frames[start], frames[end], Settings(damaged))]));
+
+            Assert.Equal(decodable.Where(number => number >= start && number <= end),
+                Decode(output, out _, explode: false).Select(frame => frame.Number));
+            AssertTimestamps(output);
+        }
+        finally { File.Delete(damaged); File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 时间戳跳变之后的第一个关键帧属于开放 GOP 时，它的前导画面解不出来，从前导画面开始的片段改从关键帧开始；
+    /// 终点在跳变之后的第一个 GOP 内时，该 GOP 从关键帧单独解码。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(3, 160)]
+    [InlineData(40, 150)]
+    [InlineData(149, 190)]
+    [InlineData(149, 160)]
+    public async Task CutsAroundOpenGroupAfterClockJump(int start, int end)
+    {
+        var damaged = Temporary(".ts");
+        var output = Temporary(".ts");
+        try
+        {
+            // 去掉编号 50 至 149 的关键帧与画面，编号 150 的关键帧紧接在编号 48 的画面之后，编号 149 是它的前导画面。
+            const long jump = 60 * 90000;
+            var frames = DecodeFrames(Fixture("hevc-cra.ts"));
+            RemovePackets(Fixture("hevc-cra.ts"), damaged, frames[50], frames[150], jump);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [new(damaged, start < 50 ? frames[start] : frames[start] + jump, frames[end] + jump, Settings(damaged))]),
+                cancellationToken: timeout.Token);
+
+            Assert.Equal(Enumerable.Range(start, end - start + 1).Where(number => number is < 49 or > 149),
+                Decode(output, out _, explode: false).Select(frame => frame.Number));
+            AssertTimestamps(output, alignedStart: false);
+        }
+        finally { File.Delete(damaged); File.Delete(output); }
+    }
+
+    /// <summary>复制 TS，破坏 HEVC 画面 pts 的切片头，并给所在的传输包置传输错误标志。</summary>
+    private static void CorruptPicture(string source, string target, long pts)
+    {
+        var data = File.ReadAllBytes(source);
+        var found = false;
+        for (var offset = 0; offset < data.Length && !found; offset += 188)
+        {
+            var packet = data.AsSpan(offset, 188);
+            if (!TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out _) ||
+                TsTimestampFieldCodec.ReadPesTimestamp(packet.Slice(ptsOffset, 5)) != pts)
+                continue;
+            for (var i = ptsOffset; i < packet.Length - 16 && !found; i++)
+                if (packet[i..].StartsWith((ReadOnlySpan<byte>)[0, 0, 1]) && (packet[i + 3] >> 1 & 0x3F) < 32)
+                {
+                    packet.Slice(i + 5, 9).Fill(0xFF);
+                    packet[1] |= 0x80;
+                    found = true;
+                }
+        }
+        Assert.True(found, "没有找到画面的切片头。");
+        File.WriteAllBytes(target, data);
+    }
+
+    /// <summary>
+    /// 复制 TS：end 为 null 时只去掉画面 first 的全部视频包；否则去掉画面 first 起、画面 end 之前的全部传输包，
+    /// 之后的 PCR、PTS、DTS 加上 jump，模拟拼接留下的时钟跳变。
+    /// </summary>
+    private static void RemovePackets(string source, string target, long first, long? end, long jump = 0)
+    {
+        var video = 0;
+        var removing = false;
+        var removed = false;
+        var result = new List<byte>();
+        foreach (var packet in File.ReadAllBytes(source).Chunk(188))
+        {
+            var pid = (packet[1] & 0x1F) << 8 | packet[2];
+            if (TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out _) &&
+                (video == 0 && packet.AsSpan(0, ptsOffset).IndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xE0]) >= 0 || pid == video))
+            {
+                video = pid;
+                var pts = TsTimestampFieldCodec.ReadPesTimestamp(packet.AsSpan(ptsOffset, 5));
+                removing = pts == first || end is not null && removing && pts != end;
+                removed |= removing;
+            }
+            if (removing && (end is not null || pid == video))
+                continue;
+            if (removed && jump != 0)
+            {
+                TsTimestampFieldCodec.RewritePcr(packet, jump);
+                TsTimestampFieldCodec.RewritePesTimestamps(packet, jump);
+            }
+            result.AddRange(packet);
+        }
+        File.WriteAllBytes(target, [.. result]);
     }
 
     /// <summary>
@@ -1877,6 +2337,43 @@ public sealed class FrameAccurateExportTests
                 AssertFieldFlags(output, FieldFlags(source).Single());
         }
         finally { File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 开放 GOP 合并多段：前一段在下一个关键帧之前的任意画面结束，接缝两侧仍相隔一帧，音频时间保持递增。
+    /// 关键帧之后才读到的前导画面显示在关键帧之前，终点的下一帧要连同这些画面一起判断。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("open-gop.ts", 46, 51)]
+    [InlineData("open-gop-flat.mp4", 46, 51)]
+    [InlineData("hevc-cra.mp4", 46, 51)]
+    [InlineData("hevc-cra.mkv", 46, 51)]
+    [InlineData("mpeg2.ts", 43, 49)]
+    public async Task JoinsClipsEndingBeforeOpenGroupWithoutPause(string name, int firstEnd, int lastEnd)
+    {
+        var source = Fixture(name);
+        var frames = DecodeFrames(source);
+        var settings = Settings(source);
+        for (var end = firstEnd; end <= lastEnd; end++)
+        {
+            var output = Temporary(name);
+            try
+            {
+                await new FrameAccurateExportService().ExportAsync(new FrameAccurateExportRequest(output,
+                [
+                    new FrameAccurateExportSegment(source, frames[20], frames[end], settings.Snapshot()),
+                    new FrameAccurateExportSegment(source, frames[130], frames[150], settings.Snapshot())
+                ]));
+                var decoded = Decode(output, out _, explode: false);
+                Assert.Equal(Enumerable.Range(20, end - 19).Concat(Enumerable.Range(130, 21)), decoded.Select(frame => frame.Number));
+                AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+                var tick = Seconds(output, 1);
+                for (var i = 1; i < decoded.Count; i++)
+                    Assert.True(Math.Abs((decoded[i].Pts - decoded[i - 1].Pts) * tick - 0.04) < 0.0015,
+                        $"end {end}: {(decoded[i].Pts - decoded[i - 1].Pts) * tick:F3}s before frame {decoded[i].Number}");
+            }
+            finally { File.Delete(output); }
+        }
     }
 
     /// <summary>
@@ -2277,6 +2774,7 @@ public sealed class FrameAccurateExportTests
         AVFormatContext* raw = input;
         var last = new Dictionary<int, long>();
         var first = new Dictionary<int, double>();
+        var skip = new Dictionary<int, int>();
         foreach (var packet in input.ReadPackets())
         {
             AVPacket* p = packet;
@@ -2285,7 +2783,17 @@ public sealed class FrameAccurateExportTests
             if (stream->codecpar->codec_type is not (AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO))
                 continue;
             var seconds = p->pts * (double)stream->time_base.num / stream->time_base.den;
+            var seen = first.ContainsKey(p->stream_index);
             first[p->stream_index] = first.TryGetValue(p->stream_index, out var value) ? Math.Min(value, seconds) : seconds;
+            // 音频 PES 与帧不对齐时，原样复制的首个 PES 以上一帧的后半截开头。解析器把这半帧拆成一个包并给它
+            // PES 的时间戳，其后一帧读回的时间戳因此与再下一帧相同；这两个包不参与递增检查，起点仍按 PES 的时间戳。
+            if (!seen && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && IsUndecodable(stream, p))
+                skip[p->stream_index] = 2;
+            if (skip.TryGetValue(p->stream_index, out var remaining) && remaining > 0)
+            {
+                skip[p->stream_index] = remaining - 1;
+                continue;
+            }
             // Matroska 不保存 DTS，读回的视频 DTS 由解复用器推测，不能据此判断；画面顺序由解码帧号核对。
             if (input.InputFormat!.Name.Contains("matroska") && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
                 continue;
@@ -2305,5 +2813,21 @@ public sealed class FrameAccurateExportTests
         foreach (var (index, start) in first)
             Assert.True(start - first[video] >= -0.0005 && start - first[video] < audioTolerance + 0.0005,
                 $"#{index} starts at {start}, video at {first[video]}");
+    }
+
+    /// <summary>解码器是否拒绝这个包（例如以上一帧的后半截开头的半帧）；没有解码器时视为可解码。</summary>
+    private static unsafe bool IsUndecodable(AVStream* stream, AVPacket* packet)
+    {
+        var codec = FF.avcodec_find_decoder(stream->codecpar->codec_id);
+        if (codec == null)
+            return false;
+        using var decoder = new CodecContext(Codec.FindDecoderById(stream->codecpar->codec_id));
+        decoder.FillParameters(new CodecParameters(stream->codecpar));
+        FFmpegException.Check(FF.avcodec_open2(decoder, codec, null));
+        using var frame = new Frame();
+        var result = FF.avcodec_send_packet(decoder, packet);
+        if (result >= 0)
+            result = FF.avcodec_receive_frame(decoder, frame);
+        return result < 0 && result != FF.AVERROR_EAGAIN;
     }
 }

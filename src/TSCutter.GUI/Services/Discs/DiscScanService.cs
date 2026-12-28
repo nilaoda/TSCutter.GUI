@@ -102,7 +102,9 @@ public static class DiscScanService
                 "No playable titles were found on the disc image.");
         var recommended = -1;
         for (var i = 0; i < titles.Count; i++)
-            if (recommended < 0 || titles[i].Info.Duration > titles[recommended].Info.Duration)
+            if (recommended < 0 || titles[i].Info.Duration > titles[recommended].Info.Duration ||
+                titles[i].Info.Duration == titles[recommended].Info.Duration &&
+                titles[i].Info.Number < titles[recommended].Info.Number)
                 recommended = i;
         cancellationToken.ThrowIfCancellationRequested();
         var result = titles

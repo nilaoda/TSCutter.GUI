@@ -24,8 +24,10 @@ public sealed class TsJoinServiceTests
     private const int OtherEnglish = 0x302;
     private const int OtherFrench = 0x301;
 
-    [Fact]
-    public async Task JoinsSelectedProgramsInOrderWithoutChangingTransportDamage()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(349)]
+    public async Task JoinsSelectedProgramsInOrderWithoutChangingTransportDamage(int gapBytes)
     {
         var firstTables = Tables(1, Pmt, Video, English, French);
         var tei = Pes(Video, 14, 117_000, 3_000, 0x44);
@@ -53,7 +55,8 @@ public sealed class TsJoinServiceTests
             frenchHead, Pes(OtherVideo, 10, 18_000, 6_000, 0x48), frenchTail, frenchTail.ToArray(),
             Pes(0x600, 0, 18_000, 0, 0x6F) // 未选中的 PID
         });
-        using var files = new TableProbeData.Files(first.SelectMany(packet => packet).ToArray());
+        var data = first.SelectMany(packet => packet).ToArray();
+        using var files = new TableProbeData.Files([.. data[..(5 * PacketSize)], .. new byte[gapBytes], .. data[(5 * PacketSize)..]]);
         var other = Path.Combine(files.DirectoryPath, "other.ts");
         await File.WriteAllBytesAsync(other, second.SelectMany(packet => packet).ToArray());
         var prepared = await new TsJoinService(NoOverwriteMediaFileAccess.Instance).PrepareAsync(

@@ -33,6 +33,10 @@ internal sealed class TsJoinPacketMux : IDisposable
     private long? epoch;
     private long? lastPcr;
     private long? lastTables;
+    private int rangeIndex;
+    private int syncRun;
+    private int lastRange;
+    private int lastRun;
 
     public TsJoinPacketMux(Stream output, PreparedSpan first, IReadOnlyList<(int Pid, byte[] Data)> tables,
         CancellationToken token)
@@ -48,7 +52,13 @@ internal sealed class TsJoinPacketMux : IDisposable
         waiting = current.Count;
     }
 
-    public void BeginRange(string path) => sourcePath = path;
+    public void BeginRange(string path)
+    {
+        sourcePath = path;
+        rangeIndex++;
+    }
+
+    public void MarkSyncLoss() => syncRun++;
 
     // 对每个 PID，下一 PES 的起点标志着上一 PES 结束，其到达时间也限定了后续包最早能在何时写出。
     public void Push(Span<byte> packet, long? verifiedAudioDeadline = null, long? splitDts = null)
@@ -106,7 +116,7 @@ internal sealed class TsJoinPacketMux : IDisposable
             var arrival = deadline - (pid == first.Range.VideoPid ? 27_000 : 7_200);
             if (pes is not null && arrival < pes.Arrival || pending.Count >= 4096)
                 throw Error("Cannot maintain PES order within the interleave window.", pid);
-            current[pid] = pes = new Pes(pid, dts, deadline, arrival, sourcePath);
+            current[pid] = pes = new Pes(pid, dts, deadline, arrival, sourcePath, rangeIndex, syncRun);
             pending.Enqueue(pes, (arrival, order++));
             Drain();
         }
@@ -134,7 +144,14 @@ internal sealed class TsJoinPacketMux : IDisposable
         {
             token.ThrowIfCancellationRequested();
             if (lastPcr is { } previous && key.Time - previous > 90_000)
-                throw Error("The rescheduled stream has an unexplained clock gap.", pes.Pid, pes.SourcePath);
+            {
+                // 只保留同一片段内已确认失步处的源时钟跳变，不跨接缝放宽校验，也不在空档合成大量 PCR。
+                if (pes.Range != lastRange || pes.Run <= lastRun)
+                    throw Error("The rescheduled stream has an unexplained clock gap.", pes.Pid, pes.SourcePath);
+                WriteClock(key.Time, discontinuity: true);
+            }
+            lastRange = pes.Range;
+            lastRun = pes.Run;
             if (lastTables is null || key.Time - lastTables >= 9_000)
             {
                 output.Write(TsProgramTablePacketizer.Create(tables, new TsPacketLayout(PacketSize, 0), 0, counters));
@@ -159,7 +176,7 @@ internal sealed class TsJoinPacketMux : IDisposable
         }
     }
 
-    private void WriteClock(long time)
+    private void WriteClock(long time, bool discontinuity = false)
     {
         var pid = first.Program.PcrPid;
         Span<byte> packet = stackalloc byte[PacketSize];
@@ -169,11 +186,11 @@ internal sealed class TsJoinPacketMux : IDisposable
         packet[2] = (byte)pid;
         packet[3] = (byte)(0x20 | counters[pid]);
         packet[4] = 183;
-        packet[5] = 0x10;
+        packet[5] = discontinuity ? (byte)0x90 : (byte)0x10;
         packet[10] = 0x7E;
         packet[11] = 0;
         TsTimestampFieldCodec.WritePcrBase(packet[6..11], time & Mask);
-        clock.Write(packet, (time & Mask) * 300, false);
+        clock.Write(packet, (time & Mask) * 300, discontinuity);
         output.Write(packet);
         lastPcr = time;
     }
@@ -187,8 +204,10 @@ internal sealed class TsJoinPacketMux : IDisposable
             pes.Dispose();
     }
 
-    private sealed class Pes(int pid, long dts, long deadline, long arrival, string sourcePath) : IDisposable
+    private sealed class Pes(int pid, long dts, long deadline, long arrival, string sourcePath, int range, int run) : IDisposable
     {
+        public int Range { get; } = range;
+        public int Run { get; } = run;
         private byte[] buffer = ArrayPool<byte>.Shared.Rent(4096);
         private int length;
         public string SourcePath => sourcePath;

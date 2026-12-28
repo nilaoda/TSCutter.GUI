@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Utils.Media;
+using TSCutter.GUI.ViewModels.Preview;
 
 namespace TSCutter.GUI.Services.Preview;
 
@@ -66,7 +67,7 @@ internal sealed partial class KeyFrameStripService : IKeyFrameStripService
         Action<KeyFrameStripFrame> received, CancellationToken token, Action<KeyFrameStripRange>? progress = null, int frameCount = 9)
     {
         var video = decoder ?? throw new InvalidOperationException("Strip decoder is not initialized.");
-        frameCount = Math.Clamp(frameCount, 1, 48);
+        frameCount = Math.Clamp(frameCount, 1, KeyFrameStripViewModel.MaximumVisibleCount);
         var leftCount = (frameCount - 1) / 2;
         var rightCount = frameCount - 1 - leftCount;
         if (everyFrame)
@@ -220,7 +221,7 @@ internal sealed partial class KeyFrameStripService : IKeyFrameStripService
         var video = decoder ?? throw new InvalidOperationException("Strip decoder is not initialized.");
         if (!everyFrame || count <= 1)
             return await ReadNeighborAsync(anchor, direction, isCached, token) is { } frame ? [frame] : [];
-        count = Math.Min(count, 48);
+        count = Math.Min(count, KeyFrameStripViewModel.MaximumVisibleCount);
         var results = direction > 0
             ? await video.DecodeFollowingFramesAsync(anchor.Pts, count, thumbnailWidth, thumbnailHeight, token)
             : await video.DecodePrecedingFramesAsync(anchor.Pts, count, thumbnailWidth, thumbnailHeight, token);

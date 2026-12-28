@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -17,7 +18,7 @@ namespace TSCutter.GUI.Rendering;
 public sealed unsafe class HostFramePresenter : IDisposable
 {
     private const int MaximumBufferCount = 2;
-    private readonly object sync = new();
+    private readonly Lock sync = new();
     private readonly List<BufferSlot> buffers = [];
     private VideoFrameConverter? converter;
     private Frame? destinationFrame;

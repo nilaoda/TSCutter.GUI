@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text.Json;
+using FFmpeg.AutoGen.Abstractions;
 using TSCutter.Core.Media;
+using TSCutter.FFmpeg;
+using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
 using Xunit;
 
@@ -270,6 +273,28 @@ public sealed class SnapshotCommandTests : IDisposable
         await RunAsync(ExitCodes.Success, "snapshot", FFmpegMediaFactAttribute.Sample, "-o", output, "--overwrite");
         Assert.Equal(0, FrameNumber(TestPng.Decode(File.ReadAllBytes(output))));
         Assert.Equal(new[] { "frame.png" }, Directory.EnumerateFileSystemEntries(_directory).Select(Path.GetFileName));
+    }
+
+    /// <summary>运行库没有视频的解码器时说明缺少哪一种，而不是以未处理的异常退出。</summary>
+    [Fact]
+    public void MissingDecodersAreNamed()
+    {
+        var failure = Commands.DescribeClipFailure(CLIText.For(CLILanguage.English),
+            new DecoderUnavailableException(AVCodecID.AV_CODEC_ID_PNG));
+        Assert.Equal(("No usable decoder is available for PNG.", ExitCodes.InvalidInput), failure);
+    }
+
+    [Fact]
+    public void RestartedTimestampsAreExplained()
+    {
+        var failure = Commands.DescribeClipFailure(CLIText.For(CLILanguage.English), new SourceTimestampException(20.5));
+        Assert.NotNull(failure);
+        Assert.Contains("start over after 00:00:20.500", failure.Value.Message);
+        Assert.Equal(ExitCodes.InvalidInput, failure.Value.ExitCode);
+        var change = Commands.DescribeClipFailure(CLIText.For(CLILanguage.English), new SourceConfigurationException(20.5));
+        Assert.NotNull(change);
+        Assert.Contains("change at 00:00:20.500", change.Value.Message);
+        Assert.Equal(ExitCodes.InvalidInput, change.Value.ExitCode);
     }
 
     /// <summary>顶部 16 行的 16 个块按亮暗编码帧号，低位在左。</summary>

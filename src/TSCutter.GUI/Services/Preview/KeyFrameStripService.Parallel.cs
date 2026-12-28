@@ -30,7 +30,7 @@ internal sealed partial class KeyFrameStripService
     /// </summary>
     private sealed class ScanState
     {
-        public readonly object Sync = new();
+        public readonly Lock Sync = new();
         public readonly Dictionary<long, KeyFrameStripFrame> Frames = [];
         public readonly ConcurrentDictionary<long, int> Owners = new();
         public readonly Dictionary<long, long> Next = [];

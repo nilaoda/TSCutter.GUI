@@ -8,6 +8,7 @@ using TSCutter.Core.Editing;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Packets;
 using TSCutter.Core.TransportStream.Processing;
+using TSCutter.FFmpeg.Editing;
 using System.Text.Json.Nodes;
 
 namespace TSCutter.CLI;
@@ -119,8 +120,15 @@ internal static partial class Commands
             return ExitCodes.InvalidArguments;
         }
 
+        TsVideoSeamStream? seamOutput = null;
+        TsProgramFilterWriter? programWriter = null;
         var merger = await TsClipMerger.PrepareAsync(source, layout, ranges, new TsClipMergeOptions
         {
+            SegmentStarting = (_, _) =>
+            {
+                programWriter?.Flush();
+                seamOutput?.BeginSegment();
+            },
             VideoPid = videoPid.Value,
             ProgramId = programId,
             AudioOffset90k = audioDelayMs * 90L,
@@ -133,12 +141,16 @@ internal static partial class Commands
             : null;
         TsClipMergeStatistics? statistics = null;
         long outputBytes = 0;
-        await WriteNewOutputAsync(text, outputPath, status, async destination =>
+        using var seams = await TsVideoSeams.CreateAsync(inputPath, layout, merger.Segments, videoPid.Value, programId, token);
+        await WriteNewOutputAsync(text, outputPath, status, async file =>
         {
+            // 与桌面端相同，接续各接缝处的画面编号；写完后由外层关闭文件。
+            await using var continued = seams is null ? null : seamOutput = new TsVideoSeamStream(file, seams, leaveOpen: true);
+            var destination = (Stream?)continued ?? file;
             if (programId is { } selected)
             {
                 // 节目表和最终包都经同一个写入器写入输出文件，字节数即文件长度。
-                using var writer = TsProgramFilterWriter.Create(catalog!, selected, destination);
+                using var writer = programWriter = TsProgramFilterWriter.Create(catalog!, selected, destination);
                 writer.WriteInitialTables();
                 statistics = await merger.WriteAsync(new TsProgramMergeOutput(writer, layout.PacketSize), null, progress, token);
                 outputBytes = writer.BytesWritten;
@@ -148,6 +160,7 @@ internal static partial class Commands
                 statistics = await merger.WriteAsync(new TsClipMergeStreamOutput(destination), null, progress, token);
                 outputBytes = statistics.PacketBytes;
             }
+            outputBytes += seamOutput?.InsertedBytes ?? 0;
         }, token, overwrite);
 
         if (json is not null)
@@ -158,6 +171,7 @@ internal static partial class Commands
             json["rewritten_pcr"] = statistics.RewrittenPcrCount;
             json["rewritten_timestamps"] = statistics.RewrittenTimestampCount;
             json["rewritten_continuity"] = statistics.RewrittenContinuityCount;
+            json["rewritten_video_headers"] = seamOutput?.RewrittenHeaders ?? 0;
             json["video_pid"] = videoPid >= 0 ? videoPid : null;
             json["program"] = programId;
             json["audio_delay_seconds"] = audioDelayMs == 0 ? (double?)null : audioDelayMs / 1000.0;
@@ -175,6 +189,7 @@ internal static partial class Commands
             Invariant(statistics.RewrittenTimestampCount));
         WriteTextField(text.String_Merge_RewrittenContinuity,
             Invariant(statistics.RewrittenContinuityCount));
+        WriteTextField(text.String_Merge_RewrittenVideoHeaders, Invariant(seamOutput?.RewrittenHeaders ?? 0));
         WriteTextField(text.String_Merge_VideoPid, videoPid.Value < 0 ? "-" : Invariant(videoPid.Value));
         if (programId is { } exported)
             WriteTextField(text.String_Merge_ProgramLabel, Invariant(exported));

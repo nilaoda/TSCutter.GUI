@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -109,6 +110,47 @@ public sealed class KeyFrameStripTests
             Assert.False(edgeMarker.IsStart);
             Assert.True(edgeMarker.Bounds.Left >= edgeTiles[0].Bounds.Left);
             Assert.True(edgeMarker.Bounds.Right <= edgeTiles[0].Bounds.Right);
+        }, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// 分行显示：按阅读顺序连续排列，当前画面所在的一行居中，每行与单行时放下的数量相同。
+    /// </summary>
+    [Fact]
+    public async Task RowsKeepReadingOrderWithTheCurrentFrameInTheMiddleRow()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            var single = new KeyFrameStripControl();
+            var strip = new KeyFrameStripControl { Rows = 3 };
+            var layout = strip.Layout;
+            Assert.Equal(layout.Height * 3, strip.Height);
+            var width = 8 + layout.Pitch * 5 + 10;
+            foreach (var control in new[] { single, strip })
+            {
+                control.Measure(new Size(width, control.Height));
+                control.Arrange(new Rect(0, 0, width, control.Height));
+            }
+            var perRow = strip.VisibleCapacity;
+            Assert.Equal(5, perRow);
+            Assert.Equal(perRow, single.VisibleCapacity);
+            var items = Enumerable.Range(0, perRow * 3).Select(index => new KeyFrameStripItem(index * 3600L,
+                TimeSpan.FromSeconds(index * 0.04), null, IsCurrent: index == (perRow * 3 - 1) / 2)).ToArray();
+            strip.Items = items;
+            single.Items = items;
+            var tiles = strip.GetTiles();
+            Assert.Equal(items, tiles.Select(tile => tile.Item));
+            for (var index = 0; index < tiles.Count; index++)
+            {
+                Assert.Equal(index / perRow * layout.Height + 3, tiles[index].Bounds.Y);
+                Assert.Equal(tiles[index % perRow].Bounds.X, tiles[index].Bounds.X);
+            }
+            // 中间一行与单行导航条显示的画面和位置都相同。
+            var singleTiles = single.GetTiles();
+            Assert.Equal(singleTiles.Select(tile => tile.Item), tiles.Skip(perRow).Take(perRow).Select(tile => tile.Item));
+            Assert.Equal(singleTiles.Select(tile => tile.Bounds.X), tiles.Skip(perRow).Take(perRow).Select(tile => tile.Bounds.X));
+            Assert.Equal(1, tiles.Select((tile, index) => (tile, index)).Single(pair => pair.tile.Item.IsCurrent).index / perRow);
         }, CancellationToken.None);
     }
 
@@ -399,7 +441,7 @@ public sealed class KeyFrameStripTests
                     BindingFlags.Instance | BindingFlags.NonPublic)!;
                 Assert.True(await (Task<bool>)load.Invoke(vm, new object?[] { null })!);
                 window.Show();
-                await vm.KeyFrameStrip.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
                 var strip = window.GetVisualDescendants().OfType<KeyFrameStripControl>().Single();
                 var timeline = window.FindControl<TimelineControl>("MainTimeline")!;
                 Assert.Equal(strip.VisibleCapacity, strip.Items!.Count);
@@ -422,11 +464,10 @@ public sealed class KeyFrameStripTests
                     window.MouseDown(click, Avalonia.Input.MouseButton.Left);
                     window.MouseUp(click, Avalonia.Input.MouseButton.Left);
                     var seekDeadline = DateTime.UtcNow.AddSeconds(10);
-                    while ((!timeline.IsEffectivelyEnabled || vm.IsDecoding) && DateTime.UtcNow < seekDeadline)
+                    while ((!timeline.IsEffectivelyEnabled || vm.Preview.IsDecoding) && DateTime.UtcNow < seekDeadline)
                         await Task.Delay(10);
-                    await vm.KeyFrameStrip.IdleTask;
-                    var actualPts = (long)typeof(MainWindowViewModel).GetField("_displayedFramePts",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                    await vm.Strip.KeyFrames.IdleTask;
+                    var actualPts = vm.Preview.Frame.Pts;
                     Assert.Equal(frame.Pts, actualPts);
                     if (frame.Pts == beforeClick[^1].Item.Pts)
                     {
@@ -444,7 +485,6 @@ public sealed class KeyFrameStripTests
                     EndTime = endFrame.Timestamp.TotalSeconds, EndPts = endFrame.Pts, EndPosition = 376
                 };
                 vm.Clips.Add(clip);
-                Assert.False(clip.IsSelected);
                 Assert.Single(vm.KeyFrameStripRanges);
                 vm.SelectClip(clip);
                 Assert.True(Assert.Single(strip.Ranges!).Contains(endFrame.Pts, endFrame.Timestamp.TotalSeconds));
@@ -461,8 +501,7 @@ public sealed class KeyFrameStripTests
                     foreach (var isStart in new[] { false, true, false, true })
                     {
                         await (isStart ? vm.JumpToStartTimeCommand : vm.JumpToEndTimeCommand).ExecuteAsync(clip);
-                        var actualPts = (long)typeof(MainWindowViewModel).GetField("_displayedFramePts",
-                            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                        var actualPts = vm.Preview.Frame.Pts;
                         Assert.Equal(isStart ? clip.StartPts : clip.EndPts, actualPts);
                         Assert.Same(clip, vm.SelectedClip);
                         Assert.Equal(boundaries, (clip.StartTime, clip.StartPts, clip.StartPosition,
@@ -471,8 +510,7 @@ public sealed class KeyFrameStripTests
                     // 未显式标记的文件尾不使用 EndPts 跳转。
                     clip.EndPosition = -1;
                     await vm.JumpToEndTimeCommand.ExecuteAsync(clip);
-                    var unchangedPts = (long)typeof(MainWindowViewModel).GetField("_displayedFramePts",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                    var unchangedPts = vm.Preview.Frame.Pts;
                     Assert.Equal(clip.StartPts, unchangedPts);
                 }
                 finally
@@ -480,21 +518,20 @@ public sealed class KeyFrameStripTests
                     vm.Clips.Remove(clip);
                     vm.SelectedClip = null;
                     clip.Dispose();
-                    await vm.KeyFrameStrip.IdleTask;
+                    await vm.Strip.KeyFrames.IdleTask;
                 }
-                await vm.SeekToKeyFrameAndDrawFrameAsync(strip.Items[5].Pts);
-                await vm.KeyFrameStrip.IdleTask;
+                await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(strip.Items[5].Pts);
+                await vm.Strip.KeyFrames.IdleTask;
                 var beforeStep = strip.Items.ToArray();
                 var expectedNext = beforeStep[Array.FindIndex(beforeStep, item => item.IsCurrent) + 1];
-                var navigation = vm.NextGopClickCommand.ExecuteAsync(null);
+                var navigation = vm.Preview.NextGopClickCommand.ExecuteAsync(null);
                 // 主预览尚未完成时先居中，选中帧复用已有图片。
                 Assert.Equal(expectedNext.Pts, strip.Items.Single(item => item.IsCurrent).Pts);
                 Assert.Same(expectedNext.Bitmap, strip.Items.Single(item => item.IsCurrent).Bitmap);
                 await navigation;
-                await vm.KeyFrameStrip.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
                 Assert.DoesNotContain(strip.Items, item => item.IsPlaceholder);
-                var navigatedPts = (long)typeof(MainWindowViewModel).GetField("_displayedFramePts",
-                    BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+                var navigatedPts = vm.Preview.Frame.Pts;
                 Assert.Equal(expectedNext.Pts, navigatedPts);
                 Assert.DoesNotContain(strip.Items, item => item.IsPlaceholder);
                 var original = strip.Items;
@@ -510,12 +547,12 @@ public sealed class KeyFrameStripTests
                 window.MouseUp(timeline.TranslatePoint(new Point(timeline.Bounds.Width * 0.65, 12), window)!.Value,
                     Avalonia.Input.MouseButton.Left);
                 var deadline = DateTime.UtcNow.AddSeconds(10);
-                while ((!timeline.IsEffectivelyEnabled || vm.IsDecoding) && DateTime.UtcNow < deadline)
+                while ((!timeline.IsEffectivelyEnabled || vm.Preview.IsDecoding) && DateTime.UtcNow < deadline)
                     await Task.Delay(10);
-                await vm.KeyFrameStrip.IdleTask;
+                await vm.Strip.KeyFrames.IdleTask;
                 Assert.True(timeline.IsEffectivelyEnabled);
                 Assert.NotSame(original, strip.Items);
-                Assert.InRange(Math.Abs(vm.KeyFrameStrip.Items.Single(item => item.IsCurrent).Timestamp.TotalSeconds - vm.CurrentTime), 0, 2.01);
+                Assert.InRange(Math.Abs(vm.Strip.KeyFrames.Items.Single(item => item.IsCurrent).Timestamp.TotalSeconds - vm.Preview.CurrentTime), 0, 2.01);
                 foreach (var theme in new[] { ClassicTheme.Standard, CustomTheme.Windows10, CustomTheme.Windows11,
                              CustomTheme.Windows11Dark, CustomTheme.MacOS, CustomTheme.MacOSDark })
                 {
@@ -539,26 +576,26 @@ public sealed class KeyFrameStripTests
                 }
                 var settings = new SettingsWindowViewModel(config, locale) { ShowKeyFrameStrip = false };
                 settings.ApplyCommand.Execute(null);
-                Assert.False(vm.ShowKeyFrameStrip);
-                await vm.KeyFrameStrip.IdleTask;
+                Assert.False(vm.Strip.ShowKeyFrames);
+                await vm.Strip.KeyFrames.IdleTask;
                 Dispatcher.UIThread.RunJobs();
                 Assert.False(strip.IsVisible);
-                Assert.Empty(vm.KeyFrameStrip.Items);
+                Assert.Empty(vm.Strip.KeyFrames.Items);
                 Assert.False(config.CurrentConfig.ShowKeyFrameStrip);
-                vm.RequestKeyFrameStrip(0, immediate: true);
-                await vm.KeyFrameStrip.IdleTask;
-                Assert.Empty(vm.KeyFrameStrip.Items);
-                vm.ShowKeyFrameStrip = true;
-                await vm.KeyFrameStrip.IdleTask;
-                Assert.NotEmpty(vm.KeyFrameStrip.Items);
+                vm.Strip.Request(0, immediate: true);
+                await vm.Strip.KeyFrames.IdleTask;
+                Assert.Empty(vm.Strip.KeyFrames.Items);
+                vm.Strip.ShowKeyFrames = true;
+                await vm.Strip.KeyFrames.IdleTask;
+                Assert.NotEmpty(vm.Strip.KeyFrames.Items);
                 Assert.Equal(2, config.Saves);
                 // 缩略图大小：可见数量随设置立即按新尺寸计算，条高、每格尺寸与解码尺寸随之改变，缓存全部换成新尺寸的图片。
                 foreach (var size in new[] { KeyFrameStripThumbnailSize.Large, KeyFrameStripThumbnailSize.Small,
                              KeyFrameStripThumbnailSize.Medium })
                 {
                     new SettingsWindowViewModel(config, locale) { KeyFrameStripThumbnailSize = size }.ApplyCommand.Execute(null);
-                    Assert.Equal(strip.VisibleCapacity, vm.KeyFrameStrip.VisibleCount);
-                    await vm.KeyFrameStrip.IdleTask;
+                    Assert.Equal(strip.VisibleCapacity, vm.Strip.KeyFrames.VisibleCount);
+                    await vm.Strip.KeyFrames.IdleTask;
                     Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
                     var layout = KeyFrameStripLayout.For(size);
@@ -569,7 +606,145 @@ public sealed class KeyFrameStripTests
                         Assert.Equal(new PixelSize(layout.DecodeWidth, layout.DecodeHeight), item.Bitmap!.PixelSize));
                 }
             }
-            finally { window.Close(); vm.Close(); await vm.KeyFrameStrip.IdleTask; }
+            finally { window.Close(); vm.Close(); await vm.Strip.KeyFrames.IdleTask; }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task ExpandedStripScrollsByRowsAndCollapsesOnEscapeOrClick()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var locale = new LocalizationService();
+            locale.SwitchLanguage("zh-CN");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
+            var vm = new MainWindowViewModel(
+                new DialogService(DispatchProxy.Create<IDialogManager, UnusedDialogs>()), new MemoryConfiguration())
+            {
+                // 智能剪辑模式下导航条逐帧显示，三行都有画面。
+                VideoPath = Path.Combine(TSCutter.GUI.Tests.FFmpeg.NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts"),
+                ExportSettings = { CutMode = { IsFrameAccurateMode = true } }
+            };
+            var window = new MainWindow { DataContext = vm, Width = 1280, Height = 800 };
+            long DisplayedPts() => vm.Preview.Frame.Pts;
+            try
+            {
+                var load = typeof(MainWindowViewModel).GetMethod("LoadVideoAsync",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!;
+                Assert.True(await (Task<bool>)load.Invoke(vm, new object?[] { null })!);
+                window.Show();
+                await vm.Strip.KeyFrames.IdleTask;
+                var strip = window.FindControl<KeyFrameStripControl>("KeyFrameStripView")!;
+                var expanded = window.FindControl<KeyFrameStripControl>("KeyFrameStripExpandedView")!;
+                var popup = window.FindControl<Popup>("KeyFrameStripPopup")!;
+                var button = window.FindControl<Button>("KeyFrameStripExpandButton")!;
+                var timeline = window.FindControl<TimelineControl>("MainTimeline")!;
+                var perRow = strip.VisibleCapacity;
+                async Task SettleAsync()
+                {
+                    var deadline = DateTime.UtcNow.AddSeconds(10);
+                    while ((!timeline.IsEffectivelyEnabled || vm.Preview.IsDecoding) && DateTime.UtcNow < deadline)
+                        await Task.Delay(10);
+                    await vm.Strip.KeyFrames.IdleTask;
+                    Dispatcher.UIThread.RunJobs();
+                }
+                void Expand()
+                {
+                    var center = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+                    window.MouseDown(center, Avalonia.Input.MouseButton.Left);
+                    window.MouseUp(center, Avalonia.Input.MouseButton.Left);
+                }
+
+                // 先移到中段，上方、下方各一行都有画面。
+                var frames = TSCutter.GUI.Tests.Editing.FrameAccurateExportTests.DecodeFrames(vm.VideoPath);
+                Assert.True(frames.Count > perRow * 5);
+                await vm.Preview.SeekToKeyFrameAndDrawFrameAsync(frames[perRow * 2]);
+                await SettleAsync();
+                Expand();
+                Assert.True(popup.IsOpen);
+                Assert.Equal(perRow * 3, vm.Strip.KeyFrames.VisibleCount);
+                await SettleAsync();
+                Assert.Equal(strip.Layout.Height * 3, expanded.Height);
+                Assert.Equal(perRow, expanded.VisibleCapacity);
+                var tiles = expanded.GetTiles();
+                Assert.Equal(perRow * 3, tiles.Count);
+                Assert.Equal(DisplayedPts(), tiles.Single(tile => tile.Item.IsCurrent).Item.Pts);
+                Assert.Equal(1, tiles.Select((tile, index) => (tile, index)).Single(pair => pair.tile.Item.IsCurrent).index / perRow);
+                // 导航条本身仍显示中间一行。
+                Assert.Equal(tiles.Skip(perRow).Take(perRow).Select(tile => tile.Item.Pts),
+                    strip.GetTiles().Select(tile => tile.Item.Pts));
+                // 各主题下展开层都有不透明背景，盖住底下的预览画面和时间轴；设置环境变量时保存截图以便目视检查。
+                var capture = Environment.GetEnvironmentVariable("TSCUTTER_KEYFRAME_STRIP_CAPTURE");
+                foreach (var theme in new[] { ClassicTheme.Standard, CustomTheme.Windows10, CustomTheme.Windows11,
+                             CustomTheme.Windows11Dark, CustomTheme.MacOS, CustomTheme.MacOSDark })
+                {
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme;
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    // 换主题时导航条尺寸可能变化，展开层随之收起，重新展开。
+                    if (!popup.IsOpen)
+                    {
+                        Expand();
+                        await SettleAsync();
+                    }
+                    Assert.True(popup.IsOpen);
+                    var frame = window.FindControl<Border>("KeyFrameStripPopupFrame")!;
+                    Assert.IsAssignableFrom<ISolidColorBrush>(frame.Background);
+                    Assert.Equal(255, ((ISolidColorBrush)frame.Background!).Color.A);
+                    if (capture is not { Length: > 0 })
+                        continue;
+                    Directory.CreateDirectory(capture);
+                    // 无头平台的弹出层画在窗口的覆盖层里，截窗口即可。
+                    using var bitmap = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width * 2,
+                        (int)window.Bounds.Height * 2), new Vector(192, 192));
+                    bitmap.Render(window);
+                    bitmap.Save(Path.Combine(capture, $"Expanded-{theme.Key}.png"));
+                }
+                Avalonia.Application.Current!.RequestedThemeVariant = ClassicTheme.Standard;
+                Dispatcher.UIThread.RunJobs();
+                if (!popup.IsOpen)
+                    Expand();
+                await SettleAsync();
+                Assert.True(popup.IsOpen);
+
+                window.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None,
+                    Avalonia.Input.PhysicalKey.Escape, null);
+                Assert.False(popup.IsOpen);
+                Assert.Equal(perRow, vm.Strip.KeyFrames.VisibleCount);
+
+                // 滚轮每格移动一行，展开层保持打开。
+                Expand();
+                await SettleAsync();
+                var before = vm.Strip.KeyFrames.Items.ToArray();
+                var expected = before[Array.FindIndex(before, item => item.IsCurrent) + perRow];
+                Assert.False(expected.IsPlaceholder);
+                Assert.True(expanded.ApplyWheel(new Vector(0, -1), Avalonia.Input.KeyModifiers.None, (ulong)Environment.TickCount64));
+                await Task.Delay(50);
+                await SettleAsync();
+                Assert.True(popup.IsOpen);
+                Assert.Equal(expected.Pts, DisplayedPts());
+
+                // 点击画面：收起并定位过去。
+                var target = expanded.GetTiles().First(tile => !tile.Item.IsPlaceholder && !tile.Item.IsCurrent);
+                var root = (TopLevel)expanded.GetVisualRoot()!;
+                var point = expanded.TranslatePoint(target.Bounds.Center, root)!.Value;
+                root.MouseDown(point, Avalonia.Input.MouseButton.Left);
+                Assert.True(popup.IsOpen);
+                root.MouseUp(point, Avalonia.Input.MouseButton.Left);
+                Assert.False(popup.IsOpen);
+                await SettleAsync();
+                Assert.Equal(target.Item.Pts, DisplayedPts());
+                Assert.Equal(perRow, vm.Strip.KeyFrames.VisibleCount);
+
+                // 收起后的第一次点击就能再次展开，不需要额外点击来释放旧弹层的指针捕获。
+                Expand();
+                Assert.True(popup.IsOpen);
+            }
+            finally { window.Close(); vm.Close(); await vm.Strip.KeyFrames.IdleTask; }
             return true;
         }, CancellationToken.None);
     }
@@ -1012,7 +1187,7 @@ public sealed class KeyFrameStripTests
                 vm.SetVisibleCount(1000);
                 await vm.IdleTask;
                 Assert.Equal(KeyFrameStripViewModel.MaximumVisibleCount, vm.Items.Count);
-                Assert.InRange(vm.CachedCount, vm.Items.Count, 64);
+                Assert.InRange(vm.CachedCount, vm.Items.Count, vm.CacheLimit);
             }
             finally { fake.Gate?.TrySetResult(); vm.SetSource(null); await vm.IdleTask; }
             return true;

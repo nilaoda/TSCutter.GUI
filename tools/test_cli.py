@@ -1337,6 +1337,8 @@ class CLITests(unittest.TestCase):
 
         streams = "codec_type,codec_name,channels:stream_disposition=default,forced:stream_tags=language"
         # 单段复制、按节目导出、多段合并与工程时间线导出各用一种 TS 写出器；参考结果是先剪成 TS 再整文件封装。
+        # 关键帧剪辑的多段合并直接封装时，后一段提前接上，画面不留空档，与前一段重叠的声音不写出。
+        joined = {"merge", "project", "merged-kept"}
         for name, args, container, kept in (
                 ("copy", ("cut", CHANNEL_MERGE, "--range", "1:3", "--exclude-pid", "0x102"), "mkv", 3),
                 ("program", ("cut", CHANNEL_MERGE, "--range", "1:3", "--exclude-pid", "0x102", "--program", "1"), "mp4", 3),
@@ -1367,7 +1369,21 @@ class CLITests(unittest.TestCase):
                 self.run_cli(0, *args, "-o", f"{name}.{container}", *runtime)
                 expected = packets(f"{name}-reference.{container}")
                 self.assertEqual(set(range(kept)), {packet["stream_index"] for packet in expected})
-                self.assertEqual(expected, packets(f"{name}.{container}"))
+                actual = packets(f"{name}.{container}")
+                if name in joined:
+                    for index in range(kept):
+                        reference, written = ([packet for packet in source if packet["stream_index"] == index]
+                                              for source in (expected, actual))
+                        if index == 0:
+                            self.assertEqual([packet["data_hash"] for packet in reference], [packet["data_hash"] for packet in written])
+                            times = sorted(packet["pts"] for packet in written)
+                            self.assertEqual(1, len({later - earlier for earlier, later in zip(times, times[1:])}))
+                        else:
+                            remaining = iter(packet["data_hash"] for packet in reference)
+                            self.assertTrue(all(packet["data_hash"] in remaining for packet in written))
+                            self.assertTrue(len(reference) - 6 <= len(written) <= len(reference))
+                else:
+                    self.assertEqual(expected, actual)
                 self.assertEqual(self.probe_stream_entries(f"{name}-reference.{container}", streams),
                                  self.probe_stream_entries(f"{name}.{container}", streams))
         self.assertEqual([], list(self.directory.glob(".tscutter-*")))
@@ -1375,14 +1391,14 @@ class CLITests(unittest.TestCase):
     @unittest.skipUnless(AV3A_TS_SAMPLE and FFMPEG_RUNTIME and FRAME_NUMBERED.exists() and
                          shutil.which("ffmpeg") and shutil.which("ffprobe"),
                          "needs TSCUTTER_AV3A_TS_SAMPLE, a compatible FFmpeg runtime, ffmpeg, ffprobe and h264.ts")
-    def test_cut_replays_av3a_when_unrelated_packets_exhaust_the_prefix(self):
+    def test_cut_finds_av3a_configuration_after_unrelated_packets_exhaust_the_prefix(self):
         runtime = ("--ffmpeg-root", FFMPEG_RUNTIME, "--format", "json")
         listing = self.run_cli(0, "remux", "-i", AV3A_TS_SAMPLE, *runtime).stdout
         stream = next((track for track in fields(listing)["sources"][0]["tracks"] if track["codec"] == "AV3A"), None)
         self.assertIsNotNone(stream)
         track = stream["stream_index"]
         self.ffmpeg("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "110", "-c:a", "aac", "lead.m4a")
-        # 末尾另加一条同为 AAC 的音轨，供排除后重放时检查；AV3A 仍是第三条流。
+        # 末尾另加一条同为 AAC 的音轨，供排除后检查；AV3A 仍是第三条流。
         self.ffmpeg("-f", "lavfi", "-i", "sine=f=440:r=48000", "-t", "110", "-c:a", "aac", "extra.m4a")
         self.run_cli(0, "remux", "-i", FRAME_NUMBERED, "-i", "lead.m4a", "-i", AV3A_TS_SAMPLE, "-i", "extra.m4a",
                      "--track", "0:0", "--track", "1:0", "--track", f"2:{track}", "--track", "3:0",
@@ -1428,7 +1444,7 @@ class CLITests(unittest.TestCase):
         baselines = {False: packets("reference-all.mp4"), True: packets("reference.mp4")}
         expected_configuration = configuration("reference.mp4")
         self.assertEqual(expected_configuration, configuration("reference-all.mp4"))
-        # 排除的 AAC 不参与预读，未排除的 AAC 仍先耗尽预算，排除前后都走重放。
+        # 排除的 AAC 不参与预读，未排除的 AAC 仍先耗尽预算，排除前后都要从另一份剪辑流中寻找配置。
         first_av3a = next(index for index, packet in enumerate(baselines[True]) if packet["stream_index"] == 2)
         self.assertGreater(first_av3a, 4096)
         for excluded in (False, True):
@@ -1444,39 +1460,41 @@ class CLITests(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG_RUNTIME and CHANNEL_MERGE.exists() and shutil.which("ffmpeg") and shutil.which("ffprobe"),
                          "needs TSCUTTER_FFMPEG_ROOT, ffmpeg, ffprobe and channel-merge.ts")
-    def test_cut_publishes_flac_next_to_the_final_output(self):
-        for name, mode, label, flags in (
-                ("clip.mkv", "json", "output-flac", []),
-                ("direct.ts", "text", "FLAC output", []),
-                ("exact.mp4", "json", "output-flac", ["--frame-accurate", "--merge-output", "flac"])):
+    def test_cut_keeps_flac_in_mkv_and_mp4_and_publishes_it_next_to_ts(self):
+        for name, mode, flags in (
+                ("clip.mkv", "json", []),
+                ("direct.ts", "text", []),
+                ("exact.ts", "json", ["--frame-accurate", "--merge-output", "flac"]),
+                ("exact.mp4", "json", ["--frame-accurate", "--merge-output", "flac"])):
             with self.subTest(name=name):
                 output = self.directory / name
-                side_files = [output.with_suffix(".51.flac")]
-                if flags:
-                    side_files.append(output.with_suffix(".51-2.flac"))
+                count = 2 if flags else 1
+                side_files = [output.with_suffix(suffix) for suffix in (".51.flac", ".51-2.flac")[:count]] if output.suffix == ".ts" else []
                 result = self.run_cli(0, "cut", CHANNEL_MERGE, "-o", output, "--range", "1:3", "--merge-stereo", "auto",
                                       "--merge-output", "flac", *flags, "--ffmpeg-root", FFMPEG_RUNTIME,
                                       "--format", mode, "--lang", "en-US")
                 if mode == "json":
                     self.assertEqual([str(path) for path in side_files], fields(result.stdout)["output_flac"])
                 else:
-                    self.assertEqual([f"{label}: {path}" for path in side_files],
-                                     [line for line in result.stdout.splitlines() if line.startswith(f"{label}: ")])
-                self.assertEqual({("h264", "video")}, {(s["codec_name"], s["codec_type"]) for s in self.probe_stream_entries(output)})
+                    self.assertEqual([f"FLAC output: {path}" for path in side_files],
+                                     [line for line in result.stdout.splitlines() if line.startswith("FLAC output: ")])
+                self.assertEqual(["h264"] + ([] if side_files else ["flac"] * count),
+                                 [s["codec_name"] for s in self.probe_stream_entries(output)])
+                self.ffmpeg("-xerror", "-i", output, "-f", "null", "-")
                 for path in side_files:
                     [audio] = self.probe_stream_entries(path)
                     self.assertEqual(("flac", 6), (audio["codec_name"], audio["channels"]))
                     self.ffmpeg("-xerror", "-i", path, "-f", "null", "-")
         occupied = self.directory / "occupied.51-2.flac"
         occupied.write_bytes(b"theirs")
-        result = self.run_cli(2, "cut", CHANNEL_MERGE, "-o", "occupied.mkv", "--range", "1:3", "--merge-stereo", "auto",
+        result = self.run_cli(2, "cut", CHANNEL_MERGE, "-o", "occupied.ts", "--range", "1:3", "--merge-stereo", "auto",
                               "--merge-output", "flac", "--merge-output", "flac", "--ffmpeg-root", FFMPEG_RUNTIME,
                               "--lang", "en-US")
         self.assertIn(f"The output already exists (add --overwrite to replace it): {occupied}", result.stderr)
         self.assertEqual(b"theirs", occupied.read_bytes())
         self.assertEqual([], list(self.directory.glob(".tscutter-cut-*")))
         files = {path.name for path in self.directory.iterdir()}
-        self.assertEqual({"clip.mkv", "clip.51.flac", "direct.ts", "direct.51.flac", "exact.mp4", "exact.51.flac",
+        self.assertEqual({"clip.mkv", "direct.ts", "direct.51.flac", "exact.mp4", "exact.ts", "exact.51.flac",
                           "exact.51-2.flac", occupied.name}, files)
 
     @unittest.skipUnless(FFMPEG_RUNTIME and CHANNEL_MERGE.exists() and shutil.which("ffprobe"),
@@ -1661,13 +1679,10 @@ class CLITests(unittest.TestCase):
                 self.assertIn("s302m", codecs)
 
                 flac_output = self.directory / f"dolby-flac-{number}.mkv"
-                side_files = [flac_output.with_suffix(f".P{group}.flac") for group in range(1, len(groups) + 1)]
                 result = self.run_cli(0, "cut", source, "-o", flac_output, "--points", points, "--dolby-e-output",
                                       f"{hex(dolby_e[0])}=flac", *runtime, "--format", "json").stdout
-                self.assertEqual([str(path) for path in side_files], fields(result)["output_flac"])
-                for path in side_files:
-                    [stream] = self.probe_stream_entries(path)
-                    self.assertEqual("flac", stream["codec_name"])
+                self.assertEqual([], fields(result)["output_flac"])
+                self.assertEqual(len(groups), [s["codec_name"] for s in self.probe_stream_entries(flac_output)].count("flac"))
 
                 pcm_output = self.directory / f"dolby-pcm-{number}.ts"
                 self.run_cli(0, "cut", source, "-o", pcm_output, "--points", points, "--dolby-e-output",

@@ -15,6 +15,16 @@ internal sealed unsafe class DolbyVisionMetadata
     internal int BitDepth { get; init; }
     internal float PeakNits { get; init; }
 
+    internal static bool IsProfile8Rpu(AVFrameSideData* side)
+    {
+        if (side == null || side->data == null || side->size < (ulong)(3 * sizeof(nuint)))
+            return false;
+        var header = ReadPart<NativeHeader>(side, *(nuint*)side->data);
+        return header->Type == 2 && header->Format == 18 && header->Profile == 1 &&
+            header->FullRange == 0 && header->BitDepth == 10 && header->DisableResidual == 1 &&
+            header->ElSpatialResampling == 0;
+    }
+
     internal static DolbyVisionMetadata? Read(AVFrame* frame)
     {
         var side = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);

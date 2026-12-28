@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Muxing;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Editing;
@@ -46,14 +47,29 @@ internal sealed unsafe partial class FrameAccurateExportService
     private readonly List<FrameAccurateSegmentReport> reports = [];
     internal IReadOnlyList<FrameAccurateSegmentReport> Reports => reports;
 
+    /// <summary>片段开始前回看字幕较慢时的提示，见 <see cref="SubtitleLookbackNotice"/>。</summary>
+    public IProgress<bool>? SubtitleLookback { get; init; }
+    /// <summary>参数为来源轨道的编号（TS 为 PID）：是否补写该 DVB 字幕轨在片段起点的画面；为 null 时都补写。成品不含字幕时不必回看。</summary>
+    public Func<int, bool>? RestoresDvbSubtitle { get; init; }
+
+    /// <summary>
+    /// 按传输包写出、且节目表在起点之后较远才出现时，把切点附近找到的完整节目表补在开头；找不到时照常写出。
+    /// </summary>
+    public bool SupplementsLateTables { get; init; }
+
     /// <param name="transport">
     /// 只用于 TS/M2TS 输出：顺序写入这个流（例如直接送往封装器），不创建也不发布 <see cref="FrameAccurateExportRequest.OutputPath"/>；
     /// 流由调用方关闭。为 null 时写出到输出文件。
     /// </param>
+    /// <param name="segmentStarting">
+    /// 在写入每个片段之前调用，参数为片段首个画面在源文件中的 PTS 与时间戳的校正量（90 kHz）；只用于 TS 来源。
+    /// </param>
     public Task<ExportModifiers> ExportAsync(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress = null,
         CancellationToken cancellationToken = default, ExportTsCheckSession? checkSession = null,
-        TsProgramTableRecovery? preparedTables = null, bool currentProgramOnly = false, Stream? transport = null) =>
-        Task.Run(() => Export(request, progress, cancellationToken, checkSession, preparedTables, currentProgramOnly, transport),
+        TsProgramTableRecovery? preparedTables = null, bool currentProgramOnly = false, Stream? transport = null,
+        Action<long, long>? segmentStarting = null) =>
+        Task.Run(() => Export(request, progress, cancellationToken, checkSession, preparedTables, currentProgramOnly, transport,
+                segmentStarting),
             cancellationToken);
 
     /// <summary>只读取切点窗口的视频包时间戳，不验证衔接点、不创建编码器或输出文件。</summary>
@@ -74,6 +90,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 input.LoadStreamInfo();
                 AVFormatContext* raw = input;
                 var index = first.Settings.VideoIndex;
+                // MP4、MKV 等来源写入 TS 时重新生成节目表与时间戳，不需要这两项检查。
+                if (input.InputFormat?.Name != "mpegts" && RemuxExportService.IsSupportedInput(input.InputFormat?.Name))
+                    return new FrameAccurateExportPreparation(false);
                 if (input.InputFormat?.Name != "mpegts" || index < 0 || index >= raw->nb_streams ||
                     raw->streams[index]->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO)
                     throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
@@ -82,6 +101,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 List<VideoPacket>? scanned = null;
                 var reachedEof = false;
                 var positions = new Dictionary<long, long>();
+                long? decodeStart = null;
                 var targets = request.Segments.SelectMany(segment => segment.EndPts is { } end
                     ? new[] { segment.StartPts, end } : new[] { segment.StartPts }).Distinct().Order().ToList();
                 var targetSet = inspectProgramTables ? targets.ToHashSet() : [];
@@ -104,6 +124,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                         foreach (var packet in packets)
                             if (packet.Position >= 0 && targetSet.Contains(packet.Pts))
                                 positions.TryAdd(packet.Pts, packet.Position);
+                    if (target == first.StartPts)
+                        decodeStart = DecodeStartPosition(packets, target);
                     scanned = packets;
                     reachedEof = eof;
                 }
@@ -129,6 +151,11 @@ internal sealed unsafe partial class FrameAccurateExportService
                 }).ToArray();
                 if (TsExportProgramTableProbe.HasTables(source, ranges, layout, token))
                     return new FrameAccurateExportPreparation(false);
+                // 写出时从解码起点之前开始读，切点之前读到的节目表会写在开头。
+                if (decodeStart is { } position && layout.AlignPosition(position) is var from && from < ranges[0].Start &&
+                    TsExportProgramTableProbe.HasTables(source, [ranges[0] with { Start = from }, .. ranges[1..]], layout, token,
+                        (int)Math.Min(int.MaxValue, ranges[0].Start - from + TsExportProgramTableProbe.MaximumProbeBytes)))
+                    return new FrameAccurateExportPreparation(false);
                 var program = FindProgram(raw, index, request.NativeProgramId);
                 return new FrameAccurateExportPreparation(false, ranges[0].Start, program == null ? null : program->id);
             }
@@ -139,11 +166,23 @@ internal sealed unsafe partial class FrameAccurateExportService
         }, token);
     }
 
+    /// <summary>
+    /// 切点之前最近一个可以开始解码的画面，返回它前一个画面的位置（已是第一个时为它自身）；没有时返回 null。
+    /// 导出 TS 时提前 1 秒定位，前一个画面以及它与关键帧之间的节目表都会读到。
+    /// </summary>
+    private static long? DecodeStartPosition(List<VideoPacket> packets, long start)
+    {
+        for (var index = packets.FindIndex(packet => packet.Pts == start); index >= 0; index--)
+            if (packets[index] is { RandomAccess: true, Position: >= 0 } packet && (!packet.Open || packet.Pts <= start))
+                return index > 0 && packets[index - 1].Position >= 0 ? packets[index - 1].Position : packet.Position;
+        return null;
+    }
+
     /// <summary>导出前和界面启用模式时调用；只读取已探测的流参数，不扫描文件。</summary>
     internal static FrameAccurateSupport CheckSupport(FormatContext input, int videoIndex, IEnumerable<int> streamIndices,
         string container)
     {
-        if (container is not ("ts" or "m2ts" or "mp4" or "mkv" or "vob"))
+        if (container is not ("ts" or "m2ts" or "vob") && !RemuxContainers.IsValid(container))
             return FrameAccurateSupport.Container;
         AVFormatContext* raw = input;
         if (videoIndex < 0 || videoIndex >= raw->nb_streams)
@@ -160,8 +199,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         var vp9 = parameters->codec_id == AVCodecID.AV_CODEC_ID_VP9;
         // HEVC 支持 Main/Main 10 和下述 RExt；H.264 仅 Baseline/Main/High/High 4:2:2（不含 Intra 档次）；MPEG-2 仅 Main/Simple（4:2:0）与 4:2:2 档次。
         // AV1 仅 Main 档次（8/10 位 4:2:0）；VP9 仅 Profile 0（8 位 4:2:0）与 Profile 2（10 位 4:2:0）。
-        // 两者都只在 MP4/MKV 中（每个样本一个画面）。
-        if ((av1 || vp9) && container is not ("mp4" or "mkv"))
+        // 两者都只在 MP4/MKV 及同类容器中（每个样本一个画面）。
+        if ((av1 || vp9) && !RemuxContainers.IsValid(container))
             return FrameAccurateSupport.Container;
         // HEVC 另支持格式范围扩展（RExt，profile 4）中的 4:2:2 8/10 位，像素格式在下面检查。
         if (hevc ? parameters->profile is not (1 or 2 or 4)
@@ -174,7 +213,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         // 重编码画面由 x265 按每帧解码出的杜比元数据重新生成 RPU，8.1 的 HDR10 静态元数据另行写入；8.4 的颜色描述
         // （HLG 传输特性、BT.2020）沿用源流参数，源无母版显示元数据时不写。8.2（SDR 兼容）暂无样本验证，不放开。
         // TS/M2TS 由 TSCutter 按传输包写出，源 PMT 中的杜比描述符原样保留（多节目时随节目表重建一并保留），
-        // 重编码段的 RPU 在码流中；ffmpeg 的 TS 复用器不写杜比描述符，导出时若未按传输包写出则拒绝。
+        // 重编码段的 RPU 在码流中；其他来源写成 TS 时由 TransportStreamMuxer 按配置记录写入描述符。
+        // ffmpeg 的 TS 复用器不写杜比描述符，TS 来源未按传输包写出时拒绝。
         if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(parameters) is { } dovi &&
             (dovi is not ({ Profile: 5, Compatibility: 0 } or { Profile: 8, Compatibility: 1 or 4 }) ||
              !dovi.Rpu || !dovi.BaseLayer || dovi.EnhancementLayer || dovi.Compression != 0))
@@ -210,12 +250,13 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     internal static void Validate(FrameAccurateExportRequest request) => ValidateRequest(request);
 
-    private static bool ValidateRequest(FrameAccurateExportRequest request)
+    /// <param name="streaming">写入调用方的流时，输出路径是最终文件，扩展名可以与剪出的 TS 不同。</param>
+    private static bool ValidateRequest(FrameAccurateExportRequest request, bool streaming = false)
     {
         if (request.Segments is not { Count: > 0 and <= 256 } || string.IsNullOrWhiteSpace(request.OutputPath))
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
         var first = request.Segments[0];
-        if (!Path.GetExtension(request.OutputPath).Equals("." + first.Settings.Container, StringComparison.OrdinalIgnoreCase))
+        if (!streaming && RemuxContainers.OfFile(request.OutputPath) != first.Settings.Container)
             throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest, Path.GetExtension(request.OutputPath));
         var sources = new Dictionary<string, FrameAccurateExportSettings>(StringComparer.Ordinal);
         foreach (var segment in request.Segments)
@@ -246,9 +287,9 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     private ExportModifiers Export(FrameAccurateExportRequest request, IProgress<FrameAccurateExportProgress>? progress,
         CancellationToken token, ExportTsCheckSession? checkSession, TsProgramTableRecovery? preparedTables,
-        bool currentProgramOnly, Stream? transport)
+        bool currentProgramOnly, Stream? transport, Action<long, long>? segmentStarting = null)
     {
-        var joined = ValidateRequest(request);
+        var joined = ValidateRequest(request, streaming: transport is not null);
         token.ThrowIfCancellationRequested();
         var settings = request.Segments[0].Settings;
         var sourcePath = request.Segments[0].SourcePath;
@@ -258,10 +299,14 @@ internal sealed unsafe partial class FrameAccurateExportService
         var sourceLength = source?.Length ?? 0;
         var sourceModified = source?.LastWriteTimeUtc ?? default;
         var discSource = disc is null ? null : RemuxExportService.CaptureSource(sourcePath, disc);
+        if (disc is null)
+            SourceTimestampException.ThrowIfRestarted(sourcePath, token);
         var fileAccess = MediaFileAccessHost.Current;
         fileAccess.DemandOutput(request.OutputPath);
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!,
             $".tscutter-{Guid.NewGuid():N}.tmp");
+        // 只取数据流时不写出文件。
+        using var record = transport is null ? TemporaryOutputLog.Record(temporary) : null;
         var temporaryOwned = false;
         AVIOInterruptCB_callback interrupt = _ => token.IsCancellationRequested ? 1 : 0;
         AVFormatContext* output = null;
@@ -287,11 +332,19 @@ internal sealed unsafe partial class FrameAccurateExportService
             input.LoadStreamInfo();
             AVFormatContext* rawInput = input;
             var isTsInput = input.InputFormat?.Name == "mpegts";
-            if (disc is null && isTsInput != isTsOutput)
+            // TS 来源只在这里写出 TS；MP4、MKV 等来源可以写出 TS，由 TransportStreamMuxer 封装，不写 M2TS。
+            if (disc is null && (isTsInput ? !isTsOutput : settings.Container == "m2ts"))
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, settings.Container,
                     FrameAccurateSupport.Container);
             if (settings.StreamIndices.Any(index => index >= rawInput->nb_streams))
                 throw new FrameAccurateExportException(FrameAccurateExportError.InvalidRequest);
+            // 写出的数据流用于封装时，PGS 由封装方补写；这里按其他传输包处理，不解析。
+            if (transport is not null && disc is null)
+            {
+                settings = settings.Snapshot();
+                settings.StreamIndices.RemoveAll(index =>
+                    rawInput->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE);
+            }
             var support = CheckSupport(input, settings.VideoIndex, settings.StreamIndices, settings.Container);
             if (support != FrameAccurateSupport.Supported && !((request.NativeCopyOnly || request.Segments[0].EncodeVideoPatch) && support == FrameAccurateSupport.Encoder))
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, support.ToString(), support);
@@ -358,9 +411,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 prepared = plans.Select(plan => new PreparedSpliceSegment(context, plan, settings, streamEnd)).ToArray();
             }
             var hevc = (context.PatchTarget ?? context).Hevc;
-            var packetLayout = isTsOutput && disc is null ? TsPacketLayout.Detect(sourcePath, token) : default;
+            var packetLayout = isTsOutput && isTsInput && disc is null ? TsPacketLayout.Detect(sourcePath, token) : default;
             // 修正 DTS 时由复用器重建 PCR 与 PES（包括补写缺失的 DTS），不再复用原传输包；光盘没有可逐包复制的源文件。
-            var native = disc is null && isTsOutput && context.DtsCorrection == 0 &&
+            var native = disc is null && isTsOutput && isTsInput && context.DtsCorrection == 0 &&
                          FrameAccurateTsOutput.CanUse(packetLayout, settings.Container);
             if (nativeOnly && !native)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, "native transport output",
@@ -388,24 +441,28 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (nativeOnly)
                 output = FF.avformat_alloc_context();
             else
-                FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null, settings.Container switch
-                {
-                    "mp4" => "mp4", "mkv" => "matroska", "vob" => "vob", _ => "mpegts"
-                }, temporary));
+                FFmpegException.Check(FF.avformat_alloc_output_context2(&output, null,
+                    isTsOutput ? "mpegts" : RemuxExportService.FormatName(settings.Container), temporary));
             if (output == null)
                 throw new OutOfMemoryException();
             output->interrupt_callback = new AVIOInterruptCB { callback = interrupt };
             output->avoid_negative_ts = isTsOutput ? 1 : 0;
-            var map = CreateStreams(output, input, settings, context, nativeOnly);
+            var map = CreateStreams(output, input, settings, request.AudioLanguages, context, nativeOnly);
+            if (!isTsOutput && video->start_time != FF.AV_NOPTS_VALUE)
+                RemuxExportService.ShiftTimecode(output->streams[map.VideoOutput],
+                    (prepared[0].Plan.StartPts - video->start_time) * video->time_base.num / (double)video->time_base.den);
             var maps = new Dictionary<SpliceContext, StreamMap> { [context] = map };
             if (joined)
             {
-                if (settings.Container == "mp4")
+                // 全部来源都适合毫秒刻度时沿用毫秒，见 RemuxExportService.KeepMillisecondTimescale。
+                if (settings.Container == "mp4" && !prepared.All(item => RemuxExportService.SuitsMilliseconds(item.Context.Video)))
                     output->streams[map.VideoOutput]->time_base = JoinedVideoTimeBase;
                 foreach (var item in prepared.DistinctBy(item => item.Context).Skip(1))
                     maps.Add(item.Context, CreateJoinedMap(item, settings, map));
             }
-            if (isTsOutput && !native && FrameAccurateVideoEncoder.DolbyVisionConfiguration(video->codecpar) != null)
+            // 其他来源写成 TS 由 TSCutter 封装，见 TransportStreamMuxer。
+            var packagesTs = settings.Container == "ts" && !isTsInput && disc is null;
+            if (isTsOutput && !native && !packagesTs && FrameAccurateVideoEncoder.DolbyVisionConfiguration(video->codecpar) != null)
                 throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported, settings.Container,
                     FrameAccurateSupport.DolbyVisionContainer);
             IReadOnlyList<(int Pid, byte[] Data)>? initialTables = null;
@@ -436,7 +493,10 @@ internal sealed unsafe partial class FrameAccurateExportService
                 var program = FindProgram(rawInput, settings.VideoIndex, request.NativeProgramId);
                 if (request.NativeProgramId is not null && program == null)
                     throw new TsClipMergeException(TsClipMergeErrorCode.ProgramTablesUnavailable);
-                var tables = new List<int> { 0, 0x11 };
+                var tables = new List<int> { 0 };
+                // 不按 DVB 分配 PID 的录像会把 SDT 的 PID 用于音视频。
+                if (!UsesStreamId(rawInput, SdtPid))
+                    tables.Add(SdtPid);
                 if (program != null)
                     tables.Add(program->pmt_pid);
                 // 多节目：只输出预览视频所在节目，节目表按该节目重建（与关键帧剪辑的按节目导出相同）。
@@ -454,7 +514,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                         MediaPids(rawInput, settings.StreamIndices), tables, hevc,
                         (request.VideoTarget?.Codec ?? video->codecpar->codec_id) == AVCodecID.AV_CODEC_ID_H264,
                         checkSession, filter, initialTables,
-                        recoveredCatalog is not null, token, transport, nativeOnly && program != null ? program->pcr_pid : null);
+                        recoveredCatalog is not null, token, transport, nativeOnly && program != null ? program->pcr_pid : null,
+                        AudioPids(rawInput), SupplementsLateTables);
                     temporaryOwned = transport is null;
                 }
                 catch
@@ -495,7 +556,17 @@ internal sealed unsafe partial class FrameAccurateExportService
                     temporaryOwned = true;
                 FFmpegException.Check(FF.avio_open2(&output->pb, temporary, 2, &output->interrupt_callback, null));
             }
-            if (!nativeOnly)
+            TransportStreamMuxer? muxer = null;
+            if (packagesTs)
+            {
+                RemuxExportService.LimitServiceName(&output->metadata);
+                try { muxer = new TransportStreamMuxer(output); }
+                catch (InvalidDataException exception)
+                {
+                    throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, exception.Message);
+                }
+            }
+            else if (!nativeOnly)
             {
                 WriteOutputHeader(output, rawInput, settings, native, request.ExcludedSourcePids);
                 if (dynamicBuffer)
@@ -507,10 +578,12 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
 
             var discTimeline = disc is { Kind: DiscKind.BluRay } ? disc.CreateTimeline() : null;
-            var writer = new SpliceWriter(output, map, isTsOutput, context, joined, discTimeline)
+            var writer = new SpliceWriter(output, map, isTsOutput, context, joined, discTimeline, settings.Container)
             {
                 Ts = tsOutput,
-                KeepNativeAudio = request.KeepNativeAudio
+                Muxer = muxer,
+                KeepNativeAudio = request.KeepNativeAudio,
+                SegmentStarting = segmentStarting
             };
             spliceWriter = writer;
             var total = prepared.Sum(item => item.Plan.DurationSeconds(item.Context.Video->time_base, item.StreamEnd));
@@ -571,16 +644,25 @@ internal sealed unsafe partial class FrameAccurateExportService
                 tsOutput.Complete();
                 tsOutput.Dispose();
             }
-            else if (FF.av_write_trailer(output) is var trailer && trailer < 0)
-                FFmpegException.Check(trailer);
-            else if (avioWriter is not null)
-            {
-                avioWriter.Complete();
-                output->pb = null;
-            }
             else
             {
-                FFmpegException.Check(FF.avio_closep(&output->pb));
+                if (muxer is not null)
+                    muxer.Complete();
+                else
+                    FFmpegException.Check(FF.av_write_trailer(output));
+                var movLanguages = MovTrackLanguages.Collect(output, settings.Container);
+                if (avioWriter is not null)
+                {
+                    avioWriter.Complete();
+                    output->pb = null;
+                }
+                else
+                {
+                    FFmpegException.Check(FF.avio_closep(&output->pb));
+                    if (movLanguages.Count > 0)
+                        using (var written = fileAccess.OpenOutput(temporary, FileMode.Open, FileAccess.ReadWrite))
+                            MovTrackLanguages.Write(written, movLanguages);
+                }
             }
             // TS 源可能仍在录制追加；只要已读取部分仍在，就不视为来源变化。
             source?.Refresh();
@@ -599,7 +681,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             Report(100, FrameAccuratePhase.Finishing, encodedBefore, copiedBefore);
             return (configurationRecovered ? ExportModifiers.Av3aConfigurationRecovered : ExportModifiers.None) |
                    (writer.TimestampsCorrected ? ExportModifiers.TimestampsCorrected : ExportModifiers.None) |
-                   (native && preparedTables is not null
+                   (native && (preparedTables is not null || tsOutput!.TablesSupplemented)
                        ? currentProgramOnly ? ExportModifiers.ProgramOnly : ExportModifiers.TablesSupplemented
                        : ExportModifiers.None);
         }
@@ -651,9 +733,10 @@ internal sealed unsafe partial class FrameAccurateExportService
         AVDictionary* options = null;
         try
         {
-            if (settings.Container == "mp4")
+            if (RemuxContainers.IsMp4Family(settings.Container))
             {
                 FFmpegException.Check(FF.av_dict_set(&options, "use_editlist", "1", 0));
+                RemuxExportService.KeepMillisecondTimescale(output, &options);
                 // MOV 仅在 FF_COMPLIANCE_UNOFFICIAL 模式下写入 dvcC/dvvC。
                 if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(input->streams[settings.VideoIndex]->codecpar) != null)
                     output->strict_std_compliance = -1;
@@ -669,33 +752,42 @@ internal sealed unsafe partial class FrameAccurateExportService
                     // 避免延长解码缓冲时一并增加音频 PES 聚合。
                     FFmpegException.Check(FF.av_dict_set(&options, "pes_payload_size", "0", 0));
                 }
-                // 复用器的 m2ts 模式固定以 0x0100 作 PMT PID。按传输包写出时文件头被丢弃，192 字节包由
-                // TSCutter 写出，不用此模式；由复用器写出时，沿用 0x0100 的轨道改用源与输出都未占用、也不在排除列表中的 PID。
-                if (settings.Container == "m2ts" && !native)
-                {
-                    FFmpegException.Check(FF.av_dict_set(&options, "mpegts_m2ts_mode", "1", 0));
-                    MoveOffM2tsPmtPid(output, input, excludedSourcePids);
-                }
                 var program = FindProgram(input, settings.VideoIndex);
+                // 复用器的 PMT PID 不能小于 0x0020。
+                var pmtPid = program != null && program->pmt_pid is >= 0x20 and < 0x1FFF ? program->pmt_pid : DefaultPmtPid;
+                while (UsesStreamId(input, pmtPid))
+                    pmtPid++;
+                // 复用器的 m2ts 模式固定以 0x0100 作 PMT PID。按传输包写出时文件头被丢弃，192 字节包由
+                // TSCutter 写出，不用此模式；由复用器写出时，与节目表 PID 相同的轨道改用源与输出都未占用、也不在排除列表中的 PID。
+                if (!native)
+                {
+                    if (settings.Container == "m2ts")
+                    {
+                        FFmpegException.Check(FF.av_dict_set(&options, "mpegts_m2ts_mode", "1", 0));
+                        pmtPid = 0x0100;
+                    }
+                    MoveOffTablePids(output, input, excludedSourcePids, pmtPid);
+                }
+                FFmpegException.Check(FF.av_dict_set(&options, "mpegts_pmt_start_pid", pmtPid.ToString(), 0));
                 if (program != null)
                 {
                     FFmpegException.Check(FF.av_dict_set(&options, "mpegts_service_id", program->id.ToString(), 0));
-                    if (program->pmt_pid is > 0x0F and < 0x1FFF)
-                        FFmpegException.Check(FF.av_dict_set(&options, "mpegts_pmt_start_pid", program->pmt_pid.ToString(), 0));
                     FFmpegException.Check(FF.av_dict_copy(&output->metadata, program->metadata, 0));
                 }
+                RemuxExportService.LimitServiceName(&output->metadata);
             }
             // 复用器拒绝写文件头时（如音轨缺少采样率）说明失败步骤与原因。
             using var logs = new FFmpegLogCapture();
             var result = FF.avformat_write_header(output, &options);
             if (result < 0)
                 throw FFmpegException.FromErrorCode(result, WriteHeaderFailure(logs.Messages));
+            RemuxExportService.DropWrittenCreationTime(output, settings.Container);
         }
         finally { FF.av_dict_free(&options); }
     }
 
     private static bool RecoverAv3a(FormatContext input, FrameAccurateExportSettings settings, CancellationToken token) =>
-        settings.Container == "mp4" && Av3aConfiguration.Recover(input, settings.StreamIndices, token,
+        RemuxContainers.IsMp4Family(settings.Container) && Av3aConfiguration.Recover(input, settings.StreamIndices, token,
             static index => new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, $"#{index}: AV3A"));
 
     private static SpliceContext CreateSpliceContext(FormatContext input, AVStream* video)
@@ -870,7 +962,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             VideoBitstream.ReadPpsIds(context.EncodedParameterSets[1]).PpsId != context.ParameterSetId)
             throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream, "pps id");
         // HEVC MP4 把重编码参数集改号后与源参数集放在同一个 hvc1 样本描述中。
-        context.HevcMp4 = hevc && container == "mp4";
+        context.HevcMp4 = hevc && RemuxContainers.IsMp4Family(container);
         if (context.HevcMp4 && hasEncoding)
         {
             try
@@ -887,7 +979,8 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     private static FrameAccurateVideoEncoder OpenBoundaryEncoder(SpliceContext context, AVFrame* frame,
-        FrameAccurateVideoEncoder.H264RefreshTarget? refresh = null)
+        FrameAccurateVideoEncoder.H264RefreshTarget? refresh = null, AVFieldOrder? fieldOrder = null,
+        Mpeg2Pulldown pulldown = Mpeg2Pulldown.None)
     {
         var source = context.Video;
         AVStream encoderStream;
@@ -898,8 +991,9 @@ internal sealed unsafe partial class FrameAccurateExportService
             encoderStream.time_base = JoinedVideoTimeBase;
             source = &encoderStream;
         }
+        // 合并多个源时各段编码器的参数集必须相同，统一按时间基写定时信息，不随各源的帧率声明变化。
         return FrameAccurateVideoEncoder.Open(source, context.ParameterSetId, context.Hevc, context.HighTier,
-            context.FieldOrder, context.SourceBitrate, frame, refresh, context.Mpeg2Sequence);
+            fieldOrder ?? context.FieldOrder, context.SourceBitrate, frame, refresh, context.Mpeg2Sequence, !context.Joined, pulldown);
     }
 
     /// <summary>
@@ -946,9 +1040,23 @@ internal sealed unsafe partial class FrameAccurateExportService
         }).ToArray();
     }
 
-    private static FormatContext OpenInput(string path, DiscInput? disc, CancellationToken token, double? dvdAnchor) => disc is null
-        ? InterruptibleInputFormatContext.Open(path, () => token.IsCancellationRequested)
-        : InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested, dvdAnchor);
+    private static FormatContext OpenInput(string path, DiscInput? disc, CancellationToken token, double? dvdAnchor)
+    {
+        if (disc is not null)
+            return InterruptibleInputFormatContext.Open(disc, () => token.IsCancellationRequested, dvdAnchor);
+        var input = InterruptibleInputFormatContext.Open(path, () => token.IsCancellationRequested);
+        input.RequireContinuousTimestamps();
+        return input;
+    }
+
+    private static List<int> AudioPids(AVFormatContext* input)
+    {
+        var pids = new List<int>();
+        for (var index = 0; index < input->nb_streams; index++)
+            if (input->streams[index]->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO)
+                pids.Add(input->streams[index]->id);
+        return pids;
+    }
 
     /// <summary>所选音视频与字幕流的 PID（mpegts 解复用器中 AVStream.id 即 PID，不含封面）。</summary>
     private static List<int> MediaPids(AVFormatContext* input, IEnumerable<int> indices)
@@ -1031,6 +1139,18 @@ internal sealed unsafe partial class FrameAccurateExportService
     private const int AV_FRAME_FLAG_INTERLACED = 1 << 3;
     private const int AV_FRAME_FLAG_TOP_FIELD_FIRST = 1 << 4;
     private const ulong PixelFormatPlanar = 1 << 4;
+
+    // mpegts 复用器在节目没有指定 PMT PID 时使用的默认值，以及固定的 SDT PID。
+    private const int DefaultPmtPid = 0x1000;
+    private const int SdtPid = 0x0011;
+
+    private static bool UsesStreamId(AVFormatContext* input, int id)
+    {
+        for (var i = 0; i < input->nb_streams; i++)
+            if (input->streams[i]->id == id)
+                return true;
+        return false;
+    }
 
     private static AVProgram* FindProgram(AVFormatContext* input, int streamIndex, int? programId = null)
     {
@@ -1145,6 +1265,23 @@ internal sealed unsafe partial class FrameAccurateExportService
             return sets;
         }
         public List<byte[]> OriginalParameterSets { get; } = [];
+
+        private List<byte[]>? configurationSei;
+
+        /// <summary>只放在 hvcC 中的 SEI（母版显示、内容亮度）；写入 TS 时没有样本描述，随参数集写入码流。</summary>
+        public List<byte[]> ConfigurationSei
+        {
+            get
+            {
+                if (configurationSei is not null)
+                    return configurationSei;
+                configurationSei = [];
+                if (Hevc && LengthSize > 0)
+                    VideoBitstream.ReadParameterSets(new ReadOnlySpan<byte>(Video->codecpar->extradata,
+                        Video->codecpar->extradata_size), true, [], configurationSei: configurationSei);
+                return configurationSei;
+            }
+        }
         public List<byte[]> EncodedParameterSets { get; } = [];
         /// <summary>HEVC 输出为 MP4（hvc1）：重编码画面须经 <see cref="HevcRenumbering"/> 改号。</summary>
         public bool HevcMp4 { get; set; }
@@ -1175,7 +1312,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// 画面的显示时间取第一场；规划中的画面边界、终点与时长都按画面计算。
     /// </summary>
     private readonly record struct VideoPacket(long Pts, long Dts, long Duration, bool RandomAccess, bool Key, bool Open,
-        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false, long Position = -1);
+        bool Candidate = false, bool SecondField = false, int Size = 0, bool Refresh = false, long Position = -1, bool Corrupt = false);
 
     /// <summary>
     /// 衔接点：GroupStart 为该 GOP（含前导画面）最早的显示时间；开放 GOP 的复制只能从 I 帧本身的显示时间开始。
@@ -1198,6 +1335,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         public bool DropLeading { get; init; }
         /// <summary>开放 GOP 的尾段：从该包起在复制的同时送入解码器，供前导画面参考。</summary>
         public long? TailWarmupPts { get; init; }
+        /// <summary>尾段有画面因录像丢失或损坏而解不出来：跳过这些画面，尾段从能解码的画面开始。</summary>
+        public bool TailLosesPictures { get; init; }
         /// <summary>复制起点为场对时其第二场的 PTS：与 I 场一起暂存，头段解码前导画面时同样需要。</summary>
         public long? CopyStartPairPts { get; init; }
         /// <summary>复制起点是逐行刷新码流的恢复点：头段画面代替复制区开头所参考的画面（H.264 头段改写到源参数集上）。</summary>
@@ -1210,7 +1349,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             Math.Max(0, (EndExclusive == long.MaxValue ? streamEnd : EndExclusive) - StartPts) * (double)timeBase.num / timeBase.den;
     }
 
-    private SegmentPlan Plan(SpliceContext context, long start, long? end, CancellationToken token)
+    private SegmentPlan Plan(SpliceContext context, long start, long? end, CancellationToken token, bool startChecked = false)
     {
         var limit = context.Ticks(MaxReencodeSeconds);
         // 起点：从起点所在 GOP 的 IDR 开始解码；起点之后首个可衔接 IDR 作为复制起点。
@@ -1260,8 +1399,16 @@ internal sealed unsafe partial class FrameAccurateExportService
         // 距离按实际画面计算：信号中断造成的时间戳跳变不算在内。
         if (k0 < 0 || Content(context, head, head[k0].Pts, start) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint);
+        // 录像丢失或损坏画面后，引用它的画面解不出来：改从起点之后第一个能解码的画面开始，都解不出来时即为复制起点。
+        var headEnd = k1 >= 0 ? head[k1].Pts : end ?? head.Max(packet => packet.Pts);
+        if (!startChecked && (k1 < 0 || copyDisplayStart != start) && MayLosePictures(context, head, k0, headEnd))
+        {
+            if (DecodablePictures(context, head, k0, start, headEnd, token) is not [var first, ..] || first > end)
+                throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, start.ToString());
+            if (first != start)
+                return Plan(context, first, end, token, startChecked: true);
+        }
         long? pairPts = k1 >= 0 && k1 + 1 < head.Count && head[k1 + 1].SecondField ? head[k1 + 1].Pts : null;
-        var endExclusive = end is { } last ? NextDisplay(head, last) : long.MaxValue;
         if (k1 < 0 || end is { } bound && copyDisplayStart > bound)
         {
             // 起止之间没有可衔接的 IDR：从 k0 开始解码，整个选择范围重新编码。
@@ -1272,9 +1419,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (head.Skip(k0 + 1).Any(packet => packet.Key && !packet.Refresh && packet.Pts > start &&
                                                 packet.Pts <= (end ?? long.MaxValue)))
                 throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "open GOP");
-            if (endExclusive == long.MinValue)
-                endExclusive = EstimateEnd(context, head, end!.Value);
-            return new SegmentPlan(start, end, endExclusive, head[k0].Pts, null, 0, null, false, null, 0, 0, 0, start);
+            return new SegmentPlan(start, end, EndExclusive(context, head, end), head[k0].Pts, null, 0, null, false, null, 0, 0, 0, start);
         }
         if (Content(context, head, start, copyDisplayStart) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.ReencodeTooLong);
@@ -1299,6 +1444,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         bool tailEof;
         long tailDisplayStart = 0;
         long? warmup = null;
+        // 时间戳跳变时，定位到跳变之内仍会读到跳变之后，向前的步长须逐次加倍才能越过。
+        var tailStep = context.Ticks(ScanMarginSeconds);
         while (true)
         {
             var rejected = RejectedCount(context);
@@ -1313,7 +1460,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                 }
             if (k2 < 0 && RejectedCount(context) > rejected && tailSeek > copyStart)
             {
-                tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - context.Ticks(ScanMarginSeconds));
+                tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - tailStep);
+                tailStep *= 2;
                 continue;
             }
             if (k2 < 0)
@@ -1331,12 +1479,11 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
             if (tailSeek <= copyStart)
                 throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "end");
-            tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - context.Ticks(ScanMarginSeconds));
+            tailSeek = Math.Max(copyStart, tail[tailStartIndex].Pts - tailStep);
+            tailStep *= 2;
         }
-        if (endExclusive == long.MinValue)
-            endExclusive = NextDisplay(tail, endPts);
-        if (endExclusive == long.MinValue)
-            endExclusive = EstimateEnd(context, tail, endPts);
+        // 扫描停在随机访问点上，其前导画面还没有读到。head 可能恰好停在终点之后的这个点上，tail 则已读过终点之后的整个 GOP。
+        var endExclusive = EndExclusive(context, tail, endPts);
         var next = k2 + 1;
         while (next < tail.Count && !tail[next].RandomAccess)
             next++;
@@ -1367,12 +1514,91 @@ internal sealed unsafe partial class FrameAccurateExportService
             throw new FrameAccurateExportException(FrameAccurateExportError.NoRandomAccessPoint, "gradual refresh end");
         if (Content(context, tail, tailDisplayStart, endPts + 1) > limit)
             throw new FrameAccurateExportException(FrameAccurateExportError.ReencodeTooLong);
+        var tailLoses = false;
+        var tailDecode = warmup is { } warm ? tail.FindIndex(packet => packet.Pts == warm) : k2;
+        if (MayLosePictures(context, tail, tailDecode, endPts))
+        {
+            var decodable = DecodablePictures(context, tail, tailDecode, tailDisplayStart, endPts, token).Count;
+            tailLoses = decodable < tail.Count(packet => packet.Pts >= tailDisplayStart && packet.Pts <= endPts);
+            // 随机访问点前后的画面不相连时，从它单独解码能得到更多画面，不预热。
+            if (tailLoses && warmup is not null && DecodablePictures(context, tail, k2, tailDisplayStart, endPts, token).Count > decodable)
+                warmup = null;
+        }
         // 尾段首帧使用尾段 IDR 的原始 DTS，晚于复制区最后一个包。
         return new SegmentPlan(start, end, endExclusive, decodeStart, copyStart, copyDisplayStart, tail[k2].Pts, false,
             tail[k2].Pts, tailDisplayStart, headDelta, tailDisplayStart - tail[k2].Dts, firstDts, head[k1].Dts)
         {
-            DropLeading = dropLeading, CopyStartPairPts = pairPts, TailWarmupPts = warmup, Refresh = refresh
+            DropLeading = dropLeading, CopyStartPairPts = pairPts, TailWarmupPts = warmup, Refresh = refresh, TailLosesPictures = tailLoses
         };
+    }
+
+    /// <summary>
+    /// HEVC 录像从 packets[from] 起解码到显示时间 last，可能有画面解不出来：显示时间有缺口（画面丢失），或有数据包标为损坏。
+    /// HEVC 解码器不输出参考画面缺失的画面，其他编码照常输出。跨文件拼接由调用方核对起止画面，不作处理。
+    /// </summary>
+    private static bool MayLosePictures(SpliceContext context, List<VideoPacket> packets, int from, long last)
+    {
+        if (!context.Hevc || context.Joined || context.NativeJoin || context.PatchTarget is not null)
+            return false;
+        // 解复用器的损坏标记可能落在损坏画面的前一个包上。
+        var end = packets.FindLastIndex(packet => packet.Pts <= last);
+        for (var i = Math.Max(0, from - 1); i <= end; i++)
+            if (packets[i].Corrupt)
+                return true;
+        var limit = FrameDuration(context) * 7 / 4;
+        long? previous = null;
+        foreach (var pts in packets.Skip(from).Select(packet => packet.Pts).Where(pts => pts >= packets[from].Pts && pts <= last).Order())
+        {
+            if (pts - previous > limit)
+                return true;
+            previous = pts;
+        }
+        return false;
+    }
+
+    /// <summary>从 packets[from] 起解码，返回显示时间在 [start, last] 内能解码的画面，按显示时间排列。</summary>
+    private static List<long> DecodablePictures(SpliceContext context, List<VideoPacket> packets, int from, long start, long last,
+        CancellationToken token)
+    {
+        var decoder = context.Decoder ?? throw new InvalidOperationException("Verification decoder is not ready.");
+        // 前导画面在随机访问点之后解码，按解码顺序读到其中最后一个显示不晚于 last 的包。
+        var remaining = packets.FindLastIndex(packet => packet.Pts <= last) - from + 1;
+        var pictures = new List<long>();
+        using var frame = new Frame();
+        try
+        {
+            // TS 定位不精确，与导出时相同地向前预留余量，再按 PTS 找到解码起点。
+            context.SeekVideo(packets[from].Pts - (context.Input.InputFormat?.Name == "mpegts" ? context.Ticks(1) : 0));
+            var started = false;
+            foreach (var packet in context.Input.ReadPackets())
+            {
+                token.ThrowIfCancellationRequested();
+                if (packet.StreamIndex != context.Video->index || packet.Pts == FF.AV_NOPTS_VALUE ||
+                    !started && packet.Pts != packets[from].Pts)
+                    continue;
+                started = true;
+                Decode(packet);
+                if (--remaining <= 0)
+                    break;
+            }
+            Decode(null);
+        }
+        finally { FF.avcodec_flush_buffers(decoder); }
+        pictures.Sort();
+        return pictures;
+
+        void Decode(Packet? packet)
+        {
+            FF.avcodec_send_packet(decoder, packet);
+            while (FF.avcodec_receive_frame(decoder, frame) >= 0)
+            {
+                AVFrame* raw = frame;
+                var pts = raw->pts != FF.AV_NOPTS_VALUE ? raw->pts : raw->best_effort_timestamp;
+                if (pts >= start && pts <= last)
+                    pictures.Add(pts);
+                frame.Unref();
+            }
+        }
     }
 
     /// <summary>逐行刷新衔接时头段画面数的上限（H.264 参考帧数的上限），扫描时据此确认足够远的衔接点。</summary>
@@ -1477,7 +1703,7 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     // 关键帧模式与帧精确模式共用普通 I 帧改写及逐帧比对逻辑，不能仅凭 FFmpeg 的关键帧标志判断能否衔接。
-    internal static bool VerifyTransportIntra(FormatContext input, int videoIndex, long pts, CancellationToken token)
+    internal static bool VerifyIntraStart(FormatContext input, int videoIndex, long pts, CancellationToken token)
     {
         AVFormatContext* raw = input;
         var context = CreateSpliceContext(input, raw->streams[videoIndex]);
@@ -1682,6 +1908,8 @@ internal sealed unsafe partial class FrameAccurateExportService
         var sets = context.CreateH264Sets();
         var mmco = new List<H264Splice.Mmco>();
         var rbsp = new byte[512];
+        // I 帧是否底场（帧画面为 false）：两场同在一个包时，只要求其中的 I 场改写为 IDR。
+        bool? spliceBottom = null;
         for (var i = 0; i < end; i++)
         {
             AVPacket* packet = packets[i];
@@ -1702,7 +1930,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                     if (!H264Splice.TryParseSlice(rbsp.AsSpan(0, length), nal[0], sets, mmco, out var slice) ||
                         mmco.Any(op => op.Op is not (1 or 5)))
                         return false;
-                    if (i == splice && (!slice.Intra || slice.NalRefIdc == 0 || slice.NalType != 1))
+                    if (i == splice && (spliceBottom ??= slice.Bottom) == slice.Bottom &&
+                        (!slice.Intra || slice.NalRefIdc == 0 || slice.NalType != 1))
                         return false;
                 }
             }
@@ -1794,13 +2023,16 @@ internal sealed unsafe partial class FrameAccurateExportService
     private static long Content(SpliceContext context, List<VideoPacket> packets, long from, long to) =>
         packets.Count(packet => !packet.SecondField && packet.Pts >= from && packet.Pts < to) * FrameDuration(context);
 
-    private static long NextDisplay(List<VideoPacket> packets, long pts)
+    /// <summary>终点画面的结束时间：显示顺序中下一帧的时间，没有后继画面时按时长推算；保留到文件末尾时为 long.MaxValue。</summary>
+    private static long EndExclusive(SpliceContext context, List<VideoPacket> packets, long? end)
     {
+        if (end is not { } pts)
+            return long.MaxValue;
         var next = long.MaxValue;
         foreach (var packet in packets)
             if (!packet.SecondField && packet.Pts > pts && packet.Pts < next)
                 next = packet.Pts;
-        return next == long.MaxValue ? long.MinValue : next;
+        return next == long.MaxValue ? EstimateEnd(context, packets, pts) : next;
     }
 
     // 文件最后一帧没有后继画面时，使用包时长；缺失时按平均帧率推算。
@@ -1850,11 +2082,18 @@ internal sealed unsafe partial class FrameAccurateExportService
     /// </summary>
     private long PreviousFramePts(SpliceContext context, long pts, CancellationToken token)
     {
-        var (packets, _, _, _) = ScanAround(context, pts, pts, token);
-        var previous = packets.Where(packet => !packet.SecondField && packet.Pts < pts)
-            .Select(packet => packet.Pts).DefaultIfEmpty(long.MinValue).Max();
-        return previous != long.MinValue ? previous
-            : throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, pts.ToString());
+        // FLV 在时间戳空档内定位会落到空档之后，读到的第一帧就是 pts：改从更早处读取。
+        var start = context.Video->start_time == FF.AV_NOPTS_VALUE ? 0 : context.Video->start_time;
+        for (var distance = 0L; ; distance = Math.Max(context.Ticks(ScanMarginSeconds), distance * 2))
+        {
+            var (packets, _, _, _) = ScanAround(context, pts - distance, pts, token);
+            var previous = packets.Where(packet => !packet.SecondField && packet.Pts < pts)
+                .Select(packet => packet.Pts).DefaultIfEmpty(long.MinValue).Max();
+            if (previous != long.MinValue)
+                return previous;
+            if (!context.Input.IsFlv || pts - distance <= start)
+                throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, pts.ToString());
+        }
     }
 
     /// <summary>
@@ -1927,7 +2166,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                         H264Splice.ReadPicture(data, context.LengthSize, context.H264Sets, context.Scratch) is { } picture)
                         secondField = H264Splice.IsSecondField(picture, ref firstField);
                     packets.Add(new VideoPacket(p->pts, p->dts, p->duration, idr, (p->flags & 1) != 0, open, candidate,
-                        secondField, p->size, refresh, sourcePosition));
+                        secondField, p->size, refresh, sourcePosition, (p->flags & ffmpeg.AV_PKT_FLAG_CORRUPT) != 0));
                     if (!secondField && p->pts > target)
                         after++;
                     if (p->pts > target && Confirmed(context, packets, confirmAfter ?? target) || after * frame > limit)
@@ -2002,6 +2241,24 @@ internal sealed unsafe partial class FrameAccurateExportService
         public bool Contains(long pts) => frames.ContainsKey(pts);
         public void Add(long pts, Frame frame) => frames.Add(pts, frame.CloneReference());
 
+        /// <summary>
+        /// 从 first 起到下一个隔行画面之前，首个带重复标记的画面的软下拉方式：软下拉的首个画面不一定重复，
+        /// 由后续已解码的画面判断。
+        /// </summary>
+        public Mpeg2Pulldown UpcomingPulldown(AVFrame* first)
+        {
+            var pulldown = FrameAccurateVideoEncoder.PulldownOf(first);
+            if (pulldown != Mpeg2Pulldown.None || FieldOrder(first) != AVFieldOrder.AV_FIELD_PROGRESSIVE)
+                return pulldown;
+            foreach (var frame in frames.Values)
+            {
+                pulldown = FrameAccurateVideoEncoder.PulldownOf(frame);
+                if (pulldown != Mpeg2Pulldown.None || FieldOrder(frame) != AVFieldOrder.AV_FIELD_PROGRESSIVE)
+                    return pulldown;
+            }
+            return Mpeg2Pulldown.None;
+        }
+
         public (long Pts, Frame Frame) TakeFirst()
         {
             var first = (frames.Keys[0], frames.Values[0]);
@@ -2026,16 +2283,17 @@ internal sealed unsafe partial class FrameAccurateExportService
     }
 
     /// <summary>
-    /// mpegts 复用器的 m2ts 模式以 0x0100 作 PMT PID（不受 mpegts_pmt_start_pid 影响），轨道 PID 与之相同时拒绝写文件头。
-    /// 使用 0x0100 的轨道按蓝光的分配方式改用新的 PID：视频从 0x1011、音频从 0x1100、其他从 0x1200 起，
+    /// mpegts 复用器的 m2ts 模式以 0x0100 作 PMT PID（不受 mpegts_pmt_start_pid 影响），轨道 PID 与 PMT 相同时拒绝写文件头；
+    /// 它还总在 0x0011 上写 SDT，与使用这个 PID 的轨道混在一起。
+    /// 使用这两个 PID 的轨道按蓝光的分配方式改用新的 PID：视频从 0x1011、音频从 0x1100、其他从 0x1200 起，
     /// 到 0x1FFE 后从 0x0020 继续，跳过输出轨道、源中所有轨道（包括未选和排除的）、源节目表与 PCR 用到的 PID，
     /// 以及 <paramref name="excludedSourcePids"/>（包括源中没有的）；后续按源 PID 排除轨道时不会误中。
     /// 其余轨道保留原 PID；找不到可用 PID 时导出失败。
     /// </summary>
-    private static void MoveOffM2tsPmtPid(AVFormatContext* output, AVFormatContext* input,
-        IReadOnlyCollection<int> excludedSourcePids)
+    private static void MoveOffTablePids(AVFormatContext* output, AVFormatContext* input,
+        IReadOnlyCollection<int> excludedSourcePids, int pmtPid)
     {
-        const int pmtPid = 0x0100, firstPid = 0x0020, lastPid = 0x1FFE;
+        const int firstPid = 0x0020, lastPid = 0x1FFE;
         var used = new HashSet<int>(excludedSourcePids) { pmtPid };
         for (var i = 0; i < output->nb_streams; i++)
             used.Add(output->streams[i]->id);
@@ -2049,7 +2307,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         for (var i = 0; i < output->nb_streams; i++)
         {
             var stream = output->streams[i];
-            if (stream->id != pmtPid)
+            if (stream->id != pmtPid && stream->id != SdtPid)
                 continue;
             var start = stream->codecpar->codec_type switch
             {
@@ -2060,14 +2318,14 @@ internal sealed unsafe partial class FrameAccurateExportService
             var pid = Enumerable.Range(start, lastPid - start + 1).Concat(Enumerable.Range(firstPid, start - firstPid))
                 .Where(candidate => !used.Contains(candidate)).Select(candidate => (int?)candidate).FirstOrDefault()
                 ?? throw new FrameAccurateExportException(FrameAccurateExportError.IncompatibleStream,
-                    $"no free PID for the track on 0x{pmtPid:X4}");
+                    $"no free PID for the track on 0x{stream->id:X4}");
             used.Add(pid);
             stream->id = pid;
         }
     }
 
     private static StreamMap CreateStreams(AVFormatContext* output, FormatContext input, FrameAccurateExportSettings settings,
-        SpliceContext context, bool nativeOnly)
+        IReadOnlyDictionary<int, string>? transportLanguages, SpliceContext context, bool nativeOnly)
     {
         AVFormatContext* raw = input;
         var audioDonors = context.AudioDonors;
@@ -2083,20 +2341,23 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (audioDonors.TryGetValue(index, out var donor))
                 source = donor;
             var type = source->codecpar->codec_type;
-            var cover = (source->disposition & 1024) != 0;
+            var cover = CoverArt.Is(source);
             var supported = type switch
             {
-                AVMediaType.AVMEDIA_TYPE_VIDEO => index == settings.VideoIndex || cover && settings.Container is "mp4" or "mkv",
+                AVMediaType.AVMEDIA_TYPE_VIDEO => index == settings.VideoIndex || cover && CoverArt.Supports(settings.Container, source->codecpar->codec_id),
                 AVMediaType.AVMEDIA_TYPE_AUDIO => true,
                 AVMediaType.AVMEDIA_TYPE_SUBTITLE => IsTextSubtitle(source->codecpar->codec_id) ||
                     settings.Container is "ts" or "m2ts" && source->codecpar->codec_id is
                         AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or AVCodecID.AV_CODEC_ID_DVB_TELETEXT ||
-                    IsDiscSubtitle(settings.Disc, settings.Container, source->codecpar->codec_id),
+                    IsBitmapSubtitle(settings.Disc, settings.Container, source->codecpar->codec_id),
                 AVMediaType.AVMEDIA_TYPE_ATTACHMENT => settings.Container == "mkv",
                 _ => false
             };
+            // MP4、MKV 等来源写入 TS 时，按封装导出的规则检查轨道有没有对应的 TS 流类型。
+            if (settings.Container == "ts" && settings.Disc is null && input.InputFormat?.Name != "mpegts")
+                supported = supported && RemuxExportService.CanCopyTrack("ts", source);
             // mpegts 复用器不提供编码查询，由写文件头时校验。
-            if (!supported || type != AVMediaType.AVMEDIA_TYPE_ATTACHMENT && settings.Container is not ("ts" or "m2ts") &&
+            if (!supported || !cover && type != AVMediaType.AVMEDIA_TYPE_ATTACHMENT && settings.Container is not ("ts" or "m2ts") &&
                 FF.avformat_query_codec(output->oformat, source->codecpar->codec_id, 0) <= 0 &&
                 !RemuxExportService.SupportsNativeDiscTrack(settings.Container, source->codecpar->codec_id))
                 throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack,
@@ -2105,23 +2366,30 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (stream == null)
                 throw new OutOfMemoryException();
             FFmpegException.Check(FF.avcodec_parameters_copy(stream->codecpar, source->codecpar));
-            stream->codecpar->codec_tag = 0;
+            // HEVC 的标记取决于参数集，在下面生成附加数据之后选择。
+            stream->codecpar->codec_tag = source->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC
+                ? 0 : RemuxCodecTag.Select(settings.Container, source->codecpar, output->oformat);
             RemuxCodecTag.FillChannelLayout(stream->codecpar);
             if (settings.Container == "mkv" && context.Joined)
                 RemuxExportService.RemoveCopiedMatroskaAudioPriming(stream->codecpar);
             // SMPTE 302M 固定为 48 kHz；AES3 头与 PES 长度不符时探测得不到采样率，复用器写文件头会拒绝。
-            if (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_S302M && stream->codecpar->sample_rate <= 0)
+            // 输出 TS 时，来源中找不到数据的音轨同样如此；TS 不记录采样率，这里的数值不会写进输出。
+            if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && stream->codecpar->sample_rate <= 0 &&
+                (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_S302M || settings.Container is "ts" or "m2ts"))
                 stream->codecpar->sample_rate = 48000;
             stream->time_base = nativeOnly ? new AVRational { num = 1, den = 90_000 } : source->time_base;
             stream->avg_frame_rate = source->avg_frame_rate;
             stream->sample_aspect_ratio = source->sample_aspect_ratio;
             stream->disposition = raw->streams[index]->disposition;
-            // TS 输出沿用原始 PID，便于与源节目对照。
-            if (settings.Container is "ts" or "m2ts" && source->id is > 0x0F and < 0x1FFF)
+            // TS 输出沿用原始 PID，便于与源节目对照；MP4、MKV 的轨道编号不是 PID，由封装器分配。
+            if (settings.Container is "ts" or "m2ts" && (settings.Disc is not null || input.InputFormat?.Name == "mpegts") &&
+                source->id is > 0x0F and < 0x1FFF)
                 stream->id = source->id;
-            FFmpegException.Check(FF.av_dict_copy(&stream->metadata, raw->streams[index]->metadata, 0));
+            RemuxExportService.CopyTrackMetadata(stream, raw->streams[index]);
+            RemuxExportService.SetTrackLanguage(stream, settings.AudioLanguages, index, settings.Container);
+            RemuxExportService.SetTrackLanguage(stream, transportLanguages, source->id, settings.Container);
             if (cover)
-                FFmpegException.Check(FF.av_packet_ref(&stream->attached_pic, &source->attached_pic));
+                CoverArt.Configure(settings.Container, stream, source);
             map[index] = stream->index;
             if (index == settings.VideoIndex)
                 videoOutput = stream->index;
@@ -2144,9 +2412,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                     VideoBitstream.ReadParameterSets(new ReadOnlySpan<byte>(parameters->extradata, parameters->extradata_size),
                         true, [], configurationSei: parameterSets);
                 }
-                ReplaceExtradata(stream->codecpar, VideoBitstream.ToAnnexB([], 0, context.Hevc, parameterSets));
+                HevcMp4PacketConverter.SetExtradata(stream->codecpar, VideoBitstream.ToAnnexB([], 0, context.Hevc, parameterSets));
                 // 杜比视界为 dvh1（参数集同样只在样本描述中），其余 HEVC 为 hvc1。
-                if (context.Hevc && settings.Container == "mp4")
+                if (context.Hevc && RemuxContainers.IsMp4Family(settings.Container))
                     stream->codecpar->codec_tag = RemuxCodecTag.Select("mp4", stream->codecpar);
             }
         }
@@ -2166,53 +2434,39 @@ internal sealed unsafe partial class FrameAccurateExportService
         return reason.Length == 0 ? "Writing the output header failed:" : $"Writing the output header failed ({reason}):";
     }
 
-    private static void ReplaceExtradata(AVCodecParameters* parameters, byte[] data)
-    {
-        var buffer = (byte*)FF.av_mallocz(checked((ulong)data.Length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE));
-        if (buffer == null)
-            throw new OutOfMemoryException();
-        data.CopyTo(new Span<byte>(buffer, data.Length));
-        FF.av_free(parameters->extradata);
-        parameters->extradata = buffer;
-        parameters->extradata_size = data.Length;
-    }
-
     private static void WriteAttachedPictures(AVFormatContext* output, FormatContext input, FrameAccurateExportSettings settings,
         StreamMap map)
     {
         foreach (var index in settings.StreamIndices)
         {
             AVStream* stream = input.Streams[index];
-            if ((stream->disposition & 1024) == 0 || stream->codecpar->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO)
-                continue;
-            using var packet = new Packet();
-            AVPacket* raw = packet;
-            FFmpegException.Check(FF.av_packet_ref(raw, &stream->attached_pic));
-            raw->stream_index = map.Output[index];
-            raw->pts = raw->dts = 0;
-            raw->pos = -1;
-            FFmpegException.Check(FF.av_interleaved_write_frame(output, raw));
+            if (CoverArt.Is(stream) && stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO)
+                CoverArt.Write(settings.Container, output, map.Output[index], stream);
         }
     }
 
     /// <summary>
-    /// 光盘的位图字幕：DVD 字幕写入 VOB 与 MKV，每个字幕包是完整的位图与显示时间，按包复制（起点之前开始显示的不输出）；
-    /// 蓝光 PGS 写入 M2TS 与 MKV，显示集合会复用之前的对象，片段起点补写当时的显示状态，见 <see cref="ReadPgsStart"/>。
+    /// 能写出的位图字幕：光盘的 DVD 字幕写入 VOB 与 MKV，蓝光 PGS 写入 M2TS 与 MKV；MKV 等文件的 PGS、DVD 与 DVB 字幕写入 MKV，
+    /// DVB 字幕另可写入 TS，M2TS 文件的 PGS 可写入 M2TS。
+    /// PGS 的显示集合会复用之前的对象，片段起点补写当时的显示状态，见 <see cref="ReadPgsStart"/>。
+    /// DVD 字幕每个包是完整的位图与显示时间：光盘按包复制（起点之前开始显示的不输出），文件来源裁剪到选择范围。
     /// </summary>
-    internal static bool IsDiscSubtitle(DiscInput? disc, string container, AVCodecID codec) => disc?.Kind switch
+    internal static bool IsBitmapSubtitle(DiscInput? disc, string container, AVCodecID codec) => disc?.Kind switch
     {
         DiscKind.Dvd => codec == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE && container is "vob" or "mkv",
         DiscKind.BluRay => codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE && container is "m2ts" or "mkv",
-        _ => false
+        _ => container == "mkv" && codec is AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE or AVCodecID.AV_CODEC_ID_DVD_SUBTITLE or
+            AVCodecID.AV_CODEC_ID_DVB_SUBTITLE || container == "m2ts" && codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
     };
 
     /// <summary>
     /// 片段起点的 PGS 显示状态：从起点前 <see cref="SubtitleReadDefaults.LookbackSeconds"/> 秒读到起点，
     /// 重建当时显示的完整显示集合（不解码图形）。回看范围内没有完整状态（没有找到这段字幕的起点）时，
-    /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。
+    /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。<paramref name="keepsDamage"/> 时遇到损坏的显示集合不报错，
+    /// 从其后下一个完整状态重新开始。
     /// </summary>
-    private static Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadPgsStart(SpliceContext context,
-        IEnumerable<int> streams, long startPts, CancellationToken token)
+    private Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadPgsStart(SpliceContext context,
+        IEnumerable<int> streams, long startPts, bool keepsDamage, CancellationToken token)
     {
         var input = context.Input;
         AVFormatContext* raw = input;
@@ -2222,6 +2476,7 @@ internal sealed unsafe partial class FrameAccurateExportService
         var result = new Dictionary<int, (PgsSubtitleState, byte[])>();
         if (indices.Length == 0)
             return result;
+        using var notice = SubtitleLookbackNotice.Begin(SubtitleLookback);
         var states = indices.ToDictionary(index => index, _ => new PgsSubtitleState());
         var origin = video->start_time == FF.AV_NOPTS_VALUE ? 0 : video->start_time;
         var from = startPts - context.Ticks(SubtitleReadDefaults.LookbackSeconds);
@@ -2263,7 +2518,8 @@ internal sealed unsafe partial class FrameAccurateExportService
                         break;
                     continue;
                 }
-                states[data->stream_index].Read(new ReadOnlySpan<byte>(data->data, data->size));
+                try { states[data->stream_index].Read(new ReadOnlySpan<byte>(data->data, data->size)); }
+                catch (RemuxExportException) when (keepsDamage) { states[data->stream_index] = new PgsSubtitleState(); }
             }
         }
         catch (RemuxExportException exception)
@@ -2276,7 +2532,12 @@ internal sealed unsafe partial class FrameAccurateExportService
                 raw->streams[i]->discard = discards[i];
         }
         foreach (var (index, state) in states)
-            result[index] = (state, state.CreateEpoch(fromBeginning) ?? []);
+        {
+            byte[]? epoch = null;
+            try { epoch = state.CreateEpoch(fromBeginning && !keepsDamage); }
+            catch (RemuxExportException) when (keepsDamage) { }
+            result[index] = (state, epoch ?? []);
+        }
         return result;
     }
 
@@ -2286,20 +2547,26 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     /// <summary>负责时间戳映射、拼接点 DTS 单调与写包；所有片段共用一个实例。</summary>
     private sealed class SpliceWriter(AVFormatContext* output, StreamMap initialMap, bool annexBParameterSets,
-        SpliceContext initialContext, bool joined, DiscTimeline? discTimeline) : IDisposable
+        SpliceContext initialContext, bool joined, DiscTimeline? discTimeline, string container) : IDisposable
     {
+        private readonly H264FieldPairWriter packets = new(output, container);
         private readonly long[] lastDts = Enumerable.Repeat(FF.AV_NOPTS_VALUE, (int)output->nb_streams).ToArray();
         private readonly bool[] segmentTrackStarted = new bool[output->nb_streams];
         private readonly Dictionary<int, (long End, long Shift)> repairedAudio = initialContext.AudioDonors.Keys
             .ToDictionary(index => initialMap.Output[index], _ => (long.MinValue, 0L));
         private readonly bool[] timestampWarningReported = new bool[output->nb_streams];
-        private readonly long[]? assOrders = joined ? new long[output->nb_streams] : null;
+        private readonly long[] assOrders = new long[output->nb_streams];
+        /// <summary>各 DVB 字幕轨（输出轨道）在上一片段结束时的显示状态。</summary>
+        public Dictionary<int, DvbSubtitleState> DvbStates { get; } = [];
         private readonly Packet scratch = new();
         public long Bytes { get; private set; }
         public bool TimestampsCorrected => timestampWarningReported.Any(corrected => corrected);
-        /// <summary>TS → TS 按源传输包写出时的输出；为 null 时经 ffmpeg 复用器写出。</summary>
+        /// <summary>TS → TS 按源传输包写出时的输出；为 null 时经封装器写出。</summary>
         public FrameAccurateTsOutput? Ts { get; init; }
+        /// <summary>其他来源写成 TS 时的封装器；为 null 时使用 ffmpeg 复用器。</summary>
+        public TransportStreamMuxer? Muxer { get; init; }
         public Func<int, long, long, bool>? KeepNativeAudio { get; init; }
+        public Action<long, long>? SegmentStarting { get; init; }
         public AVFormatContext* Output => output;
         public StreamMap Map { get; private set; } = initialMap;
         public bool InBandParameterSets => annexBParameterSets;
@@ -2348,8 +2615,11 @@ internal sealed unsafe partial class FrameAccurateExportService
             h264Renumberer = null;
         }
 
-        public void EndSegment(long length) =>
+        public void EndSegment(long length)
+        {
+            packets.Flush();
             segmentLength = joined ? Rescale(length, context.Video->time_base, TimelineTimeBase) : length;
+        }
 
         public long MapTime(long value, AVRational from, int outputIndex)
         {
@@ -2361,6 +2631,21 @@ internal sealed unsafe partial class FrameAccurateExportService
                 ? Rescale(value - sourceStart, from, TimelineTimeBase)
                 : Rescale(value, from, TimelineTimeBase) - Rescale(sourceStart, source, TimelineTimeBase);
             return Rescale(Offset + relative, TimelineTimeBase, target);
+        }
+
+        private void Mux(AVPacket* packet)
+        {
+            Bytes += packet->size;
+            if (Muxer is null)
+            {
+                packets.Write(packet);
+                return;
+            }
+            try { Muxer.Write(packet); }
+            catch (InvalidDataException exception)
+            {
+                throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, exception.Message);
+            }
         }
 
         public void WriteVideo(AVPacket* packet, long sourcePts, long sourceDts, long sourceDuration,
@@ -2418,16 +2703,15 @@ internal sealed unsafe partial class FrameAccurateExportService
                 FF.av_packet_unref(packet);
                 return;
             }
-            Bytes += packet->size;
-            FFmpegException.Check(FF.av_interleaved_write_frame(output, packet));
+            Mux(packet);
         }
 
         /// <summary>写出其他轨道（音频、字幕）的包；sourcePosition 为源 PES 的位置，按传输包写出时用。</summary>
         public void Write(AVPacket* packet, int index, bool strict, long sourcePosition)
         {
-            if (assOrders is not null && output->streams[index]->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA)
+            if (output->streams[index]->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA)
             {
-                // 各源从自己的 ReadOrder 开始；输出轨道内的编号必须唯一。
+                // 各源从自己的 ReadOrder 开始，跨越多段的字幕也会重复写出；输出轨道内的编号必须唯一。
                 try { RemuxExportService.RewriteAssReadOrder(packet, assOrders[index]++); }
                 catch (RemuxExportException exception)
                 {
@@ -2458,8 +2742,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 else
                     lastDts[index] = packet->dts;
             }
-            // DVB 字幕的显示集可能有重叠时间；按源传输包写出时保留原顺序与时间戳。
-            else if (Ts is null || output->streams[index]->codecpar->codec_id != AVCodecID.AV_CODEC_ID_DVB_SUBTITLE)
+            // DVB 与 PGS 字幕的显示集可能有重叠时间；按源传输包写出时保留原顺序与时间戳。
+            else if (Ts is null || output->streams[index]->codecpar->codec_id is not (AVCodecID.AV_CODEC_ID_DVB_SUBTITLE or
+                         AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE))
                 CheckDts(packet, index, strict, repairCopy: !joined && Ts is null && segmentTrackStarted[index]);
             segmentTrackStarted[index] = true;
             if (Ts is not null)
@@ -2474,8 +2759,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                 FF.av_packet_unref(packet);
                 return;
             }
-            Bytes += packet->size;
-            FFmpegException.Check(FF.av_interleaved_write_frame(output, packet));
+            Mux(packet);
         }
 
         private readonly Dictionary<int, TsJoinLatmReader> latmReaders = [];
@@ -2584,7 +2868,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
             List<byte[]>? prefix = null;
             if (insertParameterSets && !VideoBitstream.ContainsSps(data, context.LengthSize, context.Hevc))
-                prefix = context.OriginalParameterSets;
+                prefix = annexBParameterSets ? [.. context.OriginalParameterSets, .. context.ConfigurationSei] : context.OriginalParameterSets;
             if (context.Hevc && (context.Joined || context.NativeJoin) && spliceStart)
             {
                 // 即使是闭合 GOP，IDR 也可能要求丢弃解码图像缓冲区中待显示的画面。拼接时须保留上一段的这些画面。
@@ -2733,7 +3017,11 @@ internal sealed unsafe partial class FrameAccurateExportService
         public void WriteOwned(AVPacket* packet, long pts, long dts, long duration) =>
             WriteVideo(packet, pts, dts, duration, TsVideoPiece.Encoded);
 
-        public void Dispose() => scratch.Dispose();
+        public void Dispose()
+        {
+            scratch.Dispose();
+            packets.Dispose();
+        }
     }
 
     /// <summary>MPEG-2 sequence_end_code：重编码段与复制段的序列头参数（码率、VBV）不同，切换处结束上一序列。</summary>
@@ -2748,14 +3036,7 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     private static readonly AVRational Ms = new() { num = 1, den = 1000 };
 
-    private static long Rescale(long value, AVRational from, AVRational to)
-    {
-        // 精确有理数换算，四舍五入；避免分数帧率累计误差。
-        var numerator = (Int128)value * from.num * to.den;
-        var denominator = (Int128)from.den * to.num;
-        var half = denominator / 2;
-        return (long)(numerator >= 0 ? (numerator + half) / denominator : -((-numerator + half) / denominator));
-    }
+    private static long Rescale(long value, AVRational from, AVRational to) => MediaTime.Rescale(value, from, to);
 
     private static int CompareTime(long a, AVRational ta, long b, AVRational tb) =>
         ((Int128)a * ta.num * tb.den).CompareTo((Int128)b * tb.num * ta.den);
@@ -2825,11 +3106,26 @@ internal sealed unsafe partial class FrameAccurateExportService
         // 下一片段从上一片段的显示终点继续。
         writer.BeginSegment(plan.StartPts, plan.FirstDts);
         // 蓝光 PGS：起点补写当时的显示状态，片段内的显示集合照常复制并跟踪状态，片段结束时清屏。
-        var pgs = ReadPgsStart(context, settings.StreamIndices, plan.StartPts, token);
+        var pgs = ReadPgsStart(context, settings.StreamIndices, plan.StartPts, writer.Ts is not null, token);
         // 当前显示集合需要复制的 PGS 轨道（源轨道索引）。
         var pgsSetKept = new HashSet<int>();
         foreach (var (index, start) in pgs)
-            WritePgs(index, start.Start, plan.StartPts);
+            WriteSubtitle(index, start.Start, plan.StartPts);
+        // DVB 字幕同样补写起点的显示状态，并清除上一片段留下的画面。
+        var dvb = ReadDvbStart();
+        foreach (var (index, start) in dvb)
+        {
+            var slot = writer.Map.Output[index];
+            if (!start.Covered)
+                WriteSubtitle(index, start.State.CreateStart(VideoSeconds(plan.StartPts), writer.DvbStates.GetValueOrDefault(slot)), plan.StartPts);
+            writer.DvbStates[slot] = start.State;
+        }
+        if (writer.SegmentStarting is { } starting)
+        {
+            var clock = new AVRational { num = 1, den = 90_000 };
+            starting(Rescale(plan.StartPts, videoTimeBase, clock),
+                Rescale(writer.Offset - plan.StartPts, videoTimeBase, clock));
+        }
         writer.Ts?.BeginSegment(plan.StartPts, plan.EndPts,
             Rescale(writer.Offset - plan.StartPts, videoTimeBase, new AVRational { num = 1, den = 90000 }));
         // 解析器把同一 PES 中的后续访问单元（场编码的第二场、多帧音频 PES）标为无位置，沿用该 PES 的位置。
@@ -2842,7 +3138,15 @@ internal sealed unsafe partial class FrameAccurateExportService
                 ? AVDiscard.AVDISCARD_DEFAULT : AVDiscard.AVDISCARD_ALL;
         }
         // TS 的音频可能先于视频写入文件，定位时向前预留余量，早于起点的包会被丢弃。
-        var preroll = isTs ? context.Ticks(1) : context.AudioPatches.Count > 0 ? context.Ticks(0.25) : 0;
+        // 文件中的文字字幕和 DVD 字幕要裁剪到选择范围，向前回看以读到起点处仍在显示的字幕，范围与封装导出相同。
+        // PGS 与 DVB 字幕的起点状态已按同样的范围补齐，不用在这里回看。
+        var clipsDvdSubtitles = settings.Disc is null && settings.StreamIndices.Any(index =>
+            rawInput->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE);
+        var looksBack = clipsDvdSubtitles ||
+            settings.StreamIndices.Any(index => IsTextSubtitle(rawInput->streams[index]->codecpar->codec_id));
+        var preroll = looksBack ? context.Ticks(SubtitleReadDefaults.LookbackSeconds)
+            : isTs ? context.Ticks(1) : context.AudioPatches.Count > 0 ? context.Ticks(0.25) : 0;
+        using var lookback = SubtitleLookbackNotice.Begin(looksBack ? SubtitleLookback : null);
         context.SeekVideo(plan.DecodeStartPts - preroll);
         FF.avcodec_flush_buffers(decoder);
         var phase = Phase.WaitStart;
@@ -2974,8 +3278,18 @@ internal sealed unsafe partial class FrameAccurateExportService
                 throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, end.ToString());
             // 保留到文件末尾的片段不清屏，与源文件一致。
             if (plan.EndExclusive != long.MaxValue)
+            {
                 foreach (var (index, state) in pgs)
-                    WritePgs(index, state.State.CreateClear(), plan.EndExclusive);
+                {
+                    // 按传输包写出时，下一片段的起点另写状态，清屏提前 1 毫秒，两者的时间不重叠。
+                    if (writer.Ts is null)
+                        WriteSubtitle(index, state.State.CreateClear(), plan.EndExclusive);
+                    else if (state.State.IsVisible)
+                        WriteSubtitle(index, state.State.CreateClear(), plan.EndExclusive - context.Ticks(0.001));
+                }
+                foreach (var state in dvb.Values)
+                    state.State.Finish(VideoSeconds(plan.EndExclusive));
+            }
             writer.Ts?.EndSegment();
         }
         finally
@@ -3001,6 +3315,7 @@ internal sealed unsafe partial class FrameAccurateExportService
             {
                 if (pts != plan.DecodeStartPts)
                     return;
+                lookback?.Dispose();
                 phase = plan.HasHead ? Phase.Head : Phase.Copy;
                 if (phase == Phase.Head)
                     StartEncoder(plan.HeadDelta, plan.Refresh);
@@ -3142,6 +3457,9 @@ internal sealed unsafe partial class FrameAccurateExportService
                 : start ? plan.CopyStartDts
                 : throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "dts");
             nextCopyDts = dts + (packet->duration > 0 ? packet->duration : FrameDuration(context));
+            // MP4 的包时长是解码间隔。MPEG-2 软下拉时各画面时长不同，终点画面须改用显示时长，否则片尾差一场。
+            if (context.Mpeg2 && pts == plan.EndPts && plan.EndExclusive != long.MaxValue)
+                packet->duration = plan.EndExclusive - pts;
             lastVideoEnd = Math.Max(lastVideoEnd, pts + Math.Max(0, packet->duration));
             // H.264 的 TS 输出在每个复制的 IDR 前确保带内参数集；HEVC 在复制区首包前重发原始参数集，
             // 恢复被重编码段带内重新定义的 0 号参数集；MPEG-2 在复制区首包前补原始序列头（量化矩阵等）。
@@ -3185,18 +3503,39 @@ internal sealed unsafe partial class FrameAccurateExportService
             }
         }
 
-        // 写出补写的 PGS 显示集合（起点状态或清屏）；sourcePts 为源视频时间基。
-        void WritePgs(int sourceIndex, byte[] bytes, long sourcePts)
+        double VideoSeconds(long pts) => pts * (double)videoTimeBase.num / videoTimeBase.den;
+
+        Dictionary<int, (DvbSubtitleState State, bool Covered)> ReadDvbStart()
+        {
+            using var notice = SubtitleLookbackNotice.Begin(SubtitleLookback);
+            return DvbSubtitleState.ReadStarts(input, video->index, settings.StreamIndices.Where(index =>
+                RestoresDvbSubtitle?.Invoke(rawInput->streams[index]->id) != false), VideoSeconds(plan.StartPts), token);
+        }
+
+        // 写出补写的 PGS、DVB 显示集合（起点状态或清屏）；sourcePts 为源视频时间基。
+        void WriteSubtitle(int sourceIndex, byte[] bytes, long sourcePts)
         {
             if (bytes.Length == 0)
                 return;
             var outputIndex = writer.Map.Output[sourceIndex];
+            if (writer.Ts is { } transport)
+            {
+                var time = writer.MapTime(sourcePts, videoTimeBase, outputIndex);
+                var pid = rawInput->streams[sourceIndex]->id;
+                if (!pgs.ContainsKey(sourceIndex))
+                    transport.InsertPes(pid, TsSubtitlePes.CreateDvb(bytes, time));
+                else
+                    foreach (var pes in TsSubtitlePes.CreatePgs(bytes, time))
+                        transport.InsertPes(pid, pes);
+                return;
+            }
             using var replacement = new Packet();
             AVPacket* raw = replacement;
             FFmpegException.Check(FF.av_new_packet(raw, bytes.Length));
             bytes.CopyTo(new Span<byte>(raw->data, raw->size));
             raw->stream_index = outputIndex;
-            raw->pts = raw->dts = writer.MapTime(sourcePts, videoTimeBase, outputIndex);
+            raw->pts = raw->dts = RemuxExportService.PgsSpliceTime(
+                writer.MapTime(sourcePts, videoTimeBase, outputIndex), writer.LastDts(outputIndex));
             raw->pos = -1;
             raw->flags = 1;
             writer.Write(raw, outputIndex, strict: false, -1);
@@ -3267,10 +3606,16 @@ internal sealed unsafe partial class FrameAccurateExportService
                 var clipEnd = plan.EndExclusive == long.MaxValue ? endTicks
                     : Math.Min(endTicks, Rescale(plan.EndExclusive, videoTimeBase, timeBase));
                 if (stream->codecpar->codec_id is AVCodecID.AV_CODEC_ID_ASS or AVCodecID.AV_CODEC_ID_SSA &&
-                    (clipStart > packet->pts || clipEnd < endTicks) && RemuxExportService.HasTimedAssEffects(packet))
-                    throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, $"#{packet->stream_index}");
+                    (clipStart > packet->pts || clipEnd < endTicks))
+                    RemuxExportService.ClipAssEffects(packet, (clipStart - packet->pts) * timeBase.num / (double)timeBase.den,
+                        (endTicks - packet->pts) * timeBase.num / (double)timeBase.den);
                 packet->pts = packet->dts = clipStart;
                 packet->duration = Math.Max(0, clipEnd - clipStart);
+            }
+            else if (clipsDvdSubtitles && stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_DVD_SUBTITLE)
+            {
+                if (!ClipDvdSubtitle(packet, timeBase))
+                    return;
             }
             else if (startsBefore && !pgs.ContainsKey(packet->stream_index))
             {
@@ -3298,18 +3643,29 @@ internal sealed unsafe partial class FrameAccurateExportService
                     }
                     if (!pgsSetKept.Contains(packet->stream_index))
                         return;
+                    if (PgsSubtitlePacket.Decompress(new ReadOnlySpan<byte>(packet->data, packet->size)) is { } decoded)
+                        RemuxExportService.ReplaceData(packet, decoded);
+                    if (packet->duration > 0 && plan.EndExclusive != long.MaxValue)
+                        packet->duration = Math.Min(packet->duration, Rescale(plan.EndExclusive, videoTimeBase, timeBase) - packet->pts);
                     pgsState.State.Read(new ReadOnlySpan<byte>(packet->data, packet->size));
+                }
+                // 按传输包写出时，损坏的字幕与其他包一样原样保留；从下一个完整的显示集合重新跟踪状态。
+                catch (RemuxExportException) when (writer.Ts is not null)
+                {
+                    pgs[packet->stream_index] = (new PgsSubtitleState(), []);
                 }
                 catch (RemuxExportException exception)
                 {
                     throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, exception.Message);
                 }
             }
+            if (dvb.TryGetValue(packet->stream_index, out var dvbState))
+                dvbState.State.Read(new ReadOnlySpan<byte>(packet->data, packet->size), packet->pts * (double)timeBase.num / timeBase.den);
             var outputTimeBase = writer.Output->streams[outputIndex]->time_base;
             packet->pts = writer.MapTime(packet->pts, timeBase, outputIndex);
             packet->dts = writer.MapTime(packet->dts, timeBase, outputIndex);
-            // 起点补写的状态写在拼接时刻，其后首个集合的 DTS 可能更早：规则与重封装相同。
-            if (isPgs)
+            // 起点补写的状态写在拼接时刻，其后首个集合的 DTS 可能更早：规则与重封装相同。按传输包写出时保留源时间戳。
+            if (isPgs && writer.Ts is null)
                 (packet->pts, packet->dts) = RemuxExportService.PgsTimestamps(packet->pts, packet->dts, writer.LastDts(outputIndex));
             if (stream->codecpar->codec_type == AVMediaType.AVMEDIA_TYPE_AUDIO && audioDelay != 0)
             {
@@ -3325,6 +3681,33 @@ internal sealed unsafe partial class FrameAccurateExportService
             var sourcePosition = packet->pos;
             packet->pos = -1;
             writer.Write(packet, outputIndex, strict: !subtitle, sourcePosition);
+        }
+
+        // 把 DVD 字幕的显示时间裁剪到选择范围，规则与封装导出相同；范围内不显示时返回 false。
+        bool ClipDvdSubtitle(AVPacket* packet, AVRational timeBase)
+        {
+            static double Seconds(long ticks, AVRational unit) => ticks * (double)unit.num / unit.den;
+            // 保留到文件末尾时裁剪到文件结束；文件没有时长或时长偏短时，至少保留到字幕包自己的结束时间。
+            var end = plan.EndExclusive == long.MaxValue
+                ? Math.Max((Math.Max(0, rawInput->start_time) + rawInput->duration) / (double)FF.AV_TIME_BASE,
+                    Seconds(packet->pts + packet->duration, timeBase))
+                : Seconds(plan.EndExclusive, videoTimeBase);
+            VobSubtitlePacket.Clipped? clipped;
+            try
+            {
+                clipped = VobSubtitlePacket.Clip(new ReadOnlySpan<byte>(packet->data, packet->size),
+                    Seconds(packet->pts, timeBase), Seconds(plan.StartPts, videoTimeBase), end);
+            }
+            catch (InvalidDataException)
+            {
+                throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, $"#{packet->stream_index}");
+            }
+            if (clipped is null)
+                return false;
+            RemuxExportService.ReplaceData(packet, clipped.Bytes);
+            packet->pts = packet->dts = (long)Math.Round(clipped.Start * timeBase.den / timeBase.num);
+            packet->duration = (long)Math.Round(clipped.Duration * timeBase.den / timeBase.num);
+            return true;
         }
 
         // 编码器在收到首帧时打开，HEVC 的 HDR10 静态元数据可能只在画面的 SEI 中。
@@ -3409,7 +3792,7 @@ internal sealed unsafe partial class FrameAccurateExportService
                     pendingDurations[encodedPts[^1]] = pts - encodedPts[^1];
                     DrainEncoded();
                 }
-                else if (pts != lower)
+                else if (pts != lower && !(phase == Phase.Tail && plan.TailLosesPictures))
                     throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, lower.ToString());
                 CheckSelectedFrame(pts);
                 encodedPts.Add(pts);
@@ -3419,13 +3802,27 @@ internal sealed unsafe partial class FrameAccurateExportService
                 // 只有逐行刷新衔接的 H.264 头段按完整的编码画面编码。
                 if (!(refreshEncoding && context.Nal))
                     Crop(raw);
+                // MPEG-2 的软下拉与隔行画面可在同一段中交替出现（电影与视频混编）：结束当前序列，按新画面另起一个序列。
+                // 逐行刷新衔接的头段须与复制区属于同一序列，替换拼接视频时按目标的固定格式编码，都不能切换。
+                var switchable = encoding.Mpeg2 && !refreshEncoding && context.PatchTarget is null;
+                if (switchable && encoder is not null && !encoder.Accepts(raw))
+                {
+                    encoder.Send(null, WriteEncoded);
+                    encoder.Dispose();
+                    encoder = null;
+                    firstEncodedPacket = true;
+                }
                 if (encoder is null)
                 {
                     // 规划时判断有无重编码；判断遗漏时重编码画面会按源参数集解码，宁可报错。
                     if (encoding.HevcMp4 && encoding.HevcRenumbering is null)
                         throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, "parameter sets");
                     var target = refreshEncoding && context.Nal ? context.RefreshTarget : null;
-                    encoder = OpenBoundaryEncoder(encoding, raw, target);
+                    var order = FieldOrder(raw);
+                    encoder = switchable
+                        ? OpenBoundaryEncoder(encoding, raw, null, order == AVFieldOrder.AV_FIELD_PROGRESSIVE ? null : order,
+                            reordered.UpcomingPulldown(raw))
+                        : OpenBoundaryEncoder(encoding, raw, target);
                     // 单源 HEVC 的带内参数集可在每段重编码时重新定义；共用配置或写入样本描述时则须与探测结果一致。
                     if ((context.Joined || !encoding.Hevc || encoding.HevcRenumbering is not null) &&
                         !encoder.ParameterSets.SequenceEqual(target is null ? encoding.EncodedParameterSets
@@ -3465,7 +3862,15 @@ internal sealed unsafe partial class FrameAccurateExportService
             if (!encoderActive)
                 return;
             if (encoder is null || encodedPts.Count == 0)
+            {
+                // 尾段的画面都解不出来：片段止于复制区。
+                if (phase == Phase.Tail && plan.TailLosesPictures)
+                {
+                    encoderActive = false;
+                    return;
+                }
                 throw new FrameAccurateExportException(FrameAccurateExportError.FrameNotFound, plan.StartPts.ToString());
+            }
             pendingDurations[encodedPts[^1]] = Math.Max(1, endExclusive - encodedPts[^1]);
             encoder.Send(null, WriteEncoded);
             encoder.Dispose();

@@ -69,6 +69,43 @@ public sealed class JoinerSeamTests
         }
     });
 
+    /// <summary>重新编码的片段在接缝处保留开放 GOP 的前导画面，预览的末帧与导出相同；复制的片段在前导画面之前结束。</summary>
+    [NativeMediaTheory("frameaccurate", requiredFiles: new[] { "joiner-hdr10-header.mp4" })]
+    [InlineData("open-gop.ts", "open-gop-flat.ts", 74)]
+    [InlineData("open-gop.ts", "open-gop.ts", 72)]
+    [InlineData("hevc-hdr10.mp4", "joiner-hdr10-header.mp4", 74)]
+    [InlineData("hevc-hdr10.mp4", "hevc-hdr10.mp4", 72)]
+    public Task KeyframeSeamPreviewShowsTheLastExportedFrame(string source, string main, int last) => RunAsync(async () =>
+    {
+        string Fixture(string name) => Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), name);
+        JoinerEntry Entry(string name, int from, int to)
+        {
+            using var index = MediaClipIndex.Open(Fixture(name));
+            var frames = FrameAccurateExportTests.Decode(Fixture(name), out _);
+            KeptBoundary Mark(int n) => new(index.Seconds(frames[n].Pts), frames[n].Pts, -1);
+            return new(Fixture(name), [new(Mark(from), Mark(to))], StreamIndices: name.EndsWith(".mp4") ? [0] : null);
+        }
+        JoinerQueue queue = [];
+        queue.Add(new JoinerQueueItem(Entry(source, 25, 75)), JoinerPrecision.KeyFrame);
+        queue.Add(new JoinerQueueItem(Entry(main, 0, 74)), JoinerPrecision.KeyFrame);
+        var vm = new JoinerWindowViewModel(null!, queue);
+        try
+        {
+            var preview = await vm.PrepareSeamPreviewAsync();
+            Assert.True(preview.HasValue, vm.StatusText);
+            using var reader = new SeamPreview(Assert.Single(preview.Value.Seams), CancellationToken.None);
+            var (before, _) = await reader.CaptureAsync();
+            Assert.Equal(last / 25.0, before.Seconds, 3);
+            // 后退一组再前进，仍停在同一帧；继续前进到达下一组。
+            Assert.NotNull(await reader.StepAsync(before: true, forward: false, keyFrame: true));
+            var stepped = await reader.StepAsync(before: true, forward: true, keyFrame: true);
+            Assert.Equal(last / 25.0, stepped!.Seconds, 3);
+            var next = await reader.StepAsync(before: true, forward: true, keyFrame: true);
+            Assert.InRange(next!.Seconds, 97 / 25.0, 99 / 25.0);
+        }
+        finally { vm.OnClosed(); }
+    });
+
     [NativeMediaFact("frameaccurate")]
     public Task ImportAndTwoSidedSeamEditEachUndoInOneStep() => RunAsync(async () =>
     {

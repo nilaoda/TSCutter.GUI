@@ -10,12 +10,12 @@ namespace TSCutter.FFmpeg.Media;
 internal static class LeadingPicture
 {
     /// <summary>
-    /// 前导画面能否丢弃：MPEG-1/2 的 B 帧从不作参考；H.264 要求各切片的 nal_ref_idc 为 0；
+    /// 前导画面能否丢弃：MPEG-1/2 与 MPEG-4 Part 2（DivX、Xvid）的 B 帧从不作参考；H.264 要求各切片的 nal_ref_idc 为 0；
     /// HEVC 的前导画面（RASL/RADL）按规范不被其后的画面参考。其他编码无法判断，按不能丢弃处理。
     /// </summary>
     public static bool CanDrop(AVCodecID codec, ReadOnlySpan<byte> packet, ReadOnlySpan<byte> extradata) => codec switch
     {
-        AVCodecID.AV_CODEC_ID_MPEG1VIDEO or AVCodecID.AV_CODEC_ID_MPEG2VIDEO => true,
+        AVCodecID.AV_CODEC_ID_MPEG1VIDEO or AVCodecID.AV_CODEC_ID_MPEG2VIDEO or AVCodecID.AV_CODEC_ID_MPEG4 => true,
         AVCodecID.AV_CODEC_ID_H264 => AllSlicesDroppable(packet, LengthSize(extradata, 4), hevc: false),
         AVCodecID.AV_CODEC_ID_HEVC => AllSlicesDroppable(packet, LengthSize(extradata, 21), hevc: true),
         _ => false

@@ -17,7 +17,8 @@ public readonly record struct ClipFrame(long Pts, long Position, bool KeyFrame, 
     // 保留关键包在文件中的位置；GOP 的显示起点可能是稍后才解码的前导画面。
     internal TransportGopBoundary? TransportGop { get; init; }
     internal long? HevcGroupStart { get; init; }
-    internal long? HevcEndKeyPts { get; init; }
+    // 用作出点且显示时间已提前到前导画面时，关键帧本身的显示时间。
+    internal long? EndKeyPts { get; init; }
     internal long? RecoveredHevcPesPosition { get; init; }
     internal long TransportPosition => RecoveredHevcPesPosition ?? Position;
 }
@@ -244,7 +245,7 @@ public sealed class MediaClipIndex : IDisposable
         {
             var display = DisplayBoundary(frame);
             if ((forward ? display >= pts : display <= pts) && IsTransportJoinBoundary(frame, forward: forStart))
-                return frame with { Pts = display };
+                return frame with { Pts = display, EndKeyPts = forStart || display == frame.Pts ? null : frame.Pts };
             if (forward)
                 candidate = KeyFrameAfter(frame.Pts);
             else
@@ -269,7 +270,7 @@ public sealed class MediaClipIndex : IDisposable
             if (!forward || !group.VerifyIntra)
                 return true;
             if (!verifiedIntra.TryGetValue(frame.Pts, out var verified))
-                verifiedIntra[frame.Pts] = verified = FrameAccurateExportService.VerifyTransportIntra(input, VideoIndex, frame.Pts, token);
+                verifiedIntra[frame.Pts] = verified = FrameAccurateExportService.VerifyIntraStart(input, VideoIndex, frame.Pts, token);
             return verified;
         }
         if (!forward && !continuity.CanEndPreviousRange || ProgramId is not { } programId)
@@ -280,7 +281,7 @@ public sealed class MediaClipIndex : IDisposable
         using var source = TsJoinService.OpenSource(MediaFileAccessHost.Current, SourcePath);
         var layout = TsPacketLayout.Detect(source, token);
         layout.EnsureSupported(standardOnly: true);
-        if (frame.Position <= layout.PacketOffset || !layout.IsAligned(frame.Position) ||
+        if (frame.Position <= layout.PacketOffset ||
             frame.Position > source.Length - TsPacket.Size)
             return false;
         Span<byte> packet = stackalloc byte[TsPacket.Size];
@@ -328,7 +329,7 @@ public sealed class MediaClipIndex : IDisposable
     private double ResolveDuration(MediaStream video)
     {
         var duration = TimelineDuration.Resolve(video.Duration, TimeBase.num, TimeBase.den, input.Duration).Seconds;
-        if (FormatName is not ("flv" or "live_flv") || video.Duration > 0 ||
+        if (!input.IsFlv || video.Duration > 0 ||
             FlvTimestampUtil.TryReadFinalTimestamp(path, token.ThrowIfCancellationRequested) is not { } end)
             return duration;
         return (input.Duration <= 0 || input.Duration == end * 1000) && OriginPts >= 0 &&
@@ -601,7 +602,8 @@ public sealed class MediaClipIndex : IDisposable
 
     /// <summary>
     /// 按保存的预览轨道找回视频流：TS 按 PID 匹配（流序号可能变化），其他容器按流序号并核对流 ID；
-    /// 记录的节目或轨道已不存在时抛出 <see cref="InvalidDataException"/>。未指定时取第一个非封面视频流。
+    /// 记录的节目或轨道已不存在时抛出 <see cref="InvalidDataException"/>。未指定时取第一个非封面视频流，
+    /// 没有时抛出 <see cref="NoVideoTrackException"/>。
     /// </summary>
     public static MediaStream ResolveVideo(FormatContext context, PreviewStreamSelection? selection, int? videoPid = null,
         int? programId = null)
@@ -631,7 +633,7 @@ public sealed class MediaClipIndex : IDisposable
             foreach (var stream in context.Streams)
                 if (stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && !stream.IsAttachedPicture)
                     return stream;
-            return context.GetVideoStream();
+            throw new NoVideoTrackException();
         }
 
         var candidates = videos;
@@ -650,3 +652,6 @@ public sealed class MediaClipIndex : IDisposable
         return matches[0];
     }
 }
+
+/// <summary>文件没有视频轨。封面图片不算视频。</summary>
+public sealed class NoVideoTrackException() : InvalidOperationException("The file has no video track.");

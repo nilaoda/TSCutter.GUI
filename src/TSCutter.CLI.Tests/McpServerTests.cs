@@ -12,6 +12,7 @@ using TSCutter.Core.TransportStream.Psi;
 using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Media;
+using TSCutter.Mcp;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
@@ -61,9 +62,10 @@ public sealed class McpServerTests : IDisposable
 
         var tools = (await server.RequestAsync("tools/list", new JsonObject()))["tools"]!.AsArray();
         Assert.Equal(["media_info", "contact_sheet", "frames_around", "black_frames", "audio_waveform", "write_clip_points",
-                "write_project", "export"],
+                "write_project", "read_project", "export", "list_files"],
             tools.Select(tool => (string?)tool!["name"]));
-        Assert.All(tools, tool => Assert.Equal(tools.IndexOf(tool) < 5, (bool?)tool!["annotations"]!["readOnlyHint"]));
+        Assert.All(tools, tool => Assert.Equal(tools.IndexOf(tool) < 5 || (string?)tool!["name"] is "read_project" or "list_files",
+            (bool?)tool!["annotations"]!["readOnlyHint"]));
         // 名字较通用（media_info、export），与其他视频类 MCP 服务并存时靠描述开头认出是 TSCutter 的工具。
         Assert.All(tools, tool => Assert.StartsWith("TSCutter: ", (string?)tool!["description"]));
 
@@ -129,7 +131,7 @@ public sealed class McpServerTests : IDisposable
         {
             ["path"] = JsonSerializer.SerializeToElement(FFmpegMediaFactAttribute.Sample)
         };
-        var silent = await Commands.CallMcpToolInWorkerAsync(new McpWorker(McpProcess.Executable, ["--version"]), "media_info",
+        var silent = await McpTools.CallToolInWorkerAsync(new McpWorker(McpProcess.Executable, ["--version"]), "media_info",
             arguments, CancellationToken.None);
         Assert.True(silent.IsError);
         Assert.StartsWith("The tool process returned no result. Its last output:\ntscutter ", Text(silent));
@@ -137,7 +139,7 @@ public sealed class McpServerTests : IDisposable
         var pending = Directory.GetFiles(Path.GetTempPath(), "tscutter-mcp-*.json").Length;
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Commands.CallMcpToolInWorkerAsync(
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => McpTools.CallToolInWorkerAsync(
             new McpWorker(McpProcess.Executable, ["mcp", "--lang", "en-US"]), "contact_sheet", arguments, cancelled.Token));
         Assert.Equal(pending, Directory.GetFiles(Path.GetTempPath(), "tscutter-mcp-*.json").Length);
 
@@ -175,7 +177,7 @@ public sealed class McpServerTests : IDisposable
         LoadFFmpeg();
         var worker = new McpWorker(McpProcess.Executable, ["mcp", "--lang", "en-US"]);
         List<ModelContextProtocol.ProgressNotificationValue> sheet = [];
-        var result = await Commands.CallMcpToolInWorkerAsync(worker, "contact_sheet", Arguments(new
+        var result = await McpTools.CallToolInWorkerAsync(worker, "contact_sheet", Arguments(new
         {
             path = FFmpegMediaFactAttribute.Sample, count = 4, tile_width = 96
         }), CancellationToken.None, value =>
@@ -194,7 +196,7 @@ public sealed class McpServerTests : IDisposable
             path = FFmpegMediaFactAttribute.Sample, output = points, clips = new[] { new { start = 1.5, end = 4.2 } }
         })).IsError != true);
         List<ModelContextProtocol.ProgressNotificationValue> export = [];
-        var exported = await Commands.CallMcpToolInWorkerAsync(worker, "export", Arguments(new
+        var exported = await McpTools.CallToolInWorkerAsync(worker, "export", Arguments(new
         {
             file = points, output = Path.Combine(_directory, "progress.ts")
         }), CancellationToken.None, value =>
@@ -372,10 +374,10 @@ public sealed class McpServerTests : IDisposable
             frames.Add(index.FrameAtOrAfter(frames[^1].Pts + 1)!.Value);
         var step = frames[1].Pts - frames[0].Pts;
         // 第 1 帧到第 10 帧：起止两帧都保留，时长是 10 帧，到第 10 帧显示结束。
-        var length = Commands.KeptSeconds(index, new ClipPointResult(0, 0, frames[0].Pts, frames[^1].Pts))!.Value;
+        var length = McpTools.KeptSeconds(index, new ClipPointResult(0, 0, frames[0].Pts, frames[^1].Pts))!.Value;
         Assert.Equal(10 * step * index.TimeBase.num / (double)index.TimeBase.den, length, 9);
         // 到文件结尾的片段算到最后一帧，时长与整段视频相差不到两帧。
-        var whole = Commands.KeptSeconds(index, new ClipPointResult(0, null, frames[0].Pts, null))!.Value;
+        var whole = McpTools.KeptSeconds(index, new ClipPointResult(0, null, frames[0].Pts, null))!.Value;
         Assert.InRange(whole, index.Duration - 2 * step * index.TimeBase.num / (double)index.TimeBase.den,
             index.Duration + 2 * step * index.TimeBase.num / (double)index.TimeBase.den);
     }
@@ -391,8 +393,8 @@ public sealed class McpServerTests : IDisposable
         var start = frames[10];
         var end = frames[30];
         // 字节范围止于终点帧自己的包：按字节剪辑时终点帧不在范围内，即使按显示顺序它是保留的最后一帧。
-        var rows = Commands.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)],
-            [new Commands.ByteRange(start.Position, end.Position)]);
+        var rows = McpTools.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)],
+            [new McpTools.ByteRange(start.Position, end.Position)]);
         Assert.Equal(2, rows.Count);
         foreach (var row in rows)
             Assert.All(row.Frames.Select((frame, i) => (frame!.Value, row.Borders[i])), cell =>
@@ -401,7 +403,7 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal(TileBorder.Removed, rows[1].Borders[1]);
         // 没有字节范围时按显示顺序：终点帧保留。
         Assert.Equal(TileBorder.Kept,
-            Commands.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)])[1].Borders[1]);
+            McpTools.BoundaryRows(index, [new ClipPointResult(0, 0, start.Pts, end.Pts)])[1].Borders[1]);
     }
 
     [FFmpegMediaFact]
@@ -410,7 +412,7 @@ public sealed class McpServerTests : IDisposable
         LoadFFmpeg();
         using var index = MediaClipIndex.Open(FFmpegMediaFactAttribute.Sample);
         var first = index.FrameAtOrAfter(index.OriginPts)!.Value;
-        var rows = Commands.BoundaryRows(index, [new ClipPointResult(0, null, first.Pts, null)]);
+        var rows = McpTools.BoundaryRows(index, [new ClipPointResult(0, null, first.Pts, null)]);
         // 从第一帧开始、到文件结尾的片段只有起点一行，起点之前没有画面的两格留空。
         var row = Assert.Single(rows);
         Assert.True(row.Start);
@@ -466,6 +468,45 @@ public sealed class McpServerTests : IDisposable
     }
 
     /// <summary>
+    /// 几乎全黑的画面中：全黑、噪声和台标不算有画面，成片的微亮像素算；提亮后微亮处看得出来，纯黑仍是纯黑。
+    /// </summary>
+    [FFmpegMediaFact]
+    public unsafe void DarkScenesAreToldFromBlackFramesAndBrightened()
+    {
+        LoadFFmpeg();
+        Assert.False(HasFaintPicture(0, 0, 0));
+        Assert.False(HasFaintPicture(6, 0, 0));
+        Assert.False(HasFaintPicture(0, 0xff, 2));
+        Assert.True(HasFaintPicture(0, 20, 5));
+        Assert.True(HasFaintPicture(20, 0, 0));
+
+        using var frame = Create(0, 20, 5);
+        ContactSheet.Brighten(frame);
+        var stride = frame.Linesize[0];
+        var brightened = new Span<byte>(frame.Data[0], stride * 50);
+        Assert.InRange(brightened[0], 75, 85);
+        Assert.Equal(0, brightened[49 * stride + 99 * 4]);
+
+        static bool HasFaintPicture(byte level, byte content, int percent)
+        {
+            using var frame = Create(level, content, percent);
+            Assert.True(ContactSheet.IsBlack(frame));
+            return ContactSheet.HasFaintPicture(frame);
+        }
+
+        // 100×50 的 BGRA 画面：底色为灰度 level，前 percent% 的像素为灰度 content。
+        static Frame Create(byte level, byte content, int percent)
+        {
+            var created = Frame.CreateVideo(100, 50, AVPixelFormat.AV_PIX_FMT_BGRA);
+            var line = created.Linesize[0];
+            var pixels = new Span<byte>(created.Data[0], line * 50);
+            for (var i = 0; i < 100 * 50; i++)
+                pixels.Slice(i / 100 * line + i % 100 * 4, 4).Fill(i < 100 * 50 * percent / 100 ? content : level);
+            return created;
+        }
+    }
+
+    /// <summary>
     /// 网格图按间隔取样：从起点每隔固定秒数取一张，直到终点；几乎全黑的画面标为黑场。素材 2–3 秒全黑（右上角有小台标），
     /// 前后各有淡出、淡入，淡变中看得出内容的画面和正常画面都不标。
     /// </summary>
@@ -485,6 +526,11 @@ public sealed class McpServerTests : IDisposable
         Assert.Equal(4, tiles[^1].Seconds, 3);
         Assert.All(tiles.Where(tile => tile.Seconds is > 2.1 and < 2.9), tile => Assert.True(tile.Black, $"{tile.Seconds}"));
         Assert.All(tiles.Where(tile => tile.Seconds is < 1.5 or > 3.5), tile => Assert.False(tile.Black, $"{tile.Seconds}"));
+        // 真正的黑场不标成隐约有画面；有黑场时说明这些格子提亮过，没有时不说明。
+        Assert.Matches(@"\(2\.6 s, pts \d+(, keyframe)?, black\)", text);
+        Assert.Contains("drawn brightened", text);
+        Assert.DoesNotContain("drawn brightened", Text(await CallAsync("contact_sheet",
+            new { path = Fixture("black-break.ts"), start = 4, end = 5, count = 4 })));
     }
 
     [FFmpegMediaFact]
@@ -494,7 +540,7 @@ public sealed class McpServerTests : IDisposable
         var text = Text(await CallAsync("black_frames", new { path = Fixture("black-break.ts") })).ReplaceLineEndings("\n");
         Assert.Matches(@"^Scanned 1\d\d frames from 00:00:00\.000 to 00:00:06\.\d{3}: 1 stretch\(es\) of black frames", text);
         var stretch = Regex.Match(text,
-            @"^1\. \S+ \(([\d.]+) s, pts (\d+)\) - \S+ \(([\d.]+) s, pts \d+\), (\d+) frame\(s\); " +
+            @"^1\. \S+ \(([\d.]+) s, pts (\d+)\) - \S+ \(([\d.]+) s, pts \d+\), (\d+) frame\(s\), (?:plain black|faint picture in \d of \d+ frames); " +
             @"last frame before \S+ \(([\d.]+) s, pts \d+\); first frame after \S+ \(([\d.]+) s, pts \d+\)$",
             RegexOptions.Multiline);
         Assert.True(stretch.Success, text);
@@ -526,27 +572,29 @@ public sealed class McpServerTests : IDisposable
     public void BlackStretchesJoinConsecutiveBlackFrames()
     {
         Assert.Equal(
-            [new Commands.BlackStretch(1, 1, 1, null, 2), new Commands.BlackStretch(3, 4, 2, 2, 5), new Commands.BlackStretch(6, 6, 1, 5, null)],
-            Commands.BlackStretches([new(1, true), new(2, false), new(3, true), new(4, true), new(5, false), new(6, true)]));
-        Assert.Empty(Commands.BlackStretches([new(1, false), new(2, false)]));
+            [new McpTools.BlackStretch(1, 1, 1, null, 2), new McpTools.BlackStretch(3, 4, 2, 2, 5), new McpTools.BlackStretch(6, 6, 1, 5, null)],
+            McpTools.BlackStretches([new(1, true), new(2, false), new(3, true), new(4, true), new(5, false), new(6, true)]));
+        Assert.Empty(McpTools.BlackStretches([new(1, false), new(2, false)]));
+        Assert.Equal([new McpTools.BlackStretch(1, 3, 3, null, 4, FaintFrames: 2)],
+            McpTools.BlackStretches([new(1, true, true), new(2, true), new(3, true, true), new(4, false)]));
     }
 
     [Fact]
     public void FramesThatCannotBeDecodedAreSkippedButOtherErrorsAreNot()
     {
-        Assert.Null(Commands.TryCapture(() => throw new InvalidDataException("The frame at PTS 1 could not be decoded.")));
-        Assert.Null(Commands.TryCapture(() => throw new FFmpegException("Invalid data found when processing input", -1094995529)));
-        Assert.Throws<McpToolException>(() => Commands.TryCapture(() => throw new McpToolException("too many frames")));
-        Assert.Throws<OperationCanceledException>(() => Commands.TryCapture(() => throw new OperationCanceledException()));
+        Assert.Null(McpTools.TryCapture(() => throw new InvalidDataException("The frame at PTS 1 could not be decoded.")));
+        Assert.Null(McpTools.TryCapture(() => throw new FFmpegException("Invalid data found when processing input", -1094995529)));
+        Assert.Throws<McpToolException>(() => McpTools.TryCapture(() => throw new McpToolException("too many frames")));
+        Assert.Throws<OperationCanceledException>(() => McpTools.TryCapture(() => throw new OperationCanceledException()));
     }
 
     [Fact]
     public void OnlyAnUndecodableLastFrameIsDescribedAsTheUsualIncompleteEnding()
     {
-        var ending = Commands.UndecodableNote(1, onlyLastFrame: true);
+        var ending = McpTools.UndecodableNote(1, onlyLastFrame: true);
         Assert.Contains("last frame of the recording", ending);
         Assert.DoesNotContain("may be damaged", ending);
-        var damaged = Commands.UndecodableNote(2, onlyLastFrame: false);
+        var damaged = McpTools.UndecodableNote(2, onlyLastFrame: false);
         Assert.StartsWith("2 frame(s) could not be decoded", damaged);
         Assert.Contains("may be damaged", damaged);
     }
@@ -755,7 +803,7 @@ public sealed class McpServerTests : IDisposable
     [InlineData(4, null, 960, 3840, 2160)]
     public void SheetLayoutsStayWithinTheImageBudget(int count, int? columns, int preferred, int width, int height)
     {
-        var layout = Assert.NotNull(Commands.PlanSheet(count, columns, preferred, width, height));
+        var layout = Assert.NotNull(McpTools.PlanSheet(count, columns, preferred, width, height));
         var (sheetWidth, sheetHeight) = ContactSheet.Size(count, layout.Columns, layout.TileWidth, layout.TileHeight);
         Assert.True(sheetWidth <= 1568 && sheetHeight <= 1568, $"{sheetWidth}x{sheetHeight}");
         Assert.True((sheetWidth + 27) / 28 * ((sheetHeight + 27) / 28) <= 1568, $"{sheetWidth}x{sheetHeight}");
@@ -769,11 +817,11 @@ public sealed class McpServerTests : IDisposable
                 var (w, h) = ContactSheet.Size(count, candidate, wider, (int)Math.Round(wider * height / (double)width));
                 Assert.False(w <= 1568 && h <= 1568 && (w + 27) / 28 * ((h + 27) / 28) <= 1568, $"{candidate} columns fit {wider}");
             }
-        Assert.Null(Commands.PlanSheet(60, 1, 480, 1920, 1080));
+        Assert.Null(McpTools.PlanSheet(60, 1, 480, 1920, 1080));
         // 格子一样大时取列数多的：10 个 320×180 的格子排成每行 4 个，而不是每行 2 个。
-        Assert.Equal(new Commands.SheetLayout(4, 320, 180), Commands.PlanSheet(10, null, 320, 1920, 1080));
+        Assert.Equal(new McpTools.SheetLayout(4, 320, 180), McpTools.PlanSheet(10, null, 320, 1920, 1080));
         // 单张画面可以放大到 960 像素宽，看清角标、台标等小字。
-        Assert.Equal(new Commands.SheetLayout(1, 960, 540), Commands.PlanSheet(1, null, 960, 1920, 1080));
+        Assert.Equal(new McpTools.SheetLayout(1, 960, 540), McpTools.PlanSheet(1, null, 960, 1920, 1080));
     }
 
     [FFmpegMediaFact]
@@ -837,7 +885,7 @@ public sealed class McpServerTests : IDisposable
     }
 
     /// <summary>
-    /// 写出的剪辑点与工程经 export 工具导出，都与 cut --range 剪同一范围的输出相同（逐帧剪辑时只有编码参数说明不同）；
+    /// 写出的剪辑点与工程经 export 工具导出，都与 cut --range 剪同一范围的输出逐字节相同；
     /// 导出结果列出输出文件与保留的范围，片段待核对的告警随结果返回。
     /// </summary>
     [FFmpegMediaFact]
@@ -868,21 +916,113 @@ public sealed class McpServerTests : IDisposable
                 Assert.Equal(output, (string?)json["output"]);
                 Assert.Equal(new FileInfo(output).Length, (long?)json["output_bytes"]);
                 if (extension == ".tscut")
-                    Assert.Contains("selected clips have boundaries that were placed by time and not yet checked", report);
+                    Assert.Contains("exported clips have boundaries that were placed by time and not yet checked", report);
 
-                var cut = File.ReadAllBytes(output);
-                Assert.Equal(range.Length, cut.Length);
-                // 逐帧剪辑重新编码时，x264 写入码流的参数说明中 VBV 缓冲大小按片段时长估算：--range 以不保留的下一帧为终点，
-                // 剪辑点以保留的最后一帧为终点，估算值略有不同。除这些参数说明所在的包外，其余字节相同。
-                for (var offset = 0; offset < range.Length; offset += 188)
-                {
-                    var expected = range.AsSpan(offset, 188);
-                    var actual = cut.AsSpan(offset, 188);
-                    Assert.True(expected.SequenceEqual(actual) || frameAccurate && expected.IndexOf("vbv_bufsize="u8) >= 0 &&
-                        actual.IndexOf("vbv_bufsize="u8) >= 0, $"{extension}, frame-accurate: {frameAccurate}, packet {offset / 188}");
-                }
+                Assert.True(range.AsSpan().SequenceEqual(File.ReadAllBytes(output)), $"{extension}, frame-accurate: {frameAccurate}");
             }
         }
+    }
+
+    /// <summary>
+    /// audio_delay_ms：导出时指定或存入工程，都与 cut --audio-delay-ms 剪同一范围的输出逐字节相同；导出时指定的值优先于工程中保存的。
+    /// audio_delay_enabled 与桌面端的勾选框相同，关闭时数值仍留在工程中；只给数值时视为启用。
+    /// </summary>
+    [FFmpegMediaFact]
+    public async Task AudioDelayIsAppliedOnExportOrSavedInTheProject()
+    {
+        LoadFFmpeg();
+        var sample = FFmpegMediaFactAttribute.Sample;
+        var clips = new[] { new { start = 1.5, end = 4.2 } };
+        foreach (var (precision, extension) in new[] { ("keyframe", ".ts"), ("frame", ".ts"), ("keyframe", ".mp4") })
+        {
+            var name = precision + extension[1..];
+            async Task<byte[]> CutAsync(int delay)
+            {
+                var path = Path.Combine(_directory, $"cut-{name}{delay}{extension}");
+                Assert.Equal(ExitCodes.Success, await RunAsync(["cut", sample, "--range", "1.5:4.2", "-o", path,
+                    .. precision == "frame" ? new[] { "--frame-accurate" } : [],
+                    .. delay != 0 ? new[] { "--audio-delay-ms", delay.ToString(CultureInfo.InvariantCulture) } : []]));
+                return File.ReadAllBytes(path);
+            }
+            var (plain, later, earlier) = (await CutAsync(0), await CutAsync(120), await CutAsync(-80));
+            Assert.False(plain.AsSpan().SequenceEqual(later));
+
+            var points = Path.Combine(_directory, name + ".tscutpoints");
+            var project = Path.Combine(_directory, name + ".tscut");
+            Assert.True((await CallAsync("write_clip_points", new { path = sample, output = points, precision, clips })).IsError != true);
+            var written = await CallAsync("write_project", new { path = sample, output = project, precision, clips, audio_delay_ms = 120 });
+            Assert.Contains("Audio delay saved in the project: 120 ms (enabled).", Text(written));
+            Assert.Matches(@"Audio delay \(ms\): 120\s+Audio delay enabled: Yes", Text(await CallAsync("read_project", new { file = project })));
+            var disabled = Path.Combine(_directory, name + "-off.tscut");
+            written = await CallAsync("write_project", new
+            {
+                path = sample, output = disabled, precision, clips, audio_delay_ms = 120, audio_delay_enabled = false
+            });
+            Assert.Contains("Audio delay saved in the project: 120 ms (not enabled).", Text(written));
+            Assert.Matches(@"Audio delay \(ms\): 120\s+Audio delay enabled: No", Text(await CallAsync("read_project", new { file = disabled })));
+
+            // CLI 按工程导出时，报告列出实际应用的延迟；没有启用时为空。
+            foreach (var (file, seconds) in new[] { (project, (double?)0.12), (disabled, null) })
+            {
+                var output = Path.Combine(_directory, "cli-" + name + extension);
+                var report = await ReportAsync("export", file, "-o", output, "--overwrite");
+                Assert.Equal(seconds, (double?)report["audio_delay_seconds"]);
+                Assert.Equal(seconds is null, report["audio_delay_program"] is null);
+                Assert.True((seconds is null ? plain : later).AsSpan().SequenceEqual(File.ReadAllBytes(output)));
+            }
+
+            await AssertExportAsync(points, null, null, plain, null);
+            await AssertExportAsync(points, 120, null, later, 120);
+            await AssertExportAsync(points, 120, false, plain, null);
+            await AssertExportAsync(project, null, null, later, 120);
+            await AssertExportAsync(project, null, true, later, 120);
+            await AssertExportAsync(project, -80, null, earlier, -80, replaced: true);
+            await AssertExportAsync(project, null, false, plain, null, replaced: true);
+            await AssertExportAsync(disabled, null, null, plain, null);
+            await AssertExportAsync(disabled, null, true, later, 120);
+            await AssertExportAsync(disabled, -80, true, earlier, -80);
+            Assert.Contains("a clip point file has no saved audio delay", Text(await CallAsync("export",
+                new { file = points, output = Path.Combine(_directory, "none" + extension), audio_delay_enabled = true })));
+
+            async Task AssertExportAsync(string file, int? delay, bool? enabled, byte[] expected, int? reported, bool replaced = false)
+            {
+                var output = Path.Combine(_directory, "export-" + name + extension);
+                var exported = await CallAsync("export", new { file, output, overwrite = true, audio_delay_ms = delay, audio_delay_enabled = enabled });
+                var report = Text(exported);
+                Assert.True(exported.IsError != true, report);
+                Assert.Equal(reported, (int?)JsonNode.Parse(report[report.IndexOf('{')..])!["audio_delay_ms"]);
+                Assert.Equal(replaced,
+                    report.Contains("The audio delay saved in the project (120 ms) was not used"));
+                Assert.True(expected.AsSpan().SequenceEqual(File.ReadAllBytes(output)), $"{Path.GetFileName(file)}, delay {delay}, enabled {enabled}");
+            }
+        }
+    }
+
+    /// <summary>一段录像里的两集：各片段按集命名，未勾选的片段留在工程中但不导出，按名称一次写出每集一个文件。</summary>
+    [FFmpegMediaFact]
+    public async Task EpisodesAreExportedByNameWithoutTheUnselectedClips()
+    {
+        LoadFFmpeg();
+        var project = Path.Combine(_directory, "evening.tscut");
+        var written = await CallAsync("write_project", new
+        {
+            path = FFmpegMediaFactAttribute.Sample, output = project, precision = "keyframe",
+            clips = new object[]
+            {
+                new { start = 0, end = 2, name = "Episode 1" }, new { start = 3, end = 5, name = "Episode 1" },
+                new { start = 5.5, end = 6.5, name = "Trailer", selected = false }, new { start = 7, end = 9, name = "Episode 2" }
+            }
+        });
+        Assert.True(written.IsError != true, Text(written));
+        Assert.Contains("Selected clips: 3", Text(await CallAsync("read_project", new { file = project })));
+
+        var folder = Directory.CreateDirectory(Path.Combine(_directory, "episodes")).FullName;
+        var exported = await CallAsync("export", new { file = project, output = folder, mode = "by_name" });
+        Assert.StartsWith($"Exported 2 file(s) to {folder}.", Text(exported));
+        Assert.Contains("1 clip is not selected for export", Text(exported));
+        Assert.Equal(["Episode 1.ts", "Episode 2.ts"], Directory.EnumerateFiles(folder).Select(Path.GetFileName).Order());
+        exported = await CallAsync("export", new { file = project, output = folder, mode = "by_name", clips = "all", overwrite = true });
+        Assert.StartsWith($"Exported 3 file(s) to {folder}.", Text(exported));
     }
 
     /// <summary>
@@ -918,11 +1058,11 @@ public sealed class McpServerTests : IDisposable
         var none = float.NaN;
         float[] peaks = [0.5f, 0.001f, 0.001f, 0.001f, 0.5f, none, none, 0.001f];
         static bool Quiet(float peak) => !float.IsNaN(peak) && peak < 0.01f;
-        Assert.Equal(new[] { (1, 4) }, Commands.WaveformRuns(peaks, Quiet, 3));
-        Assert.Equal(new[] { (1, 4), (7, 8) }, Commands.WaveformRuns(peaks, Quiet, 1));
-        Assert.Equal(new[] { (5, 7) }, Commands.WaveformRuns(peaks, float.IsNaN, 2));
-        Assert.Equal([0.5f, 0.001f, 0.5f, 0.001f], Commands.WaveformColumnPeaks(peaks, 2));
-        Assert.Equal([none, 0.2f], Commands.WaveformColumnPeaks([none, none, 0.2f, none], 2));
+        Assert.Equal(new[] { (1, 4) }, McpTools.WaveformRuns(peaks, Quiet, 3));
+        Assert.Equal(new[] { (1, 4), (7, 8) }, McpTools.WaveformRuns(peaks, Quiet, 1));
+        Assert.Equal(new[] { (5, 7) }, McpTools.WaveformRuns(peaks, float.IsNaN, 2));
+        Assert.Equal([0.5f, 0.001f, 0.5f, 0.001f], McpTools.WaveformColumnPeaks(peaks, 2));
+        Assert.Equal([none, 0.2f], McpTools.WaveformColumnPeaks([none, none, 0.2f, none], 2));
     }
 
     [FFmpegMediaFact]
@@ -954,7 +1094,9 @@ public sealed class McpServerTests : IDisposable
                 clips = new[] { new { start_pts = "90000" } } }, "clips[0].start_pts must be an integer pts"),
             ("write_project", new { path = sample, output = Path.Combine(_directory, "g.tscut"),
                 clips = new[] { new { start = 1.0, note = "x" } } },
-                "clips[0] has an unknown field \"note\"; the fields of a clip are start, start_pts, end, end_pts, name, notes."),
+                "clips[0] has an unknown field \"note\"; the fields of a clip are start, start_pts, end, end_pts, name, notes, selected."),
+            ("write_clip_points", new { path = sample, output = Path.Combine(_directory, "h.tscutpoints"),
+                clips = new[] { new { start = 1.0, selected = false } } }, "clips[0] has an unknown field \"selected\""),
             ("media_info", new { path = Path.Combine(_directory, "missing.ts") }, "File not found"),
             ("write_clip_points", new { path = sample, output, clips = new[] { new { start = 1 } } }, "already exists"),
             ("write_clip_points", new { path = sample, output = "clips.tscutpoints", clips = new[] { new { start = 1 } } },
@@ -974,6 +1116,16 @@ public sealed class McpServerTests : IDisposable
             ("export", new { file = Path.Combine(_directory, "missing.tscut"), output = Path.Combine(_directory, "out.ts") },
                 "File not found"),
             ("export", new { file = output, output = "out.ts" }, "output must be an absolute path."),
+            ("export", new { file = output, output = Path.Combine(_directory, "out.ts"), audio_delay_ms = 5001 },
+                "audio_delay_ms must be an integer from -5000 to 5000."),
+            ("write_clip_points", new { path = sample, output = Path.Combine(_directory, "i.tscutpoints"),
+                clips = new[] { new { start = 1.0 } }, audio_delay_ms = 100 }, "A clip point file cannot store an audio delay"),
+            ("write_clip_points", new { path = sample, output = Path.Combine(_directory, "j.tscutpoints"),
+                clips = new[] { new { start = 1.0 } }, audio_delay_enabled = true }, "A clip point file cannot store an audio delay"),
+            ("write_project", new { path = sample, output = Path.Combine(_directory, "k.tscut"),
+                clips = new[] { new { start = 1.0 } }, audio_delay_enabled = true }, "audio_delay_ms is required with audio_delay_enabled true."),
+            ("export", new { file = output, output = Path.Combine(_directory, "out.ts"), audio_delay_enabled = 1 },
+                "audio_delay_enabled must be true or false."),
             ("audio_waveform", new { path = sample, track = 2 }, "track must be from 1 to 1; media_info lists the audio tracks."),
             ("audio_waveform", new { path = sample, start = 5, end = 4 }, "or empty"),
             ("audio_waveform", new { path = sample, quiet_db = -10 }, "quiet_db must be an integer from -90 to -20."),
@@ -1001,7 +1153,7 @@ public sealed class McpServerTests : IDisposable
     }
 
     private static Task<CallToolResult> CallAsync(string tool, object arguments) =>
-        Commands.CallMcpToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
+        McpTools.CallToolAsync(tool, JsonSerializer.SerializeToElement(arguments).EnumerateObject()
             .ToDictionary(property => property.Name, property => property.Value.Clone()), CancellationToken.None);
 
     private static string Text(CallToolResult result) => string.Join('\n',
@@ -1020,10 +1172,19 @@ public sealed class McpServerTests : IDisposable
         Assert.Null(FFmpegNativeBootstrapper.Failure);
     }
 
-    private static async Task<int> RunAsync(params string[] args)
+    private static async Task<JsonNode> ReportAsync(params string[] args)
+    {
+        var output = new StringWriter();
+        Assert.Equal(ExitCodes.Success, await RunAsync([.. args, "--format", "json"], output));
+        return JsonNode.Parse(output.ToString())!;
+    }
+
+    private static Task<int> RunAsync(params string[] args) => RunAsync(args, new StringWriter());
+
+    private static async Task<int> RunAsync(string[] args, TextWriter output)
     {
         var (previousOutput, previousError) = (Console.Out, Console.Error);
-        Console.SetOut(new StringWriter());
+        Console.SetOut(output);
         Console.SetError(new StringWriter());
         try
         {

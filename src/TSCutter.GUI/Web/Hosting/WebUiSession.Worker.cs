@@ -77,7 +77,7 @@ internal sealed partial class WebUiSession
         }
         if (App.ConfigService is not { } config)
             return;
-        var preferences = WebUiPreferences.CreateSnapshot(config.CurrentConfig, editor?.CutMode, editor?.ClipMode);
+        var preferences = WebUiPreferences.CreateSnapshot(config.CurrentConfig, editor?.ExportSettings.CutMode.Mode, editor?.ClipMode);
         if (preferences == reportedPreferences)
             return;
         reportedPreferences = preferences;

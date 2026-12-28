@@ -154,7 +154,7 @@ public sealed partial class TsMultiSourceRepairService
         if (referencePcrCollector is not null)
         {
             reference.TimelineAnalysis = TsTimelineRepairService.BuildAnalysisFromPcrSamples(
-                reference.FilePath, reference.Catalog, referencePcrCollector.Samples);
+                reference.FilePath, reference.Catalog, referencePcrCollector.Samples, joinClockSwitches: false);
             ApplyReferenceTimelineNormalization(
                 reference, referenceStates.Values, result.ReferenceBroadcastTimes);
         }
@@ -190,7 +190,7 @@ public sealed partial class TsMultiSourceRepairService
                             value.BytesPerSecond, value.Elapsed,
                             Phase: TsMultiSourceProgressPhase.DonorTimelineAnalysis)));
                 source.TimelineAnalysis = await timelineService.AnalyzeAsync(
-                        source.FilePath, source.Catalog, timelineProgress, cancellationToken)
+                        source.FilePath, source.Catalog, timelineProgress, cancellationToken, joinClockSwitches: false)
                     .ConfigureAwait(false);
             }
             var mappings = BuildTrackMappings(source, referenceStates);
@@ -1528,8 +1528,8 @@ public sealed partial class TsMultiSourceRepairService
                     }
                     return;
                 }
-                if (info.Pid is 0x0010 or 0x0011 or 0x0012 or 0x0013 or 0x0014 or 0x1FFB &&
-                    info.HasPayload)
+                // 节目占用的保留 PID 按媒体轨道处理。
+                if (observedState is null && TsStreamFilterService.IsServiceInformationPid(info.Pid) && info.HasPayload)
                 {
                     var last = serviceInformationContinuity[info.Pid];
                     if (info.TransportError || info.Discontinuity)
@@ -1553,7 +1553,7 @@ public sealed partial class TsMultiSourceRepairService
                         pcrCollector.MarkTransportDamage(info.Pid, fileOffset);
                     pcrCollector.Process(packet, info, fileOffset);
                 }
-                if (info.Pid == TsDvbTimeTableParser.Pid)
+                if (info.Pid == TsDvbTimeTableParser.Pid && observedState is null)
                 {
                     broadcastClock.ProcessPacket(packet, info, fileOffset, states.Values);
                     return;
@@ -5048,6 +5048,10 @@ public sealed partial class TsMultiSourceRepairService
         return index == suffix.Count;
     }
 
+    /// <summary>从菁彩声的 9 字节帧头计算帧长。</summary>
+    internal static bool TryGetAv3aFrameLength(ReadOnlySpan<byte> header, out int frameLength) =>
+        AudioFrameTracker.TryGetAv3aFrameLength(header, out frameLength);
+
     private sealed class AudioFrameTracker(TsRepairElementaryKind kind)
     {
         private const int RequiredConfirmedFrames = 2;
@@ -5246,7 +5250,7 @@ public sealed partial class TsMultiSourceRepairService
             return frameLength >= 7;
         }
 
-        private static bool TryGetAv3aFrameLength(ReadOnlySpan<byte> header, out int frameLength)
+        internal static bool TryGetAv3aFrameLength(ReadOnlySpan<byte> header, out int frameLength)
         {
             frameLength = 0;
             var bitOffset = 0;

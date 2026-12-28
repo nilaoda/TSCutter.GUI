@@ -11,7 +11,9 @@ using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
+using Classic.CommonControls;
 using Splat;
+using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Themes;
 using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.Views.Editing;
@@ -58,6 +60,73 @@ public sealed class ThemeSwitchTests
 
         static List<string> Families(TextLayout text) => text.TextLines.SelectMany(line => line.TextRuns)
             .OfType<ShapedTextRun>().Select(run => run.GlyphRun.GlyphTypeface.FamilyName).ToList();
+    }
+
+    /// <summary>对话框底部的按钮大小与间距随主题变化；以标签页为主体的窗口贴近边缘排版。各窗口都不画分隔线。</summary>
+    [Fact]
+    public async Task DialogFooterSizesFollowTheTheme()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            static (Border Footer, StackPanel Actions) CreateFooter(params string[] classes)
+            {
+                var actions = new StackPanel();
+                actions.Classes.Add("dialog-actions");
+                foreach (var text in new[] { "OK", "Cancel" })
+                {
+                    var button = new Button { Content = text };
+                    button.Classes.Add("dialog-action");
+                    actions.Children.Add(button);
+                }
+                var footer = new Border { Child = actions };
+                footer.Classes.AddRange(classes);
+                return (footer, actions);
+            }
+
+            var dialog = CreateFooter("dialog-footer");
+            var sheet = CreateFooter("dialog-footer", "property-sheet");
+            var tabs = new TabControl { Items = { new TabItem { Header = "Page" } } };
+            tabs.Classes.Add("property-sheet");
+            var window = new ClassicWindow
+            {
+                Width = 400, Height = 300,
+                Content = new StackPanel { Children = { dialog.Footer, tabs, sheet.Footer } }
+            };
+            window.Show();
+            try
+            {
+                var themes = ThemeModel.AllThemes.Concat(ThemeModel.AllDarkThemes).Select(theme => theme.Variant)
+                    .Union([CustomTheme.MacOS, CustomTheme.MacOSDark]);
+                foreach (var theme in themes)
+                {
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme;
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                    var rounded = CustomTheme.IsWindows11(theme) || CustomTheme.IsMacOS(theme);
+                    Assert.Equal(rounded ? 8 : 7, dialog.Actions.Spacing);
+                    Assert.Equal(new Thickness(0, rounded ? 4 : 3, 0, 0), dialog.Footer.Padding);
+                    Assert.Equal(rounded ? 8 : 6, sheet.Actions.Spacing);
+                    Assert.Equal(rounded ? new Thickness(8) : new Thickness(6, 6, 6, 7), sheet.Footer.Padding);
+                    Assert.Equal(default, dialog.Footer.BorderThickness);
+                    Assert.Equal(default, sheet.Footer.BorderThickness);
+                    Assert.Equal(rounded ? new Thickness(8, 8, 8, 0) : new Thickness(6, 7, 6, 0), tabs.Margin);
+                    Assert.All(dialog.Actions.Children.Concat(sheet.Actions.Children), button =>
+                    {
+                        Assert.Equal(75, button.Bounds.Width);
+                        // 旧主题的按钮高度可随字体略有增加，但不会达到圆角主题的高度。
+                        if (rounded)
+                            Assert.Equal(28, button.Bounds.Height);
+                        else
+                            Assert.InRange(button.Bounds.Height, 23, 26);
+                    });
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }, CancellationToken.None);
     }
 
     [Theory]
@@ -1020,6 +1089,40 @@ public sealed class ThemeSwitchTests
         }, CancellationToken.None);
     }
 
+    [Fact]
+    public async Task ToggleButtonsShareTheCornersOfOrdinaryButtonsInEveryTheme()
+    {
+        using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await session.Dispatch(() =>
+        {
+            var button = new Button { Content = "A" };
+            var toggle = new ToggleButton { Content = "B" };
+            var window = new ClassicWindow { Width = 200, Height = 120, Content = new StackPanel { Children = { button, toggle } } };
+            window.Show();
+            try
+            {
+                foreach (var theme in TSCutter.GUI.Models.Application.ThemeModel.AllThemes
+                             .Concat(TSCutter.GUI.Models.Application.ThemeModel.AllDarkThemes).Select(model => model.Variant))
+                {
+                    Avalonia.Application.Current!.RequestedThemeVariant = theme;
+                    window.RequestedThemeVariant = theme;
+                    foreach (var isChecked in new[] { false, true })
+                    {
+                        toggle.IsChecked = isChecked;
+                        Dispatcher.UIThread.RunJobs();
+                        window.UpdateLayout();
+                        CornerRadius[] Corners(Control control) => control.GetVisualDescendants().OfType<Border>()
+                            .Where(border => border.Name is "DesktopButtonBorder" or "DesktopButtonHighlight")
+                            .Select(border => border.CornerRadius).ToArray();
+                        Assert.Equal(CustomTheme.IsDesktopTheme(theme) ? 2 : 0, Corners(button).Length);
+                        Assert.Equal(Corners(button), Corners(toggle));
+                    }
+                }
+            }
+            finally { window.Close(); }
+        }, CancellationToken.None);
+    }
+
     public sealed record Option(string Label);
 }
 
@@ -1035,6 +1138,10 @@ public sealed class ThemeTestApplication : Avalonia.Application
     public override void Initialize()
     {
         Styles.Add(new ClassicTheme { FontAliasing = false });
+        Styles.Add(new StyleInclude(new Uri("avares://TSCutterGUI/"))
+        {
+            Source = new Uri("avares://Classic.Avalonia.Theme.DataGrid/Classic.axaml")
+        });
         Styles.Add(new StyleInclude(new Uri("avares://TSCutterGUI/"))
         {
             Source = new Uri("avares://Classic.Avalonia.Theme.ColorPicker/Classic.axaml")

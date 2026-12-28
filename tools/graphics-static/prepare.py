@@ -63,7 +63,8 @@ def prepare(sdk, output, rid, ffmpeg=None, system_lib_dir=None):
             ET.SubElement(items, "NativeLibrary", Include=name)
         elif library in {"m", "pthread", "dl", "c++", "objc"}:
             flags.append("-l" + library)
-        elif ffmpeg and (ffmpeg / "lib" / f"lib{library}.a").is_file():
+        elif library != "z" and ffmpeg and (ffmpeg / "lib" / f"lib{library}.a").is_file():
+            # FFmpeg 的 zlib 给符号加了 z_ 前缀，只供 FFmpeg 自己使用，不能代替图形库需要的 libz。
             # FFmpeg's response file already links this bundled dependency statically.
             continue
         elif rid.startswith("linux-musl-") and system_lib_dir:

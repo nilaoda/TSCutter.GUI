@@ -18,7 +18,7 @@ internal static class MatroskaHeaderProbe
         checkInterrupted();
         try
         {
-            using var input = MediaFileUtil.OpenRead(path, allowConcurrentWrite: true);
+            using var input = MediaFileUtil.OpenRead(path);
             return IsIncomplete(input, checkInterrupted);
         }
         catch (IOException) { }

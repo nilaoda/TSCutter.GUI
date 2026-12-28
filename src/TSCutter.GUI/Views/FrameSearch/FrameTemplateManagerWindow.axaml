@@ -52,12 +52,16 @@
         <CheckBox Grid.Row="2" Content="{Binding SearchFromCurrentText}"
                   IsChecked="{Binding SearchFromCurrent, Mode=TwoWay}"
                   IsEnabled="{Binding CanSearchFromCurrent}" />
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <Button Grid.Column="1" Content="{DynamicResource String.FrameSearch.Search}"
-                    Command="{Binding SearchCommand}" MinWidth="100" />
-            <Button Grid.Column="2" Content="{DynamicResource String.Window.Close}"
-                    Command="{Binding CancelCommand}" MinWidth="80" IsCancel="True" />
-        </Grid>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.FrameSearch.Search}"
+                            Command="{Binding SearchCommand}" />
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                            Command="{Binding CancelCommand}" IsCancel="True" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

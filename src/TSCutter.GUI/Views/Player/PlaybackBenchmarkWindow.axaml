@@ -177,24 +177,26 @@
         <!-- 保留主题要求的进度条高度；完成后仅隐藏绘制，避免底部操作区移动。 -->
         <ProgressBar Name="BenchmarkProgress" Grid.Row="1" Height="6" Classes.idle="{Binding !IsBusy}"
                      Minimum="0" Maximum="100" Value="{Binding Progress}" />
-        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="48"
-                          VerticalAlignment="Center">
-                <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center"
-                           Classes.insufficient="{Binding HasError}" ToolTip.Tip="{Binding StatusText}" />
-            </ScrollViewer>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                <Button Content="{DynamicResource String.PlaybackBenchmark.Copy}" Command="{Binding CopyCommand}"
-                        IsEnabled="{Binding CanCopy}" MinWidth="90" />
-                <Grid Width="110">
-                    <Button Name="StartBenchmarkButton" Content="{DynamicResource String.PlaybackBenchmark.Start}" Classes="accent"
-                            Command="{Binding StartCommand}" IsVisible="{Binding !IsBusy}" HorizontalAlignment="Stretch" />
-                    <Button Content="{DynamicResource String.PlaybackBenchmark.Cancel}" Command="{Binding CancelCommand}"
-                            IsVisible="{Binding IsBusy}" HorizontalAlignment="Stretch" />
-                </Grid>
-                <Button Content="{DynamicResource String.Window.Close}" MinWidth="80"
-                        Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
-            </StackPanel>
-        </Grid>
+        <Border Grid.Row="2" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="48"
+                              VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center"
+                               Classes.insufficient="{Binding HasError}" ToolTip.Tip="{Binding StatusText}" />
+                </ScrollViewer>
+                <StackPanel Grid.Column="1" Classes="dialog-actions">
+                    <Button Classes="dialog-action" Content="{DynamicResource String.PlaybackBenchmark.Copy}" Command="{Binding CopyCommand}"
+                            IsEnabled="{Binding CanCopy}" />
+                    <Grid Width="110">
+                        <Button Name="StartBenchmarkButton" Classes="accent dialog-action" Content="{DynamicResource String.PlaybackBenchmark.Start}"
+                                Command="{Binding StartCommand}" IsVisible="{Binding !IsBusy}" HorizontalAlignment="Stretch" />
+                        <Button Classes="dialog-action" Content="{DynamicResource String.PlaybackBenchmark.Cancel}" Command="{Binding CancelCommand}"
+                                IsVisible="{Binding IsBusy}" HorizontalAlignment="Stretch" />
+                    </Grid>
+                    <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
+                            Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

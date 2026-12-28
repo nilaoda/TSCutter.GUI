@@ -72,17 +72,17 @@
         </Border>
 
         <!-- 底部按钮 -->
-        <Button Grid.Row="4" Grid.ColumnSpan="2"
-                Height="26"
-                HorizontalAlignment="Left"
-                Content="{DynamicResource String.About.Notices}"
-                Click="Notices_OnClick" />
-        <Button Grid.Row="4" Grid.ColumnSpan="2"
-                Width="80" Height="26"
-                HorizontalAlignment="Right"
-                Content="{DynamicResource String.Window.Close}"
-                IsDefault="True"
-                IsCancel="True"
-                Click="Button_OnClick" />
+        <Border Grid.Row="4" Grid.ColumnSpan="2" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Button Classes="dialog-action" HorizontalAlignment="Left"
+                        Content="{DynamicResource String.About.Notices}"
+                        Click="Notices_OnClick" />
+                <Button Grid.Column="1" Classes="dialog-action"
+                        Content="{DynamicResource String.Window.Close}"
+                        IsDefault="True"
+                        IsCancel="True"
+                        Click="Button_OnClick" />
+            </Grid>
+        </Border>
     </Grid>
 </Window>

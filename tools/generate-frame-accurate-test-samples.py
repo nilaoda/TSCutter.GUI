@@ -124,6 +124,11 @@ def main():
            root / "open-gop-mbaff.ts")
     ffmpeg(*inputs(25, 4, "320x192"), *encode("-g", 25, "-flags", "+ildct+ilme", "-x264-params", "tff=1"),
            "-output_ts_offset", 20, root / "interlaced.ts")
+    # 同样的隔行素材，SPS 声明固定帧率（与常见广播一致）。
+    ffmpeg(*inputs(25, 4, "320x192"), *encode("-g", 25, "-flags", "+ildct+ilme", "-x264-params", "tff=1:force-cfr=1"),
+           "-output_ts_offset", 20, root / "interlaced-fixed-rate.ts")
+    # 场编码（PAFF）：一帧的两个场同在一个 PES，第二场在解复用后没有时间戳（部分广播录像如此）。
+    field_pair_pes(ffmpeg, root)
     # MPEG-2：开放 GOP（I 后的前导 B 帧参考上一 GOP）、隔行上场优先、序列头带 VBV 参数，与常见广播一致。
     ffmpeg(*inputs(25, 10, "352x288"), "-vf", f"format=yuv420p,{FRAME_NUMBER},setfield=tff", "-c:v", "mpeg2video",
            "-b:v", "4M", "-maxrate", "6M", "-bufsize", "1835k", "-g", 24, "-bf", 3, "-sc_threshold", 1000000000,
@@ -135,6 +140,12 @@ def main():
     ffmpeg(*inputs(25, 4, "1280x720"), "-vf", f"format=yuv422p,{FRAME_NUMBER}", "-c:v", "mpeg2video",
            "-b:v", "12M", "-maxrate", "18M", "-bufsize", "7340k", "-g", 12, "-bf", 2, "-sc_threshold", 1000000000,
            "-c:a", "mp2", "-b:a", "192k", root / "mpeg2-422-hl.ts")
+    # MPEG-2 软下拉：24000/1001 的逐行画面带重复标记，按 29.97 或 59.94 显示；另有中间插入一段隔行视频的混编素材。
+    mpeg2_pulldown(ffmpeg, root, "mpeg2-pulldown.ts", [("film", 240)])
+    for container in ("mkv", "mp4"):
+        ffmpeg("-i", root / "mpeg2-pulldown.ts", "-map", 0, "-c", "copy", root / f"mpeg2-pulldown.{container}")
+    mpeg2_pulldown(ffmpeg, root, "mpeg2-pulldown-frames.ts", [("frames", 240)])
+    mpeg2_pulldown(ffmpeg, root, "mpeg2-pulldown-mixed.ts", [("film", 99), ("video", 90), ("film", 95)])
     # High 4:4:4 Predictive 档次：用于验证不支持的格式在写文件前被拒绝。
     ffmpeg(*inputs(25, 3), *encode("-g", 25, "-pix_fmt", "yuv444p"), root / "h264-444.mp4")
     # High 4:2:2 档次（与常见广播交换素材一致）：8 位逐行 MP4（闭合 GOP）；
@@ -188,6 +199,13 @@ def main():
     # 相机 MOV：PCM 音频不带 chan 原子，声道布局未指定（MP4 的 PCM 必须声明布局）。
     ffmpeg(*inputs(25, 4), *encode("-g", 25), "-c:a", "pcm_s24le", "-ac", 2, root / "pcm-layout.mov")
     without_channel_layout(root / "pcm-layout.mov", root / "pcm-no-layout.mov")
+
+    # 剪辑软件常用的 MOV：ProRes 422 LT（四个字符的标记区分档次）、PCM 音频与丢帧计数的起始时间码。
+    ffmpeg(*inputs("30000/1001", 4), "-c:v", "prores_ks", "-profile:v", "lt", "-c:a", "pcm_s24le",
+           "-timecode", "01:00:58;00", root / "prores-timecode.mov")
+    # 时间基粗到一个单位就是一帧（1/24 秒），并带有创建时间。
+    ffmpeg(*inputs(24, 4), *encode("-g", 12, "-keyint_min", 12, "-sc_threshold", 0, "-bf", 2),
+           "-video_track_timescale", 24, "-metadata", "creation_time=2022-01-30T15:22:30Z", root / "coarse-timebase.mov")
 
     gradual_refresh(ffmpeg, root)
     # 隔行（MBAFF、上场优先）逐行刷新：POC 类型 0、带 pic_struct，CAVLC、不用 8x8 变换，覆盖头段改写的另一组语法。
@@ -619,6 +637,229 @@ def mpeg2_refresh_numbered(ffmpeg, root):
            "-map", 0, "-map", 1, "-c:v", "copy", "-copyinkf", "-c:a", "mp2", "-b:a", "192k",
            "-output_ts_offset", 20, root / "mpeg2-refresh-numbered.ts")
     raw.unlink()
+
+
+def mpeg2_pulldown(ffmpeg, root, name, parts):
+    """MPEG-2 软下拉 TS：编码器不写重复标记，先编码逐行裸流，再改写头部标记并按显示时长计算时间戳。
+
+    film 为隔行序列中的逐行画面，每 4 帧按 3、2、3、2 场显示（场序随之翻转）；frames 为逐行序列，
+    每两帧按 3、2 帧显示；video 标为上场优先的隔行画面。全片一次编码，各段的交界落在 GOP 中间；
+    首个 GOP 之后都是开放 GOP。
+    """
+    # 每个画面的类别、显示时长（场）、top_field_first 与 repeat_first_field，按显示次序排列。
+    flags = {"film": [(3, 1, 1), (2, 0, 0), (3, 0, 1), (2, 1, 0)], "frames": [(6, 1, 1), (4, 0, 1)], "video": [(2, 1, 0)]}
+    shown = [(kind, *flags[kind][i % len(flags[kind])]) for kind, count in parts for i in range(count)]
+    raw = root / (name + ".m2v")
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=352x288:rate=24000/1001", "-frames:v", len(shown),
+           "-vf", f"format=yuv420p,{FRAME_NUMBER}", "-c:v", "mpeg2video", "-b:v", "4M", "-maxrate", "6M",
+           "-bufsize", "1835k", "-g", 12, "-bf", 2, "-sc_threshold", 1000000000, "-f", "mpeg2video", raw)
+    data = bytearray(raw.read_bytes())
+    raw.unlink()
+    if data.endswith(b"\x00\x00\x01\xb7"):
+        del data[-4:]
+    progressive_sequence = parts[0][0] == "frames"
+    # 画面从自己的序列头或 GOP 头开始；temporal_reference 是 GOP 内的显示次序。
+    starts, pictures, gop, unit = [], [], 0, None
+    index = data.find(b"\x00\x00\x01")
+    while index >= 0:
+        code = data[index + 3]
+        if code in (0xB3, 0xB8, 0x00) and unit is None:
+            unit = index
+        if code == 0xB3:
+            # 帧率代码：4 为 29.97，7 为 59.94。
+            data[index + 7] = data[index + 7] & 0xF0 | (7 if progressive_sequence else 4)
+        elif code == 0xB8:
+            gop = len(pictures)
+        elif code == 0x00:
+            display = gop + (data[index + 4] << 2 | data[index + 5] >> 6)
+            starts.append(unit)
+            pictures.append((display, data[index + 5] >> 3 & 7 == 3))
+            unit = None
+        elif code == 0xB5 and data[index + 4] >> 4 == 1 and not progressive_sequence:
+            data[index + 5] &= ~0x08
+        elif code == 0xB5 and data[index + 4] >> 4 == 8:
+            kind, _, top, repeat = shown[display]
+            data[index + 7] = data[index + 7] & ~0x82 | top << 7 | repeat << 1
+            if kind == "video":
+                # chroma_420_type 与 progressive_frame 相同，都为 0。
+                data[index + 7] &= ~0x01
+                data[index + 8] &= ~0x80
+        index = data.find(b"\x00\x00\x01", index + 3)
+    # 一场为 1501.5 个时钟周期。
+    clock, fields = [], 0
+    for _, length, _, _ in shown:
+        clock.append(900000 + (fields * 3003 + 1) // 2)
+        fields += length
+    writer = TsWriter(0x02)
+    previous = 900000 - 3003
+    for (display, bidirectional), start, end in zip(pictures, starts, starts[1:] + [len(data)]):
+        # B 帧解码后立即显示；I、P 帧在上一个 I、P 帧显示时解码。
+        dts = clock[display] if bidirectional else previous
+        if not bidirectional:
+            previous = clock[display]
+        writer.tables()
+        writer.pes(bytes(data[start:end]), clock[display], dts)
+    video = root / (name + ".video.ts")
+    video.write_bytes(writer.data)
+    ffmpeg("-i", video, "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={fields * 1001 / 60000:.3f}",
+           "-map", 0, "-map", 1, "-c:v", "copy", "-c:a", "mp2", "-b:a", "192k", "-output_ts_offset", 50, root / name)
+    video.unlink()
+
+
+def field_pair_pes(ffmpeg, root):
+    """场编码（PAFF，上场优先）的 H.264 TS：编码半高画面，再把每两个画面改写为一帧的顶场和底场。
+
+    25 帧/秒，每 25 帧一个 IDR，其余为 P 场（顶场参考上一帧顶场，底场参考本帧顶场）。帧号画在每个场上，
+    同一帧的两个场内容相同，按场参考解码时与编码时的参考画面一致，帧号可以准确读出。
+    每帧的两个场同在一个 PES，只带顶场的时间戳。
+    """
+    elementary = root / "field-pair-pes.h264"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x96:rate=25:duration=3",
+           "-vf", f"format=yuv420p,{FRAME_NUMBER},fps=50,setpts=N/(25*TB)", "-r", 25, "-c:v", "libx264",
+           "-preset", "veryfast", "-crf", 23, "-profile:v", "high", "-coder", "cavlc", "-bf", 0, "-refs", 1,
+           "-g", 50, "-keyint_min", 50, "-sc_threshold", 0, "-x264-params", "aud=1:repeat-headers=1:weightp=0",
+           "-an", "-f", "h264", elementary)
+    nals = split_nals(elementary.read_bytes())
+    elementary.unlink()
+    log2_max_frame_num = None
+    fields, unit, idr_field = [], [], 0
+    for nal in nals:
+        kind = nal[0] & 0x1F
+        if kind == 9 and unit:
+            fields.append(unit)
+            unit = []
+        if kind == 7:
+            nal, log2_max_frame_num = paff_sps(nal)
+        elif kind in (1, 5):
+            index = len(fields)
+            if kind == 5:
+                if index % 2:
+                    raise RuntimeError("IDR on a bottom field")
+                idr_field = index
+            nal = paff_slice(nal, log2_max_frame_num, (index - idr_field) // 2, bool(index % 2))
+        unit.append(nal)
+    fields.append(unit)
+    if len(fields) != 150:
+        raise RuntimeError(f"Unexpected field count {len(fields)}")
+
+    def annexb(nal_units):
+        return b"".join(b"\x00\x00\x00\x01" + nal for nal in nal_units)
+
+    writer = TsWriter()
+    for frame in range(len(fields) // 2):
+        top, bottom = annexb(fields[2 * frame]), annexb(fields[2 * frame + 1])
+        pts = 900000 + frame * 3600
+        writer.tables()
+        writer.pes(top + bottom, pts)
+    (root / "field-pair-pes.ts").write_bytes(writer.data)
+
+
+def paff_sps(nal):
+    """把逐行 SPS 改为场编码（frame_mbs_only_flag=0，不用 MBAFF），帧高为场高的两倍；返回新 SPS 与 frame_num 位数。"""
+    rbsp = unescape(nal[1:])
+    r = BitReader(rbsp)
+    profile = r.bits(8)
+    r.bits(16)
+    r.ue()
+    if profile in (100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135):
+        if r.ue() == 3:
+            r.bit()
+        r.ue(), r.ue(), r.bit()
+        if r.bit():
+            raise RuntimeError("Unexpected scaling matrices")
+    log2_max_frame_num = r.ue() + 4
+    if r.ue() != 2:
+        raise RuntimeError("Expected pic_order_cnt_type 2")
+    r.ue(), r.bit(), r.ue(), r.ue()
+    position = r.position
+    bits = "".join(f"{value:08b}" for value in rbsp)
+    if bits[position] != "1":
+        raise RuntimeError("Expected frame_mbs_only_flag 1")
+    # frame_mbs_only_flag=0、mb_adaptive_frame_field_flag=0、direct_8x8_inference_flag=1，其后原样保留。
+    bits = bits[:position] + "001" + bits[position + 2:].rstrip("0")[:-1] + "1"
+    bits += "0" * (-len(bits) % 8)
+    data = bytearray(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8))
+    data[2] = 30  # level_idc 3.0：场编码要求级别在 2.1 到 4.1 之间。
+    return nal[:1] + escape(bytes(data)), log2_max_frame_num
+
+
+def paff_slice(nal, log2_max_frame_num, frame_num, bottom):
+    """改写切片头的 frame_num，其后插入 field_pic_flag 与 bottom_field_flag；CAVLC 切片数据随之按位平移。"""
+    rbsp = unescape(nal[1:])
+    r = BitReader(rbsp)
+    r.ue(), r.ue(), r.ue()
+    position = r.position
+    bits = "".join(f"{value:08b}" for value in rbsp)
+    value = frame_num % (1 << log2_max_frame_num)
+    bits = (bits[:position] + f"{value:0{log2_max_frame_num}b}" + "1" + ("1" if bottom else "0") +
+            bits[position + log2_max_frame_num:].rstrip("0")[:-1] + "1")
+    bits += "0" * (-len(bits) % 8)
+    return nal[:1] + escape(bytes(int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)))
+
+
+class TsWriter:
+    """最小的单节目 TS：PAT、PMT（PID 0x1000）与带 PCR 的视频（PID 0x100，默认 H.264）。"""
+    VIDEO, PMT = 0x100, 0x1000
+
+    def __init__(self, stream_type=0x1B):
+        self.data = bytearray()
+        self.continuity = {}
+        self.stream_type = stream_type
+
+    @staticmethod
+    def crc32(data):
+        crc = 0xFFFFFFFF
+        for value in data:
+            crc ^= value << 24
+            for _ in range(8):
+                crc = (crc << 1 ^ 0x04C11DB7 if crc & 0x80000000 else crc << 1) & 0xFFFFFFFF
+        return crc
+
+    def section(self, pid, body):
+        self.packets(pid, b"\x00" + bytes(body) + self.crc32(bytes(body)).to_bytes(4, "big"))
+
+    def tables(self):
+        self.section(0, [0x00, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0 | self.PMT >> 8, self.PMT & 0xFF])
+        self.section(self.PMT, [0x02, 0xB0, 18, 0, 1, 0xC1, 0, 0, 0xE0 | self.VIDEO >> 8, self.VIDEO & 0xFF, 0xF0, 0,
+                                self.stream_type, 0xE0 | self.VIDEO >> 8, self.VIDEO & 0xFF, 0xF0, 0])
+
+    def pes(self, payload, pts, dts=None):
+        def timestamp(prefix, value):
+            return bytes([prefix | (value >> 29) & 0x0E, value >> 22 & 0xFF, (value >> 14) & 0xFE | 1,
+                          value >> 7 & 0xFF, (value << 1) & 0xFE | 1])
+        fields = timestamp(0x21, pts) if dts is None or dts == pts else timestamp(0x31, pts) + timestamp(0x11, dts)
+        header = bytes([0, 0, 1, 0xE0, 0, 0, 0x84, 0xC0 if len(fields) > 5 else 0x80, len(fields)])
+        self.packets(self.VIDEO, header + fields + payload, pcr=((pts if dts is None else dts) - 4500) * 300)
+
+    def packets(self, pid, payload, pcr=None):
+        start = True
+        while start or payload:
+            adaptation = None
+            if start and pcr is not None:
+                base, extension = pcr // 300, pcr % 300
+                adaptation = bytes([0x10, base >> 25 & 0xFF, base >> 17 & 0xFF, base >> 9 & 0xFF, base >> 1 & 0xFF,
+                                    (base & 1) << 7 | 0x7E | extension >> 8, extension & 0xFF])
+            size = 184 - (len(adaptation) + 1 if adaptation is not None else 0)
+            if len(payload) < size:
+                # 最后一个包用调整字段的填充字节补满。
+                stuffing = size - len(payload)
+                if adaptation is None:
+                    adaptation = b"" if stuffing == 1 else b"\x00" + b"\xFF" * (stuffing - 2)
+                else:
+                    adaptation += b"\xFF" * stuffing
+                size = len(payload)
+            continuity = self.continuity.get(pid, 0)
+            self.continuity[pid] = (continuity + 1) & 0x0F
+            packet = bytes([0x47, (0x40 if start else 0) | pid >> 8, pid & 0xFF,
+                            (0x30 if adaptation is not None else 0x10) | continuity])
+            if adaptation is not None:
+                packet += bytes([len(adaptation)]) + adaptation
+            packet += payload[:size]
+            if len(packet) != 188:
+                raise RuntimeError("Bad TS packet size")
+            self.data += packet
+            payload = payload[size:]
+            start = False
 
 
 if __name__ == "__main__":

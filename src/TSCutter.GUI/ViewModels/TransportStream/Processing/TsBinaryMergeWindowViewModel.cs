@@ -191,7 +191,7 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
         {
             Title = LocalizationManager.Instance.String_TsBinaryMerge_AddFilesTitle,
             AllowMultiple = true,
-            Filters = [new(LocalizationManager.Instance.String_TsFiles, ["ts", "m2ts", "mts", "m2t", "mpegts"])]
+            Filters = [new(LocalizationManager.Instance.String_TsFiles, VideoFileFilters.TransportStreams)]
         };
         var selected = await _dialogService.ShowOpenFilesAtImportFolderAsync(this, settings);
         await AddFilesAsync(selected.Select(item => item.LocalPath));
@@ -207,7 +207,7 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
         var candidates = paths
             .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(Path.GetFullPath)
-            .Where(path => string.Equals(Path.GetExtension(path), ".ts", StringComparison.OrdinalIgnoreCase))
+            .Where(path => RemuxContainers.OfFile(path) == "ts")
             .Distinct(comparer)
             .Where(path => !existing.Contains(path))
             .ToArray();
@@ -422,6 +422,7 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
     private async Task BrowseOutputAsync()
     {
         var firstPath = Files.FirstOrDefault()?.FilePath;
+        var extension = RemuxContainers.FileExtension("ts", firstPath);
         var settings = new SaveFileDialogSettings
         {
             Title = LocalizationManager.Instance.String_TsBinaryMerge_SaveTitle,
@@ -430,10 +431,10 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
                 : Path.GetFileName(OutputPath),
             Filters =
             [
-                new(LocalizationManager.Instance.String_TsFiles, ["ts"]),
+                new(LocalizationManager.Instance.String_TsFiles, [extension]),
                 new(LocalizationManager.Instance.String_AllFiles, "*")
             ],
-            DefaultExtension = "ts"
+            DefaultExtension = extension
         };
         var selected = await _dialogService.ShowSaveFileAtExportFolderAsync(this, settings,
             string.IsNullOrWhiteSpace(OutputPath)
@@ -715,7 +716,7 @@ public partial class TsBinaryMergeWindowViewModel : ViewModelBase, IModalDialogV
 
     private static string BuildDefaultOutputPath(string firstPath) => Path.Combine(
         MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(firstPath)!,
-        Path.GetFileNameWithoutExtension(firstPath) + "_merged.ts");
+        Path.GetFileNameWithoutExtension(firstPath) + "_merged." + RemuxContainers.FileExtension("ts", firstPath));
 
     private static StringComparer GetPathComparer() => OperatingSystem.IsLinux()
         ? StringComparer.Ordinal

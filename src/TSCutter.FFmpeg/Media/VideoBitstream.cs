@@ -302,6 +302,45 @@ internal static class VideoBitstream
         }
     }
 
+    // x264 写入编码参数说明时使用的 user_data_unregistered 标识。
+    private static ReadOnlySpan<byte> X264InfoId =>
+        [0xDC, 0x45, 0xE9, 0xBD, 0xE6, 0xD9, 0x48, 0xB7, 0x96, 0x2C, 0xD8, 0x20, 0xD9, 0x23, 0xEE, 0xEF];
+
+    /// <summary>
+    /// 从 Annex B 访问单元中原地去掉 x264 的编码参数说明（版本与全部参数文字），返回剩余长度；没有时数据不变。
+    /// 只检查首个切片之前的 SEI，其他 SEI 保留。说明不参与解码。
+    /// </summary>
+    public static int RemoveX264Info(Span<byte> data)
+    {
+        foreach (var range in EnumerateNals(data, 0))
+        {
+            var nal = data[range];
+            var type = NalType(nal, false);
+            if (type is >= 1 and <= 5)
+                break;
+            if (type != 6 || !IsX264Info(nal))
+                continue;
+            var start = range.Start.Value - 3;
+            if (start > 0 && data[start - 1] == 0)
+                start--;
+            data[range.End.Value..].CopyTo(data[start..]);
+            return data.Length - (range.End.Value - start);
+        }
+        return data.Length;
+    }
+
+    private static bool IsX264Info(ReadOnlySpan<byte> sei)
+    {
+        // SEI 头之后依次为消息类型 5、按 255 累加的长度和 16 字节标识。
+        if (sei.Length < 2 || sei[1] != 5)
+            return false;
+        var position = 2;
+        while (position < sei.Length && sei[position] == 0xFF)
+            position++;
+        position++;
+        return position < sei.Length && sei[position..].StartsWith(X264InfoId);
+    }
+
     /// <summary>从 avcC/hvcC 或 Annex B 附加数据中按原顺序取出参数集；返回长度字段字节数（Annex B 为 0）。</summary>
     /// <param name="keepLatestById">源参数集遇到同类型、同编号时采用最后读取的一份。</param>
     public static int ReadParameterSets(ReadOnlySpan<byte> extradata, bool hevc, List<byte[]> sets, bool keepLatestById = false,
@@ -421,9 +460,51 @@ internal static class VideoBitstream
     /// <summary>H.264 seq_parameter_set_id 位于 profile/constraint/level 三个字节之后。</summary>
     public static int ReadSpsId(ReadOnlySpan<byte> sps) => (int)new BitReader(Unescape(sps[1..]), 24).ReadUe();
 
-    public static (int PpsId, int SpsId) ReadPpsIds(ReadOnlySpan<byte> pps)
+    // 大型 HEVC 关键帧可能占满整个窗口，裸流探测器此时看不到下一张图像。
+    internal static bool HasHevcRandomAccessPoint(ReadOnlySpan<byte> data)
     {
-        var reader = new BitReader(Unescape(pps[1..]), 0);
+        int? vps = null;
+        int? sps = null;
+        int? pps = null;
+        try
+        {
+            foreach (var range in EnumerateNals(data, 0))
+            {
+                var nal = data[range];
+                if (nal.Length < 3 || (nal[0] & 0x81) != 0 || nal[1] != 1)
+                    continue;
+                switch (NalType(nal, true))
+                {
+                    case 32 when nal.Length >= 6 && nal[4] == 0xFF && nal[5] == 0xFF:
+                        vps = HevcParameterSetRenumbering.ReadId(nal);
+                        sps = pps = null;
+                        break;
+                    case 33 when nal.Length <= 4096 && nal[2] >> 4 == vps:
+                        sps = HevcParameterSetRenumbering.ReadId(nal);
+                        pps = null;
+                        break;
+                    case 34 when nal.Length <= 4096 && sps is >= 0 and < 16:
+                        var ids = ReadPpsIds(nal, hevc: true);
+                        if (ids.SpsId == sps && ids.PpsId is >= 0 and < 64)
+                            pps = ids.PpsId;
+                        break;
+                    case >= 16 and <= 21 when pps.HasValue && (nal[2] & 0x80) != 0:
+                        // 首个 IRAP 切片的两个标志位之后是 slice_pic_parameter_set_id。
+                        var prefix = nal[2..Math.Min(nal.Length, 8)];
+                        return new BitReader(Unescape(prefix), 2).ReadUe() == pps;
+                }
+            }
+        }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
+        {
+            return false;
+        }
+        return false;
+    }
+
+    public static (int PpsId, int SpsId) ReadPpsIds(ReadOnlySpan<byte> pps, bool hevc = false)
+    {
+        var reader = new BitReader(Unescape(pps[(hevc ? 2 : 1)..]), 0);
         var ppsId = (int)reader.ReadUe();
         return (ppsId, (int)reader.ReadUe());
     }
@@ -478,6 +559,52 @@ internal static class VideoBitstream
     {
         /// <summary>序列扩展的 low_delay：码流不含 B 帧，解码器收到画面即输出。</summary>
         public bool LowDelay => Extension is { Length: >= 10 } extension && (extension[9] & 0x80) != 0;
+
+        /// <summary>
+        /// 声明的帧率：序列头中的标准帧率乘以序列扩展的比例；保留值为 null。软下拉时为重复之后的显示帧率，
+        /// 高于按画面数统计的平均帧率。
+        /// </summary>
+        public (int Num, int Den)? FrameRate
+        {
+            get
+            {
+                (int Num, int Den)? standard = (Header[7] & 0x0F) switch
+                {
+                    1 => (24000, 1001), 2 => (24, 1), 3 => (25, 1), 4 => (30000, 1001),
+                    5 => (30, 1), 6 => (50, 1), 7 => (60000, 1001), 8 => (60, 1),
+                    _ => null
+                };
+                return standard is { } rate && Extension is { Length: >= 10 } extension
+                    ? (rate.Num * (((extension[9] >> 5) & 3) + 1), rate.Den * ((extension[9] & 0x1F) + 1)) : standard;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把软下拉标记写入编码器按逐行序列输出的画面：图像编码扩展的 top_field_first 与 repeat_first_field，
+    /// 以及序列扩展（包内有时）的 progressive_sequence。逐行画面只用帧预测与帧 DCT，
+    /// progressive_sequence 改为 0 不影响宏块语法；没有图像编码扩展时返回 false。
+    /// </summary>
+    public static bool SetMpeg2Pulldown(Span<byte> data, bool progressiveSequence, bool topFieldFirst, bool repeatFirstField)
+    {
+        for (var start = FindStartCode(data, 0); start >= 0 && start + 8 < data.Length; start = FindStartCode(data, start + 3))
+        {
+            var code = data[start + 3];
+            if (code is >= 0x01 and <= 0xAF)
+                return false;
+            if (code != 0xB5)
+                continue;
+            switch (data[start + 4] >> 4)
+            {
+                case 1:
+                    data[start + 5] = (byte)(data[start + 5] & ~0x08 | (progressiveSequence ? 0x08 : 0));
+                    break;
+                case 8:
+                    data[start + 7] = (byte)(data[start + 7] & ~0x82 | (topFieldFirst ? 0x80 : 0) | (repeatFirstField ? 0x02 : 0));
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>读取包内首个序列头及其扩展；没有序列头时返回 null。</summary>

@@ -488,6 +488,11 @@ public sealed class ExportSpaceWarningTests
         Assert.Equal([0, 1, 2], output.FailedTaskIndices);
         Assert.Equal(expectedCompleted, output.CompletedTaskIndices);
         Assert.True(DiskSpaceUtil.IsDiskFull(output.Exception));
+        // 每项记下自己的结果：写满的那项有错误，同一卷上的其余项记为未执行就跳过。
+        Assert.Equal([0], output.TaskErrors.Keys);
+        Assert.True(DiskSpaceUtil.IsDiskFull(output.TaskErrors[0]));
+        Assert.Equal([1, 2], output.SkippedTaskIndices.Order());
+        Assert.False(output.BatchCancelled);
     });
 
     // 另一个卷上已存在的目录：Windows 取其他盘符，其他系统取不同挂载点；找不到时返回 null。

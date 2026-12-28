@@ -1,14 +1,16 @@
 using System;
+using System.Collections.Generic;
 using System.CommandLine;
 using System.Linq;
 using TSCutter.Core.Media;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Editing.Export;
 
 namespace TSCutter.CLI;
 
 internal sealed partial class CLICommands
 {
-    private (Command Cut, Command Export) AddCutCommands(CLIText text)
+    private (Command Cut, Command Export, Command Project) AddCutCommands(CLIText text)
     {
         var cut = AddCommand("cut", text.String_Cut_Description);
         var cutInput = AddArgument(cut, "input", text.String_Cut_Input);
@@ -43,6 +45,23 @@ internal sealed partial class CLICommands
         };
         cut.Options.Add(cutExcludedPids);
         _checks.Add(cutExcludedPids, (value => TryParsePid(value, out _) ? null : text.String_Cut_InvalidExcludePid(value), false, true));
+        var cutAudioLanguages = new Option<string[]>("--audio-language")
+        {
+            Description = text.String_Cut_AudioLanguageOption,
+            HelpName = "track=code",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutAudioLanguages);
+        var cutSubtitleLanguages = new Option<string[]>("--subtitle-language")
+        {
+            Description = text.String_Cut_SubtitleLanguageOption,
+            HelpName = "track=code",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        cut.Options.Add(cutSubtitleLanguages);
+        foreach (var option in new[] { cutAudioLanguages, cutSubtitleLanguages })
+            _checks.Add(option, (value => TryParseTrackLanguage(value, out _) ? null
+                : text.String_Cut_InvalidTrackLanguage(option.Name, value), false, true));
         var cutAudioDelay = AddValueOption(cut, "--audio-delay-ms", text.String_Cut_AudioDelayOption, "ms",
             value => TryParseAudioDelay(value, out _) ? null
                 : text.String_Merge_InvalidAudioDelay(value, -MaximumAudioDelayMs, MaximumAudioDelayMs));
@@ -99,7 +118,7 @@ internal sealed partial class CLICommands
         _sectionedHelp.Add(cut);
         GroupOptions(OptionGroup.Output, cutOutput, cutOverwrite);
         GroupOptions(OptionGroup.Range, cutRanges, cutRemove, cutPoints, cutFrameAccurate);
-        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids);
+        GroupOptions(OptionGroup.Tracks, cutProgram, cutVideoPid, cutExcludedPids, cutAudioLanguages, cutSubtitleLanguages);
         GroupOptions(OptionGroup.AudioDelay, cutAudioDelay);
         GroupOptions(OptionGroup.DolbyE, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep);
         GroupOptions(OptionGroup.StereoMerge, cutMerge, cutMergeUnverified, cutMergeOutput, cutMergeKeep);
@@ -109,11 +128,15 @@ internal sealed partial class CLICommands
         _commandChecks.Add(cut, result =>
         {
             if (OutputRequiredFor(result, cutOutput, [cutRanges, cutPoints, cutRemove, cutFrameAccurate, cutProgram, cutVideoPid,
-                    cutExcludedPids, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
+                    cutExcludedPids, cutAudioLanguages, cutSubtitleLanguages, cutAudioDelay, cutDolbyE, cutDolbyEOutput, cutDolbyEKeep, cutMerge, cutMergeUnverified,
                     cutMergeOutput, cutMergeKeep, ..cutProcessing, cutMissingTables, cutOverwrite]) is { } missing)
                 return missing;
             if (!Given(result, cutOutput))
                 return null;
+            // 同一轨道只能有一种语言；写法不同（十进制、十六进制）而结果相同时只算一次。
+            foreach (var option in new[] { cutAudioLanguages, cutSubtitleLanguages })
+                if (ReadLanguages(result, option).GroupBy(entry => entry.Track).FirstOrDefault(track => track.Distinct().Count() > 1) is { } repeated)
+                    return text.String_Cut_TrackLanguageRepeated(option.Name, string.Join(", ", repeated.Distinct().Select(entry => entry.Code)));
             // 强制合并只用于明确给出的映射：auto 本身就以分析结论为准。
             if (result.GetValue(cutMergeUnverified) && result.GetValue(cutMerge) is null or "auto")
                 return text.String_Cut_MergeUnverifiedNeedsMapping;
@@ -152,9 +175,16 @@ internal sealed partial class CLICommands
                         result.GetValue(cutMergeKeep))
                 },
                 ReadProcessing(result, cutProcessing), result.GetValue(cutFFmpegRoot), JsonResult, token,
-                result.GetValue(cutOverwrite), ReadMissingTables(result, cutMissingTables))
+                result.GetValue(cutOverwrite), ReadMissingTables(result, cutMissingTables),
+                LanguagesByTrack(result, cutAudioLanguages), LanguagesByTrack(result, cutSubtitleLanguages))
             : Commands.DescribeInputAsync(text, result.GetValue(cutInput)!, InputView.Material, result.GetValue(cutFFmpegRoot),
                 JsonResult, token));
+
+        static (int Track, string Code)[] ReadLanguages(ParseResult result, Option<string[]> option) => (result.GetValue(option) ?? [])
+            .Select(value => TryParseTrackLanguage(value, out var entry) ? entry : default).ToArray();
+
+        static Dictionary<int, string> LanguagesByTrack(ParseResult result, Option<string[]> option) =>
+            ReadLanguages(result, option).Distinct().ToDictionary(entry => entry.Track, entry => entry.Code);
 
         DolbyERequest ReadDolbyE(ParseResult result) => new(
             (result.GetValue(cutDolbyE) ?? []).Select(value => TryParsePid(value, out var pid) ? pid : -1).ToArray(),
@@ -168,38 +198,76 @@ internal sealed partial class CLICommands
         var exportQueue = new Option<bool>("--queue") { Description = text.String_Export_QueueOption, Arity = ArgumentArity.Zero };
         export.Options.Add(exportQueue);
         var exportDirectory = AddValueOption(export, "--output-dir", text.String_Export_OutputDirOption, "dir", _ => null);
+        var exportSeparate = new Option<bool>("--separate") { Description = text.String_Export_SeparateOption, Arity = ArgumentArity.Zero };
+        export.Options.Add(exportSeparate);
+        var exportByName = new Option<bool>("--by-name") { Description = text.String_Export_ByNameOption, Arity = ArgumentArity.Zero };
+        export.Options.Add(exportByName);
+        var exportClips = new Option<string[]>("--clip")
+        {
+            Description = text.String_Export_ClipOption,
+            HelpName = "N[-M][,...]|all",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        export.Options.Add(exportClips);
+        _checks.Add(exportClips, (value => ProjectExportPlanner.IsValidClipChoice(value) ? null : text.String_Export_InvalidClip(value),
+            false, true));
+        var exportNames = new Option<string[]>("--name")
+        {
+            Description = text.String_Export_NameOption,
+            HelpName = "name",
+            Arity = ArgumentArity.ZeroOrMore
+        };
+        export.Options.Add(exportNames);
+        _checks.Add(exportNames, (value => string.IsNullOrWhiteSpace(value) ? text.String_Export_EmptyName : null,
+            false, true));
         var exportOverwrite = AddOverwrite(export);
         var exportProcessing = AddProcessingOptions(export, text);
         var exportMissingTables = AddMissingTablesOption(export, text);
         _sectionedHelp.Add(export);
-        GroupOptions(OptionGroup.Output, exportOutput, exportQueue, exportDirectory, exportOverwrite);
+        GroupOptions(OptionGroup.Output, exportOutput, exportSeparate, exportByName, exportQueue, exportDirectory, exportOverwrite);
+        GroupOptions(OptionGroup.Range, exportClips, exportNames);
         GroupOptions(OptionGroup.Processing, [.. exportProcessing, exportMissingTables]);
         var exportFFmpegRoot = AddValueOption(export, "--ffmpeg-root", text.String_Remux_FFmpegRootOption, "dir", _ => null);
         GroupOptions(OptionGroup.General, exportFFmpegRoot);
         _commandChecks.Add(export, result =>
         {
             var queue = result.GetValue(exportQueue);
-            if (queue && Given(result, exportOutput))
+            var files = result.GetValue(exportSeparate) || result.GetValue(exportByName);
+            if (new[] { queue, Given(result, exportOutput), result.GetValue(exportSeparate), result.GetValue(exportByName) }
+                    .Count(given => given) > 1)
                 return text.String_Export_Mode;
-            // 只给工程时显示工程摘要；导出用的参数须配合 -o 或 --queue。
-            if (!queue && !Given(result, exportOutput) && new Option[] { exportDirectory }
+            // 只给工程时显示工程摘要；导出用的参数须配合 -o、--queue、--separate 或 --by-name。
+            if (!queue && !files && !Given(result, exportOutput) && new Option[] { exportDirectory, exportClips, exportNames }
                     .Concat(exportProcessing).Append(exportMissingTables).Append(exportOverwrite).FirstOrDefault(option => Given(result, option)) is { } exportOption)
                 return text.String_Export_ModeRequiredFor(exportOption.Name);
-            return !queue && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
+            if (queue && (Given(result, exportClips) || Given(result, exportNames)))
+                return text.String_Export_SelectionWithQueue;
+            if (files && !Given(result, exportDirectory))
+                return text.String_Export_OutputDirRequired;
+            return !queue && !files && Given(result, exportDirectory) ? text.String_Export_OutputDirNeedsQueue : null;
         });
-        export.SetAction((result, token) => result.GetValue(exportQueue) || Given(result, exportOutput)
-            ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
-                result.GetValue(exportQueue), result.GetValue(exportDirectory),
-                ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
-                result.GetValue(exportOverwrite), ReadMissingTables(result, exportMissingTables))
-            : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));
-        return (cut, export);
+        export.SetAction((result, token) =>
+            result.GetValue(exportQueue) || Given(result, exportOutput) || result.GetValue(exportSeparate) || result.GetValue(exportByName)
+                ? Commands.ExportAsync(text, result.GetValue(exportProject)!, result.GetValue(exportOutput),
+                    result.GetValue(exportQueue), result.GetValue(exportDirectory),
+                    ReadProcessing(result, exportProcessing), result.GetValue(exportFFmpegRoot), JsonResult, token,
+                    result.GetValue(exportOverwrite), ReadMissingTables(result, exportMissingTables),
+                    new ExportClipSelection(result.GetValue(exportClips) ?? [], result.GetValue(exportNames) ?? [],
+                        result.GetValue(exportByName) ? TimelineExportMode.ByName
+                        : result.GetValue(exportSeparate) ? TimelineExportMode.Separate : TimelineExportMode.Merge))
+                : Commands.DescribeProjectAsync(text, result.GetValue(exportProject)!, JsonResult, token));
+
+        // 查看工程：与 export 只给工程时相同，也是 MCP read_project 工具的内容。
+        var project = AddCommand("project", text.String_Project_Description);
+        var projectFile = AddArgument(project, "project", text.String_Export_ProjectArgument);
+        project.SetAction((result, token) => Commands.DescribeProjectAsync(text, result.GetValue(projectFile)!, JsonResult, token));
+        return (cut, export, project);
     }
 
     /// <summary>缺少节目表时的处理方式在命令行中的写法，与 <see cref="MissingTablesMode"/> 一一对应。</summary>
     private static readonly (string Name, MissingTablesMode Mode)[] MissingTablesModes =
     [
-        ("keep", MissingTablesMode.Keep), ("supplement", MissingTablesMode.Supplement),
+        ("auto", MissingTablesMode.Auto), ("keep", MissingTablesMode.Keep), ("supplement", MissingTablesMode.Supplement),
         ("current-program", MissingTablesMode.CurrentProgram), ("stop", MissingTablesMode.Stop)
     ];
 

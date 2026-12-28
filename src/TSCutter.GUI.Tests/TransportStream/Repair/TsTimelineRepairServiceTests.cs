@@ -110,6 +110,212 @@ public sealed class TsTimelineRepairServiceTests
         Assert.Equal(9_000L + 900_000, corrected[100] - corrected[99]);
     }
 
+    /// <summary>
+    /// 录制中途经过多套时钟、切换处都有丢包：时钟回到原时间线时，中间各段逐段接回；恢复之后不再修正。
+    /// 经过另一套时钟后又直接换到第三套，以及一去一回的切换，同样处理。
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClockThatReturnsAfterVisitingOtherServersIsRejoined(bool omittedEvents)
+    {
+        long[] offsets = [0, 18_000_000, 0, -1_200_000_000, 2_000_000_000, 1_800_000_000, 18_000_000, 0];
+        var (samples, check) = SwitchingClock(offsets);
+        check.OmittedEventCount = omittedEvents ? 1 : 0;
+
+        var analysis = BuildAnalysis(samples, check);
+
+        AssertCorrectedCadence(samples, analysis);
+        Assert.Empty(analysis.KeptGaps);
+        Assert.Equal(5, analysis.Issues.Count);
+        Assert.All(analysis.Issues, issue => Assert.True(issue.AffectsStreamTimestamps));
+        // 列出的位置按修正后的时间线计算。
+        Assert.Equal([5, 15, 20, 25, 30], analysis.Issues.Select(issue => Math.Round(issue.StartTimeSeconds, 3)));
+        Assert.Equal([10, 20, 25, 30, 35], analysis.Issues.Select(issue => Math.Round(issue.EndTimeSeconds, 3)));
+    }
+
+    /// <summary>
+    /// 依次换到相差很大的几套时钟再回来时，33 位时间戳展开后可能多绕一整圈：同样算回到原时间线，
+    /// 恢复之后的 PCR 与 PTS/DTS 不需要改写。
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void ClockThatReturnsThroughAWholeTimestampCycleIsRejoined(int direction)
+    {
+        const long wrap = 1L << 33;
+        var (samples, check) = SwitchingClock([0, direction * 3_240_000_000, direction * 6_480_000_000, direction * wrap]);
+
+        var analysis = BuildAnalysis(samples, check);
+
+        AssertCorrectedCadence(samples, analysis);
+        Assert.Empty(analysis.KeptGaps);
+        // 一直向后跳时，每次跳变各自按持续跳变修正，累计后同样是整圈。
+        Assert.Equal(direction > 0 ? 2 : 3, analysis.Issues.Count);
+        var rewriter = new TsTimelineRepairService.OutputPacketRewriter(analysis);
+        foreach (var sample in samples)
+        {
+            var packet = CreatePacket(0, (sample.Pcr90k % wrap + wrap) % wrap);
+            var original = packet.ToArray();
+            rewriter.ProcessPacket(packet, sample.PacketIndex * TsStreamAnalyzer.PacketSize, true, true);
+            Assert.True(TsTimestampFieldCodec.TryReadPcr(packet, out var pcr, out _, out _));
+            Assert.Equal(sample.PacketIndex / 10 * 9_000, pcr);
+            if (sample.PacketIndex >= 1_500)
+                Assert.Equal(original, packet);
+        }
+        Assert.Equal(100, rewriter.RewrittenPcrCount);
+        Assert.Equal(0, rewriter.RemainingPcrErrorCount);
+        var media = CreateAudioPes(1_800_000);
+        media[1] = 0x41; media[2] = 0x00;
+        rewriter.ProcessPacket(media, 1_990 * TsStreamAnalyzer.PacketSize, true, true);
+        Assert.Equal(1_800_000, TsTimestampFieldCodec.ReadPesTimestamp(media.AsSpan(13, 5)));
+        Assert.Equal(0, rewriter.RewrittenTimestampCount);
+    }
+
+    /// <summary>多源修复按补入范围取消单个校正段，不启用首尾相接的时钟切换方案。</summary>
+    [Fact]
+    public void ClockSwitchesAreLeftOutWhenNotRequested()
+    {
+        var (samples, check) = SwitchingClock([0, 18_000_000, -90_000_000, 0]);
+
+        var analysis = TsTimelineRepairService.BuildAnalysisFromPcrSamples(check.FilePath, check,
+            new Dictionary<int, List<TsTimelineRepairService.PcrSample>> { [0x0100] = samples }, joinClockSwitches: false);
+
+        Assert.Equal(1_000, Assert.Single(analysis.Issues).StartPacket);
+        Assert.Equal(TsTimelineIssueKind.PersistentClockDiscontinuity, analysis.Issues[0].Kind);
+        Assert.Equal([500, 1_500], analysis.KeptGaps.Select(gap => gap.PacketIndex));
+    }
+
+    /// <summary>检测详情被截断、不知道媒体时间戳有没有一起跳变时，不能只改 PCR。</summary>
+    [Fact]
+    public void ClockSwitchWithTruncatedEvidenceIsNotApplied()
+    {
+        var (samples, check) = SwitchingClock([0, 18_000_000, 0]);
+        for (var index = 0; index < samples.Count; index++)
+            samples[index] = new TsTimelineRepairService.PcrSample(samples[index].PacketIndex, samples[index].Pcr90k, false);
+        check.Events.RemoveAll(item => item.Type == TsCheckEventType.PtsJump);
+        check.OmittedEventCount = 1;
+
+        var analysis = BuildAnalysis(samples, check);
+
+        Assert.DoesNotContain(analysis.Segments, segment => segment.StartPacket == 500);
+        Assert.Equal(200, Assert.Single(analysis.KeptGaps).GapSeconds, 3);
+    }
+
+    /// <summary>切换期间只有 PCR 出现的短暂偏移单独修正，不带动媒体时间戳。</summary>
+    [Fact]
+    public void PcrGlitchInsideAClockSwitchDoesNotMoveMediaTimestamps()
+    {
+        var (samples, check) = SwitchingClock([0, 18_000_000, 0], glitch: (60, 62, -180_000));
+
+        var analysis = BuildAnalysis(samples, check);
+
+        AssertCorrectedCadence(samples, analysis);
+        Assert.Equal([true, false], analysis.Issues.Select(issue => issue.AffectsStreamTimestamps));
+        Assert.Equal(-200, analysis.Issues[0].CorrectionSeconds, 3);
+        Assert.Equal(2, analysis.Issues[1].CorrectionSeconds, 3);
+    }
+
+    /// <summary>回到原时间线时略有出入：不留下倒退；差得多时不算回来，向前跳变保留并列出。</summary>
+    [Theory]
+    [InlineData(-45_000, 9_000)]
+    [InlineData(18_000, 27_000)]
+    [InlineData(90_000, 9_000)]
+    public void SmallDifferenceAfterReturningLeavesNoBackwardStepOrLongInterval(long difference, long expectedInterval)
+    {
+        var (samples, check) = SwitchingClock([0, 18_000_000, difference]);
+
+        var corrected = Corrected(samples, BuildAnalysis(samples, check));
+
+        Assert.Equal(expectedInterval, corrected[100] - corrected[99]);
+        Assert.All(corrected.Zip(corrected.Skip(1)), pair => Assert.InRange(pair.Second - pair.First, 1, 45_000));
+    }
+
+    /// <summary>多处零碎丢包留下的小跨越与之后的倒退碰巧抵消时，不当作时钟切换：各处缺口保留，只修正倒退。</summary>
+    [Fact]
+    public void ScatteredLossesThatHappenToCancelAStepAreKept()
+    {
+        long[] offsets = [0, 270_000, 540_000, 810_000, 1_080_000, -270_000, -270_000];
+        var (samples, check) = SwitchingClock(offsets);
+
+        var corrected = Corrected(samples, BuildAnalysis(samples, check));
+
+        for (var part = 1; part <= 4; part++)
+            Assert.Equal(279_000, corrected[part * 50] - corrected[part * 50 - 1]);
+        Assert.Equal(9_000, corrected[250] - corrected[249]);
+    }
+
+    /// <summary>始终没有回来的向前跳变可能是缺少内容：保留原始间隔，超过 10 秒时列出位置和时长。</summary>
+    [Theory]
+    [InlineData(1_800_000, 1)]
+    [InlineData(450_000, 0)]
+    public void ForwardJumpThatNeverReturnsIsKeptAndReported(long gap, int reported)
+    {
+        var (samples, check) = SwitchingClock([0, gap, gap, gap]);
+
+        var analysis = BuildAnalysis(samples, check);
+
+        Assert.Empty(analysis.Issues);
+        Assert.Equal(reported, analysis.KeptGaps.Count);
+        if (reported == 0)
+            return;
+        Assert.Equal(20, analysis.KeptGaps[0].GapSeconds, 3);
+        Assert.Equal(25, analysis.KeptGaps[0].TimeSeconds, 3);
+        Assert.Equal(500, analysis.KeptGaps[0].PacketIndex);
+    }
+
+    /// <summary>显式不连续标记两侧的时钟没有关系，不能据此认定回到了原时间线。</summary>
+    [Fact]
+    public void ClockSwitchIsNotMatchedAcrossADiscontinuityFlag()
+    {
+        var (samples, check) = SwitchingClock([0, 18_000_000, 18_000_000, 0]);
+        samples[100] = samples[100] with { Discontinuity = true };
+
+        var analysis = BuildAnalysis(samples, check);
+
+        Assert.Equal(500, Assert.Single(analysis.KeptGaps).PacketIndex);
+        Assert.Equal(TsTimelineIssueKind.PersistentClockDiscontinuity, Assert.Single(analysis.Issues).Kind);
+    }
+
+    /// <summary>媒体时间戳的跳变没有依据时，切换方案不能只改 PCR，向前跳变仍按缺口列出。</summary>
+    [Fact]
+    public void ClockSwitchWithoutMediaEvidenceIsNotApplied()
+    {
+        var (samples, check) = SwitchingClock([0, 18_000_000, 0]);
+        check.Events.RemoveAll(item => !item.Type.IsTransportDamage());
+
+        var analysis = BuildAnalysis(samples, check);
+
+        Assert.Empty(analysis.Segments);
+        Assert.Equal(200, Assert.Single(analysis.KeptGaps).GapSeconds, 3);
+    }
+
+    /// <summary>相邻两段使用不同时钟时，边界之后仍属于上一段的音频采用上一段的修正量，而不是去掉本段的修正量。</summary>
+    [Fact]
+    public void LateAudioBetweenTwoForeignClocksUsesThePreviousCorrection()
+    {
+        const long first = 18_000_000, second = -90_000_000;
+        var (samples, check) = SwitchingClock([0, first, second, 0]);
+        check.Programs[1].Streams.Add(0x0101, TsStreamTypes.Mpeg1Audio);
+        var rewriter = new TsTimelineRepairService.OutputPacketRewriter(BuildAnalysis(samples, check));
+
+        long Rewrite(long packetIndex, long pts)
+        {
+            var packet = CreateAudioPes((pts + (1L << 33)) % (1L << 33));
+            rewriter.ProcessPacket(packet, packetIndex * TsStreamAnalyzer.PacketSize, true, true);
+            return TsTimestampFieldCodec.ReadPesTimestamp(packet.AsSpan(13, 5));
+        }
+
+        Assert.Equal(480_000, Rewrite(480, 480_000));
+        Assert.Equal(482_160, Rewrite(505, 482_160));
+        Assert.Equal(960_000, Rewrite(960, 960_000 + first));
+        Assert.Equal(962_160, Rewrite(1_005, 962_160 + first));
+        Assert.Equal(964_320, Rewrite(1_010, 964_320 + second));
+        Assert.Equal(1_440_000, Rewrite(1_440, 1_440_000 + second));
+        Assert.Equal(1_442_160, Rewrite(1_505, 1_442_160 + second));
+        Assert.Equal(1_444_320, Rewrite(1_510, 1_444_320));
+    }
+
     [Fact]
     public void PcrSampleUsesExistingAlignmentSpaceForDamageAndDecodeOffset()
     {
@@ -935,6 +1141,55 @@ public sealed class TsTimelineRepairServiceTests
         });
         return check;
     }
+
+    /// <summary>
+    /// 每 50 个采样（5 秒）换一套时钟，<paramref name="offsets"/> 是各段相对原时间线的偏移。视频 DTS 随 PCR 一起跳变，
+    /// 切换处都有丢包；<paramref name="glitch"/> 区间内只有 PCR 偏移。
+    /// </summary>
+    private static (List<TsTimelineRepairService.PcrSample> Samples, TsCheckResult Check) SwitchingClock(
+        long[] offsets, (int Start, int End, long Offset)? glitch = null)
+    {
+        var samples = Enumerable.Range(0, offsets.Length * 50).Select(index =>
+        {
+            var clock = index * 9_000L + offsets[index / 50];
+            var pcr = clock + (glitch is { } range && index >= range.Start && index < range.End ? range.Offset : 0);
+            return new TsTimelineRepairService.PcrSample(index * 10, pcr, false, clock + 7_200);
+        }).ToList();
+        var check = new TsCheckResult
+        {
+            FilePath = Path.Combine(Path.GetTempPath(), "timeline-clock-test.ts"),
+            FileSize = (samples[^1].PacketIndex + 1) * TsStreamAnalyzer.PacketSize,
+            SyncOffset = 0
+        };
+        var program = new TsCheckProgramSummary { ProgramNumber = 1, PmtPid = 0x0080, PcrPid = 0x0100 };
+        program.Streams.Add(0x0100, TsStreamTypes.Hevc);
+        check.Programs.Add(1, program);
+        for (var part = 1; part < offsets.Length; part++)
+        {
+            var step = offsets[part] - offsets[part - 1];
+            if (step == 0)
+                continue;
+            var packet = part * 500L;
+            check.Events.Add(new TsCheckEvent
+            {
+                Severity = TsCheckSeverity.Error, Type = TsCheckEventType.ContinuityGap, Pid = 0x0100,
+                StartPacket = packet - 5, EndPacket = packet, FileOffset = (packet - 5) * TsStreamAnalyzer.PacketSize,
+                MessageCode = TsCheckMessageCode.ContinuityGap
+            });
+            check.Events.Add(new TsCheckEvent
+            {
+                Severity = TsCheckSeverity.Error, Type = step > 0 ? TsCheckEventType.PtsJump : TsCheckEventType.DtsBackward,
+                Pid = 0x0100, StartPacket = packet, FileOffset = packet * TsStreamAnalyzer.PacketSize,
+                MessageCode = step > 0 ? TsCheckMessageCode.PtsJump : TsCheckMessageCode.DtsBackward,
+                MessageArguments = [Math.Abs(step) / 90_000.0]
+            });
+        }
+        return (samples, check);
+    }
+
+    private static long[] Corrected(List<TsTimelineRepairService.PcrSample> samples, TsTimelineRepairAnalysis analysis) =>
+        samples.Select(sample => sample.Pcr90k +
+            analysis.Segments.Sum(segment => segment.GetCorrection90k(sample.PacketIndex))).ToArray();
 
     private static void AssertCorrectedCadence(
         List<TsTimelineRepairService.PcrSample> samples, TsTimelineRepairAnalysis analysis)

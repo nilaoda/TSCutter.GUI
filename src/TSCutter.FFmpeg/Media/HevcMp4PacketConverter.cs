@@ -7,7 +7,7 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 namespace TSCutter.FFmpeg.Media;
 
 /// <summary>一次写出长度前缀 HEVC 包，保留 hvc1/dvh1 转换时可能被移除的帧内参数。</summary>
-internal sealed unsafe class HevcMp4PacketConverter : IDisposable
+internal sealed unsafe class HevcMp4PacketConverter : IVideoPacketConverter
 {
     private readonly Packet converted = new();
 
@@ -29,7 +29,8 @@ internal sealed unsafe class HevcMp4PacketConverter : IDisposable
         SetExtradata(parameters, configuration);
     }
 
-    private static void SetExtradata(AVCodecParameters* parameters, ReadOnlySpan<byte> data)
+    /// <summary>替换编码参数中的附加数据。</summary>
+    internal static void SetExtradata(AVCodecParameters* parameters, ReadOnlySpan<byte> data)
     {
         var replacement = (byte*)FF.av_mallocz(checked((ulong)data.Length + ffmpeg.AV_INPUT_BUFFER_PADDING_SIZE));
         if (replacement == null)

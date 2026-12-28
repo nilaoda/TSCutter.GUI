@@ -50,7 +50,9 @@ public static class ShortcutCatalog
             new(text.String_Shortcuts_StripClick, click, click),
             new(Format(stripWheel, StepText(text, input.WheelStepUnit, input.WheelStep)), wheel, wheel),
             new(Format(stripWheel, StepText(text, input.WheelStepUnit, input.ShiftWheelStep)),
-                "Shift+" + wheel, "⇧+" + wheel)
+                "Shift+" + wheel, "⇧+" + wheel),
+            new(text.String_Shortcuts_StripExpand, click, click),
+            new(text.String_Shortcuts_StripExpandedWheel, wheel, wheel)
         };
         if (input.PreviewWheelAction == PreviewWheelAction.Navigate)
         {
@@ -74,7 +76,8 @@ public static class ShortcutCatalog
             new(text.String_Shortcuts_Group_File,
             [
                 new(text.String_Shortcuts_OpenVideo, "Ctrl+O", "⌘O"),
-                new(text.String_Shortcuts_SaveClip, "Ctrl+S", "⌘S")
+                new(text.String_Shortcuts_ClipOutput, "Ctrl+S", "⌘S"),
+                new(text.String_Shortcuts_ExportCurrentClip, "Ctrl+E", "⌘E")
             ]),
             new(text.String_Shortcuts_Group_Edit,
             [
@@ -96,6 +99,8 @@ public static class ShortcutCatalog
             new(text.String_Shortcuts_Group_Playback,
             [
                 new(text.String_Shortcuts_TogglePlayback, space, space),
+                new(text.String_Shortcuts_ResultJoints, "←" + Pair + "→", "←" + Pair + "→"),
+                new(text.String_Shortcuts_ExitResultPreview, "Esc", "Esc"),
                 new(text.String_Shortcuts_ToggleFullScreen, "F11", "⌃⌘F"),
                 new(text.String_Shortcuts_ExitFullScreen, "Esc", "Esc")
             ]),

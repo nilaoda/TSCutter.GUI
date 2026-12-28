@@ -37,7 +37,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
     private string? theme = options.Theme;
     private int dark = options.Dark ? 1 : 0;
     private int disposed;
-    private sealed record Connection(string SessionId, CancellationTokenSource Cancellation, WebSocket Socket)
+    private sealed record Connection(string SessionId, string Origin, CancellationTokenSource Cancellation, WebSocket Socket)
     {
         internal int Closing;
         internal SemaphoreSlim Output { get; } = new(1, 1);
@@ -60,6 +60,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
             throw new ArgumentOutOfRangeException(nameof(options));
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
+        AddMcp(builder);
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.AddServerHeader = false;
@@ -102,6 +103,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
         server.MapPost("/login", (RequestDelegate)(async context => await (await LoginAsync(context)).ExecuteAsync(context)));
         server.MapPost("/logout", (RequestDelegate)(context => Logout(context).ExecuteAsync(context)));
         server.MapGet("/connect", (RequestDelegate)ConnectAsync);
+        MapMcp(server);
         try
         {
             await server.StartAsync(token);
@@ -136,7 +138,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
                     await StopWorkerUnderLockAsync(id, WebSocketCloseStatus.PolicyViolation);
             }
         }
-        finally { management.Release(); UsersChanged?.Invoke(); }
+        finally { management.Release(); CancelRevokedMcpCalls(); UsersChanged?.Invoke(); }
     }
 
     internal IReadOnlyList<WebUiUserStatus> GetUserStatus(IEnumerable<WebUiAccount> accounts) => accounts.Select(account =>
@@ -201,7 +203,7 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
                     {
                         logins.SetPreferences(id, preferences);
                         PreferencesChanged?.Invoke(id, preferences);
-                    }, options.Executable, options.Assembly);
+                    }, options.Executable, options.Assembly, request => _ = ReplyMcpTokensAsync(id, request));
                 workers[id] = worker;
                 try
                 {
@@ -241,13 +243,10 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
             return;
         }
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping.Token);
-        var connection = new Connection(login.SessionId, cancellation, socket);
-        if (!connections.TryAdd(login.UserId, connection))
-        {
-            await CloseAsync(socket, WebUiHttp.EditorAlreadyConnected, "This account is already connected");
-            return;
-        }
-        UsersChanged?.Invoke();
+        // 同源检查已确认浏览器给出的来源与本服务一致，令牌窗口按它给出 MCP 地址。
+        var origin = new Uri(context.Request.Headers.Origin.ToString()).GetLeftPart(UriPartial.Authority);
+        var connection = new Connection(login.SessionId, origin, cancellation, socket);
+        var added = false;
         try
         {
             cancellation.CancelAfter(TimeSpan.FromSeconds(5));
@@ -259,16 +258,31 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
                 await CloseAsync(socket, WebSocketCloseStatus.PolicyViolation, "Access denied");
                 return;
             }
+            // 每个账号同一时间只有一个浏览器；要求接管时先断开已连接的浏览器，例如网络中断后没有关闭的旧页面。
+            // 没有回应的旧页面要等几秒才能断开，接管期间放宽连接的期限。
+            added = connections.TryAdd(login.UserId, connection);
+            if (!added && WebUiHttp.RequestsTakeOver(context.Request))
+            {
+                cancellation.CancelAfter(TimeSpan.FromSeconds(15));
+                added = await TakeOverAsync(login.UserId, connection, cancellation.Token);
+            }
+            if (!added)
+            {
+                await CloseAsync(socket, WebUiHttp.EditorAlreadyConnected, "This account is already connected");
+                return;
+            }
+            UsersChanged?.Invoke();
             cancellation.CancelAfter(Timeout.InfiniteTimeSpan);
             var worker = await EnsureWorkerAsync(login.UserId, cancellation.Token);
             using var upstream = new ClientWebSocket();
             upstream.Options.Proxy = null;
             upstream.Options.SetRequestHeader("Origin", worker.Ready.Result.GetLeftPart(UriPartial.Authority));
+            // 服务保证每个账号只有一个连接，编辑进程中残留的旧连接一律由新连接接管。
             var endpoint = new UriBuilder(worker.Ready.Result)
             {
                 Scheme = "ws",
                 Path = "/connect",
-                Query = WebUiHttp.UsesExplicitMedia(context.Request) ? "media=explicit" : string.Empty
+                Query = WebUiHttp.UsesExplicitMedia(context.Request) ? "media=explicit&takeover=1" : "takeover=1"
             }.Uri;
             await upstream.ConnectAsync(endpoint, cancellation.Token);
             await upstream.SendAsync(Encoding.ASCII.GetBytes(worker.AccessKey).AsMemory(), WebSocketMessageType.Text, true, cancellation.Token);
@@ -299,9 +313,10 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
         {
             connections.TryRemove(new KeyValuePair<string, Connection>(login.UserId, connection));
             connection.Finished.TrySetResult(true);
-            if (workers.TryGetValue(login.UserId, out var worker))
+            if (added && workers.TryGetValue(login.UserId, out var worker))
                 worker.LastDisconnected = DateTimeOffset.UtcNow;
-            UsersChanged?.Invoke();
+            if (added)
+                UsersChanged?.Invoke();
         }
     }
 
@@ -361,14 +376,68 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
     private void Disconnect(string id, WebSocketCloseStatus status = WebSocketCloseStatus.PolicyViolation)
     {
         if (connections.TryGetValue(id, out var connection))
+            Disconnect(connection, status);
+    }
+
+    private static void Disconnect(Connection connection, WebSocketCloseStatus status)
+    {
+        connection.CloseStatus = status;
+        try
         {
-            connection.CloseStatus = status;
-            try
-            {
-                connection.Cancellation.Cancel();
-            }
-            catch (ObjectDisposedException) { }
+            connection.Cancellation.Cancel();
         }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// 断开账号已连接的浏览器并占用连接：先告诉旧页面已在别处继续，旧页面没有回应（例如网络已断）时直接断开。
+    /// 等旧连接结束后再占用，几次仍被别的连接抢先时放弃。
+    /// </summary>
+    private async Task<bool> TakeOverAsync(string id, Connection connection, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 3; ++attempt)
+        {
+            if (connections.TryGetValue(id, out var previous))
+            {
+                await CloseConnectionAsync(previous, WebUiHttp.TakenOver, "Opened in another browser");
+                try
+                {
+                    await previous.Finished.Task.WaitAsync(TimeSpan.FromSeconds(3), token);
+                }
+                catch (TimeoutException) { }
+            }
+            if (connections.TryAdd(id, connection))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 发送关闭帧让浏览器显示原因，之后不再转发画面；一秒内没有结束就直接断开。
+    /// </summary>
+    private static async Task CloseConnectionAsync(Connection connection, WebSocketCloseStatus status, string reason)
+    {
+        Volatile.Write(ref connection.Closing, 1);
+        connection.CloseStatus = status;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        var acquired = false;
+        try
+        {
+            await connection.Output.WaitAsync(timeout.Token);
+            acquired = true;
+            await connection.Socket.CloseOutputAsync(status, reason, timeout.Token);
+        }
+        catch (Exception error) when (error is OperationCanceledException or WebSocketException or InvalidOperationException) { }
+        finally
+        {
+            if (acquired)
+                connection.Output.Release();
+        }
+        try
+        {
+            await connection.Finished.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        }
+        catch (TimeoutException) { Disconnect(connection, status); }
     }
 
     internal async Task StopWorkerAsync(string id, WebSocketCloseStatus status = WebSocketCloseStatus.EndpointUnavailable, bool reclaimIdle = false)

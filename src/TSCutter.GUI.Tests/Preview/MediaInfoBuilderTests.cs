@@ -352,6 +352,40 @@ public sealed class MediaInfoBuilderTests
         finally { File.Delete(path); }
     }
 
+    [NativeMediaFact("remux")]
+    public void TrackTitlesComeFromTheTitleOrTheMp4TrackName()
+    {
+        foreach (var name in new[] { "multi.mp4", "multi.mkv" })
+        {
+            var info = MediaInfoBuilder.Read(Path.Combine(NativeTestEnvironment.FixtureDirectory("remux"), name));
+            Assert.Null(info.Streams.Single(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO).Title);
+            Assert.Equal(["English", "Japanese"],
+                info.Streams.Where(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO).Select(stream => stream.Title));
+            Assert.Equal("简体中文字幕", info.Streams.Single(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE).Title);
+            // 已作为标题的元数据不再在其他元数据中重复列出。
+            Assert.All(info.Streams.Where(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO),
+                stream => Assert.DoesNotContain(stream.Metadata, entry => entry.Key.Equals("name", StringComparison.OrdinalIgnoreCase)));
+            var text = MediaInfoText.Render(info);
+            Assert.Contains($"{"Title",-35}: English", text);
+            Assert.Contains($"{"Title",-35}: Japanese", text);
+            Assert.Contains($"{"Title",-35}: 简体中文字幕", text);
+        }
+    }
+
+    [NativeMediaFact("subtitles")]
+    public void Mp4HandlerNameServesAsTitleUnlessItIsADefaultName()
+    {
+        var info = MediaInfoBuilder.Read(Path.Combine(NativeTestEnvironment.FixtureDirectory("subtitles"), "text.mp4"));
+        var video = info.Streams.Single(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_VIDEO);
+        Assert.Null(video.Title);
+        Assert.Contains(video.Metadata, entry => entry.Key == "handler_name" && entry.Value == "VideoHandler");
+        Assert.Equal(["English preview", "简体中文"],
+            info.Streams.Where(stream => stream.Type == AVMediaType.AVMEDIA_TYPE_SUBTITLE).Select(stream => stream.Title));
+        var text = MediaInfoText.Render(info);
+        Assert.Contains($"{"Title",-35}: English preview", text);
+        Assert.DoesNotContain($"{"Title",-35}: VideoHandler", text);
+    }
+
     private static string TemporaryPath() => Path.Combine(Path.GetTempPath(), $"media-info-{Guid.NewGuid():N}.ts");
 
     private static byte[] CreateTs(int stride, string language = "eng", string service = "ENC6",

@@ -22,13 +22,12 @@ using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels.Media;
 
-public sealed record MediaMuxLanguageChoice(string Code, string Label);
-
 public partial class MediaMuxTrackItem : ObservableObject
 {
     private static LocalizationManager Strings => LocalizationManager.Instance;
     public MediaMuxSource Source { get; }
     public MediaMuxStream Stream { get; }
+    public string SourceLanguage { get; }
     public string SourceName => Path.GetFileName(Source.Path);
     public string Description => $"#{Stream.Index} · {Stream.Codec.ToUpperInvariant()} {Stream.Parameters}".Trim();
     public string Kind => Stream.IsCover ? Strings.String_MediaMux_Cover : Stream.Type switch
@@ -70,6 +69,7 @@ public partial class MediaMuxTrackItem : ObservableObject
             try { _language = CultureInfo.GetCultureInfo(_language).ThreeLetterISOLanguageName; }
             catch (CultureNotFoundException) { }
         }
+        SourceLanguage = _language;
         _title = stream.Title;
         _isDefault = (stream.Disposition & 1) != 0;
         _isForced = (stream.Disposition & 64) != 0;
@@ -115,16 +115,8 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
     public ObservableCollection<MediaMuxSource> Sources { get; } = [];
     public ObservableCollection<MediaMuxTrackItem> Tracks { get; } = [];
     public IReadOnlyList<string> Containers => MediaMuxService.Containers;
-    public IReadOnlyList<MediaMuxLanguageChoice> Languages => new[]
-    {
-        ("", Strings.String_TsRemux_Language_None), ("und", Strings.String_TsRemux_Language_Undetermined),
-        ("chi", Strings.String_TsRemux_Language_Chinese), ("eng", Strings.String_TsRemux_Language_English),
-        ("jpn", Strings.String_TsRemux_Language_Japanese), ("kor", Strings.String_TsRemux_Language_Korean),
-        ("fre", Strings.String_TsRemux_Language_French), ("ger", Strings.String_TsRemux_Language_German),
-        ("spa", Strings.String_TsRemux_Language_Spanish), ("ita", Strings.String_TsRemux_Language_Italian)
-    }.Select(item => new MediaMuxLanguageChoice(item.Item1,
-        item.Item2 +
-        (item.Item1.Length == 0 ? "" : " (" + item.Item1 + ")"))).ToArray();
+    /// <summary>来源各轨道的语言，便于用于其他轨道。</summary>
+    public IReadOnlyList<string> KnownLanguages => Tracks.Select(track => track.SourceLanguage).Distinct().ToArray();
     public bool IsEmpty => Sources.Count == 0;
     public bool CanEdit => !IsBusy && !_closed;
     public bool CanRemoveSource => CanEdit && SelectedSource is not null;
@@ -249,7 +241,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
         var files = await _dialogs.ShowOpenFilesAtImportFolderAsync(this, new OpenFileDialogSettings
         {
             Title = Strings.String_MediaMux_AddFiles, AllowMultiple = true,
-            Filters = [new(Strings.String_MediaMux_MediaFiles, ["mkv", "mp4", "mov", "m4v", "ts", "m2ts", "mts", "aac", "ac3", "eac3", "dts", "flac", "wav", "mp3", "m4a", "srt", "ass", "ssa", "sup", "mks"]),
+            Filters = [new(Strings.String_MediaMux_MediaFiles, ["mkv", "mp4", "mov", "m4v", "avi", "flv", "ts", "m2ts", "mts", "tp", "trp", "aac", "ac3", "eac3", "dts", "flac", "wav", "mp3", "m4a", "srt", "ass", "ssa", "sup", "mks"]),
                 new(Strings.String_MediaMux_AllFiles, "*")]
         });
         await AddPathsAsync(files.Select(file => file.LocalPath));
@@ -301,6 +293,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
                         Tracks.Add(row);
                         row.PropertyChanged += TrackChanged;
                     }
+                    OnPropertyChanged(nameof(KnownLanguages));
                     SelectedSource = source;
                     SelectedTrack ??= Tracks.FirstOrDefault();
                     RefreshCommands();
@@ -342,6 +335,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
             row.PropertyChanged -= TrackChanged;
             Tracks.Remove(row);
         }
+        OnPropertyChanged(nameof(KnownLanguages));
         Sources.Remove(SelectedSource!);
         if (Sources.Count == 0)
         {
@@ -493,7 +487,7 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
     [RelayCommand(CanExecute = nameof(IsBusy))]
     private void Cancel() => _cancellation?.Cancel();
 
-    private static string FormatError(Exception exception) => exception switch
+    internal static string FormatError(Exception exception) => exception switch
     {
         MediaMuxFailureException failure => string.Format(Strings.String_MediaMux_Error_FFmpegFailure,
             failure.Container.ToUpperInvariant(), (failure.Operation switch
@@ -536,7 +530,6 @@ public partial class MediaMuxWindowViewModel : ViewModelBase, IModalDialogViewMo
         OnPropertyChanged(nameof(WindowTitle));
         OnPropertyChanged(nameof(DetailsTitle));
         OnPropertyChanged(nameof(DetailsText));
-        OnPropertyChanged(nameof(Languages));
         OnPropertyChanged(nameof(ContainerHint));
         foreach (var track in Tracks)
             track.Refresh(Container);

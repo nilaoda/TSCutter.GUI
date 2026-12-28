@@ -23,6 +23,8 @@ public sealed class RemoteEditingConfig
         get; set;
     }
     public int MaxWorkers { get; set; } = 4;
+    /// <summary>账号登录网页端后能否自行新建和撤销自己的 MCP 访问令牌。</summary>
+    public bool McpSelfService { get; set; } = true;
     public List<WebUiAccount> Accounts { get; set; } = [];
 
     internal static RemoteEditingConfig From(AppConfig config) => new()
@@ -33,6 +35,7 @@ public sealed class RemoteEditingConfig
         AllowLan = config.WebUiAllowLan,
         EnableIpv6 = config.WebUiEnableIpv6,
         MaxWorkers = config.WebUiMaxWorkers,
+        McpSelfService = config.WebUiMcpSelfService,
         Accounts = config.WebUiAccounts
     };
 
@@ -44,6 +47,7 @@ public sealed class RemoteEditingConfig
         config.WebUiAllowLan = AllowLan;
         config.WebUiEnableIpv6 = EnableIpv6;
         config.WebUiMaxWorkers = MaxWorkers;
+        config.WebUiMcpSelfService = McpSelfService;
         config.WebUiAccounts = Accounts ?? [];
     }
 }

@@ -33,6 +33,9 @@ internal static class H264Splice
         private readonly Dictionary<int, Sps> sps = new();
         private readonly Dictionary<int, Pps> pps = new();
 
+        /// <summary>出现过允许场画面的 SPS（frame_mbs_only_flag 为 0）。</summary>
+        public bool AllowsFields { get; private set; }
+
         public void Add(ReadOnlySpan<byte> nal)
         {
             if (nal.Length < 2)
@@ -46,7 +49,10 @@ internal static class H264Splice
                 var length = Unescape(nal[1..], buffer);
                 var reader = new BitReader(buffer.AsSpan(0, length));
                 if (type == 7 && TryParseSps(ref reader) is { } parsed)
+                {
                     sps[parsed.Id] = parsed;
+                    AllowsFields |= !parsed.FrameMbsOnly;
+                }
                 else if (type == 8)
                 {
                     var (id, value) = TryParsePps(ref reader);
@@ -75,8 +81,12 @@ internal static class H264Splice
 
     internal readonly record struct Mmco(int Op, int A, int B);
 
-    /// <summary>画面级信息：是否场画面、底场、frame_num、是否作参考。</summary>
-    internal readonly record struct PictureInfo(bool Field, bool Bottom, int FrameNum, bool Reference);
+    /// <summary>
+    /// 画面级信息：是否场画面、底场、frame_num、是否作参考、是否 IDR，以及显示序号的低位和它的取值个数
+    /// （码流不用低位编号，或切片头没有读完时个数为 0）。
+    /// </summary>
+    internal readonly record struct PictureInfo(bool Field, bool Bottom, int FrameNum, bool Reference,
+        bool Idr = false, int PocLsb = 0, int PocRange = 0);
 
     /// <summary>读取访问单元首个切片的画面信息，并以其中的带内参数集更新 sets；无法解析时返回 null。</summary>
     public static PictureInfo? ReadPicture(ReadOnlySpan<byte> data, int lengthSize, ParameterSets sets, List<Mmco> scratch)
@@ -91,17 +101,24 @@ internal static class H264Splice
                     sets.Add(nal);
                 if (type is not (1 or 5))
                     continue;
-                // 场标志位于切片头前部，读取前 64 字节足够；超出时 TryParseSlice 返回 false，只取前部字段。
-                Span<byte> rbsp = stackalloc byte[256];
-                var length = Unescape(nal[1..Math.Min(nal.Length, 257)], rbsp);
-                return TryParseSlice(rbsp[..length], nal[0], sets, scratch, out var header) ||
-                       header.Sps is not null && header.AfterFieldBit > 0
-                    ? new PictureInfo(header.Field, header.Bottom, header.FrameNum, header.NalRefIdc != 0)
-                    : null;
+                return ReadSlicePicture(nal, sets, scratch);
             }
         }
         catch (InvalidDataException) { }
         return null;
+    }
+
+    /// <summary>读取一个切片（含 NAL 头，可以只有开头部分）所属画面的信息；无法解析时返回 null。</summary>
+    public static PictureInfo? ReadSlicePicture(ReadOnlySpan<byte> nal, ParameterSets sets, List<Mmco> scratch)
+    {
+        // 场标志位于切片头前部，读取前 64 字节足够；超出时 TryParseSlice 返回 false，只取前部字段。
+        Span<byte> rbsp = stackalloc byte[256];
+        var length = Unescape(nal[1..Math.Min(nal.Length, 257)], rbsp);
+        var complete = TryParseSlice(rbsp[..length], nal[0], sets, scratch, out var header);
+        return complete || header.Sps is not null && header.AfterFieldBit > 0
+            ? new PictureInfo(header.Field, header.Bottom, header.FrameNum, header.NalRefIdc != 0, (nal[0] & 0x1F) == 5,
+                header.PocLsb, complete && header.Sps!.PocType == 0 ? 1 << header.Sps.Log2MaxPocLsb : 0)
+            : null;
     }
 
     /// <summary>同一 frame_num 的互补场组成一帧；返回当前画面是否为第二场。</summary>
@@ -111,6 +128,60 @@ internal static class H264Splice
                           first.Bottom != picture.Bottom;
         firstField = picture.Field && !secondField ? picture : null;
         return secondField;
+    }
+
+    /// <summary>包中的画面（场或帧）个数：每个画面的首个切片 first_mb_in_slice 为 0，编码为一个 1。</summary>
+    public static int CountPictures(ReadOnlySpan<byte> data, int lengthSize)
+    {
+        var count = 0;
+        try
+        {
+            foreach (var range in VideoBitstream.EnumerateNals(data, lengthSize))
+                if (data[range] is [var type, >= 0x80, ..] && (type & 0x1F) is 1 or 5)
+                    count++;
+        }
+        catch (InvalidDataException) { }
+        return count;
+    }
+
+    /// <summary>附加数据中的参数集是否允许场画面；<paramref name="lengthSize"/> 是包中 NAL 长度字段的字节数，0 表示起始码。</summary>
+    public static bool AllowsFields(ReadOnlySpan<byte> extradata, out int lengthSize)
+    {
+        var nals = new List<byte[]>();
+        lengthSize = VideoBitstream.ReadParameterSets(extradata, hevc: false, nals);
+        var sets = new ParameterSets();
+        sets.AddAll(nals);
+        return sets.AllowsFields;
+    }
+
+    /// <summary>依次读入同一轨道的包，判断一个包是否为前一个包的第二场。包的格式由 <paramref name="extradata"/> 决定。</summary>
+    internal sealed class FieldPairDetector
+    {
+        private readonly ParameterSets sets = new();
+        private readonly List<Mmco> scratch = [];
+        private readonly int lengthSize;
+        private PictureInfo? firstField;
+
+        /// <summary>最近读入的包以第一场开头，还没有读到第二场。</summary>
+        public bool AwaitsSecondField => firstField is not null;
+
+        public FieldPairDetector(ReadOnlySpan<byte> extradata)
+        {
+            var nals = new List<byte[]>();
+            lengthSize = VideoBitstream.ReadParameterSets(extradata, hevc: false, nals);
+            sets.AddAll(nals);
+        }
+
+        /// <summary>定位后调用：之前读到的第一场与之后的包无关。</summary>
+        public void Reset() => firstField = null;
+
+        public bool Read(ReadOnlySpan<byte> packet)
+        {
+            if (ReadPicture(packet, lengthSize, sets, scratch) is { } picture)
+                return IsSecondField(picture, ref firstField);
+            firstField = null;
+            return false;
+        }
     }
 
     /// <summary>
@@ -513,65 +584,9 @@ internal static class H264Splice
         var rbsp = new byte[sps.Length];
         var length = Unescape(sps.AsSpan(1), rbsp);
         var r = new BitReader(rbsp.AsSpan(0, length));
-        var profile = (int)r.ReadBits(8);
-        r.Skip(16);
-        r.ReadUe();
-        if (profile is 100 or 110 or 122 or 244 or 44 or 83 or 86 or 118 or 128 or 138 or 139 or 134 or 135)
-        {
-            var chromaFormat = r.ReadUe();
-            if (chromaFormat == 3)
-                r.Skip(1);
-            r.ReadUe();
-            r.ReadUe();
-            r.Skip(1);
-            if (r.ReadBit())
-                for (var i = 0; i < (chromaFormat != 3 ? 8 : 12); i++)
-                    if (r.ReadBit())
-                        SkipScalingList(ref r, i < 6 ? 16 : 64);
-        }
-        r.ReadUe();
-        var pocType = r.ReadUe();
-        if (pocType == 0)
-            r.ReadUe();
-        else if (pocType == 1)
-        {
-            r.Skip(1);
-            r.ReadSe();
-            r.ReadSe();
-            var cycle = r.ReadUe();
-            if (cycle > 255)
-                return sps;
-            for (var i = 0; i < cycle; i++)
-                r.ReadSe();
-        }
-        r.ReadUe();
-        r.Skip(1);
-        r.ReadUe();
-        r.ReadUe();
-        if (!r.ReadBit())
-            r.Skip(1);
-        r.Skip(1);
-        if (r.ReadBit())
-            for (var i = 0; i < 4; i++)
-                r.ReadUe();
-        if (!r.ReadBit())
-            return sps;
         // VUI（E.1.1）：码流限制信息位于最后。
-        if (r.ReadBit() && r.ReadBits(8) == 255)
-            r.Skip(32);
-        if (r.ReadBit())
-            r.Skip(1);
-        if (r.ReadBit())
-        {
-            r.Skip(4);
-            if (r.ReadBit())
-                r.Skip(24);
-        }
-        if (r.ReadBit())
-        {
-            r.ReadUe();
-            r.ReadUe();
-        }
+        if (!SkipToTimingInfo(ref r))
+            return sps;
         if (r.ReadBit())
             r.Skip(65);
         var nalHrd = r.ReadBit();
@@ -623,6 +638,90 @@ internal static class H264Splice
             }
             r.Skip(20);
         }
+    }
+
+    /// <summary>
+    /// 读取 SPS 的 VUI 定时信息（每个时钟周期的单位数、时间刻度、是否声明固定帧率）；
+    /// 没有 VUI 或定时信息、语法截断或无效时返回 null。
+    /// </summary>
+    internal static (uint NumUnitsInTick, uint TimeScale, bool FixedFrameRate)? ReadTiming(ReadOnlySpan<byte> sps)
+    {
+        if (sps.Length < 2 || (sps[0] & 0x1F) != 7)
+            return null;
+        var rbsp = new byte[sps.Length];
+        var length = Unescape(sps[1..], rbsp);
+        try
+        {
+            var r = new BitReader(rbsp.AsSpan(0, length));
+            if (!SkipToTimingInfo(ref r) || !r.ReadBit())
+                return null;
+            return (r.ReadBits(32), r.ReadBits(32), r.ReadBit());
+        }
+        catch (InvalidDataException) { return null; }
+    }
+
+    /// <summary>从 SPS 的 RBSP 开头读到 VUI 的 timing_info_present_flag 之前；没有 VUI 或无法解析时返回 false。</summary>
+    private static bool SkipToTimingInfo(ref BitReader r)
+    {
+        var profile = (int)r.ReadBits(8);
+        r.Skip(16);
+        r.ReadUe();
+        if (profile is 100 or 110 or 122 or 244 or 44 or 83 or 86 or 118 or 128 or 138 or 139 or 134 or 135)
+        {
+            var chromaFormat = r.ReadUe();
+            if (chromaFormat == 3)
+                r.Skip(1);
+            r.ReadUe();
+            r.ReadUe();
+            r.Skip(1);
+            if (r.ReadBit())
+                for (var i = 0; i < (chromaFormat != 3 ? 8 : 12); i++)
+                    if (r.ReadBit())
+                        SkipScalingList(ref r, i < 6 ? 16 : 64);
+        }
+        r.ReadUe();
+        var pocType = r.ReadUe();
+        if (pocType == 0)
+            r.ReadUe();
+        else if (pocType == 1)
+        {
+            r.Skip(1);
+            r.ReadSe();
+            r.ReadSe();
+            var cycle = r.ReadUe();
+            if (cycle > 255)
+                return false;
+            for (var i = 0; i < cycle; i++)
+                r.ReadSe();
+        }
+        r.ReadUe();
+        r.Skip(1);
+        r.ReadUe();
+        r.ReadUe();
+        if (!r.ReadBit())
+            r.Skip(1);
+        r.Skip(1);
+        if (r.ReadBit())
+            for (var i = 0; i < 4; i++)
+                r.ReadUe();
+        if (!r.ReadBit())
+            return false;
+        if (r.ReadBit() && r.ReadBits(8) == 255)
+            r.Skip(32);
+        if (r.ReadBit())
+            r.Skip(1);
+        if (r.ReadBit())
+        {
+            r.Skip(4);
+            if (r.ReadBit())
+                r.Skip(24);
+        }
+        if (r.ReadBit())
+        {
+            r.ReadUe();
+            r.ReadUe();
+        }
+        return true;
     }
 
     private static void SkipScalingList(ref BitReader r, int size)
@@ -816,6 +915,8 @@ internal static class H264Splice
         private bool converted;
         private (int FrameNum, bool Bottom, bool Reference)? firstField;
         private int pictureFrameNum;
+        // 当前画面改写为 IDR；两场同在一个包时只有第一场是，第二场仍按普通切片改写。
+        private bool pictureIdr;
         // 当前画面的原编号（相对 I 帧），参考列表修改与 MMCO 的差值按原编号计算。
         private int pictureOriginal;
         // 已丢弃的前导参考画面数：此后画面的新编号 = 原编号 − skipped。
@@ -840,12 +941,17 @@ internal static class H264Splice
             return size;
         }
 
-        /// <summary>改写一个访问单元并写成 Annex B（访问单元分隔符之后插入 prefix），返回写入长度。</summary>
+        /// <summary>
+        /// 改写一个访问单元，或同在一个包里的两场（MP4、MKV 的一帧一个样本），写成 Annex B（访问单元分隔符之后插入 prefix），
+        /// 返回写入长度。
+        /// </summary>
         public int Rewrite(ReadOnlySpan<byte> data, int lengthSize, bool convertToIdr, int idrPicId, IReadOnlyList<byte[]>? prefix,
             Span<byte> output)
         {
             if (convertToIdr == converted)
                 throw new InvalidOperationException(convertToIdr ? "Already converted." : "The first picture must be converted.");
+            // 损坏的画面可能缺少首个切片，不能沿用上一画面的状态。
+            pictureIdr = convertToIdr;
             var position = 0;
             var nals = VideoBitstream.EnumerateNals(data, lengthSize);
             var pending = nals.MoveNext();
@@ -902,19 +1008,22 @@ internal static class H264Splice
                     sets.Add(nal);
                 if (type == 5)
                     throw new InvalidDataException("IDR picture among the leading pictures.");
-                if (type != 1 || started)
+                // 每个画面只看首个切片：first_mb_in_slice 为 0 时，切片头的第一位是 1。两场同在一个包时第二场也要看。
+                if (type != 1 || started && (nal.Length < 2 || (nal[1] & 0x80) == 0))
                     continue;
-                started = true;
                 var rbsp = ArrayPool<byte>.Shared.Rent(nal.Length);
                 try
                 {
                     var length = Unescape(nal[1..], rbsp);
                     if (!TryParseSlice(rbsp.AsSpan(0, length), nal[0], sets, mmco, out var header))
                         throw new InvalidDataException("Unsupported H.264 slice header.");
+                    if (started && !header.Field)
+                        continue;
+                    started = true;
                     if (header.NalRefIdc == 0)
                     {
                         leadingField = null;
-                        return;
+                        continue;
                     }
                     if (pastLeading)
                         throw new InvalidDataException("Leading reference picture after a kept picture.");
@@ -956,12 +1065,12 @@ internal static class H264Splice
                     throw new InvalidDataException("Unsupported H.264 slice header.");
                 if (header.FirstMb == 0)
                     StartPicture(header, convertToIdr);
-                var replaced = !convertToIdr && !header.Intra && FixReferenceLists(ref header);
-                var size = H264Splice.RewriteSlice(rbsp.AsSpan(0, length), header, pictureFrameNum, convertToIdr, idrPicId,
+                var replaced = !pictureIdr && !header.Intra && FixReferenceLists(ref header);
+                var size = H264Splice.RewriteSlice(rbsp.AsSpan(0, length), header, pictureFrameNum, pictureIdr, idrPicId,
                     pictureMarking, rewritten, replaced ? modifications : null);
                 BinaryPrimitives.WriteInt32BigEndian(output[position..], 1);
                 position += 4;
-                output[position++] = convertToIdr ? (byte)((nal[0] & 0xE0) | 5) : nal[0];
+                output[position++] = pictureIdr ? (byte)((nal[0] & 0xE0) | 5) : nal[0];
                 position += Escape(rewritten.AsSpan(0, size), output[position..]);
             }
             finally
@@ -980,9 +1089,10 @@ internal static class H264Splice
             var secondField = h.Field && firstField is { } first && first.FrameNum == h.FrameNum && first.Bottom != h.Bottom;
             var pairedReference = secondField && firstField!.Value.Reference;
             firstField = h.Field && !secondField ? (h.FrameNum, h.Bottom, h.NalRefIdc != 0) : null;
-            if (convertToIdr)
+            pictureIdr = convertToIdr && !secondField;
+            if (pictureIdr)
             {
-                if (!h.Intra || h.NalRefIdc == 0 || secondField)
+                if (!h.Intra || h.NalRefIdc == 0)
                     throw new InvalidDataException("The splice picture is not an intra reference picture.");
                 offset = h.FrameNum;
                 pictureFrameNum = 0;

@@ -39,14 +39,13 @@ public sealed class ExportedClipSizeTests
                 var locale = new LocalizationService();
                 locale.SwitchLanguage("zh-CN");
                 Locator.CurrentMutable.RegisterConstant<ILocalizationService>(locale);
-                var vm = new MainWindowViewModel(null!, new ConfigurationService(locale)) { DurationMax = 60 };
+                var vm = new MainWindowViewModel(null!, new ConfigurationService(locale)) { Preview = { DurationMax = 60 } };
                 var project = new CutterProject
                 {
                     Source = new ProjectSource { Path = source, Length = 1000 }, SelectedClipIndex = 0,
                     Clips = [new ProjectClip { EndPosition = endPosition, EndTime = 30, OutputFilePath = output, WasExported = true }]
                 };
-                await (Task)typeof(MainWindowViewModel).GetMethod("RestoreProjectAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(vm, [project])!;
+                await vm.RestoreProjectAsync(project);
                 Assert.Equal(current, vm.Clips[0].OutputFileInfo is not null);
                 Assert.Equal(current ? ClipExportStatus.Done : ClipExportStatus.Pending, vm.Clips[0].ExportStatus);
                 Assert.True(File.Exists(output));
@@ -96,20 +95,19 @@ public sealed class ExportedClipSizeTests
                 Assert.Equal(expectedSecond, second.EstimatedSizeStr);
                 Assert.Equal(LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(1912),
                     main.SelectedClipEstimatedSizeStr);
+                second.IsSelected = false;
                 main.SelectClip(first);
                 Assert.Equal(expectedFirst, main.SelectedClipEstimatedSizeStr);
                 first.ExportStatus = second.ExportStatus = ClipExportStatus.Done;
                 File.Delete(files.Output);
-                await (Task)typeof(MainWindowViewModel).GetMethod("ForgetMissingClipOutputsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(main, [new[] { files.Output }])!;
+                await main.ExportResults.ForgetMissingAsync([files.Output]);
                 Assert.All(new[] { first, second }, clip =>
                 {
                     Assert.Null(clip.OutputFileInfo);
                     Assert.Null(clip.MergedOutput);
                     Assert.Equal(ClipExportStatus.Pending, clip.ExportStatus);
                 });
-                var project = (CutterProject)typeof(MainWindowViewModel)
-                    .GetMethod("CaptureProject", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, [false])!;
+                var project = main.Project.Capture(includeNavigation: false);
                 project.Source = new ProjectSource { Path = files.Source };
                 CutterProjectService.PopulateSources(project);
                 Assert.Equal(2, CutterProjectService.Deserialize(CutterProjectService.Serialize(project)).Clips.Count);
@@ -141,7 +139,7 @@ public sealed class ExportedClipSizeTests
             var group = new MergedClipOutput(Guid.NewGuid().ToString("N"), 1, Removed: true);
             var clip = new PickedClip { InFileInfo = new FileInfo(files.Source), StartPosition = 100, EndPosition = 900,
                 EndFramePosition = 700, EndTime = 1, IsSelected = true, MergedOutput = group, OutputFileInfo = new FileInfo(files.Output) };
-            var mp4 = new PickedClip { InFileInfo = new FileInfo(files.Source), RequiresRemux = true, EndTime = 1 };
+            var mp4 = new PickedClip { InFileInfo = new FileInfo(files.Source), RequiresRemux = true, EndTime = 1, IsSelected = false };
             main.Clips.Add(clip);
             main.Clips.Add(mp4);
             main.SelectedClip = clip;
@@ -165,8 +163,7 @@ public sealed class ExportedClipSizeTests
                 Assert.NotEqual(LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(1500),
                     main.SelectedClipEstimatedSizeStr);
 
-                var project = (CutterProject)typeof(MainWindowViewModel)
-                    .GetMethod("CaptureProject", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, [false])!;
+                var project = main.Project.Capture(includeNavigation: false);
                 project.Source = new ProjectSource { Path = files.Source };
                 CutterProjectService.PopulateSources(project);
                 Assert.True(CutterProjectService.Deserialize(CutterProjectService.Serialize(project)).Clips[0].MergedOutput!.Removed);
@@ -201,11 +198,11 @@ public sealed class ExportedClipSizeTests
                 using var video = new VideoInstance(source);
                 typeof(VideoInstance).GetProperty(nameof(VideoInstance.Inited))!.SetValue(video, true);
                 typeof(VideoInstance).GetProperty(nameof(VideoInstance.CanRemuxClip))!.SetValue(video, remux);
-                typeof(MainWindowViewModel).GetField("_videoInstance", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, video);
+                vm.Preview.Video = video;
                 using var clip = new PickedClip { InFileInfo = new FileInfo(source), RequiresRemux = remux };
                 vm.Clips.Add(clip);
                 vm.SelectClip(clip);
-                Assert.Equal(remux, vm.IsRemuxExport);
+                Assert.Equal(remux, vm.ExportSettings.Format.IsRemux);
                 var before = vm.SelectedClipEstimatedSizeStr;
                 var selectionChanged = new List<string?>();
                 vm.PropertyChanged += (_, args) => selectionChanged.Add(args.PropertyName);
@@ -235,6 +232,14 @@ public sealed class ExportedClipSizeTests
                 Assert.Null(clip.OutputFileInfo);
                 Assert.Equal(remux ? before : LocalizationManager.Instance.String_SizePrefix + CommonUtil.FormatFileSize(2048),
                     vm.SelectedClipEstimatedSizeStr);
+                // 合计大小取自勾选的片段，编辑另一个没有勾选的片段时也要刷新。
+                using var other = new PickedClip { InFileInfo = new FileInfo(source), RequiresRemux = remux, IsSelected = false };
+                vm.Clips.Add(other);
+                vm.SelectClip(other);
+                selectionChanged.Clear();
+                clip.OutputFileInfo = new FileInfo(output);
+                Assert.Contains(nameof(MainWindowViewModel.SelectedClipEstimatedSizeStr), selectionChanged);
+                Assert.Equal(expected, vm.SelectedClipEstimatedSizeStr);
                 vm.Close();
             }, CancellationToken.None);
         }

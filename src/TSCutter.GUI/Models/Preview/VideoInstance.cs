@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,7 +15,6 @@ using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Services.TransportStream.Analysis;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Discs;
-using TSCutter.GUI.Utils.Editing;
 using TSCutter.GUI.Utils.Media;
 using TSCutter.GUI.Utils.TransportStream.Packets;
 using TSCutter.Core.Editing;
@@ -94,15 +94,21 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     /// </summary>
     internal double FirstKeyFrameSeconds { get; private set; }
     internal Avalonia.PixelSize CodedVideoSize => new(inVideoStream.Codecpar!.Width, inVideoStream.Codecpar.Height);
+    /// <summary>预览节目在 PMT 中声明的 PCR PID；不是 TS 或没有节目信息时为 null。</summary>
+    public int? ProgramPcrPid { get; private set; }
     public int ProgramCount { get; private set; }
     internal long TsSyncOffset { get; private set; } = -1;
     internal TsPacketLayout PacketLayout { get; private set; }
     public bool CanRemuxClip { get; private set; }
+    internal bool IsFlv => inFc?.IsFlv == true;
     public bool CanClip => CanBinaryClip || CanRemuxClip;
     internal string ClipExtension => Disc is { } disc
         ? disc.Kind == DiscKind.Dvd ? "vob" : "m2ts"
-        : CanRemuxClip ? inFc.InputFormat!.Name.Split(',').Contains("mov") ? "mp4" : "mkv"
-        : PacketLayout.Extension;
+        : CanRemuxClip ? _remuxContainer : PacketLayout.Extension;
+    private string _remuxContainer = "mp4";
+    /// <summary>默认输出格式就是来源的格式；3GP 等默认换成 MP4 或 MKV 的来源为 false。</summary>
+    internal bool ClipExtensionMatchesSource => !CanRemuxClip || Disc is not null ||
+        string.Equals(Path.GetExtension(videoPath), "." + ClipExtension, StringComparison.OrdinalIgnoreCase);
     internal IReadOnlyList<RemuxExportTrack> ExportTracks { get; private set; } = [];
     /// <summary>可按字节剪辑的 TS 中可选的轨道（按 PID，节目表中列出的基本流）；其他来源为空。</summary>
     internal IReadOnlyList<TsExportTrack> TsExportTracks { get; private set; } = [];
@@ -166,6 +172,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private Frame? reusableSoftwareFrame;
     private Frame? reusableDecodeFrame;
     private Packet? avs2KeyFrameBoundaryPacket;
+    private H264KeyPacketReader? keyPacketReader;
     private (long Position, long Pts, PacketEndSignature Signature)[] keyPacketBoundaries = [];
     private int keyPacketBoundaryCount;
     private int nextKeyPacketBoundary;
@@ -179,10 +186,15 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private int videoStreamIndex = 0;
     private AVRational timeBase;
     private long firstFrameTimestamp = -1;
+    private long firstKeyFramePts;
     private bool firstFrameTimestampResolved;
     private long maxPts;
     private long currentKeyFramePts;
+    private bool hasDecodedFrame;
     private long keyFrameGap;
+    // 关键帧的显示时间比容器定位时比较的时间最多晚多少，见 MeasureKeyFrameSeekLead。
+    private long keyFrameSeekLead;
+    private long? firstKeyFrameDelay;
     private long lastSeekPts;
     private long recoveryPrerollPts;
     // 预滚期间早于该 PTS 的画面只用于推进解码，不输出、不计为失败。
@@ -279,8 +291,13 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (isMpegTs)
             PreviewStreamUtil.DiscardScrambledStreams(inFc, tsEvidence);
         CanBinaryClip = isMpegTs && tsProbe.IsSupportedTransportStream;
-        CanRemuxClip = Disc is not null || RemuxExportService.IsSupportedInput(inFc.InputFormat?.Name);
-        if (CanRemuxClip) ExportTracks = RemuxExportService.DescribeTracks(inFc);
+        CanRemuxClip = Disc is not null || RemuxExportService.CanExport(inFc!);
+        if (CanRemuxClip)
+        {
+            ExportTracks = RemuxExportService.DescribeTracks(inFc);
+            if (Disc is null)
+                _remuxContainer = RemuxExportService.SourceContainer(inFc, videoPath);
+        }
         else if (CanBinaryClip) TsExportTracks = DescribeTsTracks();
         ScrambledTracks = TsExportTracks.Where(track => tsEvidence?.ScrambledPids.Contains(track.Pid) == true).ToArray();
         PacketLayout = tsProbe.Layout;
@@ -296,6 +313,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         inVideoStream = PreviewStreamUtil.ResolveVideo(inFc, streamSelection);
         StreamSelection = PreviewStreamUtil.GetSelection(inFc, inVideoStream, streamSelection);
         PreviewSubtitleTracks = PreviewStreamUtil.CreateSubtitleOptions(inFc, StreamSelection);
+        ProgramPcrPid = isMpegTs ? inFc.Programs.Where(program => program.Id == StreamSelection.ProgramId)
+            .Select(program => (int?)program.PcrPid).FirstOrDefault() : null;
         if (CanBinaryClip)
         {
             DolbyETracks = DolbyEProbe.Probe(inFc, videoPath, TsSyncOffset, cancellationToken);
@@ -327,6 +346,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
 
         videoStreamIndex = inVideoStream.Index;
         timeBase = inVideoStream.TimeBase;
+        keyPacketReader = CreateKeyPacketReader();
         FrameAccurateSupport = !CanClip ? FrameAccurateSupport.Container
             : FrameAccurateExportService.CheckSupport(inFc, videoStreamIndex,
                 CreateFrameAccurateSettings(CanRemuxClip ? CreateExportSettings() : null).StreamIndices, ClipExtension);
@@ -351,9 +371,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var (firstPts, gap) = ReadKeyFramePacketPts(cancellationToken);
         firstFrameTimestamp = discTimeline is null ? firstPts : 0;
         firstFrameTimestampResolved = true;
+        firstKeyFramePts = firstPts;
         FirstKeyFrameSeconds = discTimeline is null ? 0 : Math.Max(0, firstPts * timeBase.num / (double)timeBase.den);
-        var isFlv = inFc.InputFormat?.Name is "flv" or "live_flv";
-        if (isFlv && inVideoStream.Duration <= 0)
+        if (IsFlv && inVideoStream.Duration <= 0)
         {
             var endTimestamp = RunReadOperation(
                 () => FlvTimestampUtil.TryReadFinalTimestamp(videoPath, () => activeReadDeadline!.ThrowIfInterrupted()),
@@ -455,9 +475,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         lock (decoderSync) IsHardwareDecodingAvailable = false;
     }
 
-    /// <summary>软解候选顺序：保持原有的倒序优先级，只把必须配合硬件加速的解码器放到最后。</summary>
+    /// <summary>软解候选顺序：保持原有的倒序优先级，只有 AV1 按 <see cref="Codec.SoftwareDecodingOrder"/> 调整。</summary>
     private IEnumerable<Codec> SoftwareDecoderCandidates => softwareDecoders.AsEnumerable().Reverse()
-        .OrderBy(codec => codec.RequiresHardwareAcceleration);
+        .OrderBy(codec => codec.SoftwareDecodingOrder);
 
     private bool TryOpenSoftwareDecoder(bool fullPacketDecoding = false)
     {
@@ -604,9 +624,16 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         Task.Run(() => RunReadOperation(() => DecodeKeyFrameAtPts(targetPts, cancellationToken),
             cancellationToken), cancellationToken);
 
-    private DecodeResult? DecodeKeyFrameAtPts(long targetPts, CancellationToken cancellationToken)
+    /// <summary>
+    /// 解码 PTS 为 <paramref name="targetPts"/> 的关键帧，找不到时返回 null。TS 按时间定位可能落在关键包之后，
+    /// 已知它的字节位置时先直接定位过去。
+    /// </summary>
+    private DecodeResult? DecodeKeyFrameAtPts(long targetPts, CancellationToken cancellationToken, long position = -1)
     {
-        Seek(targetPts, AVSEEK_FLAG.Backward);
+        if (position >= 0 && Disc is null && inFc.InputFormat?.Name == "mpegts")
+            SeekToKeyPacket((targetPts, position));
+        else
+            Seek(targetPts, AVSEEK_FLAG.Backward);
         var result = DecodeNextFrame(1, cancellationToken, 0, 0, isNavigation: false);
         if (result.FramePts == targetPts)
             return result;
@@ -660,7 +687,33 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (targetTimestamp <= firstFrameTimestamp)
             Seek(firstFrameTimestamp - Math.Max(1, keyFrameGap * 2), AVSEEK_FLAG.Backward);
         else
-            Seek(targetTimestamp);
+        {
+            // 逐行刷新从更早处预滚，按显示时间取画面，不需要扣除。
+            var lead = UsesGradualRefresh ? 0 : keyFrameSeekLead;
+            Seek(targetTimestamp - lead);
+        }
+    }
+
+    /// <summary>
+    /// 带 B 帧时关键帧的解码时间早于显示时间。TS 与 AVI 按解码时间定位，时间正好落在关键帧上也会跳到下一个，
+    /// 因此记下两者的最大差值，按时间定位时先扣除。MP4 定位时已扣除开头画面的差值，只记其后关键帧多出的部分。
+    /// 其他格式按显示时间定位，光盘有自己的定位接口，都不需要。
+    /// </summary>
+    private void MeasureKeyFrameSeekLead(Packet packet)
+    {
+        if (Disc is not null || packet.Pts == FF.AV_NOPTS_VALUE || packet.Dts == FF.AV_NOPTS_VALUE)
+            return;
+        var delay = packet.Pts - packet.Dts;
+        firstKeyFrameDelay ??= delay;
+        var lead = inFc.InputFormat?.Name switch
+        {
+            "mpegts" or "avi" => delay,
+            "mov,mp4,m4a,3gp,3g2,mj2" => delay - firstKeyFrameDelay.Value,
+            _ => 0
+        };
+        // 超过一秒的差值来自损坏的时间戳，采用它会让之后的定位都提前。
+        if (lead <= timeBase.den / Math.Max(1, timeBase.num))
+            keyFrameSeekLead = Math.Max(keyFrameSeekLead, lead);
     }
 
     public void SeekFile(long pts)
@@ -669,11 +722,12 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         {
             Console.WriteLine($"SeekFile lastSeekPts: {lastSeekPts}, targetPts: {pts}");
             lastSeekPts = pts;
-            stepReadPositionPts = null;
+            ResetStepReadPosition();
             inFc.SeekFrame(pts - keyFrameGap * 4, videoStreamIndex);
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(pts - keyFrameGap * 4, 0);
             videoDecoder.FlushBuffers();
+            keyPacketReader?.Reset();
             Array.Clear(keyFrameTypes);
             nextKeyFrameType = 0;
             return true;
@@ -685,11 +739,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         RunReadOperation(() =>
         {
             // FLV 及 EOF 重试从目标之前的关键帧开始，避免向前定位找不到帧。
-            if (flag == 0 && inFc.InputFormat?.Name is "flv" or "live_flv")
+            if (flag == 0 && IsFlv)
                 flag = AVSEEK_FLAG.Backward;
             Console.WriteLine($"lastSeekPts: {lastSeekPts}, targetPts: {pts}, flag: {flag}");
             lastSeekPts = pts;
-            stepReadPositionPts = null;
+            ResetStepReadPosition();
             if (Disc is not null)
                 pts = Math.Max(0, pts);
             try
@@ -704,7 +758,17 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 try
                 {
                     replacement.LoadStreamInfo();
-                    replacement.SeekFrame(pts, videoStreamIndex, flag);
+                    try
+                    {
+                        replacement.SeekFrame(pts, videoStreamIndex, flag);
+                    }
+                    catch (FFmpegException)
+                    {
+                        // 标题结尾附近及之后不能向后定位，改从结尾之前读起。
+                        activeReadDeadline!.ThrowIfInterrupted();
+                        flag = AVSEEK_FLAG.Backward;
+                        replacement.SeekFrame(Math.Min(pts, maxPts), videoStreamIndex, flag);
+                    }
                 }
                 catch
                 {
@@ -715,9 +779,17 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 inFc = replacement;
                 inVideoStream = inFc.Streams[videoStreamIndex];
             }
+            catch (FFmpegException) when (Disc is null)
+            {
+                // 晚于最后一个关键帧的位置，MP4、MKV 等格式向后找不到关键帧就会失败：改取另一方向最近的关键帧。
+                activeReadDeadline!.ThrowIfInterrupted();
+                flag ^= AVSEEK_FLAG.Backward;
+                inFc.SeekFrame(pts, videoStreamIndex, flag);
+            }
             activeReadDeadline!.ThrowIfInterrupted();
             PrerollToRecoveredKeyFrame(pts, flag);
             videoDecoder.FlushBuffers();
+            keyPacketReader?.Reset();
             Array.Clear(keyFrameTypes);
             nextKeyFrameType = 0;
             return true;
@@ -819,11 +891,15 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             var results = new List<DecodeResult>();
             try
             {
-                var result = DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
-                while (result is not null)
+                Collect(null);
+                // 已经读出、等前面的画面取完才送入的关键包，同样取出它的画面。
+                if (keyPacketReader is { HasReturnedKey: true })
                 {
-                    results.Add(result);
-                    result = DecodePacket(null, cancellationToken, maxWidth, maxHeight, receiveOnly: true);
+                    foreach (var packet in inFc.ReadPackets())
+                    {
+                        Collect(DecodeKeyFramePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true));
+                        break;
+                    }
                 }
                 return (IReadOnlyList<DecodeResult>)results;
             }
@@ -841,7 +917,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             finally
             {
                 videoDecoder.FlushBuffers();
+                keyPacketReader?.Reset();
                 isSearchScan = false;
+            }
+
+            void Collect(DecodeResult? result)
+            {
+                result ??= DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
+                while (result is not null)
+                {
+                    results.Add(result);
+                    result = DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
+                }
             }
         }, cancellationToken), cancellationToken);
 
@@ -892,7 +979,23 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private DecodeResult? DecodeKeyFramePacket(Packet packet, CancellationToken cancellationToken,
         int maxWidth, int maxHeight, bool preserveRemainingOutput = false)
     {
-        var result = DecodePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: preserveRemainingOutput);
+        if ((packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0)
+            MeasureKeyFrameSeekLead(packet);
+        // 开放 GOP 的 H.264：解码器会把这个关键帧排到前一个之前时，先取完已有的画面，再清空解码器重新开始排序。
+        if (!useFullPacketDecoding && keyPacketReader?.AppearsEarlier(packet) == true)
+        {
+            if (DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true) is { } earlier)
+            {
+                keyPacketReader.Return(packet, inFc);
+                return earlier;
+            }
+            videoDecoder.FlushBuffers();
+        }
+        // 场编码的关键帧连同第二场一起解码；完整解码时两个场都会依次送入。
+        var fieldPair = useFullPacketDecoding ? null : keyPacketReader?.Join(packet, inFc);
+        activeReadDeadline?.ThrowIfInterrupted();
+        var result = DecodePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: preserveRemainingOutput,
+            payload: fieldPair);
         // HEVC 和 AVS2 仅喂关键包时会积压延迟输出；HEVC 还可能因跳过 POC 回绕而误判重复画面。
         // 每个关键包独立排空并重置解码状态，避免误回退为整个 GOP 的完整解码。
         // 硬解同样需要：重排序深度较大时，不重置的解码器要积压多帧才输出；IDR 与场景切换处的 CRA 混用时，
@@ -920,6 +1023,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         }
         return result;
     }
+
+    private unsafe H264KeyPacketReader? CreateKeyPacketReader() => H264KeyPacketReader.Create(inVideoStream.Codecpar!);
 
     private unsafe Packet GetAvs2KeyFrameBoundaryPacket()
     {
@@ -961,6 +1066,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             // 只有单步回退查找精确相邻帧；前 10/20 按估算间隔直接定位，避免扫描整段候选帧。
             if (count == -1 && isNavigation)
                 return DecodePreviousKeyFrame(count, anchorPts, cancellationToken);
+            // 逐帧解码已经读过下一个关键帧的包：直接定位到它，继续往后读会漏掉。
+            if (count == 1 && isNavigation && FindReadKeyPacketAfter(anchorPts) is { } key
+                && (DecodeKeyFrameAtPts(key.Pts, cancellationToken, key.Position)
+                    ?? DecodeFollowingKeyFrame(count, anchorPts, cancellationToken)) is { } next)
+                return next;
             return DecodeNextFrame(
                 count,
                 anchorPts,
@@ -969,7 +1079,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 cancellationToken,
                 maxWidth,
                 maxHeight,
-                requireForwardAfterAnchor: isNavigation && count > 0 && Disc?.Kind == DiscKind.Dvd);
+                requireForwardAfterAnchor: isNavigation && count > 0 && Disc?.Kind == DiscKind.Dvd,
+                stepAnchorPts: isNavigation && count > 0 && hasDecodedFrame ? anchorPts : null);
         }
         catch (HardwareDecodeException exception)
         {
@@ -1073,6 +1184,36 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         throw new InvalidOperationException("Unable to locate the previous keyframe.");
     }
 
+    /// <summary>
+    /// 往后跳读到了文件尾：从锚点重新向后数，取其后第 <paramref name="count"/> 个关键帧，不足时取最后一个；
+    /// 锚点之后没有关键帧时取锚点处或之前最近的一个。选中的关键帧无法单独解码时返回 null。
+    /// </summary>
+    private DecodeResult? DecodeFollowingKeyFrame(int count, long anchorPts, CancellationToken token)
+    {
+        long? selected = null;
+        var scanMode = isSearchScan;
+        try
+        {
+            isSearchScan = true;
+            // 与精确定位相同，提前预读：TS 可能落到目标之后。
+            Seek(anchorPts - Math.Max(1, keyFrameGap * 2), AVSEEK_FLAG.Backward);
+            while (count > 0 && DecodeNextSearchFrame(320, 180, token) is { } frame)
+            {
+                frame.BitmapLease?.Dispose();
+                if (frame.BitmapLease is null)
+                    frame.Bitmap?.Dispose();
+                frame.GpuFrame?.Dispose();
+                if (frame.FramePts <= selected)
+                    continue;
+                selected = frame.FramePts;
+                if (selected > anchorPts)
+                    count--;
+            }
+        }
+        finally { isSearchScan = scanMode; }
+        return DecodeKeyFrameAtPts(selected ?? anchorPts, token);
+    }
+
     private DecodeResult DecodeWithFullPacketFallback(
         int count, long anchorPts, bool isNavigation,
         CancellationToken cancellationToken, int maxWidth, int maxHeight,
@@ -1118,7 +1259,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 cancellationToken: cancellationToken,
                 maxWidth: maxWidth,
                 maxHeight: maxHeight,
-                requireForwardAfterAnchor: count >= 0);
+                requireForwardAfterAnchor: count >= 0,
+                stepAnchorPts: isNavigation && count > 0 && hasDecodedFrame ? anchorPts : null);
         }
     }
 
@@ -1130,7 +1272,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         CancellationToken cancellationToken,
         int maxWidth,
         int maxHeight,
-        bool requireForwardAfterAnchor = false)
+        bool requireForwardAfterAnchor = false,
+        long? stepAnchorPts = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var failureCount = 0;
@@ -1152,7 +1295,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         if (applyInitialSeek && count > 1)
         {
             var targetPts = Math.Min(maxPts, currentKeyFramePts + gap * count - gap / 2);
+            // DVD 不能定位到标题结尾，超出时直接从锚点往后数。
+            if (targetPts == maxPts && Disc?.Kind == DiscKind.Dvd && stepAnchorPts is { } anchor
+                && DecodeFollowingKeyFrame(count, anchor, cancellationToken) is { } lastKeyFrame)
+                return lastKeyFrame;
             Seek(targetPts);
+        }
+
+        // 上次取到画面后，解码器中可能还有已解出的后续关键帧，先取完再读新的包，否则会漏掉它们。
+        while (DecodePacket(null, cancellationToken, maxWidth, maxHeight, receiveOnly: true) is { } pending)
+        {
+            if (AcceptOrDispose(pending))
+                return pending;
         }
 
         foreach (var packet in inFc.ReadPackets())
@@ -1174,23 +1328,11 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             // PositionInFile = packet.Position;
             // Console.WriteLine($"Current packet positon: {packet.Position}");
 
-            var result = DecodeKeyFramePacket(packet, cancellationToken, maxWidth, maxHeight);
+            var result = DecodeKeyFramePacket(packet, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
             if (result != null)
             {
-                if (IsDecodedFrameAtRequestedSide(
-                        backward,
-                        requireForwardAfterAnchor,
-                        currentKeyFramePts,
-                        anchorPts))
-                {
+                if (AcceptOrDispose(result))
                     return result;
-                }
-
-                Console.WriteLine($"Skip[SameOrLaterFrame] keyFrame: {currentKeyFramePts}, anchorPts: {anchorPts}");
-                result.BitmapLease?.Dispose();
-                if (result.BitmapLease is null)
-                    result.Bitmap?.Dispose();
-                result.GpuFrame?.Dispose();
                 if (backward)
                     break;
                 continue;
@@ -1210,21 +1352,23 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         }
 
         activeReadDeadline?.ThrowIfInterrupted();
-        var delayedResult = DecodePacket(null, cancellationToken, maxWidth, maxHeight);
-        if (delayedResult is not null)
+        // 文件尾可能还有几个关键帧没有输出，取第一个合适的，其余留给下次。
+        for (var delayed = DecodePacket(null, cancellationToken, maxWidth, maxHeight, preserveRemainingOutput: true);
+             delayed is not null; delayed = DecodePacket(null, cancellationToken, maxWidth, maxHeight, receiveOnly: true))
         {
-            if (IsDecodedFrameAtRequestedSide(backward, requireForwardAfterAnchor, currentKeyFramePts, anchorPts))
-                return delayedResult;
-            delayedResult.BitmapLease?.Dispose();
-            if (delayedResult.BitmapLease is null) delayedResult.Bitmap?.Dispose();
-            delayedResult.GpuFrame?.Dispose();
+            if (AcceptOrDispose(delayed))
+                return delayed;
         }
+        var endSeekPts = lastSeekPts;
+        if (stepAnchorPts is { } stepAnchor && DecodeFollowingKeyFrame(count, stepAnchor, cancellationToken) is { } following)
+            return following;
         // 没找到合适的关键帧，稍微向前 seek 后重试。
-        if (!AudioMode && lastSeekPts - 1000 < SeekFloorPts)
+        if (!AudioMode && endSeekPts - 1000 < SeekFloorPts)
             throw new Exception("Decode Failed!");
 
-        var retryStep = backward ? keyFrameGap : keyFrameGap / 2;
-        var retryPts = lastSeekPts - retryStep;
+        // 片尾可能有很长一段没有关键帧：多次重试仍未遇到时逐渐加大步长。
+        var retryStep = backward ? keyFrameGap : (keyFrameGap / 2) << (retryCount / 16);
+        var retryPts = endSeekPts - retryStep;
         // 向前跳的目标落在时间戳跳变的空白里时，按时间重试只会一直落回跳变之后，直到报解码失败：
         // 改为定位到跳变之前的最后一个关键帧，即不晚于目标的关键帧。
         if (backward && FindKeyPacketBeforeGap(retryPts, cancellationToken) is { } beforeGap)
@@ -1240,6 +1384,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             maxWidth: maxWidth,
             maxHeight: maxHeight,
             requireForwardAfterAnchor: requireForwardAfterAnchor);
+
+        bool AcceptOrDispose(DecodeResult result)
+        {
+            if (IsDecodedFrameAtRequestedSide(backward, requireForwardAfterAnchor, currentKeyFramePts, anchorPts))
+                return true;
+            Console.WriteLine($"Skip[SameOrLaterFrame] keyFrame: {currentKeyFramePts}, anchorPts: {anchorPts}");
+            result.BitmapLease?.Dispose();
+            if (result.BitmapLease is null)
+                result.Bitmap?.Dispose();
+            result.GpuFrame?.Dispose();
+            return false;
+        }
     }
 
     internal static long ResolveHardwareFallbackSeekPts(
@@ -1399,6 +1555,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                     }
 
                     keyFramePtsList.Add(packet.Pts);
+                    MeasureKeyFrameSeekLead(packet);
                     if (inVideoStream.Codecpar!.CodecId == AVCodecID.AV_CODEC_ID_H264
                         && KeyFrameTypeReader.Read(packet, inVideoStream.Codecpar) == KeyFrameTypeReader.RecoveryPoint)
                         recoveryPoints++;
@@ -1530,6 +1687,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         reusableDecodeFrame = null;
         avs2KeyFrameBoundaryPacket?.Dispose();
         avs2KeyFrameBoundaryPacket = null;
+        keyPacketReader?.Dispose();
+        keyPacketReader = null;
         retainedPreviewFrame?.Dispose();
         retainedPreviewFrame = null;
         retainedPreviewInfo = null;
@@ -1548,7 +1707,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
     private long TimeSpanToPts(TimeSpan timeSpan)
     {
         var t = (double)timeBase.den / timeBase.num;
-        return (long)(timeSpan.TotalSeconds * t) + firstFrameTimestamp;
+        // TimeSpan 只精确到 100 ns，由时间戳换算来的时间可能略小，加上容差才能换回原值。
+        return (long)Math.Floor(timeSpan.TotalSeconds * t + 0.01) + firstFrameTimestamp;
     }
 
     private bool IsFrameInDiscTitle(long pts, long packetPosition)
@@ -1631,7 +1791,8 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         var described = RemuxExportService.DescribeTracks(inFc);
         return inFc.Streams
             .Select(stream => new TsExportTrack(stream.Id, described[stream.Index],
-                inFc.Programs.Where(program => program.ContainsStream(stream.Index)).Select(program => program.Id).ToArray()))
+                inFc.Programs.Where(program => program.ContainsStream(stream.Index)).Select(program => program.Id).ToArray(),
+                MediaMuxService.DescribeCopyContainers(stream)))
             .Where(track => track.Pid is > 0 and < 0x1FFF)
             .GroupBy(track => track.Pid).Select(group => group.First())
             .OrderBy(track => track.Pid).ToArray();
@@ -1688,13 +1849,18 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
         UsesMpeg2RefreshPoints &&
         Array.IndexOf(mpeg2RefreshFramePts, frame.Pts != FF.AV_NOPTS_VALUE ? frame.Pts : frame.BestEffortTimestamp) >= 0;
 
+    /// <summary>
+    /// <paramref name="payload"/> 是实际送入解码器的包（场编码关键帧的两个场），不指定时送入 <paramref name="packet"/>；
+    /// 剪辑点等记录始终按 <paramref name="packet"/>。
+    /// </summary>
     private DecodeResult? DecodePacket(
         Packet? packet,
         CancellationToken cancellationToken,
         int maxWidth,
         int maxHeight,
         bool receiveOnly = false,
-        bool preserveRemainingOutput = false)
+        bool preserveRemainingOutput = false,
+        Packet? payload = null)
     {
         try
         {
@@ -1704,6 +1870,9 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             if (packet is not null && (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0 && packet.Pts != FF.AV_NOPTS_VALUE &&
                 inFc is InterruptibleInputFormatContext { DvdTimeline: { } dvdTimeline })
                 lastDvdKeyPacket = (packet.EndSignature, packet.Pts, dvdTimeline.Generation);
+            if (exactFrameFilter is not null && packet is not null && (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0 &&
+                packet.Pts != FF.AV_NOPTS_VALUE)
+                RememberStepKeyPacket(packet);
             if (isSearchScan && packet is not null && (packet.Flags & AV_PKT_FLAG_KEY_FRAME) != 0)
             {
                 // 包与输出画面可能错开，按原始 PTS 保存类型，不把当前输入包的类型套到延迟输出上。
@@ -1720,7 +1889,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
             var destRef = reusableDecodeFrame;
             // 1 packet -> 0..N frame
             var frames = receiveOnly ? videoDecoder.ReceiveFrames(destRef)
-                : videoDecoder.DecodePacket(packet, destRef, preserveRemainingOutput);
+                : videoDecoder.DecodePacket(payload ?? packet, destRef, preserveRemainingOutput);
             foreach (var frame in frames)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -1749,6 +1918,7 @@ public partial class VideoInstance(string filePath, bool enableHardwareDecoding 
                 if (exactFrameFilter is { } filter && !filter(pts))
                     continue;
                 currentKeyFramePts = pts;
+                hasDecodedFrame = true;
                 if (!isSearchScan)
                     Console.WriteLine($"Current keyFrame: {pts}");
                 // 延迟输出的帧不一定属于本次输入包；来源未知时保留 -1，避免剪错位置。

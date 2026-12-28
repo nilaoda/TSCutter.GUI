@@ -13,7 +13,7 @@ using TSCutter.Core.TransportStream.Psi;
 
 namespace TSCutter.Core.TransportStream.Processing;
 
-internal sealed class TsRemuxEngine
+internal sealed partial class TsRemuxEngine
 {
     private const int PacketSize = TsStreamAnalyzer.PacketSize;
     private const int ReadBufferSize = PacketSize * 32_768;
@@ -34,6 +34,7 @@ internal sealed class TsRemuxEngine
         var sourcePidMap = new Dictionary<int, int>();
         var sourcePidServiceIds = new Dictionary<int, int>();
         var transferChoices = new Dictionary<int, TsRemuxTransferCharacteristic?>();
+        var codecChoices = new Dictionary<int, TsRemuxStreamCodec?>();
         var fullPayloadSourcePids = new HashSet<int>();
         var pcrOnlySourcePids = new HashSet<int>();
         var serviceIdMap = new Dictionary<int, int>();
@@ -41,7 +42,7 @@ internal sealed class TsRemuxEngine
 
         void RegisterPid(int sourcePid, int outputPid)
         {
-            ValidateOutputPid(outputPid);
+            ValidateOutputPid(sourcePid, outputPid);
             if (sourcePidMap.TryGetValue(sourcePid, out var existingOutput) && existingOutput != outputPid)
                 throw new TsRemuxException(TsRemuxErrorCode.DuplicatePid, FormatPid(outputPid));
             if (targetPidSources.TryGetValue(outputPid, out var existingSource) && existingSource != sourcePid)
@@ -72,9 +73,13 @@ internal sealed class TsRemuxEngine
                 if (!trackConfigurations.TryGetValue(definition.Key, out var track) || !track.Keep)
                     continue;
                 RegisterPid(track.SourcePid, track.OutputPid);
+                var outputDefinition = ChangeStreamCodec(definition.Value, track);
+                if (!codecChoices.TryAdd(track.OutputPid, track.OutputCodec) &&
+                    codecChoices[track.OutputPid] != track.OutputCodec)
+                    throw new TsRemuxException(TsRemuxErrorCode.ConflictingStreamCodecs, FormatPid(track.SourcePid));
                 var transfer = track.OutputTransferCharacteristic;
                 if (transfer is { } value &&
-                    (definition.Value.StreamType != TsStreamTypes.Hevc || !Enum.IsDefined(value)))
+                    (outputDefinition.StreamType != TsStreamTypes.Hevc || !Enum.IsDefined(value)))
                     throw new TsRemuxException(TsRemuxErrorCode.InvalidTransferCharacteristic, FormatPid(track.SourcePid));
                 if (!transferChoices.TryAdd(track.OutputPid, transfer) && transferChoices[track.OutputPid] != transfer)
                     throw new TsRemuxException(TsRemuxErrorCode.ConflictingTransferCharacteristics, FormatPid(track.SourcePid));
@@ -86,9 +91,9 @@ internal sealed class TsRemuxEngine
                     OutputPid = track.OutputPid,
                     Definition = new TsStreamDefinition
                     {
-                        StreamType = definition.Value.StreamType,
+                        StreamType = outputDefinition.StreamType,
                         Descriptors = UpdateLanguageDescriptor(
-                            definition.Value.Descriptors, track.OutputLanguageCode)
+                            outputDefinition.Descriptors, track.OutputLanguageCode)
                     },
                     OutputLanguageCode = track.OutputLanguageCode
                 });
@@ -168,7 +173,11 @@ internal sealed class TsRemuxEngine
                     program.SourceService?.FreeCaMode ?? false)).ToArray());
         }
 
-        var injectSdtAfterPat = needsSdt && !catalog.Pids.ContainsKey(0x0011);
+        // 节目自己占用 SDT 的 PID 时，源中没有可替换的 SDT；输出仍占用时无法再写 SDT。
+        if (needsSdt && (targetPidSources.ContainsKey(0x0011) || sourcePmtPids.Contains(0x0011)))
+            throw new TsRemuxException(TsRemuxErrorCode.ServiceInformationPidInUse);
+        var injectSdtAfterPat = needsSdt && !(catalog.Pids.ContainsKey(0x0011) &&
+            TsStreamFilterService.IsServiceInformationPid(0x0011, catalog.Programs.Values));
         if (injectSdtAfterPat && configuration.OutputMode == TsRemuxOutputMode.PreservePacketCount)
             throw new TsRemuxException(TsRemuxErrorCode.MetadataRequiresServiceInformationSlots);
         var preserveEitPackets = configuration.OutputMode == TsRemuxOutputMode.PreservePacketCount &&
@@ -351,6 +360,10 @@ internal sealed class TsRemuxEngine
                 item => new SectionSlotState(item.Value))
             : null;
         var sourceTables = new SourceTableMonitor(plan);
+        var sourcePrograms = plan.Catalog.Programs.Values;
+        var mediaOnSdtPid = sourcePrograms.Any(program => program.PmtPid != 0x0011 && program.Uses(0x0011));
+        var mediaOnEitPid = sourcePrograms.Any(program => program.Uses(0x0012));
+        var mediaOnClockPid = sourcePrograms.Any(program => program.Uses(0x0014));
         var stopwatch = Stopwatch.StartNew();
         var lastProgressTicks = 0L;
         var buffered = 0;
@@ -530,7 +543,8 @@ internal sealed class TsRemuxEngine
                         sourceTables.Observe(packet, info.Pid, bytesProcessed + offset);
 
                         var wrote = false;
-                        if (plan.StaticSectionsBySourcePid.TryGetValue(info.Pid, out var staticSection))
+                        if ((info.Pid != 0x0011 || !mediaOnSdtPid) &&
+                            plan.StaticSectionsBySourcePid.TryGetValue(info.Pid, out var staticSection))
                         {
                             var targetPid = info.Pid == 0
                                 ? 0
@@ -553,12 +567,12 @@ internal sealed class TsRemuxEngine
                                 wrote = true;
                             }
                         }
-                        else if (info.Pid == 0x0012 && plan.PreserveEitPackets)
+                        else if (info.Pid == 0x0012 && !mediaOnEitPid && plan.PreserveEitPackets)
                         {
                             await WritePacketAsync(inputBuffer, offset).ConfigureAwait(false);
                             wrote = true;
                         }
-                        else if (info.Pid == 0x0012 && eitAssembler is not null && eitState is not null)
+                        else if (info.Pid == 0x0012 && !mediaOnEitPid && eitAssembler is not null && eitState is not null)
                         {
                             if (info.HasPayload)
                             {
@@ -578,7 +592,7 @@ internal sealed class TsRemuxEngine
                                 wrote = eitState.WroteSection;
                             }
                         }
-                        else if (info.Pid == 0x0014)
+                        else if (info.Pid == 0x0014 && !mediaOnClockPid)
                         {
                             await WritePacketAsync(inputBuffer, offset).ConfigureAwait(false);
                             wrote = true;
@@ -831,9 +845,13 @@ internal sealed class TsRemuxEngine
 
     internal static bool IsEditablePid(int pid) => pid is >= 0x0020 and <= 0x1FFE;
 
-    private static void ValidateOutputPid(int pid)
+    /// <summary>可作为修改对象的源 PID：不按 DVB 分配 PID 的录像会使用 0x0010–0x001F。</summary>
+    internal static bool IsProgramPid(int pid) => pid is >= 0x0010 and <= 0x1FFE;
+
+    // 源中已在使用的保留 PID 可以保持不变，但不能把其他 PID 改到保留范围。
+    private static void ValidateOutputPid(int sourcePid, int pid)
     {
-        if (!IsEditablePid(pid))
+        if (!IsEditablePid(pid) && !(pid == sourcePid && IsProgramPid(pid)))
             throw new TsRemuxException(TsRemuxErrorCode.InvalidPid, FormatPid(pid));
     }
 
@@ -936,7 +954,7 @@ internal sealed class TsRemuxEngine
             {
                 if (current.StreamDefinitions.ContainsKey(stream.SourcePid))
                     continue;
-                var type = stream.Definition.StreamType;
+                var type = source.StreamDefinitions[stream.SourcePid].StreamType;
                 foreach (var candidate in added)
                 {
                     if (current.StreamDefinitions[candidate].StreamType == type)
@@ -951,10 +969,11 @@ internal sealed class TsRemuxEngine
             foreach (var stream in program.Streams)
             {
                 var type = current.StreamDefinitions[stream.SourcePid].StreamType;
-                if (type != stream.Definition.StreamType)
+                var sourceType = source.StreamDefinitions[stream.SourcePid].StreamType;
+                if (type != sourceType)
                 {
                     return new TsRemuxTableChange(number, TsRemuxTableChangeKind.StreamTypeChanged, offset,
-                        stream.SourcePid, StreamType: stream.Definition.StreamType, NewStreamType: type);
+                        stream.SourcePid, StreamType: sourceType, NewStreamType: type);
                 }
             }
             if (added.Length > 0)
@@ -973,7 +992,9 @@ internal sealed class TsRemuxEngine
             {
                 var descriptors = UpdateLanguageDescriptor(
                     current.StreamDefinitions[stream.SourcePid].Descriptors, stream.OutputLanguageCode);
-                if (!descriptors.AsSpan().SequenceEqual(stream.Definition.Descriptors))
+                var sourceDescriptors = UpdateLanguageDescriptor(
+                    source.StreamDefinitions[stream.SourcePid].Descriptors, stream.OutputLanguageCode);
+                if (!descriptors.AsSpan().SequenceEqual(sourceDescriptors))
                 {
                     return new TsRemuxTableChange(number, TsRemuxTableChangeKind.StreamDescriptorsChanged, offset,
                         stream.SourcePid);
