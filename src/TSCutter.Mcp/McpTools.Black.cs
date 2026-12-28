@@ -21,6 +21,17 @@ internal static partial class McpTools
     private const double MaximumBlackScanSeconds = 1800;
     private const int MaximumListedBlackStretches = 60;
 
+    private static readonly McpTimeParameter BlackScanEnd = new("end",
+        "End time in seconds or HH:MM:SS.mmm, at most 1800 seconds after start. Default: 1800 seconds after start, or the end of the video.");
+    private static readonly McpIntegerParameter BlackMinFrames = new("min_frames", 1, 250,
+        "List only stretches of at least this many frames. Default 1. Raise it when films or old series flash black for a frame or two very often; black frames between programmes and breaks can be only a few frames long.");
+
+    /// <summary>black_frames：列出一段时间内连续的黑场。</summary>
+    private static McpToolDefinition BlackFramesTool => McpTool("black_frames", "TSCutter black frames",
+        "TSCutter: decodes every frame over a time range of up to 30 minutes and lists the stretches of (almost) entirely black frames, with the last frame before and the first frame after each, as candidates for boundaries between programmes and breaks. Each stretch is listed as plain black or with the number of frames that still show a faint picture: many such frames are a dark scene, usually part of the programme rather than a break, so a boundary can be at either end of a stretch; dark scenes that still show more of the picture are not listed. contact_sheet marks black tiles by the same rule on the scaled tile, so frames close to the limit can be marked differently there. No image; scanning takes roughly a few seconds per minute of HD video.",
+        [SourcePath, RangeStart, BlackScanEnd, BlackMinFrames],
+        readOnly: true, McpBlackFrames);
+
     /// <summary>
     /// 连续的黑场：首尾两帧，前后紧挨着的有内容画面（范围边缘之外没有扫描时为 null），以及其中隐约看得到内容的帧数。
     /// </summary>
@@ -48,11 +59,11 @@ internal static partial class McpTools
 
     private static CallToolResult McpBlackFrames(McpArguments args, CancellationToken token)
     {
-        var path = args.ExistingFile("path");
-        var minimumFrames = args.Integer("min_frames", 1, 1, 250);
+        var path = args.ExistingFile(SourcePath);
+        var minimumFrames = args.Get(BlackMinFrames) ?? 1;
         using var index = OpenMcpIndex(path, token);
-        var start = args.Time("start") ?? 0;
-        var end = args.Time("end") ?? Math.Min(index.Duration, start + MaximumBlackScanSeconds);
+        var start = args.Get(RangeStart) ?? 0;
+        var end = args.Get(BlackScanEnd) ?? Math.Min(index.Duration, start + MaximumBlackScanSeconds);
         if (start < 0 || end > index.Duration + ClipRangePlanner.BoundaryTolerance || !(end > start))
             throw new McpToolException(
                 $"The range {McpClock(start)}-{McpClock(end)} is outside the video (0 to {McpClock(index.Duration)}) or empty.");

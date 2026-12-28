@@ -1,16 +1,20 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ModelContextProtocol.Protocol;
 using TSCutter.Core.Editing;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Packets;
+using TSCutter.FFmpeg;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Editing.Export;
-using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 using TSCutter.FFmpeg.Media;
+using static TSCutter.FFmpeg.Editing.Export.ClipCutPlanning;
 
 namespace TSCutter.Mcp;
 
@@ -39,6 +43,158 @@ internal static partial class McpTools
     private const int ClipThumbnailWidth = 160;
     private const int ClipThumbnailHeight = 90;
     private const int ClipThumbnailQuality = 80;
+
+    private static readonly McpTextParameter WriteSource = new("path", "Absolute path of the source video file.") { Required = true };
+    private static readonly McpTextParameter ClipPointsOutput = new("output", "Absolute path of the .tscutpoints file to write.") { Required = true };
+    private static readonly McpTextParameter ProjectOutput = new("output", "Absolute path of the .tscut file to write.") { Required = true };
+
+    private static readonly McpTimeParameter ClipStart = new("start",
+        "First frame to keep, in seconds or HH:MM:SS.mmm: the first frame at or after this time. Give either start or start_pts.");
+    private static readonly McpPtsParameter ClipStartPts = new("start_pts",
+        "pts of the first frame to keep, as listed by contact_sheet or frames_around. With keyframe precision the clip starts at the keyframe at or before it.");
+    private static readonly McpTimeParameter ClipEnd = new("end",
+        "Last frame to keep, in seconds or HH:MM:SS.mmm: the last frame at or before this time. With keyframe precision the clip ends at the keyframe at or before it. Give either end or end_pts; omit both to keep until the end of the file.");
+    private static readonly McpPtsParameter ClipEndPts = new("end_pts",
+        "pts of the last frame to keep, as listed by contact_sheet or frames_around. With keyframe precision the clip ends at the keyframe at or before it.");
+    private static readonly McpTextParameter ClipName = new("name",
+        "Clip name, e.g. the episode title. In a project, export with mode by_name joins the clips with the same name into one file.");
+    private static readonly McpTextParameter ClipNotes = new("notes", "Why the boundaries were chosen.");
+    private static readonly McpBooleanParameter ClipSelected = new("selected",
+        "Whether the clip is selected for export in the project. Default true. Use false for clips to keep in the project but leave out, e.g. uncertain ones.");
+
+    private static readonly McpClipsParameter PointClips = new("clips",
+        [ClipStart, ClipStartPts, ClipEnd, ClipEndPts, ClipName, ClipNotes]) { Required = true };
+
+    /// <summary>写入工程的片段还可以指定是否勾选导出。</summary>
+    private static readonly McpClipsParameter ProjectClips = new("clips", [.. PointClips.Fields, ClipSelected]) { Required = true };
+
+    /// <summary>值为是否逐帧剪辑。</summary>
+    private static readonly McpChoiceParameter<bool> WritePrecision = new("precision",
+        [("frame", true), ("keyframe", false)],
+        "Cut precision. Default: frame when supported, otherwise keyframe.");
+
+    private static readonly McpIntegerParameter SavedDelay = new("audio_delay_ms", -AudioDelay.MaxMilliseconds, AudioDelay.MaxMilliseconds,
+        "Audio delay in milliseconds: a positive value plays the sound later, a negative one earlier; the picture is unchanged. It applies to all audio tracks of the video's program. Saved in the project like the delay box of the desktop app. Default 0.");
+    private static readonly McpBooleanParameter SavedDelayEnabled = new("audio_delay_enabled",
+        "Whether the saved audio delay is applied, like the Delay check box of the desktop app: when false, the value stays in the project but playback and export ignore it. Default: true when audio_delay_ms is given, otherwise false.");
+    private static readonly McpBooleanParameter WriteOverwrite = new("overwrite", "Replace an existing file. Default false.");
+
+    /// <summary>write_clip_points：把要保留的片段写成剪辑点文件。</summary>
+    private static McpToolDefinition WriteClipPointsTool => McpTool("write_clip_points", "Write TSCutter clip points",
+        "TSCutter: writes the clips to keep as a TSCutter clip point file (.tscutpoints) that the desktop app imports with File > Import cut points. Every clip is marked for review. Returns the actual boundaries and a boundary check image: one row per boundary with two frames on each side, kept frames in green and cut frames in red.",
+        [WriteSource, ClipPointsOutput, PointClips, WritePrecision, WriteOverwrite],
+        readOnly: false, (args, token) => McpWriteClipsAsync(args, project: false, token));
+
+    /// <summary>write_project：把要保留的片段写成工程。</summary>
+    private static McpToolDefinition WriteProjectTool => McpTool("write_project", "Write TSCutter project",
+        "TSCutter: writes the clips to keep as a TSCutter project (.tscut) that the desktop app opens with File > Open Project, with default export settings and an optional audio delay. Every clip is marked for review. Returns the actual boundaries and a boundary check image: one row per boundary with two frames on each side, kept frames in green and cut frames in red.",
+        [WriteSource, ProjectOutput, ProjectClips, WritePrecision, SavedDelay, SavedDelayEnabled, WriteOverwrite],
+        readOnly: false, (args, token) => McpWriteClipsAsync(args, project: true, token));
+
+    private static async Task<CallToolResult> McpWriteClipsAsync(McpArguments args, bool project, CancellationToken token)
+    {
+        var path = args.ExistingFile(WriteSource);
+        var output = args.OutputPath(project ? ProjectOutput : ClipPointsOutput);
+        var overwrite = args.Get(WriteOverwrite) ?? false;
+        var requests = args.Get(project ? ProjectClips : PointClips).Select(ClipRequest).ToArray();
+        var givenDelay = args.Get(SavedDelay);
+        var delay = givenDelay ?? 0;
+        var switchedOn = args.Get(SavedDelayEnabled);
+        var delayEnabled = switchedOn ?? givenDelay is not null;
+        if (!project && (delay != 0 || switchedOn == true))
+            throw new McpToolException("A clip point file cannot store an audio delay; pass audio_delay_ms to write_project or export.");
+        if (switchedOn == true && givenDelay is null)
+            throw new McpToolException("audio_delay_ms is required with audio_delay_enabled true.");
+        var precision = args.Get(WritePrecision);
+        // 精度判断、生成剪辑点与核对图共用一份索引，长录像只读取一次关键帧信息。
+        using var index = OpenMcpIndex(path, token);
+        var frameAccurate = precision ??
+                            FrameAccurateSupportOf(path, index, ClipSourceOf(path, index, token), token) == FrameAccurateSupport.Supported;
+
+        var (file, results) = await BuildClipPointsAsync(path, requests, frameAccurate, index, token).ConfigureAwait(false);
+        if (project)
+            await WriteProjectAsync(file, output, overwrite, token, delay, delayEnabled).ConfigureAwait(false);
+        else
+            await WriteClipPointsAsync(file, output, overwrite, token).ConfigureAwait(false);
+        var report = new StringBuilder();
+        report.Append(CultureInfo.InvariantCulture,
+            $"Wrote {results.Count} clip(s) to {output} with {(frameAccurate ? "frame" : "keyframe")} precision. ");
+        report.AppendLine("Every clip is marked for review: ask the user to check the boundaries in TSCutter " +
+                          $"({(project ? "File > Open Project" : "File > Import cut points")}) before exporting.");
+        if (delay != 0)
+            report.AppendLine(CultureInfo.InvariantCulture, $"Audio delay saved in the project: {delay} ms ({(delayEnabled ? "enabled" : "not enabled")}).");
+        report.AppendLine("Actual boundaries (the start and end frames are both kept):");
+        for (var i = 0; i < results.Count; i++)
+        {
+            var name = file.Clips[i].Name.Length > 0 ? $" {file.Clips[i].Name}:" : "";
+            report.AppendLine(CultureInfo.InvariantCulture,
+                $"{i + 1}.{name} {McpTime(results[i].Start, results[i].StartPts)} - " +
+                $"{(results[i].End is { } end && results[i].EndPts is { } endPts ? McpTime(end, endPts) : "end of file")}");
+            if (KeptSeconds(index, results[i]) is { } length)
+                report.AppendLine(CultureInfo.InvariantCulture,
+                    $"   Length: {McpClock(length)} ({McpSeconds(Math.Round(length, 6))} s)");
+            if (file.Clips[i].Notes.Length > 0)
+                report.AppendLine(CultureInfo.InvariantCulture, $"   Notes: {file.Clips[i].Notes}");
+        }
+
+        // 附上每个边界两侧的画面，供大模型在结束前核对。文件已经写出：核对图做不出来时照常返回写出结果并说明原因，
+        // 以免大模型以为没有写出、不加覆盖重试而失败。
+        IReadOnlyList<ContentBlock> images = [];
+        try
+        {
+            var byteCut = ByteCut(file);
+            var (made, review) = McpBoundaryReview(index, BoundaryRows(index, results, byteCut),
+                file.Clips.Select(clip => clip.Name).ToArray(), byteCut is not null, token);
+            images = made;
+            report.Append(review);
+        }
+        catch (Exception exception) when (!token.IsCancellationRequested && exception is McpToolException or IOException
+                                              or InvalidDataException or UnauthorizedAccessException or FFmpegException
+                                              or InvalidOperationException or ArgumentException)
+        {
+            report.AppendLine(CultureInfo.InvariantCulture,
+                $"The file was written, but the boundary check image could not be made: {exception.Message} " +
+                $"Check the boundaries with frames_around instead.");
+        }
+        return new CallToolResult { Content = [new TextContentBlock { Text = report.ToString() }, .. images] };
+    }
+
+    /// <summary>读取一个片段：起点必须给出，起点和终点各只能用时间或 pts 中的一种。</summary>
+    private static ClipPointRequest ClipRequest(McpArguments clip)
+    {
+        var start = clip.Get(ClipStart);
+        var startPts = clip.Get(ClipStartPts);
+        var end = clip.Get(ClipEnd);
+        var endPts = clip.Get(ClipEndPts);
+        if (start is not null && startPts is not null)
+            throw new McpToolException($"{clip.Owner}: give either start or start_pts, not both.");
+        if (end is not null && endPts is not null)
+            throw new McpToolException($"{clip.Owner}: give either end or end_pts, not both.");
+        if (start is null && startPts is null)
+            throw new McpToolException($"{clip.Label(ClipStart)} or {clip.Label(ClipStartPts)} is required.");
+        return new ClipPointRequest(start ?? 0, end, clip.Get(ClipName) ?? "", clip.Get(ClipNotes) ?? "", startPts, endPts,
+            clip.Get(ClipSelected) ?? true);
+    }
+
+    /// <summary>
+    /// 片段保留的时长（秒）：从起点帧的显示时间到终点帧显示结束（终点帧的时间加上一帧的时长），到文件结尾的片段算到最后一帧。
+    /// 一帧的时长取起点帧、终点帧各自与下一帧（没有时与上一帧）间隔中较短的一个：录像末尾不完整的一帧常与上一帧隔得较远，
+    /// 不能用它的间隔。找不到相邻帧时返回 null。
+    /// </summary>
+    internal static double? KeptSeconds(MediaClipIndex index, ClipPointResult result)
+    {
+        var last = result.EndPts is { } endPts ? index.FrameAtOrBefore(endPts) : index.FrameAtOrBefore(index.ToPts(index.Duration));
+        if (last is not { } end || end.Pts < result.StartPts)
+            return null;
+        var steps = new[] { Step(result.StartPts), Step(end.Pts) }.Where(step => step > 0).ToArray();
+        if (steps.Length == 0)
+            return null;
+        var step = steps.Min();
+        return (end.Pts - result.StartPts + step) * index.TimeBase.num / (double)index.TimeBase.den;
+
+        long Step(long pts) => index.FrameAtOrAfter(pts + 1) is { } next ? next.Pts - pts
+            : index.FrameAtOrBefore(pts - 1) is { } previous ? pts - previous.Pts : 0;
+    }
 
     /// <summary>与桌面端载入视频时相同：TS 包布局受支持时按字节剪辑，否则 MP4/MKV 类文件按重封装剪辑，保持原格式（AVI、FLV 写成 MKV）。</summary>
     internal static ClipSourceKind ClipSourceOf(string inputPath, MediaClipIndex index, CancellationToken token)

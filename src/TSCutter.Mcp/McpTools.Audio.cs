@@ -42,6 +42,19 @@ internal static partial class McpTools
     /// <summary>竖线离右边缘近于此值（像素）时不标时间，标签放不下。</summary>
     private const int WaveformLabelRoom = 150;
 
+    private static readonly McpTimeParameter WaveformEnd = new("end",
+        "End time in seconds or HH:MM:SS.mmm, at most 600 seconds after start. Default: 60 seconds after start, or the end of the video.");
+    private static readonly McpIntegerParameter WaveformTrack = new("track", 1, 99,
+        "Audio track number in the order media_info lists them. Default 1.");
+    private static readonly McpIntegerParameter WaveformQuietDb = new("quiet_db", -90, -20,
+        "Level in dBFS below which a stretch counts as quiet. Default -50.");
+
+    /// <summary>audio_waveform：一条音轨在一段时间内的波形图与安静片段。</summary>
+    private static McpToolDefinition AudioWaveformTool => McpTool("audio_waveform", "TSCutter audio waveform",
+        "TSCutter: the level of one audio track over a time range of up to 10 minutes as a waveform image (JPEG), with the quiet stretches and gaps without audio listed in text. The frames decide where to cut; the waveform is only supporting evidence and never settles a cut point on its own.",
+        [SourcePath, RangeStart, WaveformEnd, WaveformTrack, WaveformQuietDb],
+        readOnly: true, McpAudioWaveform);
+
     /// <summary>一条音轨：流序号、流 ID（TS 中为 PID）、编码、声道数、语言，以及运行库能否解码。</summary>
     internal readonly record struct McpAudioTrack(int StreamIndex, int Id, string Codec, int Channels, string? Language,
         bool Decodable);
@@ -62,12 +75,12 @@ internal static partial class McpTools
 
     private static CallToolResult McpAudioWaveform(McpArguments args, CancellationToken token)
     {
-        var path = args.ExistingFile("path");
-        var number = args.Integer("track", 1, 1, 99);
-        var quietDb = args.Integer("quiet_db", -50, -90, -20);
+        var path = args.ExistingFile(SourcePath);
+        var number = args.Get(WaveformTrack) ?? 1;
+        var quietDb = args.Get(WaveformQuietDb) ?? -50;
         using var index = OpenMcpIndex(path, token);
-        var start = args.Time("start") ?? 0;
-        var end = args.Time("end") ?? Math.Min(index.Duration, start + DefaultWaveformSeconds);
+        var start = args.Get(RangeStart) ?? 0;
+        var end = args.Get(WaveformEnd) ?? Math.Min(index.Duration, start + DefaultWaveformSeconds);
         if (start < 0 || end > index.Duration + ClipRangePlanner.BoundaryTolerance || !(end > start))
             throw new McpToolException(
                 $"The range {McpClock(start)}-{McpClock(end)} is outside the video (0 to {McpClock(index.Duration)}) or empty.");
