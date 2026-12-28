@@ -21,7 +21,8 @@ public sealed class WebUiMcpTests : IDisposable
     private const string Initialize = """
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
         """;
-    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("tscutter-web-mcp-");
+    private readonly DirectoryInfo _root = new(MediaFileUtil.CanonicalDirectory(
+        Directory.CreateTempSubdirectory("tscutter-web-mcp-").FullName));
 
     public void Dispose()
     {

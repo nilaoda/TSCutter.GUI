@@ -13,7 +13,8 @@ namespace TSCutter.GUI.Tests.Application;
 /// </summary>
 public sealed class McpWorkerHostTests : IDisposable
 {
-    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("tscutter-gui-mcp-worker-");
+    private readonly DirectoryInfo _directory = new(MediaFileUtil.CanonicalDirectory(
+        Directory.CreateTempSubdirectory("tscutter-gui-mcp-worker-").FullName));
 
     public void Dispose()
     {
