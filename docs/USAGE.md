@@ -6,6 +6,7 @@
 
 1. Open a TS, M2TS, TP, MP4 or MKV file, or drag it into the main window.
 2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press **+** to add a clip and **I** / **O** to mark its start and end; when the current frame is at or after the end of the current clip, **I** starts a new clip, so pressing **I** and **O** in turn cuts several clips.
+   If the media contains an embedded timecode (for example an MP4 `tmcd` track), the status-bar **Timecode** button appears; click it to show the media timecode on the ruler and at the current position instead of elapsed time. Transport streams without a timecode tag can use a DVB TDT/TOT broadcast time-of-day instead (frame numbers use a nominal 25 fps when the stream's frame-rate metadata is unreliable). The button is hidden when neither source is found. This is display only - seeking and clip points still use elapsed time.
 3. Click the export button at the bottom right to export the checked clips, or add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
