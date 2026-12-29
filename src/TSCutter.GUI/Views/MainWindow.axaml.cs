@@ -67,6 +67,8 @@ public partial class MainWindow : ClassicWindow
         AddClipShortcutCommand = YieldToTextEntry(vm => vm.AddClipCommand);
         MarkStartShortcutCommand = YieldToTextEntry(vm => vm.MarkClipStartShortcutCommand);
         MarkEndShortcutCommand = YieldToTextEntry(vm => vm.MarkClipEndShortcutCommand);
+        JumpToClipStartShortcutCommand = YieldToTextEntry(vm => vm.JumpToSelectedClipStartCommand);
+        JumpToClipEndShortcutCommand = YieldToTextEntry(vm => vm.JumpToSelectedClipEndCommand);
         PreviousKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.ResultPreview.IsActive ? vm.ResultPreview.PreviousJointCommand : vm.Preview.PrevGopClickCommand);
         Back10KeyFramesShortcutCommand = YieldToTextEntry(vm => vm.Preview.Prev10GopClickCommand);
         NextKeyFrameShortcutCommand = YieldToTextEntry(vm => vm.ResultPreview.IsActive ? vm.ResultPreview.NextJointCommand : vm.Preview.NextGopClickCommand);
@@ -373,6 +375,8 @@ public partial class MainWindow : ClassicWindow
     public RelayCommand AddClipShortcutCommand { get; }
     public RelayCommand MarkStartShortcutCommand { get; }
     public RelayCommand MarkEndShortcutCommand { get; }
+    public RelayCommand JumpToClipStartShortcutCommand { get; }
+    public RelayCommand JumpToClipEndShortcutCommand { get; }
     public RelayCommand PreviousKeyFrameShortcutCommand { get; }
     public RelayCommand Back10KeyFramesShortcutCommand { get; }
     public RelayCommand NextKeyFrameShortcutCommand { get; }

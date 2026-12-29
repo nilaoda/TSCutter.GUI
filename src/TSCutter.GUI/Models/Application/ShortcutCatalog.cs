@@ -94,7 +94,9 @@ public static class ShortcutCatalog
                 new(text.String_Shortcuts_Back10KeyFrames, "Shift+←", "⇧←"),
                 new(text.String_Shortcuts_Forward10KeyFrames, "Shift+→", "⇧→"),
                 new(text.String_Shortcuts_PreviousFrame, ",", ","),
-                new(text.String_Shortcuts_NextFrame, ".", ".")
+                new(text.String_Shortcuts_NextFrame, ".", "."),
+                new(text.String_Shortcuts_JumpToClipStart, "Shift+I", "⇧I"),
+                new(text.String_Shortcuts_JumpToClipEnd, "Shift+O", "⇧O")
             ]),
             new(text.String_Shortcuts_Group_Playback,
             [

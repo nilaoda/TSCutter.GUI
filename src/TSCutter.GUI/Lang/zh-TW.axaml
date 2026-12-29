@@ -2017,6 +2017,8 @@
     <x:String x:Key="String.Shortcuts.Forward10KeyFrames">前進 10 個關鍵影格</x:String>
     <x:String x:Key="String.Shortcuts.PreviousFrame">上一影格（智慧剪輯）</x:String>
     <x:String x:Key="String.Shortcuts.NextFrame">下一影格（智慧剪輯）</x:String>
+    <x:String x:Key="String.Shortcuts.JumpToClipStart">跳到目前片段的起點</x:String>
+    <x:String x:Key="String.Shortcuts.JumpToClipEnd">跳到目前片段的終點</x:String>
     <x:String x:Key="String.Shortcuts.TogglePlayback">播放 / 暫停</x:String>
     <x:String x:Key="String.Shortcuts.ResultJoints">上一接縫 / 下一接縫（預覽成片時）</x:String>
     <x:String x:Key="String.Shortcuts.ExitResultPreview">結束成片預覽</x:String>
