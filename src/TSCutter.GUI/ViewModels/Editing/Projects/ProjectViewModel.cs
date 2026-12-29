@@ -438,7 +438,7 @@ public sealed partial class ProjectViewModel : ObservableObject
         var revision = workspace.JoinerEntries.Revision;
         if (Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktopApp)
             return false;
-        var result = await MessageBox.ShowDialog(desktopApp.MainWindow!,
+        var result = await MainWindowMessages.ShowForAsync(desktopApp.MainWindow!,
             LocalizationManager.Instance.String_Project_UnsavedChanges,
             LocalizationManager.Instance.String_Project_Save,
             MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);

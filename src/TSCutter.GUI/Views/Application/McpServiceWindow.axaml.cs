@@ -70,7 +70,7 @@ public partial class McpServiceWindow : ClassicWindow
     {
         if (DataContext is not McpServiceWindowViewModel viewModel)
             return;
-        if (viewModel.HasMcpToken && await MessageBox.ShowDialog(this, LocalizationManager.Instance.String_Settings_McpRegenerateConfirm,
+        if (viewModel.HasMcpToken && await MainWindowMessages.ShowForAsync(this, LocalizationManager.Instance.String_Settings_McpRegenerateConfirm,
                 LocalizationManager.Instance.String_Settings_McpToken, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != MessageBoxResult.Yes)
             return;
         await ShowNewMcpTokenAsync();

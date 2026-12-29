@@ -41,7 +41,7 @@ public partial class MediaMuxWindow : ClassicWindow
         base.OnDataContextChanged(e);
         _viewModel = DataContext as MediaMuxWindowViewModel;
         if (_viewModel is not null)
-            _viewModel.ConfirmOverwriteAsync = async path => await MessageBox.ShowDialog(this,
+            _viewModel.ConfirmOverwriteAsync = async path => await MainWindowMessages.ShowForAsync(this,
                 string.Format(LocalizationManager.Instance.String_MediaMux_Overwrite, Path.GetFileName(path)),
                 LocalizationManager.Instance.String_MediaMux_Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == MessageBoxResult.Yes;
     }

@@ -440,7 +440,7 @@ public partial class RawCutterWindowViewModel : ViewModelBase, IModalDialogViewM
     {
         if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktopApp)
         {
-            await MessageBox.ShowDialog(desktopApp.MainWindow!, message, title, MessageBoxButtons.Ok, icon);
+            await MainWindowMessages.ShowForAsync(desktopApp.MainWindow!, message, title, MessageBoxButtons.Ok, icon);
         }
     }
 }

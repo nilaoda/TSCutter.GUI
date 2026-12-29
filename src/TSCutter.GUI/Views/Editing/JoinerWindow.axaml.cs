@@ -84,7 +84,7 @@ public partial class JoinerWindow : ClassicWindow
             _viewModel.SetRangeEditing = SetRangeEditing;
             _viewModel.ConfirmClearAsync = () => ConfirmWarningAsync(LocalizationManager.Instance.String_Joiner_ConfirmClear);
             _viewModel.ConfirmInspectionAsync = ConfirmWarningAsync;
-            _viewModel.ConfirmOverwriteAsync = async path => await MessageBox.ShowDialog(this,
+            _viewModel.ConfirmOverwriteAsync = async path => await MainWindowMessages.ShowForAsync(this,
                 string.Format(LocalizationManager.Instance.String_MediaMux_Overwrite, Path.GetFileName(path)),
                 LocalizationManager.Instance.String_Joiner_Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == MessageBoxResult.Yes;
         }
@@ -118,7 +118,7 @@ public partial class JoinerWindow : ClassicWindow
     }
 
     private async Task<bool> ConfirmWarningAsync(string message) =>
-        await MessageBox.ShowDialog(this, message, LocalizationManager.Instance.String_Joiner_Title,
+        await MainWindowMessages.ShowForAsync(this, message, LocalizationManager.Instance.String_Joiner_Title,
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == MessageBoxResult.Yes;
 
     private void OnInspectionToggled(object? sender, RoutedEventArgs e)
@@ -167,7 +167,7 @@ public partial class JoinerWindow : ClassicWindow
         {
             if (!IsVisible || !ReferenceEquals(_viewModel, vm))
                 return;
-            if (vm.IsBusy && await MessageBox.ShowDialog(this, LocalizationManager.Instance.String_Window_ConfirmCloseBusy,
+            if (vm.IsBusy && await MainWindowMessages.ShowForAsync(this, LocalizationManager.Instance.String_Window_ConfirmCloseBusy,
                     vm.WindowTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != MessageBoxResult.Yes)
                 return;
             if (!IsVisible || !ReferenceEquals(_viewModel, vm))
