@@ -5,7 +5,7 @@
 ## Main editor
 
 1. Open a TS, M2TS, TP, MP4 or MKV file, or drag it into the main window.
-2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press **+** to add a clip and **I** / **O** to mark its start and end; when the current frame is at or after the end of the current clip, **I** starts a new clip, so pressing **I** and **O** in turn cuts several clips.
+2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press **+** to add a clip and **I** / **O** to mark its start and end; when the current frame is at or after the end of the current clip, **I** starts a new clip, so pressing **I** and **O** in turn cuts several clips. Press **Shift+I** / **Shift+O** to go to the start or end frame of the current clip, which makes it easy to compare and fine-tune the cut points.
 3. Click the export button at the bottom right to export the checked clips, or add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 

@@ -2017,6 +2017,8 @@
     <x:String x:Key="String.Shortcuts.Forward10KeyFrames">Forward 10 keyframes</x:String>
     <x:String x:Key="String.Shortcuts.PreviousFrame">Previous frame (smart cut)</x:String>
     <x:String x:Key="String.Shortcuts.NextFrame">Next frame (smart cut)</x:String>
+    <x:String x:Key="String.Shortcuts.JumpToClipStart">Go to the start of the current clip</x:String>
+    <x:String x:Key="String.Shortcuts.JumpToClipEnd">Go to the end of the current clip</x:String>
     <x:String x:Key="String.Shortcuts.TogglePlayback">Play / pause</x:String>
     <x:String x:Key="String.Shortcuts.ResultJoints">Previous / next joint (while previewing the result)</x:String>
     <x:String x:Key="String.Shortcuts.ExitResultPreview">Exit the result preview</x:String>

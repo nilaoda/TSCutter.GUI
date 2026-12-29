@@ -441,6 +441,18 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
     }
 
+    // 快捷键的可用条件与点击片段卡片的缩略图一致：切点已标记，且不在预览成片。
+    private bool CanJumpToSelectedClipStart =>
+        CanEditVideo && !ResultPreview.IsActive && SelectedClip is { HasStartThumbnail: true };
+    private bool CanJumpToSelectedClipEnd =>
+        CanEditVideo && !ResultPreview.IsActive && SelectedClip is { HasEndThumbnail: true };
+
+    [RelayCommand(CanExecute = nameof(CanJumpToSelectedClipStart))]
+    private Task JumpToSelectedClipStartAsync() => JumpToStartTimeAsync(SelectedClip);
+
+    [RelayCommand(CanExecute = nameof(CanJumpToSelectedClipEnd))]
+    private Task JumpToSelectedClipEndAsync() => JumpToEndTimeAsync(SelectedClip);
+
     [RelayCommand]
     private void FindFile(object? fileInfo)
     {

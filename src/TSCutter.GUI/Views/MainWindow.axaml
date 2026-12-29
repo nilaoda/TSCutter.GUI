@@ -214,6 +214,8 @@
         <KeyBinding Gesture="OemPeriod" Command="{Binding #CutterMainWindow.NextFrameShortcutCommand}"/>
         <KeyBinding Gesture="I" Command="{Binding #CutterMainWindow.MarkStartShortcutCommand}"/>
         <KeyBinding Gesture="O" Command="{Binding #CutterMainWindow.MarkEndShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+I" Command="{Binding #CutterMainWindow.JumpToClipStartShortcutCommand}"/>
+        <KeyBinding Gesture="Shift+O" Command="{Binding #CutterMainWindow.JumpToClipEndShortcutCommand}"/>
         <!-- 美式键盘上 + 要按 Shift+=，两种都绑定；小键盘的 + 由 Avalonia 按 OemPlus 匹配。 -->
         <KeyBinding Gesture="OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>
         <KeyBinding Gesture="Shift+OemPlus" Command="{Binding #CutterMainWindow.AddClipShortcutCommand}"/>

@@ -525,6 +525,127 @@ public sealed class FrameAccurateWorkflowTests
 
 
     /// <summary>
+    /// Shift+I、Shift+O 跳到当前片段的起点和终点画面，智能剪辑与关键帧剪辑都一样；不改动片段，也不产生撤销步骤。
+    /// 没有选中片段、终点未标记、焦点在输入框中或预览成片时不移动画面。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ShortcutsJumpToTheCurrentClipBoundaries(bool frameAccurate)
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        using var headless = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
+        await headless.Dispatch<bool>(async () =>
+        {
+            using var resolver = new ModernDependencyResolver();
+            using var scope = resolver.WithResolver();
+            var localization = new LocalizationService();
+            localization.SwitchLanguage("en-US");
+            Locator.CurrentMutable.RegisterConstant<ILocalizationService>(localization);
+            var vm = new MainWindowViewModel(new HanumanInstitute.MvvmDialogs.Avalonia.DialogService(
+                System.Reflection.DispatchProxy.Create<IDialogManager, MainWindowPlaybackTests.UnusedDialogs>()), new MemoryConfiguration());
+            var window = new MainWindow { DataContext = vm, Width = 1280, Height = 800 };
+            window.Show();
+            try
+            {
+                vm.ExportSettings.CutMode.IsFrameAccurateMode = frameAccurate;
+                await Settle();
+                vm.VideoPath = source;
+                Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!
+                    .Invoke(vm, [null])!);
+                Assert.Equal(frameAccurate, vm.ExportSettings.CutMode.UsesFrameAccurate);
+
+                async Task<long> JumpAsync(PhysicalKey key)
+                {
+                    window.KeyPressQwerty(key, RawInputModifiers.Shift);
+                    window.KeyReleaseQwerty(key, RawInputModifiers.Shift);
+                    for (var attempt = 0; attempt < 500 && (vm.JumpToSelectedClipStartCommand.IsRunning
+                             || vm.JumpToSelectedClipEndCommand.IsRunning); attempt++)
+                        await Settle();
+                    await Settle();
+                    return CurrentPts(vm);
+                }
+
+                async Task SeekAsync(double seconds)
+                {
+                    await vm.Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(seconds));
+                    if (frameAccurate)
+                        await vm.Preview.NextFrameCommand.ExecuteAsync(null);
+                    await Settle();
+                }
+
+                // 没有片段时不移动画面，也不新建片段。
+                await SeekAsync(1);
+                var pts = CurrentPts(vm);
+                Assert.Equal(pts, await JumpAsync(PhysicalKey.I));
+                Assert.Equal(pts, await JumpAsync(PhysicalKey.O));
+                Assert.Empty(vm.Clips);
+
+                foreach (var (start, end) in new[] { (1.0, 3.0), (5.0, 7.0) })
+                {
+                    await SeekAsync(start);
+                    await vm.AddClipCommand.ExecuteAsync(null);
+                    // 终点还没有标记时，Shift+O 不移动画面。
+                    pts = CurrentPts(vm);
+                    Assert.Equal(pts, await JumpAsync(PhysicalKey.O));
+                    await SeekAsync(end);
+                    await vm.MarkClipEndShortcutCommand.ExecuteAsync(null);
+                    await Settle();
+                }
+                var clips = vm.Clips.Select(clip => (clip.StartPts, clip.EndPts, clip.StartPosition, clip.EndPosition)).ToArray();
+                Assert.Equal(4, clips.SelectMany(clip => new[] { clip.StartPts, clip.EndPts }).Distinct().Count());
+
+                // 反复来回，都落在当前片段的切点；换选另一段后改为那一段的切点。
+                foreach (var index in new[] { 1, 0, 1 })
+                {
+                    vm.SelectClip(vm.Clips[index]);
+                    for (var round = 0; round < 2; round++)
+                    {
+                        Assert.Equal(clips[index].StartPts, await JumpAsync(PhysicalKey.I));
+                        Assert.Equal(clips[index].EndPts, await JumpAsync(PhysicalKey.O));
+                    }
+                    Assert.Same(vm.Clips[index], vm.SelectedClip);
+                }
+                Assert.Equal(clips, vm.Clips.Select(clip => (clip.StartPts, clip.EndPts, clip.StartPosition, clip.EndPosition)));
+
+                // 焦点在输入框中时，按键交给输入框。
+                var panel = window.GetVisualDescendants().OfType<StackPanel>().First(item => item.IsVisible);
+                var input = new TextBox();
+                panel.Children.Add(input);
+                await Settle();
+                Assert.True(input.Focus());
+                pts = CurrentPts(vm);
+                Assert.Equal(pts, await JumpAsync(PhysicalKey.I));
+                panel.Children.Remove(input);
+                await Settle();
+
+                // 预览成片时片段列表停用，快捷键也不移动画面。
+                await vm.ResultPreview.StartCommand.ExecuteAsync(null);
+                await Settle();
+                Assert.True(vm.ResultPreview.IsActive);
+                pts = CurrentPts(vm);
+                Assert.Equal(pts, await JumpAsync(PhysicalKey.O));
+                Assert.Equal(pts, await JumpAsync(PhysicalKey.I));
+                Assert.True(vm.ResultPreview.IsActive);
+                vm.ResultPreview.ExitCommand.Execute(null);
+                await Settle();
+
+                // 跳转不产生撤销步骤：撤销一次就回到第二段标记终点之前。
+                vm.UndoCommand.Execute(null);
+                await Settle();
+                Assert.Equal(2, vm.Clips.Count);
+                Assert.True(vm.Clips[1].EndPosition < 0);
+            }
+            finally
+            {
+                window.Close();
+                typeof(MainWindowViewModel).GetMethod("Close")?.Invoke(vm, null);
+            }
+            return true;
+        }, CancellationToken.None);
+    }
+
+    /// <summary>
     /// 从文件开头开始的片段（只标记终点）：起点记为时间轴原点画面的 PTS，而不是 PTS 0——源时间戳常常不从 0 开始
     /// （TS 为很大的时间戳，带 B 帧的 MP4 首帧有延迟）。旧版本工程中起点存为 0 的片段，导出时按原点画面处理，
     /// 单段与合并都能导出，不再报“找不到所选的画面”。
