@@ -1,0 +1,219 @@
+using System;
+using System.Linq;
+using System.Threading;
+using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Media.Colors;
+using FF = TSCutter.FFmpeg.NativeMethods;
+
+namespace TSCutter.FFmpeg.Transcoding;
+
+/// <summary>
+/// 视频轨转码：软件解码，按需去隔行、缩放，排成恒定帧率后编码。打开时先另行解码来源的少量画面，
+/// 确定帧率、是否隔行与输出规格，因此写文件头之前编码器已经就绪。
+/// </summary>
+internal sealed unsafe class VideoTranscoder : ITrackTranscoder
+{
+    // 解码器按画面并行时每个线程都保存整帧，线程过多只增加内存。
+    private const int DecoderThreads = 8;
+
+    private readonly AVStream* source;
+    private readonly CancellationToken token;
+    private readonly AVRational rate;
+    private readonly long frameTicks;
+    private readonly int lengthSize;
+    private readonly TranscodePictureFormat format;
+    private readonly Frame decoded = new();
+    private readonly Packet hdrPacket = new();
+    private CodecContext? decoder;
+    private VideoTranscodeFilter? filter;
+    private ConstantFrameRateStage? stage;
+    private VideoTranscodeEncoder? encoder;
+    private TranscodedPacketHandler? write;
+    private AVRational outputTimeBase;
+    private long delta;
+    private long lastTime = FF.AV_NOPTS_VALUE;
+
+    /// <param name="stream">来源轨道，在转码期间保持有效。</param>
+    public VideoTranscoder(string path, AVStream* stream, VideoTranscodeSettings settings, string container, CancellationToken token)
+    {
+        source = stream;
+        this.token = token;
+        try
+        {
+            using var probe = VideoTranscodeProbe.Run(path, stream->index, token);
+            AVFrame* first = probe.First;
+            var hdr = VideoTranscodeEncoder.IsHdr(VideoTranscodeEncoder.Transfer(first, stream->codecpar));
+            if (hdr && settings.Codec == TranscodeVideoCodec.H264)
+                throw new TranscodeException(TranscodeError.HdrRequiresTenBit);
+            var deinterlace = settings.Deinterlace && probe.Interlaced;
+            rate = deinterlace ? Double(probe.FrameRate) : probe.FrameRate;
+            frameTicks = MediaTime.Rescale(1, new AVRational { num = probe.FrameRate.den, den = probe.FrameRate.num }, stream->time_base);
+            var depth = FF.av_pix_fmt_desc_get((AVPixelFormat)first->format)->comp[0].depth;
+            var tenBit = hdr || depth > 8 && settings.Codec != TranscodeVideoCodec.H264;
+            format = TranscodePictureFormat.Create(first->width, first->height, first->sample_aspect_ratio, settings.MaximumHeight,
+                tenBit ? AVPixelFormat.AV_PIX_FMT_YUV420P10LE : AVPixelFormat.AV_PIX_FMT_YUV420P);
+            // H.264 按隔行方式编码才能保持场结构；改变高度后两场已不再对应原来的行。
+            var fieldOrder = probe.Interlaced && !settings.Deinterlace && format.Height == first->height
+                ? probe.FieldOrder : AVFieldOrder.AV_FIELD_PROGRESSIVE;
+            encoder = OpenEncoder(settings, probe.First, deinterlace, fieldOrder, globalHeader: container != "ts");
+            if (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC)
+                lengthSize = VideoBitstream.ReadParameterSets(
+                    new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size), true, []);
+            decoder = OpenDecoder(stream);
+            stage = new ConstantFrameRateStage(rate, Encode);
+            filter = new VideoTranscodeFilter(format, deinterlace, stream->time_base, stage.Push);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private static AVRational Double(AVRational value) => value.den % 2 == 0
+        ? new() { num = value.num, den = value.den / 2 } : new() { num = checked(value.num * 2), den = value.den };
+
+    /// <summary>用经过相同处理的首个画面打开编码器，像素格式与颜色描述与之后送入的画面一致。</summary>
+    private VideoTranscodeEncoder OpenEncoder(VideoTranscodeSettings settings, Frame first, bool deinterlace, AVFieldOrder fieldOrder,
+        bool globalHeader)
+    {
+        VideoTranscodeEncoder? opened = null;
+        using var sample = new VideoTranscodeFilter(format, deinterlace, source->time_base, (frame, _, _) =>
+            opened ??= VideoTranscodeEncoder.Open(settings, frame, source->codecpar, rate, fieldOrder, globalHeader));
+        try
+        {
+            sample.Push(first, 0);
+            sample.Complete();
+            return opened ?? throw new TranscodeException(TranscodeError.NoPicture);
+        }
+        catch
+        {
+            opened?.Dispose();
+            throw;
+        }
+    }
+
+    internal static CodecContext OpenDecoder(AVStream* stream)
+    {
+        var id = stream->codecpar->codec_id;
+        // 稳定排序：同类解码器保持注册顺序，FFmpeg 自带的在前。
+        var codecs = Codec.FindDecoders(id).Where(item => !item.RequiresHardwareAcceleration)
+            .OrderBy(item => item.SoftwareDecodingOrder).ToArray();
+        if (codecs.Length == 0)
+            throw new TranscodeException(TranscodeError.DecoderUnavailable, id.ToString());
+        var decoder = new CodecContext(codecs[0]);
+        try
+        {
+            decoder.FillParameters(new CodecParameters(stream->codecpar));
+            decoder.PacketTimeBase = stream->time_base;
+            decoder.ThreadCount = Math.Min(DecoderThreads, Environment.ProcessorCount);
+            decoder.Open();
+            return decoder;
+        }
+        catch
+        {
+            decoder.Dispose();
+            throw;
+        }
+    }
+
+    public void Describe(AVStream* output, string container)
+    {
+        encoder!.Describe(output, source->codecpar);
+        output->codecpar->codec_tag = RemuxCodecTag.Select(container, output->codecpar);
+        // MP4 的时间刻度取帧间隔，每帧时长完全相同。
+        output->time_base = new AVRational { num = rate.den, den = rate.num };
+    }
+
+    public void Start(AVRational timeBase, long delta, TranscodedPacketHandler write)
+    {
+        outputTimeBase = timeBase;
+        this.delta = delta;
+        this.write = write;
+    }
+
+    public void Transcode(AVPacket* packet)
+    {
+        if (source->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC)
+        {
+            try
+            {
+                packet = HevcDynamicHdrMetadata.Attach(packet, hdrPacket, lengthSize);
+            }
+            catch (FrameAccurateExportException)
+            {
+                // 该帧的动态元数据损坏，画面照常转码。
+            }
+        }
+        Decode(packet);
+        hdrPacket.Unref();
+    }
+
+    public void Complete()
+    {
+        Decode(null);
+        filter!.Complete();
+        stage!.Complete();
+        encoder!.Send(null, 0, Write);
+    }
+
+    private void Decode(AVPacket* packet)
+    {
+        // 损坏的包解码不了，跳过；缺少的画面由恒定帧率输出重复前一个画面补上。
+        if (FF.avcodec_send_packet(decoder!, packet) < 0 && packet != null)
+            token.ThrowIfCancellationRequested();
+        AVFrame* frame = decoded;
+        // 出错后可能仍有画面可取；一直出错时等待下一个包。
+        for (var failures = 0; failures < 32;)
+        {
+            decoded.Unref();
+            var result = FF.avcodec_receive_frame(decoder!, frame);
+            if (result == FF.AVERROR_EAGAIN || result == FF.AVERROR_EOF)
+                return;
+            if (result < 0)
+            {
+                failures++;
+                continue;
+            }
+            token.ThrowIfCancellationRequested();
+            var time = VideoTranscodeProbe.Time(frame);
+            if (time == FF.AV_NOPTS_VALUE)
+                time = lastTime == FF.AV_NOPTS_VALUE ? 0 : lastTime + frameTicks;
+            lastTime = time;
+            if (encoder!.DolbyVision && frame->height > 0 && format.Fit(frame->width, frame->height, frame->sample_aspect_ratio) is var size &&
+                size != (frame->width, frame->height))
+                DolbyVisionMetadata.ScaleActiveArea(frame, (double)size.Width / frame->width, (double)size.Height / frame->height);
+            filter!.Push(decoded, time);
+        }
+    }
+
+    private void Encode(Frame frame, long index)
+    {
+        token.ThrowIfCancellationRequested();
+        encoder!.Send(frame, index, Write);
+    }
+
+    // 编码器的时间以帧间隔计，加上首个画面的时间后换算；起点只取整一次，各帧间隔保持恒定。
+    private void Write(AVPacket* packet)
+    {
+        // 结束时取出编码器中剩余的画面也可能需要数秒。
+        token.ThrowIfCancellationRequested();
+        var (origin, originTimeBase) = stage!.Origin!.Value;
+        var interval = new AVRational { num = rate.den, den = rate.num };
+        var start = MediaTime.Rescale(origin, originTimeBase, outputTimeBase) + delta;
+        packet->duration = MediaTime.Rescale(packet->pts + 1, interval, outputTimeBase) - MediaTime.Rescale(packet->pts, interval, outputTimeBase);
+        packet->pts = start + MediaTime.Rescale(packet->pts, interval, outputTimeBase);
+        packet->dts = start + MediaTime.Rescale(packet->dts, interval, outputTimeBase);
+        write!(packet);
+    }
+
+    public void Dispose()
+    {
+        filter?.Dispose();
+        stage?.Dispose();
+        encoder?.Dispose();
+        decoder?.Dispose();
+        decoded.Dispose();
+        hdrPacket.Dispose();
+    }
+}

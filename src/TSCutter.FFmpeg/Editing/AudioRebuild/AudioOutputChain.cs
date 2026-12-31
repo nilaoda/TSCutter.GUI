@@ -5,8 +5,8 @@ using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Editing.AudioRebuild;
 
-/// <summary>一个编码后的音频帧；时间戳为 90 kHz、未回绕。</summary>
-internal sealed record EncodedAudioUnit(int OutputIndex, byte[] Data, long Pts90k);
+/// <summary>一个编码后的音频帧；时间戳为 90 kHz、未回绕。<paramref name="Samples"/> 为编码器给出的样本数，未知时为 0。</summary>
+internal sealed record EncodedAudioUnit(int OutputIndex, byte[] Data, long Pts90k, int Samples = 0);
 
 /// <summary>
 /// 送入输出链的来源声道布局：声道数与 FFmpeg 原生顺序的布局掩码。<paramref name="IsSurround51"/> 表示 L R C LFE Ls Rs，
@@ -37,6 +37,8 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     private readonly int channels;
     private readonly ulong mask;
     private readonly Func<string>? createFlac;
+    private readonly int rate;
+    private readonly bool rawAac;
     private FlacSideFileWriter? flac;
     private SwrContext* swr;
     private ulong swrMask;
@@ -49,7 +51,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     // 重采样输出缓冲（各声道依次排列），按需增长后复用。
     private float[] scratch = [];
     private bool running;
-    private long runStart48;
+    private long runStart;
     private long samplesQueued;
     private long samplesEncoded;
     private int pcmFraming;
@@ -58,7 +60,10 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     /// 创建独立 FLAC 文件并返回其路径。送入第一帧时才调用：来源音轨没有写出时不创建文件，也不影响已有的同名文件。
     /// 为 null 时 FLAC 与其他编码一样逐帧给出。
     /// </param>
-    public AudioOutputChain(AudioOutput output, int outputIndex, AudioSourceLayout source, Func<string>? createFlac)
+    /// <param name="rate">输出采样率；PCM 与独立 FLAC 文件只支持 48 kHz。</param>
+    /// <param name="rawAac">AAC 帧不加 ADTS 头，由封装器按 <see cref="EncoderParameters"/> 的配置写出。</param>
+    public AudioOutputChain(AudioOutput output, int outputIndex, AudioSourceLayout source, Func<string>? createFlac,
+        int rate = OutputRate, bool rawAac = false)
     {
         this.output = output;
         this.outputIndex = outputIndex;
@@ -68,17 +73,19 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         for (var i = 0; i < channels; i++)
             fifo[i] = [];
         this.createFlac = createFlac;
+        this.rate = rate;
+        this.rawAac = rawAac;
     }
 
     public AudioOutput Output => output;
 
-    /// <summary>逐帧给出 FLAC 时的声道数、布局与编码器配置（STREAMINFO）。</summary>
-    public (int Channels, ulong Mask, byte[] Configuration) FlacParameters()
+    /// <summary>逐帧给出时的声道数、布局、编码器配置（FLAC 的 STREAMINFO、AAC 的 AudioSpecificConfig，没有时为空）与每帧样本数。</summary>
+    public (int Channels, ulong Mask, byte[] Configuration, int FrameSize) EncoderParameters()
     {
         OpenEncoder();
         try
         {
-            return (channels, mask, new ReadOnlySpan<byte>(encoder->extradata, encoder->extradata_size).ToArray());
+            return (channels, mask, new ReadOnlySpan<byte>(encoder->extradata, encoder->extradata_size).ToArray(), encoder->frame_size);
         }
         finally { CloseEncoder(); }
     }
@@ -144,7 +151,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         if (!running)
         {
             running = true;
-            runStart48 = start48;
+            runStart = start48;
             samplesQueued = 0;
         }
         else
@@ -152,9 +159,9 @@ internal sealed unsafe class AudioOutputChain : IDisposable
             // 独立文件没有时间戳：缺失的时段补静音，重叠的部分丢弃。重采样器中尚未输出的样本也算已写入。
             // 相差超过上限的是时间戳跳变（拼接的文件，或被当作回绕的跳变），不是缺失：接着写，时间以新位置为准。
             var pending = swr == null ? 0 : FF.swr_get_delay(swr, OutputRate);
-            var gap = start48 - (runStart48 + samplesQueued + pending);
+            var gap = start48 - (runStart + samplesQueued + pending);
             if (Math.Abs(gap) > MaxFlacGap)
-                runStart48 += gap;
+                runStart += gap;
             else if (gap > OutputRate / 100)
             {
                 FlushResampler();
@@ -173,7 +180,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
     private void StartRun(long pts90k)
     {
         running = true;
-        runStart48 = Rescale90kTo48k(pts90k);
+        runStart = (long)Math.Round(pts90k * (rate / 90000.0));
         samplesQueued = samplesEncoded = 0;
         ClearFifo();
         if (output.Codec != AudioOutputCodec.Pcm)
@@ -204,7 +211,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         }
         AVFrame* input = source;
         EnsureResampler(input);
-        var capacity = (int)(FF.swr_get_delay(swr, OutputRate) + (long)input->nb_samples * OutputRate / input->sample_rate + 64);
+        var capacity = (int)(FF.swr_get_delay(swr, rate) + (long)input->nb_samples * rate / input->sample_rate + 64);
         Convert(input->extended_data, input->nb_samples, capacity);
     }
 
@@ -222,7 +229,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         outLayout.nb_channels = channels;
         outLayout.u.mask = mask;
         SwrContext* context = null;
-        FFmpegException.Check(FF.swr_alloc_set_opts2(&context, &outLayout, AVSampleFormat.AV_SAMPLE_FMT_FLTP, OutputRate,
+        FFmpegException.Check(FF.swr_alloc_set_opts2(&context, &outLayout, AVSampleFormat.AV_SAMPLE_FMT_FLTP, rate,
             &inLayout, (AVSampleFormat)input->format, input->sample_rate, 0, null));
         var result = FF.swr_init(context);
         if (result < 0)
@@ -259,7 +266,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         if (swr == null)
             return;
         // 冲出缓冲的样本后释放；之后的输入重新创建重采样器。
-        var delay = (int)FF.swr_get_delay(swr, OutputRate) + 64;
+        var delay = (int)FF.swr_get_delay(swr, rate) + 64;
         Convert(null, 0, delay);
         FreeResampler();
     }
@@ -307,7 +314,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         if (context == null)
             throw new OutOfMemoryException();
         context->sample_fmt = AVSampleFormat.AV_SAMPLE_FMT_FLTP;
-        context->sample_rate = OutputRate;
+        context->sample_rate = rate;
         context->ch_layout.order = AVChannelOrder.AV_CHANNEL_ORDER_NATIVE;
         context->ch_layout.nb_channels = channels;
         context->ch_layout.u.mask = mask;
@@ -319,7 +326,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         }
         else
             context->bit_rate = output.BitrateKbps * 1000L;
-        context->time_base = new AVRational { num = 1, den = OutputRate };
+        context->time_base = new AVRational { num = 1, den = rate };
         var result = FF.avcodec_open2(context, codec, null);
         if (result < 0)
         {
@@ -344,7 +351,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
             var available = Math.Min(frameSize, fifo[0].Count);
             if (output.Codec == AudioOutputCodec.Pcm)
             {
-                var pts = runStart48 + samplesEncoded;
+                var pts = runStart + samplesEncoded;
                 emit(new EncodedAudioUnit(outputIndex, PackS302m(available), Rescale48kTo90k(pts)));
             }
             else
@@ -362,7 +369,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         raw->format = (int)encoder->sample_fmt;
         // AC3 只接受固定帧长：最后不足一帧时补零。
         raw->nb_samples = frameSize;
-        raw->sample_rate = OutputRate;
+        raw->sample_rate = rate;
         raw->ch_layout.order = AVChannelOrder.AV_CHANNEL_ORDER_NATIVE;
         raw->ch_layout.nb_channels = channels;
         raw->ch_layout.u.mask = mask;
@@ -381,7 +388,7 @@ internal sealed unsafe class AudioOutputChain : IDisposable
             destination.Clear();
             System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fifo[c])[..available].CopyTo(destination);
         }
-        raw->pts = runStart48 + samplesEncoded;
+        raw->pts = runStart + samplesEncoded;
         FFmpegException.Check(FF.avcodec_send_frame(encoder, raw));
         Receive(emit);
     }
@@ -409,9 +416,9 @@ internal sealed unsafe class AudioOutputChain : IDisposable
                 if (raw->size == 0)
                     continue;
                 var data = new ReadOnlySpan<byte>(raw->data, raw->size);
-                var payload = output.Codec == AudioOutputCodec.Aac ? WithAdtsHeader(data, channels) : data.ToArray();
-                var pts = raw->pts != FF.AV_NOPTS_VALUE ? raw->pts : runStart48 + samplesEncoded;
-                emit(new EncodedAudioUnit(outputIndex, payload, Rescale48kTo90k(pts)));
+                var payload = output.Codec == AudioOutputCodec.Aac && !rawAac ? WithAdtsHeader(data, channels) : data.ToArray();
+                var pts = raw->pts != FF.AV_NOPTS_VALUE ? raw->pts : runStart + samplesEncoded;
+                emit(new EncodedAudioUnit(outputIndex, payload, ToClock(pts), encoder->frame_size));
             }
             finally
             {
@@ -492,6 +499,8 @@ internal sealed unsafe class AudioOutputChain : IDisposable
         value = (byte)(((value & 0xCC) >> 2) | ((value & 0x33) << 2));
         return (byte)(((value & 0xAA) >> 1) | ((value & 0x55) << 1));
     }
+
+    private long ToClock(long samples) => (long)Math.Round(samples * (90000.0 / rate));
 
     internal static long Rescale90kTo48k(long pts90k) => (long)Math.Round(pts90k * (OutputRate / 90000.0));
     internal static long Rescale48kTo90k(long pts48k) => (long)Math.Round(pts48k * (90000.0 / OutputRate));

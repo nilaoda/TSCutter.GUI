@@ -856,7 +856,7 @@ internal sealed class AudioRebuildTsRewriter
                 streams[index] = CreateStream(output, pid, atsc);
                 if (output.Codec == AudioOutputCodec.Flac)
                 {
-                    var (channels, mask, configuration) = chains[index].FlacParameters();
+                    var (channels, mask, configuration, _) = chains[index].EncoderParameters();
                     setup.FlacTracks!.Add(pid, channels, mask, configuration);
                 }
             }

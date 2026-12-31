@@ -85,6 +85,31 @@ internal sealed unsafe class DolbyVisionMetadata
         };
     }
 
+    /// <summary>
+    /// 画面缩放后按比例调整元数据中的有效画面范围（级别 5，以像素计的四边黑边宽度），否则播放时按错误的范围处理。
+    /// 扩展块紧跟在三个偏移之后描述：起始偏移、每块大小与数量；块的首字节是级别，内容从第 4 字节开始。
+    /// </summary>
+    internal static void ScaleActiveArea(AVFrame* frame, double horizontal, double vertical)
+    {
+        var side = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+        if (side == null || side->data == null || side->size < (ulong)(6 * sizeof(nuint)))
+            return;
+        var parts = (nuint*)side->data;
+        var (start, size, count) = (parts[3], parts[4], *(int*)(parts + 5));
+        if (count <= 0 || size < 12 || start > side->size || (ulong)count * size > side->size - start)
+            return;
+        for (var index = 0; index < count; index++)
+        {
+            var block = side->data + start + (nuint)index * size;
+            if (block[0] != 5)
+                continue;
+            // 依次为左、右、上、下。
+            var offsets = (ushort*)(block + 4);
+            for (var edge = 0; edge < 4; edge++)
+                offsets[edge] = (ushort)Math.Round(offsets[edge] * (edge < 2 ? horizontal : vertical));
+        }
+    }
+
     private static T* ReadPart<T>(AVFrameSideData* side, nuint offset) where T : unmanaged
     {
         if (offset < (nuint)(3 * sizeof(nuint)) || offset > side->size || (ulong)sizeof(T) > side->size - offset)
