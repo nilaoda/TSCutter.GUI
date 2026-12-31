@@ -170,7 +170,7 @@ public sealed class DialogCloseTests
                 () => new TsBinaryMergeWindow(), () => new TsMultiSourceRepairWindow(),
                 () => new TsTimelineRepairWindow(), () => new UpdatesInfoWindow(),
                 () => new TsBatchCheckWindow(), () => new MediaMuxWindow(),
-                () => new PlaybackBenchmarkWindow()
+                () => new PlaybackBenchmarkWindow(), () => new TranscoderWindow()
             ];
             foreach (var create in factories)
             {

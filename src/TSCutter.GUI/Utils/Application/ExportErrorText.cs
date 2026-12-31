@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using TSCutter.FFmpeg.Editing.Export;
+using TSCutter.FFmpeg.Transcoding;
 using TSCutter.GUI.Utils.Files;
 using TSCutter.GUI.ViewModels.Media;
 
@@ -26,6 +27,8 @@ internal static class ExportErrorText
             return strings.String_RemuxExport_Error_Container;
         if (exception is MediaMuxException or MediaMuxFailureException)
             return MediaMuxWindowViewModel.FormatError(exception);
+        if (exception is TranscodeException transcodeException)
+            return Format(transcodeException);
         if (exception is ClipExportPlanException { Code: ClipExportPlanError.PcmContainer } pcm)
             return string.Format(strings.String_TsTracks_PcmContainer,
                 pcm.Arguments[2].ToString()!.ToUpperInvariant());
@@ -59,6 +62,22 @@ internal static class ExportErrorText
                 strings.String_MergeClips_AudioDelayTracksUnavailable,
             _ => strings.String_MergeClips_SourceChanged
         };
+    }
+
+    public static string Format(TranscodeException exception)
+    {
+        var strings = LocalizationManager.Instance;
+        var message = exception.Code switch
+        {
+            TranscodeError.DecoderUnavailable => strings.String_Transcoder_Error_Decoder,
+            TranscodeError.EncoderUnavailable => strings.String_Transcoder_Error_Encoder,
+            TranscodeError.NoPicture => strings.String_Transcoder_Error_NoPicture,
+            TranscodeError.HdrRequiresTenBit => strings.String_Transcoder_Problem_HdrWithH264,
+            TranscodeError.DolbyVisionBaseLayerIncompatible => strings.String_Transcoder_Problem_DolbyVision,
+            TranscodeError.HardwareEncoderFailed => strings.String_Transcoder_Error_HardwareEncoder,
+            _ => strings.String_Transcoder_Error_Encode
+        };
+        return string.IsNullOrWhiteSpace(exception.Message) ? message : message + "\n\n" + exception.Message;
     }
 
     public static string Format(RemuxExportException exception)

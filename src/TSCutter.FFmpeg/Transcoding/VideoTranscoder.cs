@@ -29,13 +29,19 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
     private VideoTranscodeFilter? filter;
     private ConstantFrameRateStage? stage;
     private VideoTranscodeEncoder? encoder;
+    private TwoPassStatistics? statistics;
     private TranscodedPacketHandler? write;
     private AVRational outputTimeBase;
     private long delta;
     private long lastTime = FF.AV_NOPTS_VALUE;
 
     /// <param name="stream">来源轨道，在转码期间保持有效。</param>
-    public VideoTranscoder(string path, AVStream* stream, VideoTranscodeSettings settings, string container, CancellationToken token)
+    /// <param name="analyze">
+    /// 需要两遍编码时调用一次，按给定的设置完成第一遍并返回统计；用不到时不调用。
+    /// </param>
+    /// <param name="firstPass">不为空时只做第一遍：统计写入其中，编码的画面没有用处。</param>
+    public VideoTranscoder(string path, AVStream* stream, VideoTranscodeSettings settings, string container, CancellationToken token,
+        Func<VideoTranscodeSettings, TwoPassStatistics>? analyze = null, TwoPassStatistics? firstPass = null)
     {
         source = stream;
         this.token = token;
@@ -46,21 +52,28 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             var hdr = VideoTranscodeEncoder.IsHdr(VideoTranscodeEncoder.Transfer(first, stream->codecpar));
             if (hdr && settings.Codec == TranscodeVideoCodec.H264)
                 throw new TranscodeException(TranscodeError.HdrRequiresTenBit);
+            if (!settings.IsSupportedBy(settings.Encoder))
+                throw new TranscodeException(settings.Encoder is TranscodeVideoEncoder.Automatic or TranscodeVideoEncoder.Software
+                    ? TranscodeError.EncoderUnavailable : TranscodeError.HardwareEncoderFailed, "unsupported settings");
             var deinterlace = settings.Deinterlace && probe.Interlaced;
-            rate = deinterlace ? Double(probe.FrameRate) : probe.FrameRate;
+            rate = settings.FrameRate is { } chosen
+                ? VideoTranscodeProbe.Standard(chosen, 0.0005) ?? new() { num = (int)Math.Round(chosen * 1000), den = 1000 }
+                : deinterlace ? Double(probe.FrameRate) : probe.FrameRate;
             frameTicks = MediaTime.Rescale(1, new AVRational { num = probe.FrameRate.den, den = probe.FrameRate.num }, stream->time_base);
             var depth = FF.av_pix_fmt_desc_get((AVPixelFormat)first->format)->comp[0].depth;
-            var tenBit = hdr || depth > 8 && settings.Codec != TranscodeVideoCodec.H264;
+            // 杜比视界 5 的流参数可能没有写明 HDR，同样需要 10 位。
+            var tenBit = hdr || VideoTranscodeEncoder.NeedsDolbyVision(stream->codecpar) || settings.BitDepth == TranscodeBitDepth.Ten ||
+                         settings.BitDepth == TranscodeBitDepth.Automatic && depth > 8 && settings.Codec != TranscodeVideoCodec.H264;
             format = TranscodePictureFormat.Create(first->width, first->height, first->sample_aspect_ratio, settings.MaximumHeight,
                 VideoTranscodeEncoder.PixelFormat(TranscodeVideoEncoder.Software, tenBit));
             // H.264 按隔行方式编码才能保持场结构；改变高度后两场已不再对应原来的行。
             var fieldOrder = probe.Interlaced && !settings.Deinterlace && format.Height == first->height
                 ? probe.FieldOrder : AVFieldOrder.AV_FIELD_PROGRESSIVE;
             var globalHeader = container != "ts";
-            TranscodeVideoEncoder[] choices = settings.Encoder switch
+            var choices = settings.Encoder switch
             {
                 TranscodeVideoEncoder.Automatic when !VideoTranscodeEncoder.CanKeepDolbyVision(settings, first, stream->codecpar) =>
-                    [TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel, TranscodeVideoEncoder.Software],
+                    AutomaticEncoders(settings),
                 TranscodeVideoEncoder.Automatic => [TranscodeVideoEncoder.Software],
                 _ => [settings.Encoder]
             };
@@ -69,7 +82,11 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
                 format = format with { PixelFormat = VideoTranscodeEncoder.PixelFormat(choice, tenBit) };
                 try
                 {
-                    encoder = OpenEncoder(settings with { Encoder = choice }, probe.First, deinterlace, fieldOrder, globalHeader);
+                    var actual = settings with { Encoder = choice };
+                    if (choice == TranscodeVideoEncoder.Software && settings.UsesTwoPass && firstPass is null)
+                        statistics = analyze?.Invoke(actual);
+                    encoder = OpenEncoder(actual, probe.First, deinterlace, fieldOrder, globalHeader,
+                        (firstPass ?? statistics) is { } data ? new VideoTranscodePass(data, firstPass is not null) : null);
                     break;
                 }
                 catch (TranscodeException exception) when (settings.Encoder == TranscodeVideoEncoder.Automatic &&
@@ -91,16 +108,24 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         }
     }
 
+    /// <summary>自动选择时依次尝试的编码器，不含不支持这些设置的显卡，最后一个是软件编码。</summary>
+    internal static TranscodeVideoEncoder[] AutomaticEncoders(VideoTranscodeSettings settings) =>
+    [
+        .. new[] { TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel }
+            .Where(encoder => settings.IsSupportedBy(encoder) && !HardwareEncoderSupport.IsExperimentalEncoder(encoder, settings.Codec)),
+        TranscodeVideoEncoder.Software
+    ];
+
     private static AVRational Double(AVRational value) => value.den % 2 == 0
         ? new() { num = value.num, den = value.den / 2 } : new() { num = checked(value.num * 2), den = value.den };
 
     /// <summary>用经过相同处理的首个画面打开编码器，像素格式与颜色描述与之后送入的画面一致。</summary>
     private VideoTranscodeEncoder OpenEncoder(VideoTranscodeSettings settings, Frame first, bool deinterlace, AVFieldOrder fieldOrder,
-        bool globalHeader)
+        bool globalHeader, VideoTranscodePass? pass)
     {
         VideoTranscodeEncoder? opened = null;
         using var sample = new VideoTranscodeFilter(format, deinterlace, source->time_base, (frame, _, _) =>
-            opened ??= VideoTranscodeEncoder.Open(settings, frame, source->codecpar, rate, fieldOrder, globalHeader));
+            opened ??= VideoTranscodeEncoder.Open(settings, frame, source->codecpar, rate, fieldOrder, globalHeader, pass));
         try
         {
             sample.Push(first, 0);
@@ -176,6 +201,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         filter!.Complete();
         stage!.Complete();
         encoder!.Send(null, 0, [], Write);
+        encoder.CompleteFirstPass();
     }
 
     private void Decode(AVPacket* packet)
@@ -238,6 +264,8 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         filter?.Dispose();
         stage?.Dispose();
         encoder?.Dispose();
+        // 编码器关闭后才能删除它读取的统计文件。
+        statistics?.Dispose();
         decoder?.Dispose();
         decoded.Dispose();
         hdrPacket.Dispose();

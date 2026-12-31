@@ -11,6 +11,12 @@ public sealed record MediaMuxStream(int Index, AVMediaType Type, AVCodecID Codec
 {
     public IReadOnlyDictionary<string, AVCodecID> SubtitleConversions { get; init; } = new Dictionary<string, AVCodecID>();
     public int? Pid { get; init; }
+    /// <summary>所属节目的编号；来源没有节目信息时为空。</summary>
+    public IReadOnlyList<int> Programs { get; init; } = [];
+    /// <summary>视频轨的画面规格；其他轨道和封面为 null。</summary>
+    public MediaMuxVideoFormat? Video { get; init; }
+    /// <summary>音轨的声道数；其他轨道和不能确定时为 0。</summary>
+    public int Channels { get; init; }
     public bool IsSelectable => CodecId != AVCodecID.AV_CODEC_ID_NONE && Type is
         AVMediaType.AVMEDIA_TYPE_VIDEO or AVMediaType.AVMEDIA_TYPE_AUDIO or
         AVMediaType.AVMEDIA_TYPE_SUBTITLE or AVMediaType.AVMEDIA_TYPE_ATTACHMENT;
@@ -24,6 +30,13 @@ public sealed record MediaMuxStream(int Index, AVMediaType Type, AVCodecID Codec
     internal bool CanMuxTo(string container, bool copyOnly) =>
         copyOnly ? CanCopyTo(container) : Containers.Contains(container);
 }
+
+/// <summary>
+/// 按流参数得出的画面规格，不解码画面。<paramref name="DolbyVisionProfile"/> 没有杜比视界时为 null；
+/// <paramref name="NeedsDolbyVision"/> 表示基础层没有兼容格式，去掉杜比视界后颜色错误。
+/// </summary>
+public sealed record MediaMuxVideoFormat(int Width, int Height, bool IsInterlaced, int BitDepth, bool IsHdr,
+    int? DolbyVisionProfile, bool NeedsDolbyVision);
 
 public sealed record MediaMuxSource(string Path, long Size, DateTime Modified, string Format,
     double Duration, IReadOnlyList<MediaMuxStream> Streams)
@@ -42,7 +55,8 @@ public sealed record MediaMuxTrack(MediaMuxSource Source, MediaMuxStream Stream,
 /// <param name="CopyOnly">只允许复制码流：任一轨道需要转码（如字幕转换）时拒绝整个请求。</param>
 public sealed record MediaMuxRequest(string OutputPath, string Container, IReadOnlyList<MediaMuxTrack> Tracks,
     bool Shortest = false, bool ShortestIncludesSubtitles = false, bool FastStart = false, bool CopyOnly = false);
-public readonly record struct MediaMuxProgress(double Percent, long Bytes, double BytesPerSecond);
+/// <param name="IsFirstPass">正在做两遍编码的第一遍；之后的正式输出重新从 0 计算进度。</param>
+public readonly record struct MediaMuxProgress(double Percent, long Bytes, double BytesPerSecond, bool IsFirstPass = false);
 
 /// <summary>
 /// 混流结果；<see cref="Av3aConfigurationRecovered"/> 表示写 MP4 前按码流补全了 AV3A 配置，

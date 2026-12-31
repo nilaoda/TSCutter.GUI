@@ -6,7 +6,14 @@ using FFmpeg.AutoGen.Abstractions;
 namespace TSCutter.FFmpeg.Transcoding;
 
 /// <summary>本机可用的一种显卡编码。</summary>
-public sealed record HardwareEncoderSupport(TranscodeVideoEncoder Encoder, TranscodeVideoCodec Codec, bool TenBit);
+public sealed record HardwareEncoderSupport(TranscodeVideoEncoder Encoder, TranscodeVideoCodec Codec, bool TenBit)
+{
+    public bool IsExperimental => IsExperimentalEncoder(Encoder, Codec);
+
+    /// <summary>没有用真实显卡核对过画质和兼容性，画质各档为估计值；只在明确选择时使用。</summary>
+    public static bool IsExperimentalEncoder(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec) =>
+        encoder == TranscodeVideoEncoder.Amd || encoder == TranscodeVideoEncoder.Intel && codec == TranscodeVideoCodec.Av1;
+}
 
 /// <summary>
 /// 用每种显卡编码器试编一小段，得出本机能用哪些。显卡驱动可能长时间不返回，界面通过 <see cref="HardwareEncoderDetector"/> 使用。
@@ -20,7 +27,7 @@ internal static unsafe class HardwareEncoderProbe
 
     /// <summary>逐项试编，每确认一种就给出一项，调用方可以立即记下。</summary>
     public static IEnumerable<HardwareEncoderSupport> Run() =>
-        from encoder in new[] { TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel }
+        from encoder in new[] { TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel, TranscodeVideoEncoder.Amd }
         from codec in new[] { TranscodeVideoCodec.H264, TranscodeVideoCodec.Hevc, TranscodeVideoCodec.Av1 }
         from tenBit in codec == TranscodeVideoCodec.H264 ? [false] : new[] { false, true }
         let support = new HardwareEncoderSupport(encoder, codec, tenBit)

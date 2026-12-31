@@ -9,6 +9,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using TSCutter.GUI.ViewModels;
 using TSCutter.GUI.ViewModels.Editing;
+using TSCutter.GUI.ViewModels.Media;
 
 namespace TSCutter.GUI.Web;
 
@@ -60,7 +61,7 @@ internal sealed partial class WebUiSession
     }
 
     private static bool IsExportWindow(Window window) =>
-        window.DataContext is OutputWindowViewModel or JoinerWindowViewModel { IsExporting: true };
+        window.DataContext is OutputWindowViewModel or JoinerWindowViewModel { IsExporting: true } or TranscoderWindowViewModel { IsRunning: true };
 
     private void PublishWorkerSnapshot(IClassicDesktopStyleApplicationLifetime lifetime, Window mainWindow)
     {
@@ -68,7 +69,7 @@ internal sealed partial class WebUiSession
         var dialogs = lifetime.Windows.Where(window => window != mainWindow && window.IsVisible).ToArray();
         var state = new WebUiWorkerState(mainWindow.Title ?? string.Empty, Volatile.Read(ref connected) != 0,
             editor?.IsVideoInitialized == true || editor?.Clips.Count > 0 || editor?.ExportQueue.Count > 0 ||
-            editor?.HasJoinerEntries == true || dialogs.Length != 0, dialogs.Any(IsExportWindow));
+            editor?.HasJoinerEntries == true || editor?.Transcoder?.IsEmpty == false || dialogs.Length != 0, dialogs.Any(IsExportWindow));
         var json = JsonSerializer.Serialize(state, WebUiWorkerJsonContext.Default.WebUiWorkerState);
         if (json != reportedState)
         {

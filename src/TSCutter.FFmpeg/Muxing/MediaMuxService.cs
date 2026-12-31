@@ -194,6 +194,9 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 parameters, language, title, raw->disposition, containers)
             {
                 SubtitleConversions = conversions,
+                Programs = Programs(input, stream.Index),
+                Channels = codec.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO ? raw->codecpar->ch_layout.nb_channels : 0,
+                Video = codec.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO && !CoverArt.Is(raw) ? VideoFormat(raw->codecpar) : null,
                 Pid = input.InputFormat?.Name == "mpegts" && stream.Id is >= 0 and <= 0x1FFE ? stream.Id : null
             };
             allStreams.Add(item);
@@ -203,6 +206,29 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
         }
         var label = FormatLabel(input.InputFormat?.Name);
         return new(path, size, modified, label, Math.Max(0, input.Duration / 1_000_000d), streams) { AllStreams = allStreams };
+    }
+
+    private static IReadOnlyList<int> Programs(AVFormatContext* input, int index)
+    {
+        var programs = new List<int>();
+        for (var i = 0; i < input->nb_programs; i++)
+        {
+            var program = input->programs[i];
+            if (new ReadOnlySpan<uint>(program->stream_index, (int)program->nb_stream_indexes).Contains((uint)index))
+                programs.Add(program->id);
+        }
+        return programs;
+    }
+
+    private static MediaMuxVideoFormat VideoFormat(AVCodecParameters* parameters)
+    {
+        var descriptor = FF.av_pix_fmt_desc_get((AVPixelFormat)parameters->format);
+        var dolbyVision = FrameAccurateVideoEncoder.DolbyVisionConfiguration(parameters);
+        var needsDolbyVision = dolbyVision is { Compatibility: 0, EnhancementLayer: false };
+        return new(parameters->width, parameters->height,
+            parameters->field_order is not (AVFieldOrder.AV_FIELD_UNKNOWN or AVFieldOrder.AV_FIELD_PROGRESSIVE),
+            descriptor == null ? 8 : descriptor->comp[0].depth, VideoTranscodeEncoder.IsHdr(parameters->color_trc) || needsDolbyVision,
+            dolbyVision?.Profile, needsDolbyVision);
     }
 
     /// <summary>把 FFmpeg 解复用器名称换成显示用的容器名，例如 mpegts 显示为 MPEG-TS。</summary>
@@ -444,7 +470,8 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 var state = new OutputTrack(track, outputIndex++, (double)shift);
                 cursor.Tracks.Add(track.Stream.Index, state);
                 if (track.Transcode is VideoTranscodeSettings video)
-                    state.Transcoder = new VideoTranscoder(track.Source.Path, source, video, request.Container, token);
+                    state.Transcoder = new VideoTranscoder(track.Source.Path, source, video, request.Container, token,
+                        settings => AnalyzeFirstPass(track, settings, request, progress, token));
                 else if (track.Transcode is AudioTranscodeSettings audio)
                     state.Transcoder = new AudioTranscoder(source, audio);
                 else if (conversion is { } target)
@@ -756,6 +783,55 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
                 fileAccess.DiscardOutput(temporary);
             GC.KeepAlive(interrupt);
         }
+    }
+
+    /// <summary>
+    /// 两遍编码的第一遍：按与正式输出相同的方式读取整个来源并编码，只留下统计。同一来源的其他轨道照常读取，时间跳变的处理因此一致。
+    /// </summary>
+    private static TwoPassStatistics AnalyzeFirstPass(MediaMuxTrack track, VideoTranscodeSettings settings, MediaMuxRequest request,
+        IProgress<MediaMuxProgress>? progress, CancellationToken token)
+    {
+        var statistics = new TwoPassStatistics(Path.GetDirectoryName(Path.GetFullPath(request.OutputPath))!, settings.Codec);
+        try
+        {
+            using var cursor = new InputCursor(track.Source, token, null, []);
+            cursor.Open();
+            foreach (var item in request.Tracks.Where(item => MediaFileUtil.PathComparer.Equals(
+                         MediaFileUtil.CanonicalPath(item.Source.Path), MediaFileUtil.CanonicalPath(track.Source.Path))))
+                cursor.Tracks.TryAdd(item.Stream.Index, new OutputTrack(item, 0, -cursor.Origin));
+            var stream = ((AVFormatContext*)cursor.Input)->streams[track.Stream.Index];
+            var transcoder = new VideoTranscoder(track.Source.Path, stream, settings, request.Container, token, firstPass: statistics);
+            cursor.Tracks[track.Stream.Index].Transcoder = transcoder;
+            cursor.Initialize();
+            transcoder.Start(stream->time_base, 0, _ => { });
+            var timer = Stopwatch.StartNew();
+            var lastReport = TimeSpan.Zero;
+            long bytes = 0;
+            progress?.Report(new(0, 0, 0, IsFirstPass: true));
+            for (cursor.Advance(); cursor.HasPacket; cursor.Advance())
+            {
+                token.ThrowIfCancellationRequested();
+                AVPacket* packet = cursor.Packet;
+                bytes += packet->size;
+                if (packet->stream_index == track.Stream.Index)
+                    transcoder.Transcode(packet);
+                if (timer.Elapsed - lastReport <= TimeSpan.FromMilliseconds(100))
+                    continue;
+                lastReport = timer.Elapsed;
+                var fraction = cursor.ReadFraction ?? (track.Source.Duration > 0 ? cursor.PacketTime / track.Source.Duration : 0);
+                progress?.Report(new(Math.Clamp(fraction * 100, 0, 99.9), bytes, bytes / timer.Elapsed.TotalSeconds, IsFirstPass: true));
+            }
+            transcoder.Complete();
+            // 关闭编码器，写出统计文件。
+            transcoder.Dispose();
+            statistics.Publish();
+        }
+        catch
+        {
+            statistics.Dispose();
+            throw;
+        }
+        return statistics;
     }
 
     /// <summary>写入补写或暂存的 PGS 显示集合，其时间相对 <paramref name="videoPts"/> 给出（剪出的 TS 的时间基为 90 kHz）。</summary>

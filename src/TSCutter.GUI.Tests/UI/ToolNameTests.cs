@@ -26,6 +26,7 @@ public sealed partial class ToolNameTests
         ("String.Menu.TsTimelineRepair", "String.TsTimelineRepair.Title"),
         ("String.Menu.TsMultiSourceRepair", "String.TsRepair.Title"),
         ("String.Menu.MediaMux", "String.MediaMux.Title"),
+        ("String.Menu.Transcoder", "String.Transcoder.Title"),
         ("String.Menu.TsBinaryMerge", "String.TsBinaryMerge.Title"),
         ("String.Menu.KeyFrameOverview", "String.KeyFrameOverview.Title"),
         ("String.Menu.ThumbnailSheet", "String.ThumbnailSheet.Title"),

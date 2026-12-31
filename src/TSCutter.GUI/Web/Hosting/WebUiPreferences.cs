@@ -24,6 +24,7 @@ internal static class WebUiPreferences
         snapshot.RecentItems = [];
         snapshot.LastImportFolder = null;
         snapshot.LastExportFolder = null;
+        snapshot.Transcode = (snapshot.Transcode ?? new()) with { OutputFolder = null };
         snapshot.WebUiInputDirectory = null;
         snapshot.WebUiOutputDirectory = null;
         snapshot.WebUiPort = 5360;

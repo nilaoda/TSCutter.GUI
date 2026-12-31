@@ -172,7 +172,8 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
         return Rate(25, 1);
     }
 
-    private static AVRational? Standard(double value, double tolerance)
+    /// <summary>误差不超过 <paramref name="tolerance"/> 的标准帧率。</summary>
+    internal static AVRational? Standard(double value, double tolerance)
     {
         var nearest = StandardRates.MinBy(rate => Math.Abs((double)rate.num / rate.den - value));
         return Math.Abs((double)nearest.num / nearest.den / value - 1) <= tolerance ? nearest : null;

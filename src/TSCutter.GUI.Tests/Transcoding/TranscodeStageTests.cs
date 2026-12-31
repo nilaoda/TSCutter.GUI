@@ -111,14 +111,14 @@ public sealed unsafe class TranscodeStageTests
         using var stage = new ConstantFrameRateStage(new AVRational { num = 25, den = 1 },
             (frame, index) => output.Add((((AVFrame*)frame)->width, index)));
         using var frame = Frame.CreateVideo(2, 2, AVPixelFormat.AV_PIX_FMT_YUV420P);
-        // 第 2 帧偏早，第 3 帧与它落在同一位置，之后缺少两帧。
+        // 第 2 帧偏早，第 3 帧与它落在同一位置并且更接近，之后缺少两帧。
         foreach (var (picture, time) in ((int, long)[])[(1, 9000), (2, 9000 + 3000), (3, 9000 + 3700), (4, 9000 + 14_400), (5, 9000 + 18_500)])
         {
             frame.Width = picture;
             stage.Push(frame, time, Clock);
         }
         stage.Complete();
-        Assert.Equal([(1, 0), (2, 1), (2, 2), (2, 3), (4, 4), (5, 5)], output);
+        Assert.Equal([(1, 0), (3, 1), (3, 2), (3, 3), (4, 4), (5, 5)], output);
         Assert.Equal(9000, stage.Origin!.Value.Time);
     }
 
