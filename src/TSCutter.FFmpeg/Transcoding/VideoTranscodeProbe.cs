@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Muxing;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Transcoding;
 
 /// <summary>
-/// 转码前解码来源开头与中间的少量画面，得到首个画面、帧率与是否隔行。
+/// 转码前解码来源开头与中间的少量画面，得到首个画面、帧率与是否隔行；只输出其中几段时，开头指首段的起点。
 /// 帧率由画面的实际间隔确定：场编码、软下拉与可变帧率的来源，容器声明的帧率可能是两倍或平均值。
 /// </summary>
 internal sealed unsafe class VideoTranscodeProbe : IDisposable
@@ -31,12 +32,12 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
     /// <summary>首个隔行画面的场序，没有隔行画面时为 PROGRESSIVE。</summary>
     public AVFieldOrder FieldOrder { get; private set; } = AVFieldOrder.AV_FIELD_PROGRESSIVE;
 
-    public static VideoTranscodeProbe Run(string path, int streamIndex, CancellationToken token)
+    public static VideoTranscodeProbe Run(string path, int streamIndex, CancellationToken token, MediaRangePlan? plan = null)
     {
         var probe = new VideoTranscodeProbe();
         try
         {
-            probe.Read(path, streamIndex, token);
+            probe.Read(path, streamIndex, plan, token);
             return probe;
         }
         catch
@@ -46,7 +47,7 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
         }
     }
 
-    private void Read(string path, int streamIndex, CancellationToken token)
+    private void Read(string path, int streamIndex, MediaRangePlan? plan, CancellationToken token)
     {
         using var input = MediaInputFile.Open(path, () => token.IsCancellationRequested);
         input.LoadStreamInfo();
@@ -58,7 +59,9 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
         var times = new List<long>();
         var frames = 0;
         var interlaced = 0;
-        Decode(input, stream, LeadingFrames, frame =>
+        var leadingRange = plan?.Leading;
+        leadingRange?.Seek(input, streamIndex);
+        Decode(input, stream, LeadingFrames, leadingRange?.SkippedPackets ?? 0, leadingRange?.StartPts ?? long.MinValue, frame =>
         {
             if (frames == 0)
                 FFmpegException.Check(FF.av_frame_ref(First, frame));
@@ -70,10 +73,8 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
             throw new TranscodeException(TranscodeError.NoPicture);
         FrameRate = Measure(interlaced > frames * InterlacedShare);
         // 开头可能是逐行的片头，再看中间的画面；定位失败时只以开头为准。
-        if (interlaced == 0 && raw->duration > 60L * FF.AV_TIME_BASE)
+        if (interlaced == 0 && Middle() is { } middle)
         {
-            var start = raw->start_time == FF.AV_NOPTS_VALUE ? 0 : raw->start_time;
-            var middle = MediaTime.Rescale(start + raw->duration / 2, new AVRational { num = 1, den = FF.AV_TIME_BASE }, stream->time_base);
             try
             {
                 input.SeekFrame(middle, streamIndex);
@@ -84,7 +85,7 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
             }
             (frames, var leading) = (0, FrameRate);
             times.Clear();
-            Decode(input, stream, MiddleFrames, frame =>
+            Decode(input, stream, MiddleFrames, 0, long.MinValue, frame =>
             {
                 if (Time(frame) is var time && time != FF.AV_NOPTS_VALUE)
                     times.Add(time);
@@ -96,6 +97,15 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
                 FrameRate = leading;
         }
         Interlaced = frames > 0 && interlaced > frames * InterlacedShare;
+
+        long? Middle()
+        {
+            if (leadingRange is not null)
+                return plan!.MiddlePts;
+            var start = raw->start_time == FF.AV_NOPTS_VALUE ? 0 : raw->start_time;
+            return raw->duration <= 60L * FF.AV_TIME_BASE ? null
+                : MediaTime.Rescale(start + raw->duration / 2, new AVRational { num = 1, den = FF.AV_TIME_BASE }, stream->time_base);
+        }
 
         AVRational Measure(bool fields) =>
             MeasureRate(times, stream->time_base, fields, stream->avg_frame_rate, stream->r_frame_rate);
@@ -113,7 +123,10 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
 
     private delegate void FrameHandler(AVFrame* frame);
 
-    private static void Decode(FormatContext input, AVStream* stream, int count, FrameHandler handler, CancellationToken token)
+    /// <param name="skipped">开始解码之前跳过的包数。</param>
+    /// <param name="start">早于这一时间的画面不计。</param>
+    private static void Decode(FormatContext input, AVStream* stream, int count, int skipped, long start, FrameHandler handler,
+        CancellationToken token)
     {
         using var decoder = VideoTranscoder.OpenDecoder(stream);
         using var frame = new Frame();
@@ -124,12 +137,14 @@ internal sealed unsafe class VideoTranscodeProbe : IDisposable
             token.ThrowIfCancellationRequested();
             packet.Unref();
             var ended = input.ReadPacket(packet) < 0;
-            if (!ended && packet.StreamIndex != stream->index)
+            if (!ended && (packet.StreamIndex != stream->index || skipped-- > 0))
                 continue;
             try
             {
                 foreach (var item in decoder.DecodePacket(ended ? null : packet, frame))
                 {
+                    if (Time(item) is var time && time != FF.AV_NOPTS_VALUE && time < start)
+                        continue;
                     handler(item);
                     if (--remaining == 0)
                         break;

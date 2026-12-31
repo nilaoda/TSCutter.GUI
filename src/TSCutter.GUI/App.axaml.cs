@@ -14,6 +14,7 @@ using Splat;
 using TSCutter.Core.IO;
 using TSCutter.GUI.Converters;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Application.SystemProgress;
 using TSCutter.GUI.Services.Editing;
@@ -171,6 +172,7 @@ public partial class App : Application
         {
             SystemProgressService.Initialize(progressDesktop, () => configService.CurrentConfig.ShowSystemProgress);
             progressDesktop.Exit += (_, _) => WebUiLauncher.StopWithOwner();
+            progressDesktop.Exit += (_, _) => TranscodeTrial.DeleteAll();
             // 本机 MCP 服务只在桌面端进程中运行，网页端编辑进程不会到达这里。
             var mcp = new DesktopMcpService(() => configService.CurrentConfig);
             // 服务由用户在本机 MCP 服务窗口中手动启动，只在本次运行期间开启。

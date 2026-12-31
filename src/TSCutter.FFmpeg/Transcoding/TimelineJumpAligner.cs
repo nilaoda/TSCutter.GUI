@@ -25,12 +25,12 @@ internal sealed unsafe class TimelineJumpAligner(AVRational timeBase, Func<int, 
     private readonly Dictionary<int, (long Offset, long Next)> tracks = [];
     private long clock = FF.AV_NOPTS_VALUE;
 
-    /// <summary>调整一个包的时间戳。字幕包稀疏，不能说明时间是否连续，跟随与音视频最接近的偏移。</summary>
-    public void Align(AVPacket* packet, bool subtitle)
+    /// <summary>调整一个包的时间戳，返回从中减去的偏移。字幕包稀疏，不能说明时间是否连续，跟随与音视频最接近的偏移。</summary>
+    public long Align(AVPacket* packet, bool subtitle)
     {
         var time = packet->dts != FF.AV_NOPTS_VALUE ? packet->dts : packet->pts;
         if (time == FF.AV_NOPTS_VALUE)
-            return;
+            return 0;
         // 音视频的显示时间与解码时间只差几帧，相差过大时显示时间已损坏。
         if (!subtitle && packet->pts != FF.AV_NOPTS_VALUE && Math.Abs(packet->pts - time) > maximumSkew)
             packet->pts = time;
@@ -39,6 +39,7 @@ internal sealed unsafe class TimelineJumpAligner(AVRational timeBase, Func<int, 
             packet->pts -= offset;
         if (packet->dts != FF.AV_NOPTS_VALUE)
             packet->dts -= offset;
+        return offset;
     }
 
     private long Nearest(long time)

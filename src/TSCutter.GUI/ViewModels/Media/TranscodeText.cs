@@ -129,5 +129,10 @@ internal static class TranscodeText
         _ => ""
     };
 
+    /// <summary>片段的起止；由几段组成时写明段数与合计时长。</summary>
+    public static string Ranges(TranscodeClip clip) => clip.Ranges is [var range]
+        ? $"{CommonUtil.FormatSeconds(range.Start.Time)} – {(range.End is { } end ? CommonUtil.FormatSeconds(end.Time) : Strings.String_Transcoder_Clip_End)}"
+        : string.Format(Strings.String_Transcoder_Clip_Ranges, clip.Ranges.Count, Duration(TimeSpan.FromSeconds(clip.Seconds)));
+
     public static string Duration(TimeSpan value) => $"{(int)value.TotalHours}:{value.Minutes:D2}:{value.Seconds:D2}";
 }

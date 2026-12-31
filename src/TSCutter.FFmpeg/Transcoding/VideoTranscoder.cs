@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg.Media.Colors;
+using TSCutter.FFmpeg.Muxing;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Transcoding;
@@ -35,20 +36,24 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
     private AVRational outputTimeBase;
     private long delta;
     private long lastTime = FF.AV_NOPTS_VALUE;
+    // 当前段的起点；没有分段时不限制。
+    private long rangeStart = long.MinValue;
+    private bool drained;
 
     /// <param name="stream">来源轨道，在转码期间保持有效。</param>
     /// <param name="analyze">
     /// 需要两遍编码时调用一次，按给定的设置完成第一遍并返回统计；用不到时不调用。
     /// </param>
     /// <param name="firstPass">不为空时只做第一遍：统计写入其中，编码的画面没有用处。</param>
+    /// <param name="plan">只输出来源中的几段时为各段的位置，规格由首段确定。</param>
     public VideoTranscoder(string path, AVStream* stream, VideoTranscodeSettings settings, string container, CancellationToken token,
-        Func<VideoTranscodeSettings, TwoPassStatistics>? analyze = null, TwoPassStatistics? firstPass = null)
+        Func<VideoTranscodeSettings, TwoPassStatistics>? analyze = null, TwoPassStatistics? firstPass = null, MediaRangePlan? plan = null)
     {
         source = stream;
         this.token = token;
         try
         {
-            using var probe = VideoTranscodeProbe.Run(path, stream->index, token);
+            using var probe = VideoTranscodeProbe.Run(path, stream->index, token, plan);
             AVFrame* first = probe.First;
             var hdr = VideoTranscodeEncoder.IsHdr(VideoTranscodeEncoder.Transfer(first, stream->codecpar));
             if (hdr && settings.Codec == TranscodeVideoCodec.H264)
@@ -168,6 +173,18 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         }
     }
 
+    /// <summary>输出中每个画面的时长（秒）。</summary>
+    public double FrameSeconds => (double)rate.den / rate.num;
+
+    /// <summary>已写出的画面的总时长（秒）。</summary>
+    public double EncodedSeconds => stage!.Written * FrameSeconds;
+
+    /// <summary>来源一个画面的时长，以来源时基计。</summary>
+    public long SourceFrameTicks => frameTicks;
+
+    /// <summary>当前段在此时间结束，不含这一时刻的画面；读到终点之前可能还不知道。</summary>
+    public long RangeEnd { get; set; } = long.MaxValue;
+
     public void Describe(AVStream* output, string container)
     {
         encoder!.Describe(output, source->codecpar);
@@ -200,10 +217,44 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         hdrPacket.Unref();
     }
 
-    public void Complete()
+    /// <summary>
+    /// 来源分为几段时在每段之前调用。之后送入的包，时间已经平移到各段首尾相接的时间轴上；早于 <paramref name="start"/> 的画面只用于解码。
+    /// </summary>
+    public void BeginRange(long start)
     {
+        if (drained)
+        {
+            // 与上一段之间的参考关系已经中断，重新打开解码器。
+            decoder!.Dispose();
+            decoder = null;
+            decoder = OpenDecoder(source);
+            drained = false;
+        }
+        (rangeStart, RangeEnd, lastTime) = (start, long.MaxValue, FF.AV_NOPTS_VALUE);
+        stage!.BeginRange(source->time_base);
+    }
+
+    /// <summary>
+    /// 结束一段，返回下一段首个画面的位置（以输出的画面计）。<paramref name="end"/> 是这一段应当结束的位置，为空时到最后一个画面为止。
+    /// </summary>
+    public long CompleteRange(long? end)
+    {
+        Drain();
+        return stage!.CompleteRange(end);
+    }
+
+    private void Drain()
+    {
+        if (drained)
+            return;
         Decode(null);
         filter!.Complete();
+        drained = true;
+    }
+
+    public void Complete()
+    {
+        Drain();
         stage!.Complete();
         encoder!.Send(null, 0, [], Write);
         encoder.CompleteFirstPass();
@@ -232,6 +283,8 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             if (time == FF.AV_NOPTS_VALUE)
                 time = lastTime == FF.AV_NOPTS_VALUE ? 0 : lastTime + frameTicks;
             lastTime = time;
+            if (time < rangeStart || time >= RangeEnd)
+                continue;
             if (encoder!.DolbyVision && frame->height > 0 && format.Fit(frame->width, frame->height, frame->sample_aspect_ratio) is var size &&
                 size != (frame->width, frame->height))
             {

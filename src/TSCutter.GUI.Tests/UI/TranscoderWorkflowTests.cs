@@ -1,3 +1,4 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -8,6 +9,8 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using FFmpeg.AutoGen.Abstractions;
+using HanumanInstitute.MvvmDialogs;
+using HanumanInstitute.MvvmDialogs.Avalonia;
 using Splat;
 using TSCutter.FFmpeg.Transcoding;
 using TSCutter.GUI.Models.Media;
@@ -16,8 +19,11 @@ using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Tests.FFmpeg;
 using TSCutter.GUI.Tests.Transcoding;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.Utils.Files;
+using TSCutter.GUI.ViewModels.Editing;
 using TSCutter.GUI.ViewModels.Media;
 using TSCutter.GUI.Views.Media;
+using TSCutter.GUI.Web;
 using Xunit;
 
 namespace TSCutter.GUI.Tests.UI;
@@ -36,12 +42,16 @@ public sealed class TranscoderWorkflowTests
     private sealed class Fixture : IDisposable
     {
         private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("tscutter-transcoder-");
+        private readonly SpaceDialogManager dialogs = (SpaceDialogManager)(object)DispatchProxy.Create<IDialogManager, SpaceDialogManager>();
 
         public Fixture(TranscodePreferences? preferences = null)
         {
             Preferences = preferences ?? new();
-            ViewModel = new TranscoderWindowViewModel(null!, Preferences, value => Preferences = value)
+            ViewModel = new TranscoderWindowViewModel(new DialogService((IDialogManager)(object)dialogs, viewModelFactory: type => Activator.CreateInstance(type)!), Preferences,
+                value => Preferences = value)
             {
+                ProbeSpace = _ => new DiskSpaceInfo("Q", "Q:", FreeSpace),
+                OpenFile = Opened.Add,
                 ProbeAsync = (path, _) => Task.FromResult(Probe(path)),
                 ExportAsync = async (request, progress, token) =>
                 {
@@ -55,6 +65,10 @@ public sealed class TranscoderWorkflowTests
         public TranscoderWindowViewModel ViewModel { get; }
         public TranscodePreferences Preferences { get; private set; }
         public List<MediaMuxRequest> Requests { get; } = [];
+        public List<string> Opened { get; } = [];
+        public long FreeSpace { get; set; } = long.MaxValue;
+        public List<ExportSpaceWarningViewModel> Warnings => dialogs.Shown;
+        public void ContinueWithoutSpace() => dialogs.OnShown = warning => warning.Confirm();
         public string Folder => directory.FullName;
         public IReadOnlyList<HardwareEncoderSupport> Detected { get; init; } = Supports;
         public Func<string, MediaMuxSource> Probe { get; set; } = path => TranscodePlanTests.Source(path,
@@ -81,8 +95,247 @@ public sealed class TranscoderWorkflowTests
             return ViewModel.Tasks.TakeLast(names.Length).ToArray();
         }
 
-        public void Dispose() => directory.Delete(true);
+        public void Dispose()
+        {
+            directory.Delete(true);
+            TranscodeTrial.DeleteAll();
+        }
     }
+
+    private static TranscodeClip Clip(string name, params (double Start, double? End)[] ranges) => new(name, ranges.Select(range =>
+        new KeptRange(new(range.Start, (long)(range.Start * 90000), 100, null), range.End is { } end ? new(end, (long)(end * 90000), 200, null) : null)).ToArray(),
+        false, ranges.Sum(range => (range.End ?? 60) - range.Start), 0, [0, 1]);
+
+    /// <summary>试转写出 1000 字节、相当于 10 秒，按来源的 60 秒估算；不改变任务的状态和正式输出。</summary>
+    [Fact]
+    public Task TrialsEstimateTheWholeOutput() => RunAsync(async locale =>
+    {
+        using var fixture = new Fixture(new() { LastSettings = new() { Container = "mp4" } });
+        fixture.Export = async (request, progress, token) =>
+        {
+            progress?.Report(new(0, 0, 0));
+            await File.WriteAllBytesAsync(request.OutputPath, new byte[1000], token);
+            return new MediaMuxResult(false) { EncodedSeconds = 10, HardwareEncoderFailure = request.OutputPath.Contains("b_trial") ? "driver" : null };
+        };
+        var tasks = await fixture.AddAsync("a.ts", "b.ts", "c.ts");
+        fixture.ViewModel.SelectedTasks.Remove(tasks[2]);
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, fixture.Requests.Count);
+        Assert.All(fixture.Requests, request =>
+        {
+            Assert.Equal(TranscodeTrial.Seconds, request.SampleSeconds);
+            Assert.NotEqual(fixture.Folder, Path.GetDirectoryName(request.OutputPath));
+        });
+        Assert.Equal("a_trial.mp4", Path.GetFileName(fixture.Requests[0].OutputPath));
+        Assert.All(tasks, task => Assert.Equal(TranscodeTaskState.Waiting, task.State));
+        Assert.Equal([6000L, 6000L, null], tasks.Select(task => task.Trial?.EstimatedBytes));
+        Assert.Contains("about 5.86KB", tasks[0].StatusText);
+        Assert.Contains("driver", tasks[1].ErrorDetails);
+        Assert.Equal("", tasks[0].ErrorDetails);
+        Assert.Equal("Waiting", tasks[2].StatusText);
+        Assert.Contains("2", fixture.ViewModel.StatusText);
+        locale.SwitchLanguage("zh-CN");
+        Assert.Contains("预计 5.86KB", tasks[0].StatusText);
+        locale.SwitchLanguage("en-US");
+
+        Assert.True(tasks[0].CanOpenTrial);
+        Assert.False(tasks[2].CanOpenTrial);
+        fixture.ViewModel.OpenTrialCommand.Execute(tasks[0]);
+        fixture.ViewModel.OpenTrialCommand.Execute(tasks[2]);
+        Assert.Equal([tasks[0].Trial!.Path], fixture.Opened);
+
+        // 改设置、改轨道或移除任务后，结果不再适用，文件随即删除；再次试转使用新的设置。
+        var files = tasks.Take(2).Select(task => task.Trial!.Path).ToArray();
+        Assert.All(files, file => Assert.True(File.Exists(file)));
+        tasks[0].Tracks[1].IsIncluded = false;
+        Assert.Null(tasks[0].Trial);
+        Assert.Equal("Waiting", tasks[0].StatusText);
+        Assert.False(File.Exists(files[0]));
+        tasks[1].Settings = tasks[1].Settings with { ConstantQuality = 30 };
+        Assert.Null(tasks[1].Trial);
+        Assert.False(File.Exists(files[1]));
+        fixture.ViewModel.SelectedTasks.Remove(tasks[1]);
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        var last = tasks[0].Trial!.Path;
+        Assert.True(File.Exists(last));
+        fixture.ViewModel.RemoveCommand.Execute(null);
+        Assert.False(File.Exists(last));
+
+        // 正式转码完成后不再保留试转。
+        fixture.ViewModel.SelectedTasks.Clear();
+        fixture.ViewModel.SelectedTasks.Add(tasks[1]);
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        var trial = tasks[1].Trial!.Path;
+        await fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        Assert.True(tasks[1].IsCompleted, tasks[1].ErrorDetails);
+        Assert.Null(fixture.Requests[^1].SampleSeconds);
+        Assert.False(File.Exists(trial));
+    });
+
+    /// <summary>试转失败后重试仍是试转；停止后回到等待，没有轮到的任务不受影响。</summary>
+    [Fact]
+    public Task FailedOrStoppedTrialsDoNotStartTheWholeTranscode() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture(new() { LastSettings = new() { Encoder = TranscodeVideoEncoder.Nvidia } });
+        await fixture.ViewModel.DetectEncodersAsync();
+        fixture.Export = (_, _, _) => Task.FromException<MediaMuxResult>(new TranscodeException(TranscodeError.HardwareEncoderFailed, "x"));
+        var tasks = await fixture.AddAsync("a.ts", "b.ts");
+        fixture.ViewModel.SelectedTasks.Remove(tasks[1]);
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        Assert.True(tasks[0].IsFailed);
+        await fixture.ViewModel.RetryCommand.ExecuteAsync(tasks[0]);
+        Assert.True(tasks[0].IsFailed);
+        fixture.Export = async (request, progress, token) => (await Fixture.WriteAsync(request, progress, token)) with { EncodedSeconds = 10 };
+        Assert.True(tasks[0].CanRetryWithSoftware);
+        await fixture.ViewModel.RetryWithSoftwareCommand.ExecuteAsync(tasks[0]);
+        Assert.NotNull(tasks[0].Trial);
+        Assert.Equal(3, fixture.Requests.Count);
+        Assert.All(fixture.Requests, request => Assert.NotNull(request.SampleSeconds));
+        Assert.Equal(TranscodeTaskState.Waiting, tasks[1].State);
+
+        var started = new TaskCompletionSource();
+        fixture.Export = async (_, _, token) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            throw new InvalidOperationException();
+        };
+        fixture.ViewModel.SelectedTasks.Add(tasks[1]);
+        var run = fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        await started.Task;
+        Assert.False(fixture.ViewModel.TryCommand.CanExecute(null));
+        Assert.StartsWith("Trial 1/2", fixture.ViewModel.ProgressSummary);
+        fixture.ViewModel.StopCommand.Execute(null);
+        await run;
+        Assert.Equal("Trial stopped.", fixture.ViewModel.StatusText);
+        Assert.All(tasks, task => Assert.Equal(TranscodeTaskState.Waiting, task.State));
+        Assert.Equal(4, fixture.Requests.Count);
+    });
+
+    /// <summary>不能转码的设置不能试转；不知道时长时只有结果，没有估算；多条视频时只试转一条。</summary>
+    [Fact]
+    public Task TrialsWithoutEnoughInformationHaveNoEstimate() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture();
+        fixture.Export = async (request, progress, token) => (await Fixture.WriteAsync(request, progress, token)) with { EncodedSeconds = 10 };
+        var stream = TranscodePlanTests.Stream(0, AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_H264, "mp4", "mkv", "ts") with { Video = Hd };
+        fixture.Probe = path => TranscodePlanTests.Source(path, stream) with { Duration = 0 };
+        var unknown = (await fixture.AddAsync("a.ts"))[0];
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        Assert.NotNull(unknown.Trial);
+        Assert.Null(unknown.Trial.EstimatedBytes);
+        Assert.EndsWith("trial completed", unknown.StatusText);
+
+        fixture.Probe = path => TranscodePlanTests.Source(path, stream, stream with { Index = 1 });
+        var several = (await fixture.AddAsync("b.ts"))[0];
+        foreach (var track in several.Tracks)
+            track.IsIncluded = true;
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        Assert.Single(fixture.Requests[^1].Tracks);
+        Assert.Null(several.Trial!.EstimatedBytes);
+
+        fixture.Probe = path => TranscodePlanTests.Source(path, stream with { Video = Hd with { BitDepth = 10, IsHdr = true } });
+        var hdr = (await fixture.AddAsync("c.ts"))[0];
+        Assert.True(fixture.ViewModel.TryCommand.CanExecute(null));
+        hdr.Settings = hdr.Settings with { VideoCodec = TranscodeVideoCodec.H264 };
+        fixture.ViewModel.SelectedTasks.Clear();
+        fixture.ViewModel.SelectedTasks.Add(hdr);
+        Assert.False(fixture.ViewModel.TryCommand.CanExecute(null));
+    });
+
+    /// <summary>平均码率或试转得到的大小超过剩余空间时先询问；按画质编码又没有试转时不提示。</summary>
+    [Fact]
+    public Task KnownSizesAreComparedWithTheFreeSpace() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture(new() { LastSettings = new() { ConstantQuality = null, BitrateKbps = 8000 } }) { FreeSpace = 60_000_000 };
+        var tasks = await fixture.AddAsync("a.ts");
+        await fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        Assert.Empty(fixture.Requests);
+        Assert.Single(fixture.Warnings);
+        Assert.Equal(TranscodeTaskState.Waiting, tasks[0].State);
+        fixture.ContinueWithoutSpace();
+        await fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        Assert.True(tasks[0].IsCompleted, tasks[0].ErrorDetails);
+        Assert.Equal(2, fixture.Warnings.Count);
+
+        fixture.FreeSpace = 0;
+        var quality = (await fixture.AddAsync("b.ts"))[0];
+        quality.Settings = quality.Settings with { BitrateKbps = null };
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        Assert.Equal(2, fixture.Warnings.Count);
+        fixture.Export = async (request, progress, token) => (await Fixture.WriteAsync(request, progress, token)) with { EncodedSeconds = 10 };
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        Assert.NotNull(quality.Trial!.EstimatedBytes);
+        await fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        Assert.Equal(3, fixture.Warnings.Count);
+    });
+
+    /// <summary>片段任务以片段名命名，转码时带上各段的起止；同一个文件只读取一次，超过上限的不加入。</summary>
+    [Fact]
+    public Task ClipsKeepTheirNamesAndRanges() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture(new() { LastSettings = new() { Container = "mp4", ConstantQuality = null, BitrateKbps = 8000 } });
+        var source = fixture.CreateFile("a.ts");
+        var reads = 0;
+        var probe = fixture.Probe;
+        fixture.Probe = path =>
+        {
+            reads++;
+            return probe(path);
+        };
+        Assert.Equal(3, fixture.ViewModel.AddClips(source, [Clip("opening", (10, 15.5)), Clip("a_merged", (0, 10), (20, 50)), Clip("tail", (40, null))]));
+        Assert.Equal(1, reads);
+        var tasks = fixture.ViewModel.Tasks.ToArray();
+        Assert.Equal(["opening", "a_merged", "tail"], tasks.Select(task => task.Name));
+        Assert.Equal([5.5, 40, 20], tasks.Select(task => task.Duration));
+        Assert.StartsWith("00:00:10", tasks[0].SourceText);
+        Assert.DoesNotContain("1000", tasks[0].SourceText);
+        await fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        Assert.Equal(["opening.mp4", "a_merged.mp4", "tail.mp4"], fixture.Requests.Select(request => Path.GetFileName(request.OutputPath)));
+        Assert.Equal([new MediaMuxRange(0, 900000, false, 100), new(1800000, 4500000, false, 100)], fixture.Requests[1].Ranges);
+        Assert.Null(fixture.Requests[2].Ranges.Single().EndPts);
+
+        await fixture.ViewModel.AddPathsAsync(Enumerable.Range(0, TranscoderWindowViewModel.MaximumTasks - 4)
+            .Select(index => Path.Combine(fixture.Folder, $"{index}.ts")));
+        Assert.Equal(1, fixture.ViewModel.AddClips(source, [Clip("last", (0, 1)), Clip("over", (0, 1))]));
+        Assert.Equal(0, fixture.ViewModel.AddClips(source, [Clip("more", (0, 1))]));
+        Assert.Equal("last", fixture.ViewModel.Tasks[^1].Name);
+        Assert.Contains(TranscoderWindowViewModel.MaximumTasks.ToString(), fixture.ViewModel.StatusText);
+    });
+
+    /// <summary>网页端只能写账号的导出文件夹，也不能打开服务器上的文件；试转只给出估算，不留下文件。</summary>
+    [Fact]
+    public Task RemoteTrialsOnlyGiveTheEstimate() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture();
+        fixture.Export = async (request, progress, token) =>
+        {
+            MediaFileAccess.Current.DemandOutput(request.OutputPath);
+            return (await Fixture.WriteAsync(request, progress, token)) with { EncodedSeconds = 10 };
+        };
+        var tasks = await fixture.AddAsync("a.ts");
+        var current = typeof(WebUiSession).GetProperty(nameof(WebUiSession.Current))!;
+        var previous = WebUiSession.Current;
+        var access = MediaFileAccess.Current;
+        try
+        {
+            var workspace = new MediaWorkspace(fixture.Folder, fixture.Folder);
+            current.SetValue(null, new WebUiSession(workspace, 0, null, false));
+            MediaFileAccess.ConfigureForProcess(new MediaFileAccess(workspace, error => error.ToString()));
+            var files = Directory.GetFiles(fixture.Folder);
+            await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+            Assert.True(tasks[0].Trial is not null, tasks[0].ErrorDetails);
+            Assert.NotNull(tasks[0].Trial!.EstimatedBytes);
+            Assert.False(tasks[0].CanOpenTrial);
+            Assert.Equal(files, Directory.GetFiles(fixture.Folder));
+        }
+        finally
+        {
+            current.SetValue(null, previous);
+            MediaFileAccess.ConfigureForProcess(access);
+        }
+    });
 
     private static async Task RunAsync(Func<LocalizationService, Task> test)
     {

@@ -49,6 +49,10 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void av_channel_layout_uninit(AVChannelLayout* chLayout);
 
+    [LibraryImport("tscutter.avutil", EntryPoint = "av_get_bytes_per_sample")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int av_get_bytes_per_sample(AVSampleFormat sampleFmt);
+
     [LibraryImport("tscutter.avutil", EntryPoint = "av_sample_fmt_is_planar")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_sample_fmt_is_planar(AVSampleFormat sampleFmt);

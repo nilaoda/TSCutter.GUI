@@ -12,6 +12,7 @@ public partial class MainWindowViewModel : IEditorContext
     public ExportSettingsViewModel ExportSettings { get; }
     public ClipExportViewModel ClipExport { get; }
     public ExportQueueViewModel ExportQueue { get; }
+    public ClipTranscodeViewModel ClipTranscode { get; }
     public ExportPreparationViewModel ExportPreparation { get; }
     public ExportResultsViewModel ExportResults { get; }
 

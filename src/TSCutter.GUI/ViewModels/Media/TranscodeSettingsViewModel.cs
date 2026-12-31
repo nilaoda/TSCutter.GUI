@@ -294,7 +294,7 @@ public sealed partial class TranscodeSettingsViewModel : ObservableObject
                 TranscodeVideoEncoder.Software => Strings.String_Transcoder_Passes_SoftwareHint,
                 _ => ""
             };
-        var bytes = Editable.Sum(task => (task.Settings.BitrateKbps ?? 0) * 125.0 * (task.Source?.Duration ?? 0));
+        var bytes = Editable.Sum(task => (task.Settings.BitrateKbps ?? 0) * 125.0 * task.Duration);
         BitrateHint = UsesBitrate && bytes > 0
             ? string.Format(Strings.String_Transcoder_Bitrate_SizeHint, CommonUtil.FormatFileSize((long)bytes)) : "";
     }

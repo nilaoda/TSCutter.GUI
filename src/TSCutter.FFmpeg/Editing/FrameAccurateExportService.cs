@@ -2459,86 +2459,19 @@ internal sealed unsafe partial class FrameAccurateExportService
             AVCodecID.AV_CODEC_ID_DVB_SUBTITLE || container == "m2ts" && codec == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE
     };
 
-    /// <summary>
-    /// 片段起点的 PGS 显示状态：从起点前 <see cref="SubtitleReadDefaults.LookbackSeconds"/> 秒读到起点，
-    /// 重建当时显示的完整显示集合（不解码图形）。回看范围内没有完整状态（没有找到这段字幕的起点）时，
-    /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。<paramref name="keepsDamage"/> 时遇到损坏的显示集合不报错，
-    /// 从其后下一个完整状态重新开始。
-    /// </summary>
+    /// <summary>片段起点的 PGS 显示状态，见 <see cref="PgsSubtitleState.ReadStarts"/>。</summary>
     private Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadPgsStart(SpliceContext context,
         IEnumerable<int> streams, long startPts, bool keepsDamage, CancellationToken token)
     {
-        var input = context.Input;
-        AVFormatContext* raw = input;
-        var video = context.Video;
-        var indices = streams.Where(index => raw->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE)
-            .ToArray();
-        var result = new Dictionary<int, (PgsSubtitleState, byte[])>();
-        if (indices.Length == 0)
-            return result;
         using var notice = SubtitleLookbackNotice.Begin(SubtitleLookback);
-        var states = indices.ToDictionary(index => index, _ => new PgsSubtitleState());
-        var origin = video->start_time == FF.AV_NOPTS_VALUE ? 0 : video->start_time;
-        var from = startPts - context.Ticks(SubtitleReadDefaults.LookbackSeconds);
-        var fromBeginning = from <= origin;
-        var discards = new AVDiscard[raw->nb_streams];
-        for (var i = 0; i < raw->nb_streams; i++)
-        {
-            discards[i] = raw->streams[i]->discard;
-            if (i != video->index && !states.ContainsKey(i))
-                raw->streams[i]->discard = AVDiscard.AVDISCARD_ALL;
-        }
         try
         {
-            input.SeekFrame(Math.Max(origin, from), video->index);
-            var remaining = indices.ToHashSet();
-            var stop = startPts + context.Ticks(2);
-            foreach (var packet in input.ReadPackets())
-            {
-                token.ThrowIfCancellationRequested();
-                AVPacket* data = packet;
-                if (data->pts == FF.AV_NOPTS_VALUE)
-                    continue;
-                if (data->stream_index == video->index)
-                {
-                    // 起点之后一段时间都没有字幕包：其余轨道的状态已经完整读到。
-                    if (data->pts > stop)
-                        break;
-                    continue;
-                }
-                if (!remaining.Contains(data->stream_index))
-                    continue;
-                // 显示集合按 PCS 的显示时间取舍（光盘按段分包，PCS 之后的段时间更早），与复制时一致：
-                // 起点之后开始的集合不计入起点状态，起点之前开始的集合即使后面的段较晚也读入。
-                if (CompareTime(data->pts, raw->streams[data->stream_index]->time_base, startPts, video->time_base) >= 0 &&
-                    RemuxExportService.StartsPgsDisplaySet(new ReadOnlySpan<byte>(data->data, data->size)))
-                {
-                    remaining.Remove(data->stream_index);
-                    if (remaining.Count == 0)
-                        break;
-                    continue;
-                }
-                try { states[data->stream_index].Read(new ReadOnlySpan<byte>(data->data, data->size)); }
-                catch (RemuxExportException) when (keepsDamage) { states[data->stream_index] = new PgsSubtitleState(); }
-            }
+            return PgsSubtitleState.ReadStarts(context.Input, context.Video->index, streams, startPts, keepsDamage, token);
         }
         catch (RemuxExportException exception)
         {
             throw new FrameAccurateExportException(FrameAccurateExportError.UnsupportedTrack, exception.Message);
         }
-        finally
-        {
-            for (var i = 0; i < discards.Length; i++)
-                raw->streams[i]->discard = discards[i];
-        }
-        foreach (var (index, state) in states)
-        {
-            byte[]? epoch = null;
-            try { epoch = state.CreateEpoch(fromBeginning && !keepsDamage); }
-            catch (RemuxExportException) when (keepsDamage) { }
-            result[index] = (state, epoch ?? []);
-        }
-        return result;
     }
 
     internal static bool IsTextSubtitle(AVCodecID codec) => codec is AVCodecID.AV_CODEC_ID_MOV_TEXT or
@@ -3038,8 +2971,7 @@ internal sealed unsafe partial class FrameAccurateExportService
 
     private static long Rescale(long value, AVRational from, AVRational to) => MediaTime.Rescale(value, from, to);
 
-    private static int CompareTime(long a, AVRational ta, long b, AVRational tb) =>
-        ((Int128)a * ta.num * tb.den).CompareTo((Int128)b * tb.num * ta.den);
+    private static int CompareTime(long a, AVRational ta, long b, AVRational tb) => MediaTime.Compare(a, ta, b, tb);
 
     // ---------------- 单个片段导出 ----------------
 

@@ -182,6 +182,17 @@ internal sealed class ClipTaskBuilder(IEditorContext context, ExportSettingsView
     }
 
     /// <summary>
+    /// 各片段精确到画面的起止，按在来源中的先后排列；重叠或相接的片段合为一段。与智能剪辑的规则相同，不受所选剪辑方式影响。
+    /// </summary>
+    public IReadOnlyList<KeptRange> CreatePreciseRanges(IReadOnlyList<PickedClip> clips) =>
+        CreateFrameAccurateSegments(clips).Select(segment =>
+        {
+            var first = clips.First(clip => FrameAccurateStartPts(clip) == segment.StartPts);
+            var last = segment.EndPts is { } end ? clips.First(clip => clip.EndPosition >= 0 && clip.EndPts == end) : null;
+            return new KeptRange(ExportRange(first).Start with { Pts = segment.StartPts }, last is null ? null : ExportRange(last).End);
+        }).ToArray();
+
+    /// <summary>
     /// 把各段记录为队列中的合并项；<paramref name="endExclusive"/> 表示它们是删除范围之外的保留段。
     /// 队列导出时来源不一定还打开着，TS 接缝处衔接时间戳的轨道在这里记下。
     /// </summary>

@@ -313,6 +313,14 @@
                         <MenuItem Header="{Binding ExportQueue.OpenMenuText}"
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding OpenExportQueueCommand}" />
                         <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
+                        <MenuItem Header="{DynamicResource String.ClipTranscode.AddMenu}" IsVisible="{Binding !IsEditingJoinerEntry}">
+                            <MenuItem Header="{DynamicResource String.ClipTranscode.AddCurrent}" Command="{Binding ClipTranscode.AddCurrentCommand}" />
+                            <MenuItem Header="{Binding ClipTranscode.AddSeparatelyText}" Command="{Binding ClipTranscode.AddSeparatelyCommand}" />
+                            <MenuItem Header="{Binding ClipTranscode.AddMergedText}" Command="{Binding ClipTranscode.AddMergedCommand}" />
+                        </MenuItem>
+                        <MenuItem Header="{Binding OpenTranscoderText}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding OpenTranscoderCommand}" />
+                        <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
                         <MenuItem Header="{DynamicResource String.Joiner.AddMenu}"
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
                         <MenuItem Header="{DynamicResource String.Joiner.OpenMenu}"
@@ -492,9 +500,9 @@
                         <Setter Property="ToolTip.VerticalOffset" Value="-6" />
                     </Style>
                 </commonControls:StatusBar.Styles>
-                <commonControls:StatusBarItem IsVisible="{Binding IsTranscoding}">
+                <commonControls:StatusBarItem IsVisible="{Binding HasTranscoderStatus}">
                     <Button Classes="desktop-template-button" Theme="{StaticResource PreviewStatusTextTheme}"
-                            Content="{Binding TranscoderProgressText}" Command="{Binding OpenTranscoderCommand}"
+                            Content="{Binding TranscoderStatusText}" Command="{Binding OpenTranscoderCommand}"
                             ToolTip.Tip="{DynamicResource String.Transcoder.Title}" />
                 </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem>

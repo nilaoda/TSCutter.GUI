@@ -74,6 +74,7 @@ internal static class ExportErrorText
             TranscodeError.NoPicture => strings.String_Transcoder_Error_NoPicture,
             TranscodeError.HdrRequiresTenBit => strings.String_Transcoder_Problem_HdrWithH264,
             TranscodeError.DolbyVisionBaseLayerIncompatible => strings.String_Transcoder_Problem_DolbyVision,
+            TranscodeError.RangeNotFound => strings.String_Transcoder_Error_RangeNotFound,
             TranscodeError.HardwareEncoderFailed => strings.String_Transcoder_Error_HardwareEncoder,
             _ => strings.String_Transcoder_Error_Encode
         };

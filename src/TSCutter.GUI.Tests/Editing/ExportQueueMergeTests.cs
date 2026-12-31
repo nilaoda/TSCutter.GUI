@@ -233,21 +233,21 @@ public sealed class ExportQueueMergeTests
         finally { await RemoteExportWorkflowTests.CloseAsync(main); }
     });
 
-    private static MainWindowViewModel CreateViewModel(RemoteExportWorkflowTests.BatchDialogs manager,
+    internal static MainWindowViewModel CreateViewModel(RemoteExportWorkflowTests.BatchDialogs manager,
         RemoveModeWorkflowTests.MemoryConfiguration configuration, string root) =>
         new(new DialogService((IDialogManager)(object)manager, viewModelFactory: type => Activator.CreateInstance(type)!), configuration)
         {
             Project = { Recovery = { Store = new ProjectRecoveryStore(Path.Combine(root, "recovery"), AppInstanceIdentity.Current, _ => false) } }
         };
 
-    private static async Task LoadAsync(MainWindowViewModel main, string path)
+    internal static async Task LoadAsync(MainWindowViewModel main, string path)
     {
         main.VideoPath = path;
         Assert.True(await (Task<bool>)typeof(MainWindowViewModel).GetMethod("LoadVideoAsync", Private)!.Invoke(main, [null])!);
         await RemoveModeWorkflowTests.Settle();
     }
 
-    private static async Task MarkAsync(MainWindowViewModel main, string source, (int Start, int End)[] marks)
+    internal static async Task MarkAsync(MainWindowViewModel main, string source, (int Start, int End)[] marks)
     {
         var frames = FrameAccurateExportTests.DecodeFrames(source);
         foreach (var (start, end) in marks)
@@ -286,7 +286,7 @@ public sealed class ExportQueueMergeTests
         return exporting.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
-    private static async Task RunAsync(Func<string, Window, RemoteExportWorkflowTests.BatchDialogs, RemoveModeWorkflowTests.MemoryConfiguration, Task> action)
+    internal static async Task RunAsync(Func<string, Window, RemoteExportWorkflowTests.BatchDialogs, RemoveModeWorkflowTests.MemoryConfiguration, Task> action)
     {
         var root = Directory.CreateTempSubdirectory("tscutter-queue-merge-");
         try
