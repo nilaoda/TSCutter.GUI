@@ -534,7 +534,7 @@ tscutter transcode recording.ts -o no-ads.mkv --range 600:780 --remove
 | `--keyframe-interval` | `1`, `2`, `4`, `5`, `10` seconds | Time between keyframes |
 | `--keep-interlaced` | | Keep interlaced video; by default it becomes progressive at double the frame rate, such as 25 to 50 |
 
-Options that do not work with the chosen codec or encoder are reported as argument errors before the file is read. `amd`, and `intel` with AV1, are experimental, and `auto` does not use them. The Linux CLI builds are fully static, cannot load GPU drivers and only have software encoding; to use an NVIDIA GPU, use the transcoder in the Linux desktop app.
+Options that do not work with the chosen codec or encoder are reported as argument errors before the file is read. `amd`, and `intel` with AV1, are experimental, and `auto` does not use them. The Linux CLI builds are fully static, cannot load GPU drivers and only have software encoding; to use an NVIDIA or AMD GPU, use the transcoder in the Linux desktop app.
 
 HDR stays HDR and cannot be written as H.264. HEVC output can keep Dolby Vision profiles 5 and 8. Otherwise only the base picture is written, with a warning on stderr; profile 5 can only be written as HEVC.
 

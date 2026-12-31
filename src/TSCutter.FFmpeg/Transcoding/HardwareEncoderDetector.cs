@@ -10,7 +10,8 @@ namespace TSCutter.FFmpeg.Transcoding;
 /// </summary>
 public sealed class HardwareEncoderDetector
 {
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
+    /// <summary>等待显卡驱动的最长时间，正常只需几秒。</summary>
+    internal static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
     private readonly Func<IEnumerable<HardwareEncoderSupport>> probe;
     private readonly Lock sync = new();
     private readonly List<HardwareEncoderSupport> found = [];
