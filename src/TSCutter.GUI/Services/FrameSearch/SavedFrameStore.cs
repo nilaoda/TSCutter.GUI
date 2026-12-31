@@ -20,7 +20,7 @@ internal sealed class SavedFrameStore
     private SavedFrameStore(string? path, bool inMemory)
     {
         this.path = inMemory ? null : path ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify),
             "TSCutter.GUI", "saved-frames.json");
     }
 

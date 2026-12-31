@@ -55,6 +55,14 @@ sealed class Program
 #endif
         }
 
+        try
+        {
+            MisplacedSettings.MoveToUserFolder(Console.Error);
+        }
+        catch (IOException error)
+        {
+            Console.Error.WriteLine(error.Message);
+        }
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
@@ -69,7 +77,11 @@ sealed class Program
                 return 0;
             var options = WebUiCommandLine.ParseLaunch(args);
             if (options.Accounts)
+            {
+                if (options.ConfigPath == WebUiAccountStore.DefaultPath)
+                    MisplacedSettings.MoveToUserFolder(Console.Error);
                 return WebUiHeadlessHost.RunAsync(options).GetAwaiter().GetResult();
+            }
             var session = WebUiSession.Configure(args);
             MediaFileAccess.ConfigureForProcess(new MediaFileAccess(session.Workspace, LocalizeWorkspaceError));
             if (Environment.GetEnvironmentVariable("TSCUTTER_WEB_STACK_DIAGNOSTICS") == "1")

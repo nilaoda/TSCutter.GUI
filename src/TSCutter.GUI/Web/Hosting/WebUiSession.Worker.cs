@@ -63,13 +63,34 @@ internal sealed partial class WebUiSession
     private static bool IsExportWindow(Window window) =>
         window.DataContext is OutputWindowViewModel or JoinerWindowViewModel { IsExporting: true } or TranscoderWindowViewModel { IsRunning: true };
 
-    private void PublishWorkerSnapshot(IClassicDesktopStyleApplicationLifetime lifetime, Window mainWindow)
+    private WebUiWorkerState GetState(IClassicDesktopStyleApplicationLifetime lifetime, Window mainWindow)
     {
         var editor = mainWindow.DataContext as MainWindowViewModel;
         var dialogs = lifetime.Windows.Where(window => window != mainWindow && window.IsVisible).ToArray();
-        var state = new WebUiWorkerState(mainWindow.Title ?? string.Empty, Volatile.Read(ref connected) != 0,
+        return new WebUiWorkerState(mainWindow.Title ?? string.Empty, Volatile.Read(ref connected) != 0,
             editor?.IsVideoInitialized == true || editor?.Clips.Count > 0 || editor?.ExportQueue.Count > 0 ||
             editor?.HasJoinerEntries == true || editor?.Transcoder?.IsEmpty == false || dialogs.Length != 0, dialogs.Any(IsExportWindow));
+    }
+
+    /// <summary>说明单用户工作区是否正在使用；没有浏览器连接、也没有内容时返回 null。</summary>
+    private async Task<string?> DescribeUseAsync(IClassicDesktopStyleApplicationLifetime lifetime, Window mainWindow)
+    {
+        try
+        {
+            var state = await Dispatcher.UIThread.InvokeAsync(() => GetState(lifetime, mainWindow), DispatcherPriority.Send)
+                .GetTask().WaitAsync(TimeSpan.FromSeconds(3));
+            return state.Exporting ? "An export is running." : state.Connected || state.HasWorkspace ? "The editor is in use." : null;
+        }
+        catch (TimeoutException)
+        {
+            return "The editor is busy.";
+        }
+    }
+
+    private void PublishWorkerSnapshot(IClassicDesktopStyleApplicationLifetime lifetime, Window mainWindow)
+    {
+        var editor = mainWindow.DataContext as MainWindowViewModel;
+        var state = GetState(lifetime, mainWindow);
         var json = JsonSerializer.Serialize(state, WebUiWorkerJsonContext.Default.WebUiWorkerState);
         if (json != reportedState)
         {

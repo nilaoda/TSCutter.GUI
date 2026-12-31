@@ -10,7 +10,8 @@ namespace TSCutter.GUI.Web;
 // 命令行账号修改和工作区偏好保存都先读取最新配置，再只更新各自负责的字段。
 internal sealed class WebUiAccountStore(string path)
 {
-    internal static string DefaultPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+    internal static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.DoNotVerify),
         "TSCutter.GUI", "remote-editing.json");
     internal string PathName { get; } = Path.GetFullPath(path);
 
