@@ -13,13 +13,26 @@ public enum TranscodeQuality { Highest, Higher, Balanced, Smaller, Smallest }
 
 public enum TranscodeSpeed { Slow, Balanced, Fast }
 
+/// <summary>执行视频编码的设备。</summary>
+public enum TranscodeVideoEncoder
+{
+    /// <summary>
+    /// 显卡能编码时用显卡，不能用或编码中途失败时改用软件编码。来源的杜比视界能保留时直接用软件编码，因为显卡编码只能去掉它。
+    /// </summary>
+    Automatic,
+    Software,
+    /// <summary>NVIDIA 显卡；不能用或编码中途失败时报错，不改用其他编码器。</summary>
+    Nvidia
+}
+
 /// <summary>
-/// 视频转码设置。画质取值的优先顺序：<see cref="BitrateKbps"/>（平均码率）、<see cref="ConstantQuality"/>（编码器的 CRF 值）、
+/// 视频转码设置。画质取值的优先顺序：<see cref="BitrateKbps"/>（平均码率）、<see cref="ConstantQuality"/>（软件编码器的 CRF 值，NVIDIA 显卡的 CQ 值）、
 /// <see cref="Quality"/>。<see cref="MaximumHeight"/> 只缩小不放大，保持画面比例，竖屏画面按短边计算；为空时与来源相同。
 /// <see cref="Deinterlace"/> 只处理隔行画面，每场输出一帧。
 /// </summary>
 public sealed record VideoTranscodeSettings(TranscodeVideoCodec Codec) : TrackTranscodeSettings
 {
+    public TranscodeVideoEncoder Encoder { get; init; } = TranscodeVideoEncoder.Software;
     public TranscodeQuality Quality { get; init; } = TranscodeQuality.Balanced;
     public double? ConstantQuality { get; init; }
     public int? BitrateKbps { get; init; }
@@ -64,7 +77,9 @@ public enum TranscodeError
     /// <summary>杜比视界的基础层没有兼容格式，去掉元数据后颜色错误；其中 Profile 5 可以输出为 HEVC。</summary>
     DolbyVisionBaseLayerIncompatible,
     /// <summary>编码过程中出错。</summary>
-    EncodeFailed
+    EncodeFailed,
+    /// <summary>显卡编码器不能用、不接受这些设置，或编码中途出错；可以改用软件编码重试。</summary>
+    HardwareEncoderFailed
 }
 
 public sealed class TranscodeException(TranscodeError code, string detail = "") : Exception(detail)

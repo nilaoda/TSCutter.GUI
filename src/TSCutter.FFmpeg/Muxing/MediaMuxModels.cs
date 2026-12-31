@@ -48,7 +48,11 @@ public readonly record struct MediaMuxProgress(double Percent, long Bytes, doubl
 /// 混流结果；<see cref="Av3aConfigurationRecovered"/> 表示写 MP4 前按码流补全了 AV3A 配置，
 /// <see cref="TracksExcluded"/> 表示按源 PID 排除了来源中实际存在的轨道。
 /// </summary>
-public sealed record MediaMuxResult(bool Av3aConfigurationRecovered, bool TracksExcluded = false);
+public sealed record MediaMuxResult(bool Av3aConfigurationRecovered, bool TracksExcluded = false)
+{
+    /// <summary>自动选择的显卡编码中途失败、从头改用软件编码时为失败的原因，否则为 null。</summary>
+    public string? HardwareEncoderFailure { get; init; }
+}
 
 public enum MediaMuxError
 {

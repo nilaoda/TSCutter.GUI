@@ -156,8 +156,13 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
         outputTimeBase = new AVRational { num = value.Numerator, den = value.Denominator };
     }
 
-    private static string PixelFormatName(AVPixelFormat format) =>
-        format == AVPixelFormat.AV_PIX_FMT_YUV420P10LE ? "yuv420p10le" : "yuv420p";
+    private static string PixelFormatName(AVPixelFormat format) => format switch
+    {
+        AVPixelFormat.AV_PIX_FMT_YUV420P => "yuv420p",
+        AVPixelFormat.AV_PIX_FMT_YUV420P10LE => "yuv420p10le",
+        AVPixelFormat.AV_PIX_FMT_P010LE => "p010le",
+        _ => throw new ArgumentOutOfRangeException(nameof(format))
+    };
 
     private AVFilterContext* Create(string name, string? arguments)
     {

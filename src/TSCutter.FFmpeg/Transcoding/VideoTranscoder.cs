@@ -51,11 +51,34 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             var depth = FF.av_pix_fmt_desc_get((AVPixelFormat)first->format)->comp[0].depth;
             var tenBit = hdr || depth > 8 && settings.Codec != TranscodeVideoCodec.H264;
             format = TranscodePictureFormat.Create(first->width, first->height, first->sample_aspect_ratio, settings.MaximumHeight,
-                tenBit ? AVPixelFormat.AV_PIX_FMT_YUV420P10LE : AVPixelFormat.AV_PIX_FMT_YUV420P);
+                VideoTranscodeEncoder.PixelFormat(TranscodeVideoEncoder.Software, tenBit));
             // H.264 按隔行方式编码才能保持场结构；改变高度后两场已不再对应原来的行。
             var fieldOrder = probe.Interlaced && !settings.Deinterlace && format.Height == first->height
                 ? probe.FieldOrder : AVFieldOrder.AV_FIELD_PROGRESSIVE;
-            encoder = OpenEncoder(settings, probe.First, deinterlace, fieldOrder, globalHeader: container != "ts");
+            var globalHeader = container != "ts";
+            var preferred = settings.Encoder switch
+            {
+                TranscodeVideoEncoder.Automatic when VideoTranscodeEncoder.CanKeepDolbyVision(settings, first, stream->codecpar) =>
+                    TranscodeVideoEncoder.Software,
+                TranscodeVideoEncoder.Automatic => TranscodeVideoEncoder.Nvidia,
+                _ => settings.Encoder
+            };
+            if (preferred != TranscodeVideoEncoder.Software)
+            {
+                var software = format;
+                format = format with { PixelFormat = VideoTranscodeEncoder.PixelFormat(preferred, tenBit) };
+                try
+                {
+                    encoder = OpenEncoder(settings with { Encoder = preferred }, probe.First, deinterlace, fieldOrder, globalHeader);
+                }
+                catch (TranscodeException exception) when (settings.Encoder == TranscodeVideoEncoder.Automatic &&
+                    exception.Code == TranscodeError.HardwareEncoderFailed)
+                {
+                    format = software;
+                }
+            }
+            encoder ??= OpenEncoder(settings with { Encoder = TranscodeVideoEncoder.Software }, probe.First, deinterlace, fieldOrder,
+                globalHeader);
             if (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC)
                 lengthSize = VideoBitstream.ReadParameterSets(
                     new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size), true, []);

@@ -10,11 +10,11 @@ namespace TSCutter.GUI.Tests.Transcoding;
 /// <summary>转码整个文件：帧数与帧率、音画同步、HDR、音频转换、损坏的来源、取消与不支持的组合。</summary>
 public sealed class MediaMuxTranscodeTests
 {
-    private static string Fixture(string name) => Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), name);
+    internal static string Fixture(string name) => Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), name);
 
-    private static VideoTranscodeSettings Video(TranscodeVideoCodec codec) => new(codec) { Speed = TranscodeSpeed.Fast };
+    internal static VideoTranscodeSettings Video(TranscodeVideoCodec codec) => new(codec) { Speed = TranscodeSpeed.Fast };
 
-    private static async Task<string> TranscodeAsync(string path, string output, VideoTranscodeSettings? video,
+    internal static async Task<string> TranscodeAsync(string path, string output, VideoTranscodeSettings? video,
         AudioTranscodeSettings? audio = null, CancellationToken token = default)
     {
         var service = new MediaMuxService();
@@ -275,8 +275,12 @@ public sealed class MediaMuxTranscodeTests
     {
         using var directory = new TemporaryDirectory();
         var path = Path.Combine(Environment.GetEnvironmentVariable("TSCUTTER_SMART_HDR_TEST_SAMPLES")!, name);
-        var output = await TranscodeAsync(path, Path.Combine(directory.Path, "out." + container),
-            Video(TranscodeVideoCodec.Hevc) with { MaximumHeight = 720 });
+        await CheckDynamicHdrAsync(path, Path.Combine(directory.Path, "out." + container), Video(TranscodeVideoCodec.Hevc));
+    }
+
+    internal static async Task CheckDynamicHdrAsync(string path, string output, VideoTranscodeSettings video)
+    {
+        await TranscodeAsync(path, output, video with { MaximumHeight = 720 });
         var expected = DynamicMetadata(path);
         var actual = DynamicMetadata(output);
         Assert.NotEmpty(expected);
@@ -321,10 +325,10 @@ public sealed class MediaMuxTranscodeTests
         public void Report(MediaMuxProgress value) => report(value);
     }
 
-    private sealed record MediaContent(double[] Video, (double Time, string Hash)[] Audio, double Rate, AVPixelFormat PixelFormat,
+    internal sealed record MediaContent(double[] Video, (double Time, string Hash)[] Audio, double Rate, AVPixelFormat PixelFormat,
         AVCodecID AudioCodec);
 
-    private static void AssertConstantRate(MediaContent content, int count)
+    internal static void AssertConstantRate(MediaContent content, int count)
     {
         Assert.Equal(count, content.Video.Length);
         // 时间按容器的刻度取整，最粗的 MKV 为 1 毫秒。
@@ -332,7 +336,7 @@ public sealed class MediaMuxTranscodeTests
             Assert.InRange(content.Video[index] - content.Video[0] - index / content.Rate, -0.0011, 0.0011);
     }
 
-    private static unsafe MediaContent Read(string path)
+    internal static unsafe MediaContent Read(string path)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();
@@ -388,7 +392,7 @@ public sealed class MediaMuxTranscodeTests
         return frames.ToDictionary(frame => (int)Math.Round((frame.Time - frames.Min(item => item.Time)) * rate), frame => frame.Metadata);
     }
 
-    private static unsafe DolbyVisionRecord? DolbyVision(string path)
+    internal static unsafe DolbyVisionRecord? DolbyVision(string path)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();
@@ -396,7 +400,7 @@ public sealed class MediaMuxTranscodeTests
         return FrameAccurateVideoEncoder.DolbyVisionConfiguration(video->codecpar);
     }
 
-    private static unsafe (AVColorPrimaries, AVColorTransferCharacteristic, AVColorSpace, AVColorRange) ColorDescription(string path)
+    internal static unsafe (AVColorPrimaries, AVColorTransferCharacteristic, AVColorSpace, AVColorRange) ColorDescription(string path)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();
@@ -405,7 +409,7 @@ public sealed class MediaMuxTranscodeTests
         return (parameters->color_primaries, parameters->color_trc, parameters->color_space, parameters->color_range);
     }
 
-    private sealed class TemporaryDirectory : IDisposable
+    internal sealed class TemporaryDirectory : IDisposable
     {
         public string Path { get; } = Directory.CreateTempSubdirectory("tscutter-transcode-").FullName;
         public void Dispose() => Directory.Delete(Path, true);
