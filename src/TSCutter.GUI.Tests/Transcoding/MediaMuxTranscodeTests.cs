@@ -303,6 +303,10 @@ public sealed class MediaMuxTranscodeTests
             Video(TranscodeVideoCodec.Hevc) with { MaximumHeight = 720 });
         var (before, after) = (DolbyVision(path), DolbyVision(output));
         Assert.Equal((before!.Value.Profile, before.Value.Compatibility), (after!.Value.Profile, after.Value.Compatibility));
+        // 转码结果带有杜比视界专用的矩阵，再次缩小仍保留原来的配置。
+        var again = DolbyVision(await TranscodeAsync(output, Path.Combine(directory.Path, "again.mp4"),
+            Video(TranscodeVideoCodec.Hevc) with { MaximumHeight = 360 }));
+        Assert.Equal((before.Value.Profile, before.Value.Compatibility), (again!.Value.Profile, again.Value.Compatibility));
         // 没有兼容基础层的 Profile 5 只能输出为 HEVC，其他配置去掉杜比视界后按 HDR 输出。
         var av1 = TranscodeAsync(path, Path.Combine(directory.Path, "out.mkv"), Video(TranscodeVideoCodec.Av1) with { MaximumHeight = 720 });
         if (before.Value.Compatibility == 0)
