@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Models.Editing;
+using TSCutter.GUI.Models.Media;
 
 namespace TSCutter.GUI.Models.Application;
 
@@ -140,6 +141,8 @@ public class AppConfig : ObservableObject
     public bool McpServiceAllowLan { get; set; }
     public WebUiMcpToken? McpServiceToken { get; set; }
     public ThumbnailSheetPreferences ThumbnailSheetPreferences { get; set; } = new();
+    // 转码台上次的设置、自己存的预设和输出文件夹。
+    public TranscodePreferences Transcode { get; set; } = new();
     // 最近打开的视频、光盘和工程；关闭记录时同时清空。
     public bool RememberRecentItems { get; set; } = true;
     public List<RecentItem> RecentItems

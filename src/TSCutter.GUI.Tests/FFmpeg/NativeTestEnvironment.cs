@@ -145,7 +145,7 @@ public sealed class HardwareInlineDataAttribute(TranscodeVideoEncoder encoder, T
     public override string? Skip
     {
         // 缺少运行库时由用例自身的条件跳过，这里不能试编。
-        get => NativeTestEnvironment.RuntimeDirectory is null ||
+        get => NativeTestEnvironment.RuntimeDirectory is null || encoder == TranscodeVideoEncoder.Software ||
                Supported.Value.Contains(new(encoder, codec, TenBit))
             ? null
             : $"本机没有支持 {codec} {(TenBit ? 10 : 8)} 位编码的 {encoder} 显卡。";

@@ -336,6 +336,24 @@ TS output keeps Dolby Vision, HDR Vivid and other HDR information as well as DVB
 
 Failed or cancelled operations retain an existing destination and remove the temporary output. Errors include the muxing stage and expandable FFmpeg diagnostics.
 
+## Transcoder
+
+**Tools → Transcoder** re-encodes videos to H.264, HEVC or AV1 and writes MP4, MKV or TS (AV1 cannot be stored in TS). Drop or add files; each one becomes a task, and tasks run one at a time. While it runs you can still add, remove, reorder and edit waiting tasks. Every task has its own settings, and new tasks start with the settings you used last. Select several tasks to edit them together: options that differ show "Multiple values" and stay as they are unless you change them. Settings can be saved as presets.
+
+- **Encoder**: "Automatic" prefers an NVIDIA or Intel GPU and shows its choice in brackets. If the GPU fails midway, the file starts over with software encoding. You can also pick a GPU or software encoding yourself. Encoders marked "experimental" (AMD GPUs, and AV1 on Intel GPUs) have not been verified on real hardware, and "Automatic" never picks them.
+- **Rate control**: Five quality levels by default, or set an exact quality value (CRF) or an average bitrate. With an average bitrate, the size of the video is estimated from its length.
+- **2-pass**: Works with an average bitrate. Software encoding analyzes the whole video first and then gives complex parts more bits, which hits the bitrate more closely but takes longer. NVIDIA GPUs cannot analyze the whole video and encode each picture twice instead. Intel and AMD GPUs do not have this option.
+- **Peak limit**: Limits the bitrate of complex parts. It is not available for software AV1 encoding, nor on Intel and AMD GPUs when encoding by quality. On NVIDIA GPUs the lowest limit when encoding by quality is 2000 kb/s.
+- **Bit depth**: "Automatic" keeps 10-bit sources at 10 bits in HEVC and AV1 and writes 8 bits otherwise. You can also choose 8 or 10 bits. 10-bit H.264 needs software encoding, and many TVs and browsers cannot play it.
+- **Encoding speed and tuning**: Five speeds, shown with the encoder's own preset name. Slower speeds give better quality at the same size. Software H.264 and HEVC encoding can be tuned for animation or film grain, and H.264 also for film.
+- **Keyframes**: A shorter interval makes seeking faster and files slightly larger.
+- **Resolution and frame rate**: Videos are only made smaller, never enlarged. Changing the frame rate repeats or drops pictures as needed; the length stays the same.
+- **Deinterlace**: "Automatic" turns interlaced video into progressive video at double the frame rate. "Off" keeps it interlaced.
+- **Tracks**: The first video and the audio and subtitles of the same program are included by default. Audio is copied, or converted to AAC when the output format cannot hold it. When converting audio you can choose the codec, bitrate and channels. Subtitles that do not fit are left out, with a note next to the track.
+- **HDR**: Written as 10-bit HEVC or AV1; H.264 is not available. Software HEVC encoding keeps Dolby Vision, and Dolby Vision Profile 5 can only be written this way.
+
+Files are saved next to the source unless you choose a folder. Existing files are never replaced; a number is added instead. Stopping deletes the unfinished file and puts the current task back in the queue. The list is kept after you close the window, until you exit the app. In the web UI, transcoding uses the server's GPU and folders.
+
 ## DVD and Blu-ray
 
 Open DVD-Video and unencrypted Blu-ray sources from ISO images or disc folders (`VIDEO_TS` / `BDMV`), choose a title or playlist, navigate across its files, and preview VOB or PGS subtitles. Cut without re-encoding, defaulting to VOB for DVD and M2TS for Blu-ray; MP4/MKV remain available for compatible tracks. DVD CSS protection is supported where the runtime can handle it.
