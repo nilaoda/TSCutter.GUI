@@ -121,3 +121,5 @@ FFmpeg 解码和重采样仍复用上文所述的现有运行库。
 关键帧测试使用公共的 `keyframes` 目录，不需要单独的素材目录变量。
 `TSCUTTER_KEYFRAME_STRIP_CAPTURE`、`TSCUTTER_SUBTITLE_PREVIEW_IMAGE`、`TSCUTTER_FRAME_ACCURATE_CAPTURE` 只是可选的截图输出位置，不是测试运行前提。
 帧精确剪辑的真实素材检查使用 `TSCUTTER_FFMPEG_TEST_SAMPLES` 中的 `4K.ts`（HEVC）、`1080i.ts`（隔行 H.264）和 `MPEG2.ts`（隔行开放 GOP MPEG-2），杜比视界检查使用 `TSCUTTER_DOVI_TEST_SAMPLE`（Profile 5）和 `TSCUTTER_DOVI_P81_TEST_SAMPLE`（Profile 8.1）和 `TSCUTTER_DOVI_P84_TEST_SAMPLE`（Profile 8.4），分别按 MP4、MKV 剪切，并转为 PMT 带杜比描述符的 TS 后按 TS 剪切。将 `TSCUTTER_FRAME_ACCURATE_KEEP_DIR` 设为已存在的目录时，会保留杜比视界输出（`dovi50-cut.mp4`、`dovi81-cut.mkv`、`dovi84-cut.ts` 等），便于用外部工具检查。
+
+转码检查使用同一组杜比视界素材和 `TSCUTTER_SMART_HDR_TEST_SAMPLES`，每个素材都会整段转码，较短的片段即可。

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Transcoding;
 
 namespace TSCutter.FFmpeg.Muxing;
 
@@ -32,7 +33,11 @@ public sealed record MediaMuxSource(string Path, long Size, DateTime Modified, s
 }
 
 public sealed record MediaMuxTrack(MediaMuxSource Source, MediaMuxStream Stream, string Language,
-    string Title, decimal OffsetMilliseconds, bool Default, bool Forced);
+    string Title, decimal OffsetMilliseconds, bool Default, bool Forced)
+{
+    /// <summary>重新编码这条音轨或视频轨，设置的种类须与轨道一致；为空时复制码流。</summary>
+    public TrackTranscodeSettings? Transcode { get; init; }
+}
 
 /// <param name="CopyOnly">只允许复制码流：任一轨道需要转码（如字幕转换）时拒绝整个请求。</param>
 public sealed record MediaMuxRequest(string OutputPath, string Container, IReadOnlyList<MediaMuxTrack> Tracks,

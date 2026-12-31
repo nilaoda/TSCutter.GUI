@@ -359,38 +359,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
         else if (cap is { } value)
             parameters += Vbv(value, value);
         // HDR10 静态元数据随参数写入 SEI：优先取流参数，缺失时取首帧解码出的 SEI；颜色描述由编码上下文传入。
-        AVMasteringDisplayMetadata* mastering = null;
-        AVContentLightMetadata* light = null;
-        for (var i = 0; i < source->nb_coded_side_data; i++)
-        {
-            var side = source->coded_side_data[i];
-            if (side.type == AVPacketSideDataType.AV_PKT_DATA_MASTERING_DISPLAY_METADATA &&
-                side.size >= (ulong)sizeof(AVMasteringDisplayMetadata))
-                mastering = (AVMasteringDisplayMetadata*)side.data;
-            else if (side.type == AVPacketSideDataType.AV_PKT_DATA_CONTENT_LIGHT_LEVEL &&
-                     side.size >= (ulong)sizeof(AVContentLightMetadata))
-                light = (AVContentLightMetadata*)side.data;
-        }
-        if (frame != null && mastering == null &&
-            FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_MASTERING_DISPLAY_METADATA) is var frameMastering &&
-            frameMastering != null)
-            mastering = (AVMasteringDisplayMetadata*)frameMastering->data;
-        if (frame != null && light == null &&
-            FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL) is var frameLight &&
-            frameLight != null)
-            light = (AVContentLightMetadata*)frameLight->data;
-        if (mastering != null && mastering->has_primaries != 0 && mastering->has_luminance != 0)
-        {
-            long Chroma(AVRational value) => (long)Math.Round(value.num * 50000.0 / value.den);
-            long Luma(AVRational value) => (long)Math.Round(value.num * 10000.0 / value.den);
-            var p = mastering->display_primaries;
-            parameters += string.Create(CultureInfo.InvariantCulture,
-                $":hdr10=1:master-display=G({Chroma(p[1][0])},{Chroma(p[1][1])})B({Chroma(p[2][0])},{Chroma(p[2][1])})" +
-                $"R({Chroma(p[0][0])},{Chroma(p[0][1])})WP({Chroma(mastering->white_point[0])},{Chroma(mastering->white_point[1])})" +
-                $"L({Luma(mastering->max_luminance)},{Luma(mastering->min_luminance)})");
-        }
-        if (light != null)
-            parameters += string.Create(CultureInfo.InvariantCulture, $":max-cll={light->MaxCLL},{light->MaxFALL}");
+        parameters += new Hdr10Metadata(source, frame).X265Parameters();
         Set(options, "x265-params", parameters);
     }
 
