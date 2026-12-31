@@ -56,29 +56,26 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             var fieldOrder = probe.Interlaced && !settings.Deinterlace && format.Height == first->height
                 ? probe.FieldOrder : AVFieldOrder.AV_FIELD_PROGRESSIVE;
             var globalHeader = container != "ts";
-            var preferred = settings.Encoder switch
+            TranscodeVideoEncoder[] choices = settings.Encoder switch
             {
-                TranscodeVideoEncoder.Automatic when VideoTranscodeEncoder.CanKeepDolbyVision(settings, first, stream->codecpar) =>
-                    TranscodeVideoEncoder.Software,
-                TranscodeVideoEncoder.Automatic => TranscodeVideoEncoder.Nvidia,
-                _ => settings.Encoder
+                TranscodeVideoEncoder.Automatic when !VideoTranscodeEncoder.CanKeepDolbyVision(settings, first, stream->codecpar) =>
+                    [TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel, TranscodeVideoEncoder.Software],
+                TranscodeVideoEncoder.Automatic => [TranscodeVideoEncoder.Software],
+                _ => [settings.Encoder]
             };
-            if (preferred != TranscodeVideoEncoder.Software)
+            foreach (var choice in choices)
             {
-                var software = format;
-                format = format with { PixelFormat = VideoTranscodeEncoder.PixelFormat(preferred, tenBit) };
+                format = format with { PixelFormat = VideoTranscodeEncoder.PixelFormat(choice, tenBit) };
                 try
                 {
-                    encoder = OpenEncoder(settings with { Encoder = preferred }, probe.First, deinterlace, fieldOrder, globalHeader);
+                    encoder = OpenEncoder(settings with { Encoder = choice }, probe.First, deinterlace, fieldOrder, globalHeader);
+                    break;
                 }
                 catch (TranscodeException exception) when (settings.Encoder == TranscodeVideoEncoder.Automatic &&
                     exception.Code == TranscodeError.HardwareEncoderFailed)
                 {
-                    format = software;
                 }
             }
-            encoder ??= OpenEncoder(settings with { Encoder = TranscodeVideoEncoder.Software }, probe.First, deinterlace, fieldOrder,
-                globalHeader);
             if (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC)
                 lengthSize = VideoBitstream.ReadParameterSets(
                     new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size), true, []);

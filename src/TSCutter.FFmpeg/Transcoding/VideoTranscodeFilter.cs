@@ -160,6 +160,7 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
     {
         AVPixelFormat.AV_PIX_FMT_YUV420P => "yuv420p",
         AVPixelFormat.AV_PIX_FMT_YUV420P10LE => "yuv420p10le",
+        AVPixelFormat.AV_PIX_FMT_NV12 => "nv12",
         AVPixelFormat.AV_PIX_FMT_P010LE => "p010le",
         _ => throw new ArgumentOutOfRangeException(nameof(format))
     };

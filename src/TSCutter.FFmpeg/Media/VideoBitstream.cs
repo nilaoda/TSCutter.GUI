@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using FFmpeg.AutoGen.Abstractions;
 
 namespace TSCutter.FFmpeg.Media;
 
@@ -86,6 +87,28 @@ internal static class VideoBitstream
     }
 
     public static NalEnumerator EnumerateNals(ReadOnlySpan<byte> data, int lengthSize) => new(data, lengthSize);
+
+    /// <summary>把带起始码的 NAL 单元插到包中画面数据之前；包使用起始码格式，其中没有画面时返回 false。</summary>
+    public static unsafe bool InsertBeforePicture(AVPacket* packet, ReadOnlySpan<byte> nal, bool hevc)
+    {
+        var insertion = -1;
+        var data = new ReadOnlySpan<byte>(packet->data, packet->size);
+        foreach (var range in EnumerateNals(data, 0))
+        {
+            if (hevc ? NalType(data[range], true) > 31 : NalType(data[range], false) is < 1 or > 5)
+                continue;
+            insertion = range.Start.Value - 3;
+            break;
+        }
+        if (insertion < 0)
+            return false;
+        var oldSize = packet->size;
+        FFmpegException.Check(NativeMethods.av_grow_packet(packet, nal.Length));
+        var target = new Span<byte>(packet->data, packet->size);
+        target.Slice(insertion, oldSize - insertion).CopyTo(target[(insertion + nal.Length)..]);
+        nal.CopyTo(target[insertion..]);
+        return true;
+    }
 
     public static List<Range> SplitNals(ReadOnlySpan<byte> data, int lengthSize)
     {

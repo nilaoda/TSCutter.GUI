@@ -147,22 +147,8 @@ internal static unsafe class HevcDynamicHdrMetadata
 
     internal static void Insert(AVPacket* packet, ReadOnlySpan<byte> sei)
     {
-        var data = new ReadOnlySpan<byte>(packet->data, packet->size);
-        var insertion = -1;
-        foreach (var range in VideoBitstream.EnumerateNals(data, 0))
-        {
-            if (VideoBitstream.NalType(data[range], true) > 31)
-                continue;
-            insertion = range.Start.Value - 3;
-            break;
-        }
-        if (insertion < 0)
+        if (!VideoBitstream.InsertBeforePicture(packet, sei, hevc: true))
             throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, "HEVC picture missing");
-        var oldSize = packet->size;
-        FFmpegException.Check(FF.av_grow_packet(packet, sei.Length));
-        var target = new Span<byte>(packet->data, packet->size);
-        target.Slice(insertion, oldSize - insertion).CopyTo(target[(insertion + sei.Length)..]);
-        sei.CopyTo(target[insertion..]);
     }
 
     private ref struct RbspReader(ReadOnlySpan<byte> data)
