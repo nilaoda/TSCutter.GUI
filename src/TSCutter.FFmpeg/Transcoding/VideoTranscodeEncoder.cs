@@ -281,9 +281,6 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         }
         context->max_b_frames = HardwareBFrames;
         context->flags |= AV_CODEC_FLAG_CLOSED_GOP;
-        // 由 H.264 编码器写入隐藏字幕时驱动会偶发出错，HEVC 编码器则不写，都由 ClosedCaptionSei 写入。
-        if (settings.Codec == TranscodeVideoCodec.H264)
-            Set("a53cc", "0");
     }
 
     private void ConfigureAv1(AVFrame* first)
@@ -331,7 +328,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     }
 
     /// <summary>送入第 <paramref name="index"/> 个画面；<paramref name="frame"/> 为空时取出编码器中剩余的包。包的时间以帧间隔计。</summary>
-    public void Send(Frame? frame, long index, TranscodedPacketHandler write)
+    /// <param name="captions">这个画面附带的隐藏字幕。</param>
+    public void Send(Frame? frame, long index, ReadOnlySpan<byte> captions, TranscodedPacketHandler write)
     {
         AVFrame* raw = null;
         if (frame is not null)
@@ -346,9 +344,10 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
                 KeepDolbyVision(frame);
             if (settings.Codec == TranscodeVideoCodec.Hevc && ReadDynamicHdr(raw) is { Length: > 0 } hdr)
                 dynamicHdr[index] = hdr;
-            if (settings.Encoder == TranscodeVideoEncoder.Intel &&
-                ClosedCaptionSei.Create(raw, settings.Codec == TranscodeVideoCodec.Hevc) is { Length: > 0 } captions)
-                closedCaptions[index] = captions;
+            // 字幕由这里写入，不留在画面上：Intel 的 H.264 编码器写字幕时驱动会偶发出错，其他编码器有的不写，有的漏写。
+            FF.av_frame_remove_side_data(raw, AVFrameSideDataType.AV_FRAME_DATA_A53_CC);
+            if (ClosedCaptionMetadata.Create(captions, context->codec_id) is { Length: > 0 } unit)
+                closedCaptions[index] = unit;
         }
         Check(FF.avcodec_send_frame(context, raw));
         AVPacket* packet = output;
@@ -367,8 +366,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
                 if (staticHdr.Length > 0 && (packet->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0)
                     HevcDynamicHdrMetadata.Insert(packet, staticHdr);
-                if (closedCaptions.Remove(packet->pts, out var captions))
-                    VideoBitstream.InsertBeforePicture(packet, captions, settings.Codec == TranscodeVideoCodec.Hevc);
+                if (closedCaptions.Remove(packet->pts, out var unit))
+                    ClosedCaptionMetadata.Insert(packet, unit, context->codec_id);
                 write(packet);
             }
             finally { FF.av_packet_unref(packet); }

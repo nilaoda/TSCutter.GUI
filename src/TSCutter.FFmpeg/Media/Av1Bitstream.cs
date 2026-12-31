@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FFmpeg.AutoGen.Abstractions;
 
 namespace TSCutter.FFmpeg.Media;
 
@@ -53,6 +54,17 @@ internal static class Av1Bitstream
             if (obu.Type == SequenceHeader)
                 return obus.Slice(obu.Start, obu.Length).ToArray();
         return [];
+    }
+
+    /// <summary>
+    /// 把 OBU 插到时间单元中显示的画面之前；没有画面时不改动。显示的画面总是最后一个，元数据放在隐藏的参考画面之前时，
+    /// 解码器会把它归给隐藏的画面。
+    /// </summary>
+    public static unsafe void InsertBeforeShownFrame(AVPacket* packet, ReadOnlySpan<byte> obu)
+    {
+        var offset = Obus(new ReadOnlySpan<byte>(packet->data, packet->size)).FindLast(item => item.Type is FrameHeader or Frame);
+        if (offset.Length > 0)
+            VideoBitstream.Insert(packet, offset.Start, obu);
     }
 
     private readonly record struct Obu(int Type, int Start, int Length, int PayloadStart, int PayloadLength);

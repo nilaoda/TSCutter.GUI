@@ -73,6 +73,10 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_frame_side_data_clone(AVFrameSideData*** sideData, int* count, AVFrameSideData* source, uint flags);
 
+    [LibraryImport("tscutter.avutil", EntryPoint = "av_frame_remove_side_data")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void av_frame_remove_side_data(AVFrame* frame, AVFrameSideDataType type);
+
     [LibraryImport("tscutter.avformat")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_write_frame(AVFormatContext* context, AVPacket* packet);
