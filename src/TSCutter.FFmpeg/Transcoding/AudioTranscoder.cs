@@ -7,10 +7,12 @@ namespace TSCutter.FFmpeg.Transcoding;
 /// <summary>
 /// 音频轨转码。输出声道数固定为来源声明的布局（或下混后的布局），中途改变声道时转换到该布局。
 /// 时间按样本数推进：来源缺失的时段补静音，重叠的部分丢弃，因此输出始终连续并与画面对应。
+/// 来源分为几段时，每段按样本裁剪到起止时间。
 /// </summary>
 internal sealed unsafe class AudioTranscoder : ITrackTranscoder
 {
-    private const int Clock = 90_000;
+    /// <summary>内部时间的刻度：每秒 90000。</summary>
+    public const int Clock = 90_000;
     // 时间戳与样本数的偏差在此范围内时视为取整误差，不调整。
     private const int ToleranceTicks = Clock / 25;
 
@@ -28,6 +30,11 @@ internal sealed unsafe class AudioTranscoder : ITrackTranscoder
     private long delta;
     private long start = FF.AV_NOPTS_VALUE;
     private double samples;
+    // 当前段的起止时间（90 kHz）；没有分段时不限制。
+    private long? rangeStart;
+    private long rangeEnd = long.MaxValue;
+    private bool isFirstRange = true;
+    private bool atRangeStart;
 
     public AudioTranscoder(AVStream* stream, AudioTranscodeSettings settings)
     {
@@ -126,9 +133,36 @@ internal sealed unsafe class AudioTranscoder : ITrackTranscoder
 
     public void Transcode(AVPacket* packet) => Decode(packet);
 
-    public void Complete()
+    /// <summary>当前段在此时间（90 kHz）结束；读到终点之前可能还不知道。</summary>
+    public long RangeEnd { set => rangeEnd = value; }
+
+    /// <summary>
+    /// 来源分为几段时在每段之前调用。之后送入的包，时间已经平移到各段首尾相接的时间轴上；早于 <paramref name="start"/>（90 kHz）的声音
+    /// 只用于解码。
+    /// </summary>
+    public void BeginRange(long start)
+    {
+        if (rangeStart is not null)
+        {
+            FF.avcodec_flush_buffers(decoder);
+            isFirstRange = false;
+        }
+        (rangeStart, rangeEnd, atRangeStart) = (start, long.MaxValue, true);
+    }
+
+    /// <summary>结束一段；<paramref name="end"/> 不为空时把声音补足到这一时间，下一段从这里接上。</summary>
+    public void CompleteRange(long? end)
     {
         Decode(null);
+        if (end is { } time && start != FF.AV_NOPTS_VALUE)
+            FillSilence(time, 0);
+    }
+
+    public void Complete()
+    {
+        // 各段结束时已经取出解码器中的内容。
+        if (rangeStart is null)
+            Decode(null);
         chain!.Finish(Write);
     }
 
@@ -156,25 +190,75 @@ internal sealed unsafe class AudioTranscoder : ITrackTranscoder
             FF.av_channel_layout_default(&raw->ch_layout, channels);
         }
         var time = VideoTranscodeProbe.Time(raw);
-        if (start == FF.AV_NOPTS_VALUE)
-            start = time == FF.AV_NOPTS_VALUE ? 0 : MediaTime.Rescale(time, sourceTimeBase, ClockTimeBase);
-        time = time == FF.AV_NOPTS_VALUE ? Expected : MediaTime.Rescale(time, sourceTimeBase, ClockTimeBase);
-        var expected = Expected;
-        if (time < expected - ToleranceTicks)
-            return;
-        for (var gap = time - expected; gap > ToleranceTicks;)
+        if (rangeStart is { } first)
         {
-            // 分段补静音，长时间没有声音时不一次分配大量内存。
+            // 没有时间的声音接在前一帧之后；段的开头无从判断，不输出。
+            if (time == FF.AV_NOPTS_VALUE)
+            {
+                if (atRangeStart)
+                    return;
+                time = Expected;
+            }
+            else
+                time = MediaTime.Rescale(time, sourceTimeBase, ClockTimeBase);
+            if (Trim(raw, ref time, first, rangeEnd) == 0)
+                return;
+            // 首段的声音晚于画面开始时保持原来的时间，之后各段从接缝起补静音。
+            if (start == FF.AV_NOPTS_VALUE)
+                start = isFirstRange ? time : first;
+            // 段的开头与上一段的结尾对齐，不留误差。
+            if (atRangeStart)
+                FillSilence(time, 0);
+            atRangeStart = false;
+        }
+        else
+        {
+            if (start == FF.AV_NOPTS_VALUE)
+                start = time == FF.AV_NOPTS_VALUE ? 0 : MediaTime.Rescale(time, sourceTimeBase, ClockTimeBase);
+            time = time == FF.AV_NOPTS_VALUE ? Expected : MediaTime.Rescale(time, sourceTimeBase, ClockTimeBase);
+        }
+        if (time < Expected - ToleranceTicks)
+            return;
+        FillSilence(time, ToleranceTicks);
+        chain!.Push(frame, 0, Expected, false, Write);
+        samples += (double)raw->nb_samples * rate / raw->sample_rate;
+    }
+
+    /// <summary>缺少的声音超过 <paramref name="tolerance"/> 时补静音。</summary>
+    private void FillSilence(long time, int tolerance)
+    {
+        while (Expected is var expected && time - expected > tolerance)
+        {
+            // 每次最多一秒，长时间没有声音时不一次分配大量内存。
             var count = (int)Math.Min(rate, (time - expected) * rate / Clock);
             if (count == 0)
-                break;
+                return;
             chain!.Push(null, count, expected, false, Write);
             samples += count;
-            expected = Expected;
-            gap = time - expected;
         }
-        chain!.Push(frame, 0, expected, false, Write);
-        samples += (double)raw->nb_samples * rate / raw->sample_rate;
+    }
+
+    /// <summary>去掉一帧中不在起止时间内的样本，返回剩余的样本数，<paramref name="time"/> 改为剩余部分的开始时间。</summary>
+    private static int Trim(AVFrame* raw, ref long time, long start, long end)
+    {
+        var skipped = (int)Math.Clamp(Samples(start - time), 0, raw->nb_samples);
+        var kept = (int)Math.Clamp(end == long.MaxValue ? raw->nb_samples : Samples(end - time), 0, raw->nb_samples) - skipped;
+        if (kept <= 0)
+            return 0;
+        if (skipped > 0)
+        {
+            var format = (AVSampleFormat)raw->format;
+            var planar = FF.av_sample_fmt_is_planar(format) != 0;
+            var offset = skipped * FF.av_get_bytes_per_sample(format) * (planar ? 1 : raw->ch_layout.nb_channels);
+            // 声道不超过 8 个时 extended_data 就是 data，两者一起改变。
+            for (var plane = 0; plane < (planar ? raw->ch_layout.nb_channels : 1); plane++)
+                raw->extended_data[plane] += offset;
+            time += (long)Math.Round((double)skipped * Clock / raw->sample_rate);
+        }
+        raw->nb_samples = kept;
+        return kept;
+
+        long Samples(long ticks) => (long)Math.Round((double)ticks * raw->sample_rate / Clock);
     }
 
     /// <summary>已送入的内容结束的时间。</summary>

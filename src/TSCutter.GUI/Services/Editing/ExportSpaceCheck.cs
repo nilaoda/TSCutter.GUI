@@ -29,7 +29,11 @@ internal sealed record ExportSizeTask(
     DiscInput? Disc = null,
     AudioRebuildPlan? AudioRebuild = null,
     IReadOnlyList<string>? Sources = null,
-    OverwriteApproval? OverwriteApproval = null);
+    OverwriteApproval? OverwriteApproval = null)
+{
+    /// <summary>重新编码的输出与来源大小无关，直接给出估算的结果，不再按 <see cref="Segments"/> 计算。</summary>
+    public ExportSpaceDemand? Demand { get; init; }
+}
 
 /// <summary>一个输出文件的估算大小与为估算误差预留的余量。</summary>
 internal readonly record struct ExportSpaceDemand(long Bytes, long MarginBytes)
@@ -73,6 +77,8 @@ internal static class ExportSpaceCheck
     /// </summary>
     public static ExportSpaceDemand? Estimate(ExportSizeTask task, Func<string, double?>? sourceDuration = null)
     {
+        if (task.Demand is { } known)
+            return known;
         if (task.Segments.Count == 0)
             return null;
         long? fileLength = null;

@@ -18,5 +18,9 @@ internal static class MediaTime
         return checked((long)(numerator >= 0 ? (numerator + half) / denominator : -((-numerator + half) / denominator)));
     }
 
+    /// <summary>比较两个不同时基的时间，规则同 <see cref="IComparable{T}.CompareTo"/>。</summary>
+    public static int Compare(long left, AVRational leftTimeBase, long right, AVRational rightTimeBase) =>
+        ((Int128)left * leftTimeBase.num * rightTimeBase.den).CompareTo((Int128)right * rightTimeBase.num * leftTimeBase.den);
+
     public static double Seconds(long value, AVRational timeBase) => value * (double)timeBase.num / timeBase.den;
 }

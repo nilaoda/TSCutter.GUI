@@ -29,7 +29,8 @@ public enum TranscodeTune { None, Film, Animation, Grain }
 public enum TranscodeVideoEncoder
 {
     /// <summary>
-    /// 显卡能编码时用显卡，NVIDIA 优先于 Intel，不能用或编码中途失败时改用软件编码。来源的杜比视界能保留时直接用软件编码，因为显卡编码只能去掉它。
+    /// 显卡能编码时用显卡，按 NVIDIA、Intel、Apple 芯片的顺序，不能用或编码中途失败时改用软件编码。
+    /// 来源是带有杜比视界的 AV1 时直接用软件编码，显卡编码只能保留 HEVC 来源的杜比视界。
     /// 实验性的显卡编码（见 <see cref="HardwareEncoderSupport.IsExperimental"/>）不参与自动选择。
     /// </summary>
     Automatic,
@@ -125,6 +126,8 @@ public enum TranscodeError
     EncoderUnavailable,
     /// <summary>来源没有能解码的画面。</summary>
     NoPicture,
+    /// <summary>来源中找不到片段起点的画面。</summary>
+    RangeNotFound,
     /// <summary>HDR 画面不能输出为 H.264。</summary>
     HdrRequiresTenBit,
     /// <summary>杜比视界的基础层没有兼容格式，去掉元数据后颜色错误；其中 Profile 5 可以输出为 HEVC。</summary>

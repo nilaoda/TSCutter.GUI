@@ -15,9 +15,11 @@ using TSCutter.FFmpeg.Transcoding;
 using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Application.SystemProgress;
+using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
+using TSCutter.GUI.ViewModels.Editing;
 
 namespace TSCutter.GUI.ViewModels.Media;
 
@@ -41,6 +43,8 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     private Func<string>? message;
     private int finished;
     private bool isSelecting;
+    // 正在试转时为还没有轮到的任务，正式转码时为空。
+    private Queue<TranscodeTaskItem>? trials;
 
     internal TranscoderWindowViewModel(IDialogService dialogs, TranscodePreferences preferences, Action<TranscodePreferences> savePreferences)
     {
@@ -56,6 +60,11 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         new MediaMuxService().ExportAsync;
     internal Func<CancellationToken, Task<IReadOnlyList<HardwareEncoderSupport>>> DetectAsync { get; init; } =
         token => HardwareEncoderDetector.Shared.DetectAsync(token);
+    internal Func<string, DiskSpaceInfo?>? ProbeSpace { get; init; }
+    internal Action<string> OpenFile { get; init; } = CommonUtil.OpenFile;
+
+    /// <summary>加入主窗口正在编辑的片段。</summary>
+    public IRelayCommand? AddClipCommand { get; init; }
 
     public string WindowTitle => Strings.String_Transcoder_Title;
     public ObservableCollection<TranscodeTaskItem> Tasks { get; } = [];
@@ -63,7 +72,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     public TranscodeSettingsViewModel Settings { get; }
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsIdle), nameof(PauseText))]
-    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(StopCommand), nameof(TogglePauseCommand))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand), nameof(TryCommand), nameof(StopCommand), nameof(TogglePauseCommand))]
     private bool _isRunning;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PauseText))] private bool _isPaused;
     [ObservableProperty] private string _statusText = "";
@@ -76,10 +85,14 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     public bool HasOutputFolder => Settings.Preferences.OutputFolder is not null;
     /// <summary>转码时主窗口状态栏显示的进度。</summary>
     public string ProgressSummary => Tasks.FirstOrDefault(task => task.IsRunning) is { } current
-        ? string.Format(Strings.String_Transcoder_Progress, finished + 1, finished + PendingCount + 1, current.Percent) : "";
+        ? string.Format(trials is null ? Strings.String_Transcoder_Progress : Strings.String_Transcoder_TrialProgress,
+            finished + 1, finished + RemainingCount + 1, current.Percent) : "";
 
-    private int PendingCount => Tasks.Count(task => task.State is TranscodeTaskState.Waiting or TranscodeTaskState.Reading);
+    /// <summary>等待转码的任务数，包括正在读取的。</summary>
+    internal int PendingCount => Tasks.Count(task => task.State is TranscodeTaskState.Waiting or TranscodeTaskState.Reading);
+    private int RemainingCount => trials?.Count ?? PendingCount;
     private bool CanStart => IsIdle && PendingCount > 0;
+    private bool CanTry => IsIdle && SelectedTasks.Any(IsReady);
     private bool CanRemove => SelectedTasks.Any(task => !task.IsRunning);
     private bool CanMoveUp => SelectedTasks.Count == 1 && Tasks.IndexOf(SelectedTasks[0]) > 0;
     private bool CanMoveDown => SelectedTasks.Count == 1 && Tasks.IndexOf(SelectedTasks[0]) is >= 0 and var index && index < Tasks.Count - 1;
@@ -114,36 +127,59 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     /// <summary>每个文件加入一个任务，使用上次的设置，并选中这一批；返回时来源都已读取。</summary>
     public async Task AddPathsAsync(IEnumerable<string> paths)
     {
-        var files = paths.Select(Path.GetFullPath).Take(MaximumTasks + 1).ToArray();
-        var added = files.Take(MaximumTasks - Tasks.Count)
-            .Select(path => new TranscodeTaskItem(path, Settings.Preferences.LastSettings, supports)).ToArray();
-        SetMessage(added.Length < files.Length ? static () => string.Format(Strings.String_Transcoder_TooManyTasks, MaximumTasks) : null);
+        var added = AddTasks(paths.Select(Path.GetFullPath).Take(MaximumTasks + 1)
+            .Select(path => new TranscodeTaskItem(path, Settings.Preferences.LastSettings, supports)).ToArray());
         if (added.Length == 0)
             return;
         DialogFolderMemory.Shared.RememberImport(added[0].SourcePath);
+        await Task.WhenAll(added.Select(task => ReadAsync(task)));
+    }
+
+    /// <summary>主窗口的片段各加入一个任务，在后台读取来源；返回加入的数量，超过上限的不加入。</summary>
+    public int AddClips(string sourcePath, IReadOnlyList<TranscodeClip> clips)
+    {
+        var added = AddTasks(clips.Select(clip => new TranscodeTaskItem(Path.GetFullPath(sourcePath), Settings.Preferences.LastSettings, supports, clip)).ToArray());
+        if (added.Length > 0)
+            _ = ReadAsync(added);
+        return added.Length;
+    }
+
+    // 超过上限的不加入；返回实际加入的任务。
+    private TranscodeTaskItem[] AddTasks(TranscodeTaskItem[] tasks)
+    {
+        var added = tasks.Take(MaximumTasks - Tasks.Count).ToArray();
+        SetMessage(added.Length < tasks.Length ? static () => string.Format(Strings.String_Transcoder_TooManyTasks, MaximumTasks) : null);
+        if (added.Length == 0)
+            return added;
         foreach (var task in added)
         {
             task.PropertyChanged += OnTaskChanged;
             Tasks.Add(task);
         }
         SelectOnly(added);
-        await Task.WhenAll(added.Select(ReadAsync));
+        return added;
     }
 
-    private async Task ReadAsync(TranscodeTaskItem task)
+    /// <param name="tasks">来自同一个文件的任务，只读取一次。</param>
+    private async Task ReadAsync(params TranscodeTaskItem[] tasks)
     {
-        task.Read();
+        foreach (var task in tasks)
+            task.Read();
         await reading.WaitAsync();
         try
         {
-            var source = await ProbeAsync(task.SourcePath, CancellationToken.None);
-            if (TranscodePlan.MainVideo(source) is null)
-                throw new TranscodeProblemException(TranscodeProblem.None, Strings.String_Transcoder_Problem_NoVideo);
-            task.SetSource(source);
+            var source = await ProbeAsync(tasks[0].SourcePath, CancellationToken.None);
+            foreach (var task in tasks)
+            {
+                if (TranscodePlan.MainVideo(source, task.Clip) is null)
+                    throw new TranscodeProblemException(TranscodeProblem.None, Strings.String_Transcoder_Problem_NoVideo);
+                task.SetSource(source);
+            }
         }
         catch (Exception exception)
         {
-            task.Fail(exception);
+            foreach (var task in tasks)
+                task.Fail(exception);
         }
         finally { reading.Release(); }
     }
@@ -176,6 +212,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         foreach (var task in removed)
         {
             task.PropertyChanged -= OnTaskChanged;
+            task.DiscardTrial();
             SelectedTasks.Remove(task);
             Tasks.Remove(task);
         }
@@ -233,9 +270,10 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         }
         if (!task.IsFailed)
             return;
+        var isTrial = task.IsTrialFailure;
         await ReadAsync(task);
         if (task.State == TranscodeTaskState.Waiting && StartCommand.CanExecute(null))
-            await StartAsync();
+            await (isTrial ? TryAsync([task]) : StartAsync());
     }
 
     [RelayCommand]
@@ -243,10 +281,11 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     {
         if (task is not { CanRetryWithSoftware: true } || !Tasks.Contains(task))
             return;
+        var isTrial = task.IsTrialFailure;
         task.Settings = task.Settings.WithEncoder(task.Settings.VideoCodec, TranscodeVideoEncoder.Software);
         Settings.Refresh();
         if (StartCommand.CanExecute(null))
-            await StartAsync();
+            await (isTrial ? TryAsync([task]) : StartAsync());
     }
 
     [RelayCommand]
@@ -260,8 +299,71 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task StartAsync()
     {
-        if (!CanStart)
+        if (CanStart && await ConfirmSpaceAsync() && CanStart)
+            await RunAsync();
+    }
+
+    /// <summary>把选中的任务各转码中间的 10 秒，用来看画质，并估算完整输出的大小和用时。</summary>
+    [RelayCommand(CanExecute = nameof(CanTry))]
+    private Task TryAsync() => CanTry ? TryAsync(Tasks.Where(SelectedTasks.Contains)) : Task.CompletedTask;
+
+    private async Task TryAsync(IEnumerable<TranscodeTaskItem> tasks)
+    {
+        trials = new Queue<TranscodeTaskItem>(tasks.Where(IsReady));
+        try
+        {
+            await RunAsync();
+        }
+        finally { trials = null; }
+    }
+
+    private static bool IsReady(TranscodeTaskItem task) =>
+        task is { State: TranscodeTaskState.Waiting, Problem: TranscodeProblem.None, HasSelectedVideo: true };
+
+    [RelayCommand]
+    private void OpenTrial(TranscodeTaskItem? task)
+    {
+        if (task is not { CanOpenTrial: true, Trial: { } trial })
             return;
+        try
+        {
+            OpenFile(trial.Path);
+        }
+        catch (Exception exception)
+        {
+            SetMessage(() => exception.Message);
+        }
+    }
+
+    /// <summary>能估算大小的任务合计超过目标磁盘的剩余空间时，由用户决定是否继续。</summary>
+    private async Task<bool> ConfirmSpaceAsync()
+    {
+        var tasks = Tasks.Where(IsReady).Where(task => task.SpaceDemand is not null && Directory.Exists(OutputDirectory(task)))
+            .Select(task => new ExportSizeTask(CreateOutputPath(task), task.SourcePath, [], ExportSizeAccuracy.Approximate) { Demand = task.SpaceDemand })
+            .ToArray();
+        return tasks.Length == 0 || await ExportSpaceWarningViewModel.ConfirmAsync(dialogs, this, tasks, null, () => CanStart, ProbeSpace);
+    }
+
+    private string OutputDirectory(TranscodeTaskItem task) =>
+        Settings.Preferences.OutputFolder ?? MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(task.SourcePath)!;
+
+    // 避开已有的文件和来源。
+    private string CreateOutputPath(TranscodeTaskItem task) => ClipOutputNaming.UniquePath(OutputDirectory(task),
+        task.OutputName + "." + task.Settings.Container, new HashSet<string>(MediaFileUtil.PathComparer) { task.SourcePath });
+
+    private TranscodeTaskItem? NextTask()
+    {
+        if (trials is null)
+            return Tasks.FirstOrDefault(task => task.State is TranscodeTaskState.Waiting or TranscodeTaskState.Reading);
+        // 等候期间可能已经移除，或改成了不能转码的设置。
+        while (trials.TryDequeue(out var task))
+            if (Tasks.Contains(task) && IsReady(task))
+                return task;
+        return null;
+    }
+
+    private async Task RunAsync()
+    {
         using var operation = new CancellationTokenSource();
         using var progress = SystemProgressService.Begin(this);
         (cancellation, systemProgress, finished) = (operation, progress, 0);
@@ -270,8 +372,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         IsRunning = true;
         try
         {
-            while (!operation.IsCancellationRequested &&
-                   Tasks.FirstOrDefault(task => task.State is TranscodeTaskState.Waiting or TranscodeTaskState.Reading) is { } task)
+            while (!operation.IsCancellationRequested && NextTask() is { } task)
             {
                 if (task.State == TranscodeTaskState.Reading)
                 {
@@ -294,15 +395,15 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         }
         finally
         {
-            var (completed, failures, stopped) = (finished - failed, failed, operation.IsCancellationRequested);
+            var (completed, failures, stopped, isTrial) = (finished - failed, failed, operation.IsCancellationRequested, trials is not null);
             if (failed > 0 && !stopped)
                 progress.Fail();
             pauseGate.Resume();
             (cancellation, systemProgress) = (null, null);
             IsPaused = false;
             IsRunning = false;
-            SetMessage(stopped ? static () => Strings.String_Transcoder_Stopped
-                : failures == 0 ? () => string.Format(Strings.String_Transcoder_Finished, completed)
+            SetMessage(stopped ? () => isTrial ? Strings.String_Transcoder_TrialStopped : Strings.String_Transcoder_Stopped
+                : failures == 0 ? () => string.Format(isTrial ? Strings.String_Transcoder_TrialFinished : Strings.String_Transcoder_Finished, completed)
                 : () => string.Format(Strings.String_Transcoder_FinishedWithFailures, completed, failures));
         }
     }
@@ -337,27 +438,38 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
             return;
         }
         var source = task.Source!;
+        var isTrial = trials is not null;
+        TimeSpan? setup = null;
+        var duration = isTrial && task.Duration > 0 ? Math.Min(TranscodeTrial.Seconds, task.Duration) : task.Duration;
+        if (isTrial)
+            task.DiscardTrial();
         task.Start();
         taskTime.Restart();
         if (IsPaused)
             SetTaskPaused(task, true);
         try
         {
-            var directory = Settings.Preferences.OutputFolder ?? MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(source.Path)!;
-            if (!Directory.Exists(directory))
+            if (!isTrial && OutputDirectory(task) is var directory && !Directory.Exists(directory))
                 throw new DirectoryNotFoundException(string.Format(Strings.String_Transcoder_Error_OutputFolder, directory));
-            var output = ClipOutputNaming.UniquePath(directory, Path.GetFileNameWithoutExtension(source.Path) + "." + task.Settings.Container,
-                new HashSet<string>(MediaFileUtil.PathComparer) { source.Path });
+            var output = isTrial ? TranscodeTrial.CreatePath(task.OutputName, task.Settings.Container) : CreateOutputPath(task);
             var request = TranscodePlan.CreateRequest(source, task.Tracks.Where(track => track.IsSelected).Select(track => track.Stream.Index),
-                task.Settings, output);
+                task.Settings, output, task.Clip);
+            if (isTrial)
+                request = CreateTrialRequest(request);
             var progress = new Progress<MediaMuxProgress>(value =>
             {
                 // 进度在界面线程排队，任务结束后才到达的不再处理。
-                if (task.IsRunning && !token.IsCancellationRequested)
-                    ReportProgress(task, value);
+                if (!task.IsRunning || token.IsCancellationRequested)
+                    return;
+                setup ??= taskTime.Elapsed;
+                ReportProgress(task, value, duration);
             });
             var result = await ExportAsync(request, new PausableProgress(progress, pauseGate, token), token);
-            task.Complete(output, new FileInfo(output).Length, taskTime.Elapsed, result.HardwareEncoderFailure);
+            var size = new FileInfo(output).Length;
+            if (isTrial)
+                task.CompleteTrial(output, size, taskTime.Elapsed, setup ?? TimeSpan.Zero, result.EncodedSeconds, result.HardwareEncoderFailure);
+            else
+                task.Complete(output, size, taskTime.Elapsed, result.HardwareEncoderFailure);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -365,15 +477,25 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         }
         catch (Exception exception)
         {
-            task.Fail(exception);
+            task.Fail(exception, isTrial);
         }
         finally { taskTime.Stop(); }
     }
 
-    private void ReportProgress(TranscodeTaskItem task, MediaMuxProgress value)
+    // 试转一次只取一条视频轨。
+    private static MediaMuxRequest CreateTrialRequest(MediaMuxRequest request)
     {
-        task.ReportProgress(value.Percent, value.IsFirstPass, taskTime.Elapsed);
-        systemProgress?.ReportPercent((finished * 100 + task.Percent) / (finished + PendingCount + 1));
+        var video = request.Tracks.First(track => track.Stream.Video is not null);
+        return request with
+        {
+            Tracks = request.Tracks.Where(track => track.Stream.Video is null || track == video).ToArray(), SampleSeconds = TranscodeTrial.Seconds
+        };
+    }
+
+    private void ReportProgress(TranscodeTaskItem task, MediaMuxProgress value, double duration)
+    {
+        task.ReportProgress(value.Percent, value.IsFirstPass, taskTime.Elapsed, duration);
+        systemProgress?.ReportPercent((finished * 100 + task.Percent) / (finished + RemainingCount + 1));
         OnPropertyChanged(nameof(ProgressSummary));
     }
 
@@ -425,6 +547,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(ProgressSummary));
         StartCommand.NotifyCanExecuteChanged();
+        TryCommand.NotifyCanExecuteChanged();
         ClearCompletedCommand.NotifyCanExecuteChanged();
     }
 
@@ -434,6 +557,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
             return;
         Settings.SetTasks(Tasks.Where(SelectedTasks.ToHashSet().Contains).ToArray());
         RemoveCommand.NotifyCanExecuteChanged();
+        TryCommand.NotifyCanExecuteChanged();
         MoveUpCommand.NotifyCanExecuteChanged();
         MoveDownCommand.NotifyCanExecuteChanged();
     }

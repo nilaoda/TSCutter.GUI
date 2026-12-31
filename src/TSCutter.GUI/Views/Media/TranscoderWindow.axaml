@@ -53,7 +53,13 @@
     </Window.Styles>
     <Grid Margin="12" RowDefinitions="Auto,*,Auto" RowSpacing="8">
         <WrapPanel Orientation="Horizontal">
-            <Button Content="{DynamicResource String.MediaMux.AddFiles}" Command="{Binding AddFilesCommand}" Margin="0,0,16,4" />
+            <Button Content="{DynamicResource String.MediaMux.AddFiles}" Command="{Binding AddFilesCommand}" Margin="0,0,6,4" />
+            <Button Content="{DynamicResource String.Transcoder.AddClip}" Command="{Binding AddClipCommand}" Margin="0,0,16,4"
+                    ToolTip.ShowOnDisabled="True">
+                <ToolTip.Tip>
+                    <TextBlock Text="{DynamicResource String.Transcoder.AddClipTip}" TextWrapping="Wrap" MaxWidth="320" />
+                </ToolTip.Tip>
+            </Button>
             <Button Content="{DynamicResource String.Transcoder.Remove}" Command="{Binding RemoveCommand}" Margin="0,0,6,4" />
             <Button Content="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" Margin="0,0,6,4" />
             <Button Content="{DynamicResource String.MediaMux.MoveDown}" Command="{Binding MoveDownCommand}" Margin="0,0,16,4" />
@@ -76,6 +82,10 @@
                                            Classes.error="{Binding IsFailed}" />
                                 <ProgressBar Value="{Binding Percent}" Minimum="0" Maximum="100" Height="8" MinHeight="0" Margin="0,2"
                                              ShowProgressText="False" IsVisible="{Binding IsRunning}" />
+                                <WrapPanel IsVisible="{Binding CanOpenTrial}" Margin="0,2">
+                                    <Button Content="{DynamicResource String.Transcoder.OpenTrial}" CommandParameter="{Binding}"
+                                            Command="{Binding $parent[ListBox].((vm:TranscoderWindowViewModel)DataContext).OpenTrialCommand}" />
+                                </WrapPanel>
                                 <WrapPanel IsVisible="{Binding IsCompleted}" ItemSpacing="6" LineSpacing="4" Margin="0,2">
                                     <Button Content="{DynamicResource String.Transcoder.Reveal}" CommandParameter="{Binding}"
                                             Command="{Binding $parent[ListBox].((vm:TranscoderWindowViewModel)DataContext).RevealCommand}" />
@@ -272,9 +282,22 @@
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <TextBlock Text="{Binding StatusText}" VerticalAlignment="Center" TextWrapping="Wrap" />
                     <StackPanel Grid.Column="1" Classes="dialog-actions">
-                        <Button x:Name="StartButton" Classes="dialog-action" Content="{DynamicResource String.Transcoder.Start}" Command="{Binding StartCommand}" IsVisible="{Binding IsIdle}" />
-                        <Button Classes="dialog-action" Content="{Binding PauseText}" Command="{Binding TogglePauseCommand}" IsVisible="{Binding IsRunning}" />
-                        <Button Classes="dialog-action" Content="{DynamicResource String.Transcoder.Stop}" Command="{Binding StopCommand}" IsVisible="{Binding IsRunning}" />
+                        <!-- 两组按钮不会同时显示，占用同一位置。 -->
+                        <Panel>
+                            <StackPanel Classes="dialog-actions" IsVisible="{Binding IsIdle}">
+                                <Button Classes="dialog-action" Content="{DynamicResource String.Transcoder.Try}" Command="{Binding TryCommand}"
+                                        ToolTip.ShowOnDisabled="True">
+                                    <ToolTip.Tip>
+                                        <TextBlock Text="{DynamicResource String.Transcoder.TryTip}" TextWrapping="Wrap" MaxWidth="320" />
+                                    </ToolTip.Tip>
+                                </Button>
+                                <Button x:Name="StartButton" Classes="dialog-action" Content="{DynamicResource String.Transcoder.Start}" Command="{Binding StartCommand}" />
+                            </StackPanel>
+                            <StackPanel Classes="dialog-actions" IsVisible="{Binding IsRunning}">
+                                <Button Classes="dialog-action" Content="{Binding PauseText}" Command="{Binding TogglePauseCommand}" />
+                                <Button Classes="dialog-action" Content="{DynamicResource String.Transcoder.Stop}" Command="{Binding StopCommand}" />
+                            </StackPanel>
+                        </Panel>
                         <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}"
                                 Command="{x:Static themes:WindowCommands.Close}" CommandParameter="{Binding $parent[Window]}" />
                     </StackPanel>

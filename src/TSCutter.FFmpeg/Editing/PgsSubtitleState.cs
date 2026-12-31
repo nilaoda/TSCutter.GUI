@@ -3,6 +3,10 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Media;
+using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Editing;
 
@@ -199,4 +203,82 @@ internal sealed class PgsSubtitleState
     }
 
     private static RemuxExportException Invalid() => new(RemuxExportError.UnsupportedTrack, "PGS display set");
+
+    /// <summary>
+    /// 各 PGS 轨在 <paramref name="startPts"/>（视频轨的 PTS）的显示状态：从起点前 <see cref="SubtitleReadDefaults.LookbackSeconds"/> 秒读到起点，
+    /// 重建当时显示的完整显示集合（不解码图形）。回看范围内没有完整状态（没有找到这段字幕的起点）时，
+    /// 视为起点处没有字幕，不补写；之后的显示集合照常复制。<paramref name="keepsDamage"/> 时遇到损坏的显示集合不报错，
+    /// 从其后下一个完整状态重新开始。读取后 <paramref name="input"/> 的位置改变，需要重新定位。
+    /// </summary>
+    public static unsafe Dictionary<int, (PgsSubtitleState State, byte[] Start)> ReadStarts(FormatContext input, int videoIndex,
+        IEnumerable<int> streams, long startPts, bool keepsDamage, CancellationToken token)
+    {
+        AVFormatContext* raw = input;
+        var video = raw->streams[videoIndex];
+        var indices = streams.Where(index => raw->streams[index]->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HDMV_PGS_SUBTITLE)
+            .ToArray();
+        var result = new Dictionary<int, (PgsSubtitleState, byte[])>();
+        if (indices.Length == 0)
+            return result;
+        var states = indices.ToDictionary(index => index, _ => new PgsSubtitleState());
+        var origin = video->start_time == FF.AV_NOPTS_VALUE ? 0 : video->start_time;
+        var from = startPts - Ticks(SubtitleReadDefaults.LookbackSeconds, video->time_base);
+        var fromBeginning = from <= origin;
+        var discards = new AVDiscard[raw->nb_streams];
+        for (var i = 0; i < raw->nb_streams; i++)
+        {
+            discards[i] = raw->streams[i]->discard;
+            if (i != video->index && !states.ContainsKey(i))
+                raw->streams[i]->discard = AVDiscard.AVDISCARD_ALL;
+        }
+        try
+        {
+            input.SeekFrame(Math.Max(origin, from), video->index);
+            var remaining = indices.ToHashSet();
+            var stop = startPts + Ticks(2, video->time_base);
+            foreach (var packet in input.ReadPackets())
+            {
+                token.ThrowIfCancellationRequested();
+                AVPacket* data = packet;
+                if (data->pts == FF.AV_NOPTS_VALUE)
+                    continue;
+                if (data->stream_index == video->index)
+                {
+                    // 起点之后一段时间都没有字幕包：其余轨道的状态已经完整读到。
+                    if (data->pts > stop)
+                        break;
+                    continue;
+                }
+                if (!remaining.Contains(data->stream_index))
+                    continue;
+                // 显示集合按 PCS 的显示时间取舍（光盘按段分包，PCS 之后的段时间更早），与复制时一致：
+                // 起点之后开始的集合不计入起点状态，起点之前开始的集合即使后面的段较晚也读入。
+                if (MediaTime.Compare(data->pts, raw->streams[data->stream_index]->time_base, startPts, video->time_base) >= 0 &&
+                    RemuxExportService.StartsPgsDisplaySet(new ReadOnlySpan<byte>(data->data, data->size)))
+                {
+                    remaining.Remove(data->stream_index);
+                    if (remaining.Count == 0)
+                        break;
+                    continue;
+                }
+                try { states[data->stream_index].Read(new ReadOnlySpan<byte>(data->data, data->size)); }
+                catch (RemuxExportException) when (keepsDamage) { states[data->stream_index] = new PgsSubtitleState(); }
+            }
+        }
+        finally
+        {
+            for (var i = 0; i < discards.Length; i++)
+                raw->streams[i]->discard = discards[i];
+        }
+        foreach (var (index, state) in states)
+        {
+            byte[]? epoch = null;
+            try { epoch = state.CreateEpoch(fromBeginning && !keepsDamage); }
+            catch (RemuxExportException) when (keepsDamage) { }
+            result[index] = (state, epoch ?? []);
+        }
+        return result;
+    }
+
+    private static long Ticks(double seconds, AVRational timeBase) => (long)Math.Ceiling(seconds * timeBase.den / timeBase.num);
 }

@@ -79,6 +79,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         ClipExport = new ClipExportViewModel(this, dialogService, configService, ExportSettings, ClipTasks,
             ExportPreparation, ExportResults, ApplyJoinerEditCommand);
         ExportQueue = new ExportQueueViewModel(this, dialogService, ExportSettings, ClipTasks);
+        ClipTranscode = new ClipTranscodeViewModel(this, ExportSettings, ClipTasks, AddClipsToTranscoder);
         RecentItems = new RecentItemsViewModel(this, configService);
         Project = new ProjectViewModel(this, dialogService, configService, RecentItems);
         // 配置监听覆盖整个窗口生命周期，关闭或重新打开视频时仍需保持同步。
@@ -122,6 +123,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             OnPropertyChanged(nameof(ClipRanges));
             ClipExport.RefreshText();
             ExportQueue.Refresh();
+            ClipTranscode.Refresh();
             ResultPreview.RefreshAvailability();
         };
         // 沿用上次的删除模式选择；打开工程时再按工程记录的模式恢复。
@@ -142,6 +144,9 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         foreach (var clip in Clips)
             clip.RefreshLocalizedText();
         ExportQueue.RefreshLocalizedText();
+        ClipTranscode.RefreshLocalizedText();
+        OnPropertyChanged(nameof(OpenTranscoderText));
+        OnPropertyChanged(nameof(TranscoderStatusText));
         DurationNotice.RefreshLocalizedText();
 
         OnPropertyChanged(nameof(ZoomFactorStr));
@@ -268,6 +273,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
             clip.IsActive = ReferenceEquals(clip, value);
         ClipExport.RefreshCurrentClip();
         ExportQueue.Refresh();
+        ClipTranscode.Refresh();
         OnPropertyChanged(nameof(SelectedClipEstimatedSizeStr));
     }
 
@@ -356,6 +362,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     {
         ClipExport.Refresh();
         ExportQueue.Refresh();
+        ClipTranscode.Refresh();
         SelectAllClipsCommand.NotifyCanExecuteChanged();
         SelectNoClipsCommand.NotifyCanExecuteChanged();
         ResultPreview.RefreshAvailability();

@@ -16,6 +16,7 @@ The Export menu gathers exporting the checked clips, the export queue, Video Joi
   - **Checked Clips, One File Each**: adds one item per clip. Files go to the same folder as exporting one file per clip and are named with your filename template. A number is added when a file or a queued item already has that name, so you are not asked for each one.
   - **Checked Clips, Merged into One File**: adds these clips as one item and asks where to save it. Parts that overlap or follow each other directly are written once, and the file is the same as with **Merge Checked Clips**.
 - **Video Joiner**: joins different videos into one file. Choose **Add to Video Joiner**, then **Open Video Joiner** to arrange the order and export. The window is also available from **Tools → Merge and Mux**.
+- **Transcoder**: re-encodes to another format or a smaller size. Choose how to add clips under **Add to Transcoder**, then **Open Transcoder** to adjust the settings and start. See [Transcoder](#transcoder).
 
 Each item keeps the cut points and export settings it was added with, so opening another video or changing settings later does not affect it. A project with merged items needs a version that supports them (project version 10); other projects are unaffected.
 
@@ -199,7 +200,7 @@ Ranges to remove are shown in red on the timeline, the frame strip and the clip 
 
 In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start. For MKV, MP4 and similar sources and for discs, later video, audio and subtitles then move up so that no gap is left. Smart cut mode removes exact frames.
 
-Clips cannot be saved, exported separately or exported by name in remove mode. **Add to Export Queue** can only add the video that remains after removing the checked ranges, as one item. The mode is saved with projects (project version 6, which older versions cannot open).
+Clips cannot be saved, exported separately or exported by name in remove mode. **Add to Export Queue** and **Add to Transcoder** can only add the video that remains after removing the checked ranges, as one item. The mode is saved with projects (project version 6, which older versions cannot open).
 
 ## Smart cut mode
 
@@ -350,6 +351,10 @@ Failed or cancelled operations retain an existing destination and remove the tem
 
 **Tools → Transcoder** re-encodes videos to H.264, HEVC or AV1 and writes MP4, MKV or TS (AV1 cannot be stored in TS). Drop or add files; each one becomes a task, and tasks run one at a time. While it runs you can still add, remove, reorder and edit waiting tasks. Every task has its own settings, and new tasks start with the settings you used last. Select several tasks to edit them together: options that differ show "Multiple values" and stay as they are unless you change them. Settings can be saved as presets.
 
+You can also transcode just the parts you cut from the video open in the main window. Under **Export → Add to Transcoder**, choose the current clip, the checked clips as one file each, or the checked clips merged into one file. In remove mode, the video that remains after removing the checked ranges is added. **Add Current Clip** in the transcoder does the same as the first choice. Clips start and end on the exact frame, whichever cut mode the main window uses. Tracks, audio languages and audio delay are taken from the settings at that moment, and later changes in the main window do not affect tasks already added. Dolby E decoding and channel merging are not applied when transcoding. Disc titles have to be exported to a file first. Projects do not store transcoding tasks.
+
+Before you start, **Try 10 Seconds** transcodes 10 seconds from the middle of the selected tasks so you can check the quality in a player. The task then shows an estimated size and time. Some parts of a video are more complex than others, so the actual size will differ. After changing settings, run the trial again. If a task uses an average bitrate or has been tried, and its estimated size exceeds the free space, you are asked before transcoding starts.
+
 - **Encoder**: "Automatic" prefers an NVIDIA or Intel GPU, or Apple silicon on a Mac, and shows its choice in brackets. On a Mac with Apple silicon it uses software encoding when an exact quality value is set. If the GPU fails midway, the file starts over with software encoding. You can also pick a GPU or software encoding yourself. Encoders marked "experimental" (AMD GPUs and AV1 on Intel GPUs) have not been verified on real hardware, and "Automatic" never picks them.
 - **Rate control**: Five quality levels by default, or set an exact quality value (CRF) or an average bitrate. Lower quality values mean better quality, except on Apple silicon, where higher is better. With an average bitrate, the size of the video is estimated from its length.
 - **2-pass**: Works with an average bitrate. Software encoding analyzes the whole video first and then gives complex parts more bits, which hits the bitrate more closely but takes longer. NVIDIA GPUs cannot analyze the whole video and encode each picture twice instead. Intel and AMD GPUs and Apple silicon do not have this option.
@@ -362,7 +367,7 @@ Failed or cancelled operations retain an existing destination and remove the tem
 - **Tracks**: The first video and the audio and subtitles of the same program are included by default. Audio is copied, or converted to AAC when the output format cannot hold it. When converting audio you can choose the codec, bitrate and channels. Subtitles that do not fit are left out, with a note next to the track.
 - **HDR**: Written as 10-bit HEVC or AV1; H.264 is not available. HEVC keeps single-layer Dolby Vision with both software and GPU encoding, and Dolby Vision Profile 5 can only be written as HEVC.
 
-Files are saved next to the source unless you choose a folder. Existing files are never replaced; a number is added instead. Stopping deletes the unfinished file and puts the current task back in the queue. The list is kept after you close the window, until you exit the app. In the web UI, transcoding uses the server's GPU and folders.
+Files are saved next to the source unless you choose a folder. Existing files are never replaced; a number is added instead. Stopping deletes the unfinished file and puts the current task back in the queue. The list is kept after you close the window, until you exit the app. In the web UI, transcoding uses the server's GPU and folders, and trials only show the estimated size and time.
 
 ## DVD and Blu-ray
 

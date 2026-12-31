@@ -77,6 +77,13 @@ internal sealed unsafe class DvbSubtitleState
             page.Visible &= page.Expires > time;
     }
 
+    /// <summary>之后的时间改用另一条时间轴，它比原来的时间大 <paramref name="seconds"/>。</summary>
+    public void Shift(double seconds)
+    {
+        foreach (var page in pages.Values)
+            page.Expires += seconds;
+    }
+
     /// <summary>
     /// 写在片段起点的显示集合：在 <paramref name="time"/> 仍在显示的字幕，页面超时只保留余下的时间；此时没有字幕的页面，
     /// 清除 <paramref name="previous"/>（上一片段结束时的状态）留下的画面。都不需要时为空。

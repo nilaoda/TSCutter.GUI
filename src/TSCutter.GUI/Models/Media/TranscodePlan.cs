@@ -12,7 +12,7 @@ public enum TranscodeProblem
     None,
     /// <summary>HDR 需要 10 位，H.264 只输出 8 位。</summary>
     HdrWithH264,
-    /// <summary>杜比视界 5 只有软件 HEVC 编码能保留，去掉它颜色会错。</summary>
+    /// <summary>杜比视界 5 只有输出为 HEVC 时能保留，去掉它颜色会错。</summary>
     DolbyVisionNeedsHevc,
     /// <summary>指定的显卡不能编码这种格式。</summary>
     EncoderUnavailable,
@@ -47,7 +47,9 @@ internal static class TranscodePlan
         return video is null || video.Programs.Count == 0 || stream.Programs.Count == 0 || stream.Programs.Intersect(video.Programs).Any();
     }
 
-    public static MediaMuxStream? MainVideo(MediaMuxSource source) =>
+    /// <summary>要转码的视频轨；片段以加入时预览的一条为准。</summary>
+    public static MediaMuxStream? MainVideo(MediaMuxSource source, TranscodeClip? clip = null) => clip is not null
+        ? source.Streams.FirstOrDefault(stream => stream.Index == clip.VideoIndex && stream.Video is not null) :
         source.Streams.FirstOrDefault(stream => stream.Video is { Width: > 0, Height: > 0 }) ??
         source.Streams.FirstOrDefault(stream => stream.Video is not null);
 
@@ -129,13 +131,20 @@ internal static class TranscodePlan
     }
 
     /// <param name="selected">选中的轨道索引；输出格式放不下的会跳过。</param>
-    public static MediaMuxRequest CreateRequest(MediaMuxSource source, IEnumerable<int> selected, TranscodeTaskSettings settings, string outputPath)
+    /// <param name="clip">只转码来源中的片段；为空时转码整个文件。</param>
+    public static MediaMuxRequest CreateRequest(MediaMuxSource source, IEnumerable<int> selected, TranscodeTaskSettings settings, string outputPath,
+        TranscodeClip? clip = null)
     {
         var indices = selected.ToHashSet();
         var kept = source.Streams.Where(stream => indices.Contains(stream.Index) && Plan(stream, settings).Action != TranscodeTrackAction.Exclude);
         var tracks = MediaMuxDefaults.Select(source, kept.Select(stream => stream.Index).ToArray())
             .Select(track => track.Stream.Video is not null
-                ? track with { Transcode = settings.ToVideoSettings() } : track with { Transcode = Plan(track.Stream, settings).Audio });
-        return new MediaMuxRequest(outputPath, settings.Container, tracks.ToArray());
+                ? track with { Transcode = settings.ToVideoSettings() } : track with
+                {
+                    Transcode = Plan(track.Stream, settings).Audio,
+                    Language = clip?.Language(track.Stream) ?? track.Language,
+                    OffsetMilliseconds = track.Stream.Type == AVMediaType.AVMEDIA_TYPE_AUDIO ? clip?.AudioDelayMs ?? 0 : 0
+                });
+        return new MediaMuxRequest(outputPath, settings.Container, tracks.ToArray()) { Ranges = clip?.CreateRanges() ?? [] };
     }
 }

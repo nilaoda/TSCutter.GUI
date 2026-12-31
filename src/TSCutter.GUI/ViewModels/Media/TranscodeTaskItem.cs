@@ -9,8 +9,10 @@ using FFmpeg.AutoGen.Abstractions;
 using TSCutter.FFmpeg.Transcoding;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Media;
+using TSCutter.GUI.Services.Editing;
 using TSCutter.GUI.Utils;
 using TSCutter.GUI.Utils.Application;
+using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.ViewModels.Media;
 
@@ -21,9 +23,13 @@ public sealed partial class TranscodeTrackItem : ObservableObject
 {
     private static LocalizationManager Strings => LocalizationManager.Instance;
 
-    internal TranscodeTrackItem(MediaMuxStream stream, bool isSelected)
+    private readonly string? chosenLanguage;
+
+    /// <param name="language">在主窗口另外指定的语言；为空时使用来源的语言。</param>
+    internal TranscodeTrackItem(MediaMuxStream stream, string? language, bool isSelected)
     {
         Stream = stream;
+        chosenLanguage = language;
         _isSelected = isSelected;
     }
 
@@ -49,7 +55,7 @@ public sealed partial class TranscodeTrackItem : ObservableObject
         var parts = new List<string> { kind, Stream.Codec.ToUpperInvariant() };
         if (Stream.Parameters.Length > 0)
             parts.Add(Stream.Parameters);
-        if (MediaMuxDefaults.NormalizeLanguage(Stream.Language) is { Length: > 0 } and not "und" and var language)
+        if (MediaMuxDefaults.NormalizeLanguage(chosenLanguage ?? Stream.Language) is { Length: > 0 } and not "und" and var language)
             parts.Add(TrackLanguageText.Name(language));
         if (Stream.Title.Trim() is { Length: > 0 } title)
             parts.Add(title);
@@ -88,22 +94,29 @@ public sealed partial class TranscodeTaskItem : ObservableObject
     // 两遍编码时正在做第几遍，只编码一遍时为 0。
     private int pass;
 
-    internal TranscodeTaskItem(string path, TranscodeTaskSettings settings, IReadOnlyCollection<HardwareEncoderSupport>? supports)
+    /// <param name="clip">只转码来源中的片段；为空时转码整个文件。</param>
+    internal TranscodeTaskItem(string path, TranscodeTaskSettings settings, IReadOnlyCollection<HardwareEncoderSupport>? supports, TranscodeClip? clip = null)
     {
         SourcePath = path;
+        Clip = clip;
         _settings = settings;
         this.supports = supports;
         RefreshTexts();
     }
 
     public string SourcePath { get; }
-    public string Name => Path.GetFileName(SourcePath);
+    public TranscodeClip? Clip { get; }
+    public string Name => Clip?.OutputName ?? Path.GetFileName(SourcePath);
+    /// <summary>默认的输出文件名，不含扩展名。</summary>
+    internal string OutputName => Clip?.OutputName ?? Path.GetFileNameWithoutExtension(SourcePath);
+    /// <summary>要转码的时长（秒），未知时为 0。</summary>
+    internal double Duration => Clip?.Seconds ?? Source?.Duration ?? 0;
     public MediaMuxSource? Source { get; private set; }
     public ObservableCollection<TranscodeTrackItem> Tracks { get; } = [];
     public string? OutputPath { get; private set; }
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(IsRunning), nameof(IsFailed), nameof(IsCompleted), nameof(CanEdit),
-        nameof(CanRetry), nameof(CanRetryWithSoftware))]
+        nameof(CanRetry), nameof(CanRetryWithSoftware), nameof(CanOpenTrial))]
     private TranscodeTaskState _state = TranscodeTaskState.Reading;
     [ObservableProperty] private TranscodeTaskSettings _settings;
     [ObservableProperty] private double _percent;
@@ -112,6 +125,8 @@ public sealed partial class TranscodeTaskItem : ObservableObject
     [ObservableProperty] private string _statusText = "";
     [ObservableProperty] private string _errorDetails = "";
     [ObservableProperty] private bool _hasProblem;
+    /// <summary>当前设置的试转结果；还没有试转，或之后改过设置时为空。</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanOpenTrial))] private TranscodeTrial? _trial;
 
     public bool IsRunning => State == TranscodeTaskState.Running;
     public bool IsCompleted => State == TranscodeTaskState.Completed;
@@ -119,15 +134,22 @@ public sealed partial class TranscodeTaskItem : ObservableObject
     /// <summary>可以修改设置；正在转码和已经完成的任务只读。</summary>
     public bool CanEdit => State is TranscodeTaskState.Reading or TranscodeTaskState.Waiting or TranscodeTaskState.Failed;
     public bool CanRetry => State is TranscodeTaskState.Failed;
+    internal bool IsTrialFailure { get; private set; }
     /// <summary>指定的显卡不能用或中途出错，可以改用软件编码再试。</summary>
     public bool CanRetryWithSoftware => IsFailed && error is TranscodeException { Code: TranscodeError.HardwareEncoderFailed } or
         TranscodeProblemException { Problem: TranscodeProblem.EncoderUnavailable or TranscodeProblem.InterlacedNeedsSoftware };
 
-    public MediaMuxVideoFormat? Video => Source is null ? null : TranscodePlan.MainVideo(Source)?.Video;
+    /// <summary>可以打开试转的结果；网页端不能用播放器打开服务器上的文件。</summary>
+    public bool CanOpenTrial => State == TranscodeTaskState.Waiting && Trial is not null && WebUiSession.Current is null;
+
+    private MediaMuxStream? MainVideo => Source is null ? null : TranscodePlan.MainVideo(Source, Clip);
+
+    public MediaMuxVideoFormat? Video => MainVideo?.Video;
     internal TranscodeProblem Problem => Video is { } video ? TranscodePlan.FindProblem(video, Settings, supports) : TranscodeProblem.None;
 
     partial void OnSettingsChanged(TranscodeTaskSettings value)
     {
+        DiscardTrial();
         // 失败的任务改过设置后可以再试，回到等待。
         if (IsFailed && Source is not null)
             Wait();
@@ -150,11 +172,15 @@ public sealed partial class TranscodeTaskItem : ObservableObject
         foreach (var track in Tracks)
             track.PropertyChanged -= OnTrackChanged;
         Tracks.Clear();
+        DiscardTrial();
         Source = source;
         foreach (var stream in source.Streams)
         {
-            var track = new TranscodeTrackItem(stream, previous.TryGetValue((stream.Index, stream.CodecId), out var selected)
-                ? selected : TranscodePlan.IsIncludedByDefault(source, stream));
+            // 片段的起止以加入时预览的视频为准，不能换成另一条。
+            if (Clip is not null && stream.Video is not null && stream != MainVideo)
+                continue;
+            var track = new TranscodeTrackItem(stream, Clip?.Language(stream), previous.TryGetValue((stream.Index, stream.CodecId), out var selected)
+                ? selected : Clip?.StreamIndices.Contains(stream.Index) ?? TranscodePlan.IsIncludedByDefault(source, stream));
             track.PropertyChanged += OnTrackChanged;
             Tracks.Add(track);
         }
@@ -168,6 +194,7 @@ public sealed partial class TranscodeTaskItem : ObservableObject
     {
         if (args.PropertyName != nameof(TranscodeTrackItem.IsSelected))
             return;
+        DiscardTrial();
         if (IsFailed)
             Wait();
         else
@@ -197,28 +224,71 @@ public sealed partial class TranscodeTaskItem : ObservableObject
         ChangeState(TranscodeTaskState.Running);
     }
 
-    internal void Fail(Exception exception)
+    /// <param name="isTrial">在试转时失败，重试时也只试转。</param>
+    internal void Fail(Exception exception, bool isTrial = false)
     {
         error = exception;
+        IsTrialFailure = isTrial;
         ChangeState(TranscodeTaskState.Failed);
     }
 
     internal void Complete(string outputPath, long size, TimeSpan time, string? hardwareEncoderFailure)
     {
+        DiscardTrial();
         (OutputPath, outputSize, elapsed, hardwareFailure) = (outputPath, size, time, hardwareEncoderFailure);
         Percent = 100;
         ChangeState(TranscodeTaskState.Completed);
     }
 
+    /// <summary>试转完成，回到等待。</summary>
+    /// <param name="setup">开始编码之前的准备时间，不随时长增加。</param>
+    internal void CompleteTrial(string outputPath, long size, TimeSpan time, TimeSpan setup, double encodedSeconds, string? hardwareEncoderFailure)
+    {
+        double? ratio = Duration > 0 && encodedSeconds > 0 && Tracks.Count(track => track.IsSelected && track.Stream.Video is not null) == 1
+            ? Math.Max(1, Duration / encodedSeconds) : null;
+        Wait();
+        // 不足一秒的估算按一秒显示。
+        var estimated = setup + (time - setup) * ratio;
+        Trial = new(outputPath, (long?)(size * ratio), estimated < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : estimated, hardwareEncoderFailure);
+        if (WebUiSession.Current is not null)
+            Trial.Delete();
+        RefreshTexts();
+    }
+
+    /// <summary>设置或轨道改变后，之前试转的画质和大小不再适用。</summary>
+    internal void DiscardTrial()
+    {
+        Trial?.Delete();
+        Trial = null;
+    }
+
+    /// <summary>
+    /// 开始前能估算的输出大小：试转的结果，或平均码率与时长的乘积；按画质编码又没有试转时无法估算，为空。
+    /// </summary>
+    internal ExportSpaceDemand? SpaceDemand
+    {
+        get
+        {
+            // 试转只看中间一段，各段画面的复杂程度不同，留更大的余量。
+            if (Trial?.EstimatedBytes is { } bytes)
+                return new(bytes, bytes / 4);
+            if (Settings.BitrateKbps is not { } kbps || Duration <= 0)
+                return null;
+            var total = (long)(kbps * 125.0 * Duration);
+            return new(total, total / 10);
+        }
+    }
+
     /// <param name="percent">这一遍的进度；两遍编码时各占总进度的一半。</param>
-    internal void ReportProgress(double percent, bool isFirstPass, TimeSpan time)
+    /// <param name="duration">这次转码的时长（秒）。</param>
+    internal void ReportProgress(double percent, bool isFirstPass, TimeSpan time, double duration)
     {
         var current = isFirstPass ? 1 : pass > 0 ? 2 : 0;
         // 两遍的速度不同，分别计时。
         if (current != pass)
             estimate = new(0, 0, null, time);
         pass = current;
-        estimate = estimate.Update(percent, time, Source?.Duration ?? 0);
+        estimate = estimate.Update(percent, time, duration);
         Percent = pass switch { 1 => percent / 2, 2 => 50 + percent / 2, _ => percent };
         StatusText = FormatStatus();
     }
@@ -244,7 +314,8 @@ public sealed partial class TranscodeTaskItem : ObservableObject
         OutputText = "→ " + TranscodeText.Summary(Settings);
         HasProblem = State == TranscodeTaskState.Waiting && (Problem != TranscodeProblem.None || !HasSelectedVideo);
         StatusText = FormatStatus();
-        ErrorDetails = error is null ? hardwareFailure ?? "" : FormatError(error);
+        ErrorDetails = error is not null ? FormatError(error)
+            : hardwareFailure ?? (State == TranscodeTaskState.Waiting ? Trial?.HardwareFailure : null) ?? "";
         foreach (var track in Tracks)
             track.Refresh(Settings);
     }
@@ -256,10 +327,12 @@ public sealed partial class TranscodeTaskItem : ObservableObject
             : string.Join(Environment.NewLine, new[] { text, failure.Message, failure.Diagnostic }.Where(line => line.Length > 0));
     }
 
-    private static string FormatSource(MediaMuxSource source)
+    private string FormatSource(MediaMuxSource source)
     {
         var parts = new List<string>();
-        if (TranscodePlan.MainVideo(source) is { Video: { } video } stream)
+        if (Clip is not null)
+            parts.Add(TranscodeText.Ranges(Clip));
+        if (MainVideo is { Video: { } video } stream)
         {
             parts.Add(TranscodeText.Codec(stream));
             parts.Add($"{video.Width} × {video.Height}" + (video.IsInterlaced ? " " + Strings.String_Transcoder_Interlaced : ""));
@@ -268,6 +341,9 @@ public sealed partial class TranscodeTaskItem : ObservableObject
             else if (video.IsHdr)
                 parts.Add("HDR");
         }
+        // 片段的时长已经写在起止中，整个来源的大小与它无关。
+        if (Clip is not null)
+            return string.Join(" · ", parts);
         if (source.Duration > 0)
             parts.Add(TranscodeText.Duration(TimeSpan.FromSeconds(source.Duration)));
         parts.Add(CommonUtil.FormatFileSize(source.Size));
@@ -278,18 +354,28 @@ public sealed partial class TranscodeTaskItem : ObservableObject
     {
         TranscodeTaskState.Reading => Strings.String_Transcoder_Status_Reading,
         TranscodeTaskState.Waiting when !HasSelectedVideo => Strings.String_Transcoder_Problem_NoVideo,
-        TranscodeTaskState.Waiting => Problem == TranscodeProblem.None
-            ? Strings.String_Transcoder_Status_Waiting : TranscodeText.Problem(Problem, Settings),
+        TranscodeTaskState.Waiting when Problem != TranscodeProblem.None => TranscodeText.Problem(Problem, Settings),
+        TranscodeTaskState.Waiting => Strings.String_Transcoder_Status_Waiting + (Trial is { } trial ? " · " + FormatTrial(trial) : ""),
         TranscodeTaskState.Running => (isPaused ? Strings.String_Transcoder_Status_Paused + " · " : "") +
             (pass > 0 ? string.Format(Strings.String_Transcoder_Status_Pass, pass) + " · " : "") + estimate.Format(showsRemaining: pass != 1),
         TranscodeTaskState.Completed => FormatResult(),
         _ => error is null ? "" : ExportErrorText.Format(error).Split('\n')[0].Trim()
     };
 
+    private static string FormatTrial(TranscodeTrial trial)
+    {
+        var text = trial is { EstimatedBytes: { } bytes, EstimatedTime: { } time }
+            ? string.Format(Strings.String_Transcoder_Status_Estimate, CommonUtil.FormatFileSize(bytes), TranscodeText.Duration(time))
+            : Strings.String_Transcoder_Status_Tried;
+        return trial.HardwareFailure is null ? text : text + " · " + Strings.String_Transcoder_Status_SoftwareFallback;
+    }
+
     private string FormatResult()
     {
-        var text = string.Format(Strings.String_Transcoder_Status_Completed, CommonUtil.FormatFileSize(Source?.Size ?? 0),
-            CommonUtil.FormatFileSize(outputSize), TranscodeText.Duration(elapsed));
+        var text = Clip is not null
+            ? string.Format(Strings.String_Transcoder_Status_ClipCompleted, CommonUtil.FormatFileSize(outputSize), TranscodeText.Duration(elapsed))
+            : string.Format(Strings.String_Transcoder_Status_Completed, CommonUtil.FormatFileSize(Source?.Size ?? 0),
+                CommonUtil.FormatFileSize(outputSize), TranscodeText.Duration(elapsed));
         return hardwareFailure is null ? text : text + " · " + Strings.String_Transcoder_Status_SoftwareFallback;
     }
 }
