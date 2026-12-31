@@ -13,6 +13,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
 {
     private const int HardwareBFrames = 3;
     private const int AV_CODEC_FLAG_CLOSED_GOP = 1 << 31;
+    private const int AV_CODEC_FLAG_QSCALE = 1 << 1;
+    private const int FF_QP2LAMBDA = 118;
     private const int AV_CODEC_FLAG_INTERLACED_DCT = 1 << 18;
     private const int AV_CODEC_FLAG_INTERLACED_ME = 1 << 29;
 
@@ -61,6 +63,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             (TranscodeVideoEncoder.Nvidia, _) => ["p7", "p6", "p5", "p3", "p1"],
             (TranscodeVideoEncoder.Intel, _) => ["veryslow", "slower", "medium", "faster", "veryfast"],
             (TranscodeVideoEncoder.Amd, _) => ["quality", "quality", "balanced", "speed", "speed"],
+            (TranscodeVideoEncoder.Apple, _) => ["quality", "quality", "quality", "speed", "speed"],
             (_, TranscodeVideoCodec.H264) => ["veryslow", "slow", "medium", "veryfast", "superfast"],
             (_, TranscodeVideoCodec.Hevc) => ["slower", "slow", "medium", "fast", "superfast"],
             _ => ["4", "6", "8", "10", "12"]
@@ -70,7 +73,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
 
     /// <summary>编码器接受的 4:2:0 像素格式。</summary>
     public static AVPixelFormat PixelFormat(TranscodeVideoEncoder encoder, bool tenBit) => !tenBit
-        ? encoder is TranscodeVideoEncoder.Intel or TranscodeVideoEncoder.Amd ? AVPixelFormat.AV_PIX_FMT_NV12 : AVPixelFormat.AV_PIX_FMT_YUV420P
+        ? encoder is TranscodeVideoEncoder.Intel or TranscodeVideoEncoder.Amd or TranscodeVideoEncoder.Apple
+            ? AVPixelFormat.AV_PIX_FMT_NV12 : AVPixelFormat.AV_PIX_FMT_YUV420P
         : encoder == TranscodeVideoEncoder.Software ? AVPixelFormat.AV_PIX_FMT_YUV420P10LE : AVPixelFormat.AV_PIX_FMT_P010LE;
 
     /// <param name="settings">编码器须已确定，不能是 <see cref="TranscodeVideoEncoder.Automatic"/>。</param>
@@ -113,6 +117,9 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             (TranscodeVideoEncoder.Amd, TranscodeVideoCodec.H264) => "h264_amf",
             (TranscodeVideoEncoder.Amd, TranscodeVideoCodec.Hevc) => "hevc_amf",
             (TranscodeVideoEncoder.Amd, _) => "av1_amf",
+            (TranscodeVideoEncoder.Apple, TranscodeVideoCodec.H264) => "h264_videotoolbox",
+            (TranscodeVideoEncoder.Apple, TranscodeVideoCodec.Hevc) => "hevc_videotoolbox",
+            (TranscodeVideoEncoder.Apple, _) => "av1_videotoolbox",
             (_, TranscodeVideoCodec.H264) => "libx264",
             (_, TranscodeVideoCodec.Hevc) => "libx265",
             _ => "libsvtav1"
@@ -158,6 +165,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
                 case (TranscodeVideoEncoder.Nvidia, _): encoder.ConfigureNvenc(first, attempt); break;
                 case (TranscodeVideoEncoder.Intel, _): encoder.ConfigureQsv(attempt); break;
                 case (TranscodeVideoEncoder.Amd, _): encoder.ConfigureAmf(attempt); break;
+                case (TranscodeVideoEncoder.Apple, _): encoder.ConfigureVideoToolbox(); break;
                 case (_, TranscodeVideoCodec.H264): encoder.ConfigureH264(interlaced); break;
                 case (_, TranscodeVideoCodec.Hevc): encoder.ConfigureHevc(new Hdr10Metadata(source, first)); break;
                 default: encoder.ConfigureAv1(first); break;
@@ -176,6 +184,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             }
             if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) is { Profile: 5 } && encoder.DolbyVision)
                 encoder.colorDescription = EncodedColorDescription.Create(context);
+            if (settings.Encoder == TranscodeVideoEncoder.Apple && settings.Codec == TranscodeVideoCodec.H264)
+                VideoToolboxBitstream.AddFrameRate(context);
             return encoder;
         }
         catch
@@ -404,6 +414,30 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         context->max_b_frames = settings.Codec == TranscodeVideoCodec.H264 && attempt == 0 ? HardwareBFrames : 0;
     }
 
+    /// <summary>
+    /// Apple 芯片编码。画质数值为 1 到 100，越大画质越高，与其他编码器相反；各档与软件编码的同一档画质相当，
+    /// 50/60 帧时各档相应降低 13。Intel 处理器的 Mac 不能按画质编码，打开时报错。
+    /// </summary>
+    private void ConfigureVideoToolbox()
+    {
+        Set("prio_speed", PresetName(settings.Encoder, settings.Codec, settings.Speed) == "speed" ? "1" : "0");
+        Set("profile", settings.Codec == TranscodeVideoCodec.H264 ? "high"
+            : context->pix_fmt == AVPixelFormat.AV_PIX_FMT_P010LE ? "main10" : "main");
+        if (settings.BitrateKbps is null)
+        {
+            ReadOnlySpan<double> levels = [81, 77, 71, 64, 57];
+            var highRate = context->framerate.num >= 40L * context->framerate.den;
+            var quality = settings.ConstantQuality ?? (levels[(int)settings.Quality] - (highRate ? 13 : 0));
+            // 以 QSCALE 方式指定时，编码器先确认本机能按画质编码；数值按 QP 的单位换算。
+            context->flags |= AV_CODEC_FLAG_QSCALE;
+            context->global_quality = (int)Math.Round(quality * FF_QP2LAMBDA);
+        }
+        else
+            LimitPeaks();
+        context->max_b_frames = HardwareBFrames;
+        context->flags |= AV_CODEC_FLAG_CLOSED_GOP;
+    }
+
     private void ConfigureAv1(AVFrame* first)
     {
         AttachHdr10(first);
@@ -482,6 +516,13 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             {
                 if (IsHardware)
                     AlignDecodeTime(packet);
+                if (settings.Encoder == TranscodeVideoEncoder.Apple)
+                {
+                    if (settings.Codec == TranscodeVideoCodec.Hevc)
+                        VideoToolboxBitstream.RemoveDolbyVision(packet);
+                    else
+                        VideoToolboxBitstream.AddFrameRate(packet, context->framerate);
+                }
                 colorDescription?.Restore(packet);
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
@@ -501,7 +542,10 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     /// </summary>
     private void AlignDecodeTime(AVPacket* packet)
     {
-        decodeShift ??= Math.Max(0, packet->pts - packet->dts - (settings.Codec == TranscodeVideoCodec.Av1 ? 0 : 2));
+        decodeShift ??= settings is { Encoder: TranscodeVideoEncoder.Apple, Codec: TranscodeVideoCodec.H264 }
+            // VideoToolbox 的 H.264 只提前一帧，B 帧会出现 DTS 晚于 PTS，需要再提前一帧。
+            ? packet->pts - packet->dts - 2
+            : Math.Max(0, packet->pts - packet->dts - (settings.Codec == TranscodeVideoCodec.Av1 ? 0 : 2));
         packet->dts = Math.Min(packet->pts, packet->dts + decodeShift.Value);
     }
 

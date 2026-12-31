@@ -111,8 +111,10 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
     /// <summary>自动选择时依次尝试的编码器，不含不支持这些设置的显卡，最后一个是软件编码。</summary>
     internal static TranscodeVideoEncoder[] AutomaticEncoders(VideoTranscodeSettings settings) =>
     [
-        .. new[] { TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel }
-            .Where(encoder => settings.IsSupportedBy(encoder) && !HardwareEncoderSupport.IsExperimentalEncoder(encoder, settings.Codec)),
+        .. new[] { TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel, TranscodeVideoEncoder.Apple }
+            .Where(encoder => settings.IsSupportedBy(encoder) && !HardwareEncoderSupport.IsExperimentalEncoder(encoder, settings.Codec) &&
+                              // Apple 芯片的画质数值越大画质越高，不能套用按其他编码器填写的数值。
+                              (encoder != TranscodeVideoEncoder.Apple || settings.ConstantQuality is null)),
         TranscodeVideoEncoder.Software
     ];
 

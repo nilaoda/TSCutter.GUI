@@ -48,7 +48,7 @@ public sealed class TranscoderWorkflowTests
                     Requests.Add(request);
                     return await Export(request, progress, token);
                 },
-                DetectAsync = _ => Task.FromResult<IReadOnlyList<HardwareEncoderSupport>>(Supports)
+                DetectAsync = _ => Task.FromResult(Detected)
             };
         }
 
@@ -56,6 +56,7 @@ public sealed class TranscoderWorkflowTests
         public TranscodePreferences Preferences { get; private set; }
         public List<MediaMuxRequest> Requests { get; } = [];
         public string Folder => directory.FullName;
+        public IReadOnlyList<HardwareEncoderSupport> Detected { get; init; } = Supports;
         public Func<string, MediaMuxSource> Probe { get; set; } = path => TranscodePlanTests.Source(path,
             TranscodePlanTests.Stream(0, AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_H264, "mp4", "mkv", "ts") with { Video = Hd },
             TranscodePlanTests.Stream(1, AVMediaType.AVMEDIA_TYPE_AUDIO, AVCodecID.AV_CODEC_ID_AAC, "mp4", "mkv", "ts"));
@@ -298,6 +299,37 @@ public sealed class TranscoderWorkflowTests
         settings.VideoCodec.Selected = settings.VideoCodec.Choices.Single(choice => choice.Value == TranscodeVideoCodec.H264);
         Assert.Equal(TranscodeVideoEncoder.Automatic, fixture.ViewModel.Tasks[0].Settings.Encoder);
         Assert.Equal(new[] { "Automatic (NVIDIA GPU)", "NVIDIA GPU", "Software" }, settings.Encoder.Choices.Select(choice => choice.Text));
+    });
+
+    [Fact]
+    public Task TheQualityValueHintFollowsTheEncoder() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture { Detected = [new(TranscodeVideoEncoder.Apple, TranscodeVideoCodec.Hevc, false)] };
+        await fixture.ViewModel.DetectEncodersAsync();
+        await fixture.AddAsync("a.ts");
+        await fixture.AddAsync("b.ts");
+        var (strings, settings, tasks) = (LocalizationManager.Instance, fixture.ViewModel.Settings, fixture.ViewModel.Tasks);
+        void Select(params TranscodeTaskItem[] items)
+        {
+            fixture.ViewModel.SelectedTasks.Clear();
+            foreach (var item in items)
+                fixture.ViewModel.SelectedTasks.Add(item);
+        }
+
+        Select(tasks[0]);
+        Assert.Equal(new[] { "Automatic (Apple silicon)", "Apple silicon", "Software" }, settings.Encoder.Choices.Select(choice => choice.Text));
+        settings.RateControl.Selected = settings.RateControl.Choices.Single(choice => choice.Value == TranscodeRateControl.ConstantQuality);
+        Assert.Equal("Automatic (Software)", settings.Encoder.Choices[0].Text);
+        Assert.Equal(strings.String_Transcoder_Quality_ValueHint, settings.ConstantQualityHint);
+        settings.Encoder.Selected = settings.Encoder.Choices.Single(choice => choice.Value == TranscodeVideoEncoder.Apple);
+        Assert.Equal((strings.String_Transcoder_Quality_HigherValueHint, 71m, 100m),
+            (settings.ConstantQualityHint, settings.ConstantQuality!.Value, settings.ConstantQualityMaximum));
+
+        Select(tasks[1]);
+        settings.RateControl.Selected = settings.RateControl.Choices.Single(choice => choice.Value == TranscodeRateControl.ConstantQuality);
+        settings.Encoder.Selected = settings.Encoder.Choices.Single(choice => choice.Value == TranscodeVideoEncoder.Software);
+        Select(tasks[0], tasks[1]);
+        Assert.Equal((strings.String_Transcoder_Quality_MixedValueHint, 51m), (settings.ConstantQualityHint, settings.ConstantQualityMaximum));
     });
 
     [Theory]

@@ -13,6 +13,7 @@ public sealed class TranscodeOptionTests
     private const TranscodeVideoEncoder Nvidia = TranscodeVideoEncoder.Nvidia;
     private const TranscodeVideoEncoder Intel = TranscodeVideoEncoder.Intel;
     private const TranscodeVideoEncoder Amd = TranscodeVideoEncoder.Amd;
+    private const TranscodeVideoEncoder Apple = TranscodeVideoEncoder.Apple;
     private const TranscodeVideoEncoder Software = TranscodeVideoEncoder.Software;
 
     private sealed class ProgressList : IProgress<MediaMuxProgress>
@@ -158,6 +159,7 @@ public sealed class TranscodeOptionTests
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, "h264.ts", TenBit = true)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Av1, "h264.ts", TenBit = true)]
     [HardwareInlineData(Amd, TranscodeVideoCodec.Hevc, "h264.ts", TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "h264.ts", TenBit = true)]
     public Task GpusCanWriteTenBitsFromEightBitVideo(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, string name) =>
         CheckBitDepthAsync(encoder, codec, name, TranscodeBitDepth.Ten, true);
 
@@ -195,6 +197,8 @@ public sealed class TranscodeOptionTests
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Av1, null!)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.H264, 200)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, 200)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.H264, 200)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, 200)]
     public async Task TheMaximumBitrateLimitsEveryRateControl(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, int? bitrate)
     {
         using var directory = new TemporaryDirectory();
@@ -246,6 +250,8 @@ public sealed class TranscodeOptionTests
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Av1)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.H264)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.H264)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc)]
     public async Task KeyFramesAreNoFurtherApartThanChosen(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec)
     {
         using var directory = new TemporaryDirectory();
@@ -270,6 +276,8 @@ public sealed class TranscodeOptionTests
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, TranscodeSpeed.Fastest, TranscodeTune.None)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.H264, TranscodeSpeed.Slow, TranscodeTune.None)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, TranscodeSpeed.Fast, TranscodeTune.None)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.H264, TranscodeSpeed.Slowest, TranscodeTune.None)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, TranscodeSpeed.Fastest, TranscodeTune.None)]
     public async Task EverySpeedAndTuningIsAccepted(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, TranscodeSpeed speed, TranscodeTune tune)
     {
         using var directory = new TemporaryDirectory();
@@ -302,10 +310,15 @@ public sealed class TranscodeOptionTests
         var tenBit = new VideoTranscodeSettings(TranscodeVideoCodec.H264) { BitDepth = TranscodeBitDepth.Ten };
         Assert.True(tenBit.IsSupportedBy(Software));
         Assert.False(tenBit.IsSupportedBy(Nvidia));
+        Assert.True(hevc.IsSupportedBy(Apple) && (limited with { BitrateKbps = 5000 }).IsSupportedBy(Apple));
+        Assert.False(av1.IsSupportedBy(Apple) || twoPass.IsSupportedBy(Apple) || limited.IsSupportedBy(Apple));
 
         Assert.Equal([Nvidia, Software], VideoTranscoder.AutomaticEncoders(twoPass));
         Assert.Equal([Nvidia, Software], VideoTranscoder.AutomaticEncoders(limited));
         Assert.Equal([Software], VideoTranscoder.AutomaticEncoders(tenBit));
+        Assert.Equal([Nvidia, Intel, Apple, Software], VideoTranscoder.AutomaticEncoders(hevc with { BitrateKbps = 5000 }));
+        // Apple 芯片的画质数值方向相反，填写了数值时不自动选用。
+        Assert.Equal([Nvidia, Intel, Software], VideoTranscoder.AutomaticEncoders(hevc with { ConstantQuality = 22 }));
     }
 
     [NativeMediaFact("frameaccurate")]

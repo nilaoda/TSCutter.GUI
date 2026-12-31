@@ -1907,6 +1907,7 @@
     <x:String x:Key="String.Transcoder.Encoder.Nvidia">NVIDIA GPU</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Intel">Intel GPU</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Amd">AMD GPU</x:String>
+    <x:String x:Key="String.Transcoder.Encoder.Apple">Apple silicon</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Experimental">{0} · experimental</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Unavailable">{0} (unavailable)</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Detecting">Checking for GPU encoding…</x:String>
@@ -1925,6 +1926,8 @@
     <x:String x:Key="String.Transcoder.Quality.Smaller">Smaller file</x:String>
     <x:String x:Key="String.Transcoder.Quality.Smallest">Smallest file</x:String>
     <x:String x:Key="String.Transcoder.Quality.ValueHint">Lower values mean higher quality and larger files. Values are not comparable between encoders.</x:String>
+    <x:String x:Key="String.Transcoder.Quality.HigherValueHint">Higher values give better quality and larger files. Values of different encoders cannot be compared directly.</x:String>
+    <x:String x:Key="String.Transcoder.Quality.MixedValueHint">The selected tasks use encoders whose values work in opposite directions. Set them separately.</x:String>
     <x:String x:Key="String.Transcoder.Bitrate">Bitrate (kb/s)</x:String>
     <x:String x:Key="String.Transcoder.Speed">Encoding speed</x:String>
     <x:String x:Key="String.Transcoder.Speed.Slow">Slow</x:String>

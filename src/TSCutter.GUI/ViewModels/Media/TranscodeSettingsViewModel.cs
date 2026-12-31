@@ -20,7 +20,7 @@ public enum TranscodeRateControl { Quality, ConstantQuality, Bitrate }
 public sealed partial class TranscodeSettingsViewModel : ObservableObject
 {
     private static readonly TranscodeVideoEncoder[] HardwareEncoders =
-        [TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel, TranscodeVideoEncoder.Amd];
+        [TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel, TranscodeVideoEncoder.Amd, TranscodeVideoEncoder.Apple];
 
     private static LocalizationManager Strings => LocalizationManager.Instance;
     private readonly Action<TranscodePreferences> savePreferences;
@@ -103,6 +103,7 @@ public sealed partial class TranscodeSettingsViewModel : ObservableObject
     [ObservableProperty] private bool _usesBitrate;
     [ObservableProperty] private decimal? _constantQuality;
     [ObservableProperty] private decimal _constantQualityMaximum = 51;
+    [ObservableProperty] private string _constantQualityHint = "";
     [ObservableProperty] private decimal? _bitrateKbps;
     [ObservableProperty] private string _bitrateHint = "";
     [ObservableProperty] private bool _canLimitBitrate;
@@ -239,6 +240,9 @@ public sealed partial class TranscodeSettingsViewModel : ObservableObject
             ConstantQualityMaximum = settings.Length == 0 ? 51 : settings.Min(item =>
                 TranscodeTaskSettings.ConstantQualityRange(item.VideoCodec, item.Encoder).Maximum);
             ConstantQuality = Same(settings.Select(item => (decimal?)item.ConstantQuality));
+            var higherIsBetter = settings.Select(item => TranscodeTaskSettings.HigherConstantQualityIsBetter(item.Encoder)).Distinct().ToArray();
+            ConstantQualityHint = higherIsBetter.Length > 1 ? Strings.String_Transcoder_Quality_MixedValueHint
+                : higherIsBetter is [true] ? Strings.String_Transcoder_Quality_HigherValueHint : Strings.String_Transcoder_Quality_ValueHint;
             BitrateKbps = Same(settings.Select(item => (decimal?)item.BitrateKbps));
             MaximumHeight.Refresh([new(0, Strings.String_Transcoder_Resolution_Source), .. Choices(TranscodeTaskSettings.Heights, item => $"{item}p")],
                 settings.Select(item => item.MaximumHeight ?? 0).ToArray(), multiple);

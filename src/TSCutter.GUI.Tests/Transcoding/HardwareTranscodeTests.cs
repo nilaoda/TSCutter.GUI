@@ -13,6 +13,7 @@ public sealed class HardwareTranscodeTests
     private const TranscodeVideoEncoder Nvidia = TranscodeVideoEncoder.Nvidia;
     private const TranscodeVideoEncoder Intel = TranscodeVideoEncoder.Intel;
     private const TranscodeVideoEncoder Amd = TranscodeVideoEncoder.Amd;
+    private const TranscodeVideoEncoder Apple = TranscodeVideoEncoder.Apple;
 
     private static VideoTranscodeSettings Hardware(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec) =>
         Video(codec) with { Encoder = encoder };
@@ -34,6 +35,10 @@ public sealed class HardwareTranscodeTests
     [HardwareInlineData(Amd, TranscodeVideoCodec.Hevc, "h264.mp4", "ts")]
     [HardwareInlineData(Amd, TranscodeVideoCodec.H264, "vp9.mp4", "ts")]
     [HardwareInlineData(Amd, TranscodeVideoCodec.Av1, "h264.ts", "mp4")]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "h264.ts", "mp4")]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.H264, "h264.mkv", "mkv")]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "h264.mp4", "ts")]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.H264, "vp9.mp4", "ts")]
     public async Task EveryPictureKeepsItsPlaceAtAConstantRate(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, string name,
         string container)
     {
@@ -58,6 +63,8 @@ public sealed class HardwareTranscodeTests
     [HardwareInlineData(Amd, TranscodeVideoCodec.Hevc, "mp4", TenBit = true)]
     [HardwareInlineData(Amd, TranscodeVideoCodec.Hevc, "ts", TenBit = true)]
     [HardwareInlineData(Amd, TranscodeVideoCodec.Av1, "mkv", TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "mp4", TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "ts", TenBit = true)]
     public async Task HdrKeepsTenBitsAndItsMetadata(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, string container)
     {
         using var directory = new TemporaryDirectory();
@@ -67,11 +74,48 @@ public sealed class HardwareTranscodeTests
         Assert.Equal(ColorDescription(Fixture("hevc-hdr10.mp4")), ColorDescription(output));
     }
 
+    [NativeMediaTheory("frameaccurate")]
+    [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, TenBit = true)]
+    [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, TenBit = true)]
+    [HardwareInlineData(Amd, TranscodeVideoCodec.Hevc, TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, TenBit = true)]
+    public async Task HlgDoesNotGainDolbyVision(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec)
+    {
+        using var directory = new TemporaryDirectory();
+        var output = await TranscodeAsync(Fixture("hevc-hlg.ts"), Path.Combine(directory.Path, "out.mp4"), Hardware(encoder, codec));
+        Assert.Equal(ColorDescription(Fixture("hevc-hlg.ts")), ColorDescription(output));
+        Assert.Null(DolbyVision(output));
+        // 62 是杜比视界的逐帧元数据。
+        Assert.DoesNotContain(62, HevcNalTypes(output));
+    }
+
+    private static unsafe HashSet<int> HevcNalTypes(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* video = input.GetVideoStream();
+        var lengthSize = VideoBitstream.ReadParameterSets(
+            new ReadOnlySpan<byte>(video->codecpar->extradata, video->codecpar->extradata_size), true, []);
+        var types = new HashSet<int>();
+        foreach (var packet in input.ReadPackets())
+        {
+            AVPacket* raw = packet;
+            if (raw->stream_index != video->index)
+                continue;
+            var data = new ReadOnlySpan<byte>(raw->data, raw->size);
+            foreach (var range in VideoBitstream.EnumerateNals(data, lengthSize))
+                types.Add(VideoBitstream.NalType(data[range], true));
+        }
+        return types;
+    }
+
     [NativeMediaTheory(sampleVariable: "TSCUTTER_SMART_HDR_TEST_SAMPLES")]
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, "hdr-vivid-hevc.mp4", "mp4", TenBit = true)]
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, "hdr10plus.mkv", "ts", TenBit = true)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, "hdr-vivid-hevc.mp4", "mp4", TenBit = true)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, "hdr10plus.mkv", "ts", TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "hdr-vivid-hevc.mp4", "mp4", TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, "hdr10plus.mkv", "ts", TenBit = true)]
     public async Task DynamicHdrMetadataStaysWithItsPicture(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, string name, string container)
     {
         using var directory = new TemporaryDirectory();
@@ -84,6 +128,7 @@ public sealed class HardwareTranscodeTests
     [InlineData(Nvidia, "interlaced.ts", null, false)]
     [InlineData(Intel, "interlaced.ts", null, false)]
     [InlineData(Amd, "interlaced.ts", null, false)]
+    [InlineData(Apple, "interlaced.ts", null, false)]
     public async Task OnlyTheAutomaticChoiceFallsBackToSoftware(TranscodeVideoEncoder encoder, string name, int? height, bool deinterlace)
     {
         using var directory = new TemporaryDirectory();
@@ -102,6 +147,7 @@ public sealed class HardwareTranscodeTests
     [NativeMediaTheory(sampleVariable: "TSCUTTER_DOVI_P81_TEST_SAMPLE")]
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, TenBit = true)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, TenBit = true)]
     public async Task OnlySoftwareEncodingKeepsDolbyVision(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec)
     {
         using var directory = new TemporaryDirectory();
@@ -109,6 +155,7 @@ public sealed class HardwareTranscodeTests
         var video = Hardware(encoder, codec) with { MaximumHeight = 720 };
         var plain = await TranscodeAsync(path, Path.Combine(directory.Path, "plain.mp4"), video);
         Assert.Null(DolbyVision(plain));
+        Assert.DoesNotContain(62, HevcNalTypes(plain));
         FrameAccurateExportTests.AssertFirstFrameHdr(plain, AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084, expectMastering: true);
         Assert.NotNull(DolbyVision(await TranscodeAsync(path, Path.Combine(directory.Path, "kept.mp4"),
             video with { Encoder = TranscodeVideoEncoder.Automatic })));
@@ -117,6 +164,7 @@ public sealed class HardwareTranscodeTests
     [NativeMediaTheory(sampleVariable: "TSCUTTER_DOVI_TEST_SAMPLE")]
     [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, TenBit = true)]
     [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, TenBit = true)]
+    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, TenBit = true)]
     public async Task DolbyVisionProfile5NeedsSoftwareEncoding(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec)
     {
         using var directory = new TemporaryDirectory();
@@ -136,7 +184,12 @@ public sealed class HardwareTranscodeTests
     [InlineData(Amd, TranscodeVideoCodec.Hevc, 4000)]
     [InlineData(Amd, TranscodeVideoCodec.Av1, 4000)]
     [InlineData(Intel, TranscodeVideoCodec.Av1, null)]
-    public async Task ExperimentalEncodersOnlyFailToOpenWhenTheGpuIsMissing(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, int? bitrate)
+    [InlineData(Apple, TranscodeVideoCodec.H264, null)]
+    [InlineData(Apple, TranscodeVideoCodec.Hevc, null)]
+    [InlineData(Apple, TranscodeVideoCodec.Av1, null)]
+    [InlineData(Apple, TranscodeVideoCodec.H264, 4000)]
+    [InlineData(Apple, TranscodeVideoCodec.Hevc, 4000)]
+    public async Task EncodersOnlyFailToOpenWhenTheGpuIsMissing(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, int? bitrate)
     {
         using var directory = new TemporaryDirectory();
         var output = Path.Combine(directory.Path, "out.mkv");
@@ -153,8 +206,8 @@ public sealed class HardwareTranscodeTests
     }
 
     [Theory]
-    [InlineData(TranscodeVideoCodec.H264, new[] { Nvidia, Intel, TranscodeVideoEncoder.Software })]
-    [InlineData(TranscodeVideoCodec.Hevc, new[] { Nvidia, Intel, TranscodeVideoEncoder.Software })]
+    [InlineData(TranscodeVideoCodec.H264, new[] { Nvidia, Intel, Apple, TranscodeVideoEncoder.Software })]
+    [InlineData(TranscodeVideoCodec.Hevc, new[] { Nvidia, Intel, Apple, TranscodeVideoEncoder.Software })]
     [InlineData(TranscodeVideoCodec.Av1, new[] { Nvidia, TranscodeVideoEncoder.Software })]
     public void TheAutomaticChoiceSkipsExperimentalEncoders(TranscodeVideoCodec codec, TranscodeVideoEncoder[] expected) =>
         Assert.Equal(expected, VideoTranscoder.AutomaticEncoders(new(codec)));

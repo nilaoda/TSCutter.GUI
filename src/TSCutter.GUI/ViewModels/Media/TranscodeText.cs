@@ -92,6 +92,7 @@ internal static class TranscodeText
             TranscodeVideoEncoder.Nvidia => Strings.String_Transcoder_Encoder_Nvidia,
             TranscodeVideoEncoder.Intel => Strings.String_Transcoder_Encoder_Intel,
             TranscodeVideoEncoder.Amd => Strings.String_Transcoder_Encoder_Amd,
+            TranscodeVideoEncoder.Apple => Strings.String_Transcoder_Encoder_Apple,
             _ => Strings.String_Transcoder_Encoder_Software
         };
         return HardwareEncoderSupport.IsExperimentalEncoder(encoder, codec)
