@@ -74,8 +74,8 @@ public sealed class TemporaryOutputLogTests : IDisposable
     {
         var file = Output(".tscutter-running.tmp");
         using var process = Process.Start(OperatingSystem.IsWindows()
-            ? new ProcessStartInfo("ping", "-n 60 127.0.0.1") { RedirectStandardOutput = true }
-            : new ProcessStartInfo("sleep", "60"))!;
+            ? new ProcessStartInfo("ping", "-n 60 127.0.0.1") { RedirectStandardOutput = true, InheritedHandles = [] }
+            : new ProcessStartInfo("sleep", "60") { InheritedHandles = [] })!;
         try
         {
             // 记录没有被占用，相当于文件锁不起作用。

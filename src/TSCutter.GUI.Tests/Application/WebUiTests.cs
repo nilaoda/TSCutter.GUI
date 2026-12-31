@@ -67,6 +67,27 @@ public sealed class WebUiTests
         Assert.NotNull(config.LastImportFolder);
     }
 
+    /// <summary>远程剪辑的工作进程会运行很久，不能一直占住桌面端当时打开的文件，否则文件关闭后仍不能改名或删除。</summary>
+    [Fact]
+    public async Task WorkerProcessesDoNotHoldFilesOfTheApplication()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(root.FullName, "statistics");
+            await using var worker = new WebUiWorker(new MediaWorkspace(root.CreateSubdirectory("media").FullName, root.CreateSubdirectory("output").FullName),
+                WebUiPreferences.CreateSnapshot(new AppConfig { Language = "en-US" }), null, () => { }, _ => { },
+                Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", typeof(App).Assembly.Location);
+            // x264、x265 打开的文件同样可以被子进程继承。
+            await using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Inheritable))
+                worker.Start();
+            File.Delete(path);
+            Assert.True(worker.IsRunning);
+            await worker.Ready.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     [Fact]
     public void WorkspaceAllowsBothDirectoriesAndRejectsTraversal()
     {
@@ -300,7 +321,9 @@ public sealed class WebUiTests
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
                 RedirectStandardOutput = true,
-                RedirectStandardError = true
+                RedirectStandardError = true,
+                // 不占住同时运行的其他测试打开的文件。
+                InheritedHandles = []
             }
         };
         var start = process.StartInfo;

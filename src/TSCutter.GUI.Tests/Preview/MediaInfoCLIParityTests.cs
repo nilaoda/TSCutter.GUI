@@ -30,7 +30,8 @@ public sealed class MediaInfoCLIParityTests
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            StandardOutputEncoding = new System.Text.UTF8Encoding(false)
+            StandardOutputEncoding = new System.Text.UTF8Encoding(false),
+            InheritedHandles = []
         };
         foreach (var argument in new[] { "mediainfo", source, "--ffmpeg-root", NativeTestEnvironment.RuntimeDirectory!, "--lang", "zh-CN" })
             start.ArgumentList.Add(argument);

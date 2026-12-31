@@ -802,7 +802,7 @@ public sealed class CutCommandTests : IDisposable
         var executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "tscutter.exe" : "tscutter");
         var info = new ProcessStartInfo(executable)
         {
-            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, InheritedHandles = []
         };
         foreach (var arg in args.Concat(["--format", "json", "--lang", "en-US"]))
             info.ArgumentList.Add(arg);
