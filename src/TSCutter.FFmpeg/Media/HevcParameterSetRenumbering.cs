@@ -15,7 +15,11 @@ namespace TSCutter.FFmpeg.Media;
 /// </summary>
 internal sealed class HevcParameterSetRenumbering
 {
-    internal static byte[] RewriteSpsTransferCharacteristic(ReadOnlySpan<byte> nal, byte transferCharacteristic)
+    internal static byte[] RewriteSpsTransferCharacteristic(ReadOnlySpan<byte> nal, byte transferCharacteristic) =>
+        RewriteSpsColorDescription(nal, null, transferCharacteristic, null);
+
+    /// <summary>改写 SPS 中的颜色描述，为空的项保持原值；NAL 的长度不变。</summary>
+    internal static byte[] RewriteSpsColorDescription(ReadOnlySpan<byte> nal, byte? primaries, byte? transfer, byte? matrix)
     {
         var data = ReadMetadataRbsp(nal);
         Sps.Parse(data, out var reader);
@@ -31,14 +35,17 @@ internal sealed class HevcParameterSetRenumbering
         reader.Skip(4); // video_format and video_full_range_flag
         if (!reader.Flag() || reader.Position + 24 >= Rbsp.StopBit(data))
             throw new InvalidDataException("Missing or truncated HEVC colour description.");
-        reader.Skip(8); // colour_primaries
 
+        // colour_primaries、transfer_characteristics、matrix_coeffs 依次相连，各占 8 位。
         var start = reader.Position;
-        for (var bit = 0; bit < 8; bit++)
+        ReadOnlySpan<byte?> values = [primaries, transfer, matrix];
+        for (var bit = 0; bit < 24; bit++)
         {
+            if (values[bit >> 3] is not { } replacement)
+                continue;
             var position = start + bit;
             var mask = 0x80 >> (position & 7);
-            var value = (transferCharacteristic & (0x80 >> bit)) != 0 ? mask : 0;
+            var value = (replacement & (0x80 >> (bit & 7))) != 0 ? mask : 0;
             data[position >> 3] = (byte)((data[position >> 3] & ~mask) | value);
         }
         return EscapeMetadataRbsp(data, nal.Length);

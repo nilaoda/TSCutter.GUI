@@ -303,7 +303,8 @@ public sealed class MediaMuxTranscodeTests
             Video(TranscodeVideoCodec.Hevc) with { MaximumHeight = 720 });
         var (before, after) = (DolbyVision(path), DolbyVision(output));
         Assert.Equal((before!.Value.Profile, before.Value.Compatibility), (after!.Value.Profile, after.Value.Compatibility));
-        // 转码结果带有杜比视界专用的矩阵，再次缩小仍保留原来的配置。
+        Assert.Equal(ColorDescription(path), ColorDescription(output));
+        // 再次缩小仍保留原来的配置。
         var again = DolbyVision(await TranscodeAsync(output, Path.Combine(directory.Path, "again.mp4"),
             Video(TranscodeVideoCodec.Hevc) with { MaximumHeight = 360 }));
         Assert.Equal((before.Value.Profile, before.Value.Compatibility), (again!.Value.Profile, again.Value.Compatibility));
@@ -393,6 +394,15 @@ public sealed class MediaMuxTranscodeTests
         input.LoadStreamInfo();
         AVStream* video = input.GetVideoStream();
         return FrameAccurateVideoEncoder.DolbyVisionConfiguration(video->codecpar);
+    }
+
+    private static unsafe (AVColorPrimaries, AVColorTransferCharacteristic, AVColorSpace, AVColorRange) ColorDescription(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        AVStream* video = input.GetVideoStream();
+        var parameters = video->codecpar;
+        return (parameters->color_primaries, parameters->color_trc, parameters->color_space, parameters->color_range);
     }
 
     private sealed class TemporaryDirectory : IDisposable

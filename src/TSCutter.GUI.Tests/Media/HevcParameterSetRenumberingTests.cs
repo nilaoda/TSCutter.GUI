@@ -44,6 +44,32 @@ public sealed class HevcParameterSetRenumberingTests
         Assert.Equal(expected, Decode(rewritten));
     }
 
+    [NativeMediaFact("frameaccurate")]
+    public void ColorDescriptionChangesWithoutTouchingThePictures()
+    {
+        var packets = VideoPackets(Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "hevc-hlg.ts"));
+        var expected = Decode(packets);
+        var original = Sps(packets[0]);
+        byte[] Colors(byte? primaries, byte? transfer, byte? matrix) =>
+            HevcParameterSetRenumbering.RewriteSpsColorDescription(original, primaries, transfer, matrix);
+
+        Assert.Equal(original, Colors(9, 18, 9));
+        Assert.Equal(original, Colors(null, null, null));
+        Assert.Equal(HevcParameterSetRenumbering.RewriteSpsTransferCharacteristic(original, 16), Colors(null, 16, null));
+        var unspecified = Colors(2, 2, 2);
+        Assert.Equal(original.Length, unspecified.Length);
+        Assert.NotEqual(original, unspecified);
+        Assert.Equal(unspecified, HevcParameterSetRenumbering.RewriteSpsColorDescription(Colors(9, 16, 15), 2, 2, 2));
+        foreach (var packet in packets)
+            foreach (var range in VideoBitstream.SplitNals(packet, 0).Where(range => VideoBitstream.NalType(packet[range], true) == 33))
+                unspecified.CopyTo(packet.AsSpan(range));
+        Assert.Equal(unspecified, Sps(packets[0]));
+        Assert.Equal(expected, Decode(packets));
+
+        static byte[] Sps(byte[] packet) => packet[VideoBitstream.SplitNals(packet, 0)
+            .Single(range => VideoBitstream.NalType(packet[range], true) == 33)];
+    }
+
     [NativeMediaTheory("frameaccurate")]
     [InlineData(32)]
     [InlineData(33)]

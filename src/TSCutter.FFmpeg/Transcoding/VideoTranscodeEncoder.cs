@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Media;
 using TSCutter.FFmpeg.Media.Colors;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
@@ -19,6 +20,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     private readonly Dictionary<long, byte[]> dynamicHdr = [];
     private readonly Frame lastDolbyVision = new();
     private AVCodecContext* context;
+    private EncodedColorDescription? colorDescription;
 
     private VideoTranscodeEncoder(VideoTranscodeSettings settings) => this.settings = settings;
 
@@ -78,6 +80,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             var result = FF.avcodec_open2(context, codec, null);
             if (result < 0)
                 throw new TranscodeException(TranscodeError.EncoderUnavailable, $"{name}: {FFmpegException.FromErrorCode(result).Message}");
+            if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) is { Profile: 5 } && encoder.DolbyVision)
+                encoder.colorDescription = EncodedColorDescription.Create(context);
             return encoder;
         }
         catch
@@ -210,6 +214,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             Check(result);
             try
             {
+                colorDescription?.Restore(packet);
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
                 write(packet);
