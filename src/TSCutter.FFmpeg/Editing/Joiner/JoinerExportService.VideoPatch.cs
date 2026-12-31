@@ -63,8 +63,8 @@ internal static partial class JoinerExportService
             token.ThrowIfCancellationRequested();
             var entry = entries[entryIndex];
             using var input = entryIndex == 0 ? null : Open(entry, token);
-            var tracks = entryIndex == 0 ? reference : MatchTracks(reference, SelectTracks(input!, entry, container), entry,
-                languages, Path.GetFullPath(entries[0].SourcePath) == Path.GetFullPath(entry.SourcePath));
+            var tracks = entryIndex == 0 ? reference : MatchTracks(reference, SelectTracks(input!, entry, container),
+                entries, entryIndex, languages);
             var entryTicks = 0L;
             var codec = VideoKey.From(tracks.Video);
             using var index = OpenIndex(entry.SourcePath, new(tracks.Video.Index, tracks.Video.Id, tracks.ProgramId), token);

@@ -25,6 +25,8 @@ internal sealed record TsJoinSpan(string SourcePath, long StartPosition, long En
     public TsStreamDefinition? EncodedVideo { get; init; }
     public IReadOnlyDictionary<int, TsStreamDefinition>? EncodedAudio { get; init; }
     public IReadOnlyList<int>? AudioWindowPids { get; init; }
+    /// <summary>轨道由用户指定对应关系，语言可以与首段不同；输出的节目表沿用首段的语言。</summary>
+    public bool IgnoreTrackLanguage { get; init; }
 }
 
 internal enum TsJoinError
@@ -379,6 +381,8 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
         var outputPid = first.SelectedPids[slot];
         var source = span.OutputDefinition(pid);
         var target = first.OutputDefinition(outputPid);
+        if (span.Range.IgnoreTrackLanguage)
+            (source, target) = (WithoutLanguage(source), WithoutLanguage(target));
         if (SameDefinition(source, target) || source.StreamType == target.StreamType &&
             (source.IsVideo || TsStreamAnalyzer.IsAudioStream(source) && TsStreamAnalyzer.IsAudioStream(target)) &&
             SameDescriptorsExceptStreamIdentifier(source.Descriptors, target.Descriptors))
@@ -389,6 +393,27 @@ internal sealed class TsJoinService(IMediaFileAccess mediaFileAccess)
             return outputPid;
         throw ProgramError(TsJoinError.TrackSlot, span.Range.SourcePath,
             $"Track slot {slot + 1} (PID 0x{pid:X4}) is not compatible with the first span.", pid, slot + 1);
+    }
+
+    // 语言改成相同的值，并去掉可有可无的语言描述符，其余内容仍按原规则比较；描述符长度有误时原样返回。
+    private static TsStreamDefinition WithoutLanguage(TsStreamDefinition definition)
+    {
+        var kept = new List<byte>();
+        ReadOnlySpan<byte> descriptors = TsTrackLanguageDescriptor.Set(definition.Descriptors, "und");
+        while (!descriptors.IsEmpty)
+        {
+            if (descriptors.Length < 2 || 2 + descriptors[1] > descriptors.Length)
+                return definition;
+            var length = 2 + descriptors[1];
+            if (descriptors[0] != 0x0A)
+                kept.AddRange(descriptors[..length]);
+            descriptors = descriptors[length..];
+        }
+        return new TsStreamDefinition
+        {
+            StreamType = definition.StreamType, Descriptors = kept.ToArray(),
+            ResolvedStreamType = definition.ResolvedStreamType, SupplementaryStreamType = definition.SupplementaryStreamType
+        };
     }
 
     private static bool SameDescriptorsExceptStreamIdentifier(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right)

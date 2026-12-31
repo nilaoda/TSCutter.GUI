@@ -1618,6 +1618,17 @@
     <x:String x:Key="String.Joiner.AddFiles">新增檔案…</x:String>
     <x:String x:Key="String.Joiner.EmptyQueue">新增媒體檔案，或透過主視窗的「匯出」選單加入勾選的片段。</x:String>
     <x:String x:Key="String.Joiner.EditRanges">編輯範圍…</x:String>
+    <x:String x:Key="String.Joiner.ChooseTracks">選擇軌道…</x:String>
+    <x:String x:Key="String.Joiner.ChooseTracksTip">選擇這個檔案的哪條音軌、字幕軌接在第一個檔案的各條軌道後面。&#10;成品有哪些軌道由第一個檔案決定。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Title">選擇軌道</x:String>
+    <x:String x:Key="String.Joiner.Tracks.FirstSource">第一個檔案：</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Source">此檔案：</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Output">輸出軌道 {0} · {1}</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Incomplete">請為每條輸出軌道選擇一條軌道。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Omit">不輸出這條軌道</x:String>
+    <x:String x:Key="String.Joiner.Tracks.OmitNote">不輸出的軌道，佇列中所有檔案都不會寫入。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.NoOutputs">第一個檔案沒有音軌和字幕軌，此檔案的音軌和字幕軌也不會寫入。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Unused">沒有用到、不會寫入的軌道：&#10;{0}</x:String>
     <x:String x:Key="String.Joiner.PreviewSeam">微調接縫…</x:String>
     <x:String x:Key="String.Joiner.SeamMark">標記：{0}</x:String>
     <x:String x:Key="String.Joiner.SeamActual">實際：{0}</x:String>
@@ -1706,7 +1717,7 @@
     <x:String x:Key="String.Joiner.Error.VideoUnavailable">所選視訊軌無法使用。</x:String>
     <x:String x:Key="String.Joiner.Error.ProgramUnavailable">找不到所選視訊所屬的可用 TS 節目。</x:String>
     <x:String x:Key="String.Joiner.Error.TrackUnavailable">無法在拼接中保留所選軌道：{0}。</x:String>
-    <x:String x:Key="String.Joiner.Error.TrackCount">所選軌道的數量與第一個項目不同。</x:String>
+    <x:String x:Key="String.Joiner.Error.TrackCount">軌道數量與第一個檔案不同，請選擇要拼接的軌道。</x:String>
     <x:String x:Key="String.Joiner.Error.TrackMatch">請為輸出軌道 {0} 選擇相符的軌道（語言：{1}）。</x:String>
     <x:String x:Key="String.Joiner.Error.HdrMismatch">HDR 轉換函數、位元深度或中繼資料設定不相容。請選擇與主體 HDR 規格一致的素材。</x:String>
     <x:String x:Key="String.Joiner.Error.NoSafeConversion">來源軌道 #{0}：{1}。在此模式下無法安全轉換。</x:String>

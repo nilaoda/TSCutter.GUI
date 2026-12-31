@@ -8,7 +8,31 @@ namespace TSCutter.FFmpeg.Editing.Joiner;
 /// <summary>同一源文件中要保留的区间。终点为最后保留的一帧，null 表示保留到文件末尾。</summary>
 internal sealed record JoinerEntry(string SourcePath, IReadOnlyList<KeptRange> Ranges, int? ProgramId = null,
     int? VideoStreamIndex = null, IReadOnlyList<int>? StreamIndices = null, IReadOnlyList<int>? ExcludedStreamPids = null,
-    int? VideoPid = null);
+    int? VideoPid = null)
+{
+    /// <summary>用户指定的轨道对应关系；null 表示自动配对。</summary>
+    public JoinerTrackPairing? TrackPairing { get; init; }
+}
+
+/// <summary>
+/// 本条目的音轨和字幕轨与首个条目的对应关系。<paramref name="ReferencePath"/> 是选择时首个条目的文件；
+/// 首个条目换成别的文件后，这组关系不再适用。
+/// </summary>
+internal sealed record JoinerTrackPairing(string ReferencePath, IReadOnlyList<JoinerTrackPair> Pairs)
+{
+    public bool AppliesTo(JoinerEntry first) =>
+        string.Equals(Path.GetFullPath(ReferencePath), Path.GetFullPath(first.SourcePath), StringComparison.Ordinal);
+}
+
+/// <summary>可供配对的一条音轨或字幕轨。<paramref name="Id"/> 在 TS 中是 PID，在其他格式中是流序号。</summary>
+internal sealed record JoinerTrack(int Id, RemuxExportTrack Track, int Channels);
+
+/// <summary>
+/// 一个条目可以选择的轨道。<paramref name="Outputs"/> 是首个条目的轨道，决定成品有哪些轨道；
+/// <paramref name="Suggested"/> 与它逐条对应，是现有的配对结果，无法确定时为 null。
+/// </summary>
+internal sealed record JoinerTrackOptions(bool Transport, IReadOnlyList<JoinerTrack> Outputs,
+    IReadOnlyList<JoinerTrack> Sources, IReadOnlyList<int?> Suggested);
 
 internal enum JoinerPrecision { FrameAccurate, KeyFrame }
 
@@ -86,6 +110,17 @@ internal sealed record JoinerExportFailure(JoinerExportError Code, string? Path,
         where T : Exception
     {
         exception.Data[typeof(JoinerExportFailure)] = new JoinerExportFailure(code, path, arguments);
+        return exception;
+    }
+
+    /// <summary>轨道配不上的条目序号；其他错误为 null。</summary>
+    public int? UnmatchedEntry { get; init; }
+
+    public static InvalidDataException Unmatched(int entryIndex, JoinerExportError code, string path, string message,
+        params object?[] arguments)
+    {
+        var exception = new InvalidDataException(message);
+        exception.Data[typeof(JoinerExportFailure)] = new JoinerExportFailure(code, path, arguments) { UnmatchedEntry = entryIndex };
         return exception;
     }
 

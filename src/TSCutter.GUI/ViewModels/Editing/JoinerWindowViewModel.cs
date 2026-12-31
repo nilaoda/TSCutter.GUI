@@ -151,6 +151,7 @@ public sealed partial class JoinerWindowViewModel : ViewModelBase
     private void RefreshEntryCommands()
     {
         EditRangesCommand.NotifyCanExecuteChanged();
+        ChooseTracksCommand.NotifyCanExecuteChanged();
         DuplicateSelectedCommand.NotifyCanExecuteChanged();
         RemoveEntryCommand.NotifyCanExecuteChanged();
         MoveUpCommand.NotifyCanExecuteChanged();
@@ -590,6 +591,9 @@ public sealed partial class JoinerWindowViewModel : ViewModelBase
     {
         HasError = true;
         StatusText = JoinerText.FormatError(exception);
+        // 检查或导出期间只能在队列末尾追加条目，出错条目的序号不变。
+        if (JoinerExportFailure.From(exception)?.UnmatchedEntry is { } index && index < Entries.Count)
+            UnmatchedEntry = SelectedEntry = Entries[index];
     }
 
     private void OnLanguageChanged()

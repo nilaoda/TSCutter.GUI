@@ -17,7 +17,7 @@ internal static partial class JoinerExportService
         var frameDuration = last is { } frame ? index.Pts90k(index.DisplayDuration(frame)) : 0;
         return new(index.SourcePath, start, end, tracks.ProgramId!.Value, tracks.Video.Id,
             tracks.Tracks.Select(stream => stream.Id).ToArray(), MatchTracksByOrder: true,
-            VideoLastFrameDuration90k: frameDuration > 0 ? frameDuration : null);
+            VideoLastFrameDuration90k: frameDuration > 0 ? frameDuration : null) { IgnoreTrackLanguage = tracks.ChosenByUser };
     }
 
     private static int CheckTransportJoin(MediaClipIndex index, ClipFrame first, ref string? transportConfig,

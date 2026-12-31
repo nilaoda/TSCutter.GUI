@@ -242,6 +242,8 @@ internal sealed class JoinerQueue : ObservableCollection<JoinerQueueItem>
                 VideoPid = item.Entry.VideoPid,
                 StreamIndices = item.Entry.StreamIndices?.ToList(),
                 ExcludedStreamPids = item.Entry.ExcludedStreamPids?.ToList(),
+                // 首个条目已经换成别的文件时，原来的对应关系不再适用，不写入工程。
+                TrackPairs = item.Entry.TrackPairing is { } pairing && pairing.AppliesTo(this[0].Entry) ? pairing.Pairs.ToList() : null,
                 PreviewSelection = item.PreviewSelection
             }).ToList()
         };
@@ -253,7 +255,10 @@ internal sealed class JoinerQueue : ObservableCollection<JoinerQueueItem>
         // 先构造全部条目，避免范围无效时只替换了部分队列。
         var restored = project?.Entries.Select(item => new JoinerQueueItem(
             new JoinerEntry(item.Source.Path, item.Ranges.ToArray(), item.ProgramId, item.VideoStreamIndex,
-                item.StreamIndices?.ToArray(), item.ExcludedStreamPids?.ToArray(), item.VideoPid),
+                item.StreamIndices?.ToArray(), item.ExcludedStreamPids?.ToArray(), item.VideoPid)
+            {
+                TrackPairing = item.TrackPairs is { } pairs ? new(project.Entries[0].Source.Path, pairs.ToArray()) : null
+            },
             item.PreviewSelection)).ToArray() ?? [];
 
         _undo.Clear();

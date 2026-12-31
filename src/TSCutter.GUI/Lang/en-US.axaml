@@ -1618,6 +1618,17 @@
     <x:String x:Key="String.Joiner.AddFiles">Add files…</x:String>
     <x:String x:Key="String.Joiner.EmptyQueue">Add media files or send checked clips from the Export menu.</x:String>
     <x:String x:Key="String.Joiner.EditRanges">Edit ranges…</x:String>
+    <x:String x:Key="String.Joiner.ChooseTracks">Choose tracks…</x:String>
+    <x:String x:Key="String.Joiner.ChooseTracksTip">Choose which audio and subtitle tracks of this file continue the tracks of the first file.&#10;The first file decides which tracks the output has.</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Title">Choose tracks</x:String>
+    <x:String x:Key="String.Joiner.Tracks.FirstSource">First file:</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Source">This file:</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Output">Output track {0} · {1}</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Incomplete">Choose a track for every output track.</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Omit">Leave out this output track</x:String>
+    <x:String x:Key="String.Joiner.Tracks.OmitNote">A track left out is not written for any file in the queue.</x:String>
+    <x:String x:Key="String.Joiner.Tracks.NoOutputs">The first file has no audio or subtitle tracks, so those of this file are not written either.</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Unused">Not used, will not be written:&#10;{0}</x:String>
     <x:String x:Key="String.Joiner.PreviewSeam">Adjust seams…</x:String>
     <x:String x:Key="String.Joiner.SeamMark">Mark: {0}</x:String>
     <x:String x:Key="String.Joiner.SeamActual">Actual: {0}</x:String>
@@ -1706,7 +1717,7 @@
     <x:String x:Key="String.Joiner.Error.VideoUnavailable">The selected video track is unavailable.</x:String>
     <x:String x:Key="String.Joiner.Error.ProgramUnavailable">No usable TS program could be found for the selected video.</x:String>
     <x:String x:Key="String.Joiner.Error.TrackUnavailable">The selected tracks cannot be kept in the join: {0}.</x:String>
-    <x:String x:Key="String.Joiner.Error.TrackCount">The number of selected tracks differs from the first entry.</x:String>
+    <x:String x:Key="String.Joiner.Error.TrackCount">The number of tracks differs from the first file. Choose the tracks to join.</x:String>
     <x:String x:Key="String.Joiner.Error.TrackMatch">Select a matching track for output track {0} (language: {1}).</x:String>
     <x:String x:Key="String.Joiner.Error.HdrMismatch">The HDR transfer function, bit depth or metadata configuration is incompatible. Select a clip matching the main video’s HDR format.</x:String>
     <x:String x:Key="String.Joiner.Error.NoSafeConversion">Source track #{0}: {1}. No safe conversion is available in this mode.</x:String>

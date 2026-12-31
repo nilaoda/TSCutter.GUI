@@ -200,8 +200,13 @@ public sealed class ProjectJoinerItem
     public int? VideoPid { get; set; }
     public List<int>? StreamIndices { get; set; }
     public List<int>? ExcludedStreamPids { get; set; }
+    /// <summary>用户指定的、与首个条目各轨道的对应关系；自动配对时为 null。</summary>
+    public List<JoinerTrackPair>? TrackPairs { get; set; }
     public PreviewStreamSelection? PreviewSelection { get; set; }
 }
+
+/// <summary>拼接时首个条目的一条轨道与另一条目的对应轨道。TS 用 PID，其他格式用流序号。</summary>
+public readonly record struct JoinerTrackPair(int Output, int Source);
 
 /// <summary>多个片段共享的一个导出文件；Removed 表示删除模式导出（文件是删除这些范围后的视频）。</summary>
 public sealed record MergedClipOutput(string GroupId, int ClipCount, bool Removed = false);
