@@ -132,6 +132,20 @@ internal static class ClipCutPlanning
             ClipExportSegments.FrameAccurate(inputPath, AlignFieldBoundaries(ClipExportSegments.FromClip(clip), index),
                 settings, endExclusive: false, origin)));
 
+    /// <summary>
+    /// 剪辑点文件保留的各段，起止精确到画面，与保存的剪辑精度无关：保留模式输出各段的终点画面，重叠或相接的合为一段；
+    /// 删除模式取反，终点画面属于删除范围，不输出。
+    /// </summary>
+    public static List<KeptRange> PreciseRanges(ClipPointFile points, MediaClipIndex index)
+    {
+        var origin = new KeptBoundary(0, index.OriginPts, 0);
+        if (points.ClipMode == ClipListMode.Remove)
+            return ClipRangePlanner.Complement(points.Clips.Select(RemovedRange.FromClip), origin, index.Duration)
+                .Select(range => AlignFieldBoundaries(range, index)).ToList();
+        return ClipSegmentMerger.Merge(points.Clips.Select(clip => AlignFieldBoundaries(ClipExportSegments.FromClip(clip), index))
+            .Select(range => range.Start.Pts < origin.Pts ? range with { Start = origin } : range));
+    }
+
     public static KeptRange AlignFieldBoundaries(KeptRange range, MediaClipIndex? index)
     {
         if (index is null)

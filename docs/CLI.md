@@ -2,7 +2,7 @@
 
 **English** | [简体中文](CLI_CN.md) · [Back to README](../README.md)
 
-`tscutter` runs TSCutter's TS tools from scripts and batch jobs: `probe` lists media tracks, `mediainfo` prints the desktop detailed report, `audio` detects silent tracks, Dolby E and split 5.1, `check` inspects TS, `snapshot` saves video frames as PNG or JPG images, `copy-range` copies a byte range and `merge` joins several ranges within one source and `concat` joins complete TS files, `extract` exports raw ES tracks, `filter` writes one program or chosen PIDs of a whole recording, `edit` changes TS programs and tracks, `repair` repairs a recording from other recordings of the same broadcast, `timeline` repairs the clock of one recording, `cut` and `export` cut by time or export desktop projects, and `remux` muxes tracks from one or more sources. `tscutter --help` shows a grouped command index, and `tscutter help <command>` shows the options and examples of one command.
+`tscutter` runs TSCutter's TS tools from scripts and batch jobs: `probe` lists media tracks, `mediainfo` prints the desktop detailed report, `audio` detects silent tracks, Dolby E and split 5.1, `check` inspects TS, `snapshot` saves video frames as PNG or JPG images, `copy-range` copies a byte range and `merge` joins several ranges within one source and `concat` joins complete TS files, `extract` exports raw ES tracks, `filter` writes one program or chosen PIDs of a whole recording, `edit` changes TS programs and tracks, `repair` repairs a recording from other recordings of the same broadcast, `timeline` repairs the clock of one recording, `cut` and `export` cut by time or export desktop projects, `remux` muxes tracks from one or more sources, and `transcode` re-encodes a video, or parts of it, as H.264, HEVC or AV1. `tscutter --help` shows a grouped command index, and `tscutter help <command>` shows the options and examples of one command.
 
 ## Command syntax at a glance
 
@@ -25,6 +25,7 @@
 | `export` | a `.tscut` project, positional | source, mode, clips and queue from the project file, with every timeline clip | `-o`; `--separate` or `--by-name` with `--output-dir`; or `--queue` |
 | `project` | a `.tscut` project, positional | the same as `export` with only the project | report only |
 | `remux` | every source with `-i` | sources and tracks; with `--track` or track settings, also the mapping | `-o` |
+| `transcode` | one video file, positional | track summary | `-o`; `--range` or `--points` transcode only parts of it |
 | `mcp` | none | not applicable: runs as an MCP server and waits for client requests | clip point files, projects and exported videos, written by tool calls |
 
 ## CI builds
@@ -64,7 +65,7 @@ Ctrl+C, SIGTERM (a request to end the process, for example from a service manage
 
 ## FFmpeg runtime
 
-Track details in `probe`, `mediainfo`, `audio` and `remux` need FFmpeg 9, as does `snapshot`, and so do `cut` and `export` when they cut frame-accurately, write MKV or MP4, read a source other than TS, or rebuild audio (`--dolby-e`, `--merge-stereo`). CI builds link FFmpeg statically and need no other files; their help does not list `--ffmpeg-root`. A development build without built-in FFmpeg looks for the runtime in this order:
+Track details in `probe`, `mediainfo`, `audio`, `remux` and `transcode` need FFmpeg 9, as does `snapshot`, and so do `cut` and `export` when they cut frame-accurately, write MKV or MP4, read a source other than TS, or rebuild audio (`--dolby-e`, `--merge-stereo`). CI builds link FFmpeg statically and need no other files; their help does not list `--ffmpeg-root`. A development build without built-in FFmpeg looks for the runtime in this order:
 
 1. `--ffmpeg-root <dir>`: only this directory is used; the libraries may be in it or in its `lib` folder.
 2. The directory of the `tscutter` executable.
@@ -501,6 +502,46 @@ By default, every selected track must be copied as it is into the container. `--
 
 The output must differ from every input, including sources without a selected track, and an existing file is replaced only with `--overwrite`. The muxer writes to a temporary file next to the target and publishes it when complete; on failure or cancellation it removes only that temporary file. TS PIDs are used by other commands, such as `extract recording.ts --pid 0x0101=audio.aac`.
 
+## Transcoding
+
+`tscutter transcode` re-encodes one video file as H.264, HEVC or AV1 with the same engine as the desktop app's transcoder. The output extension selects the container: `.mp4`, `.mkv` or `.ts`; `.ts` cannot hold AV1. Without `-o`, the tracks are listed and nothing is written.
+
+```sh
+tscutter transcode recording.ts
+tscutter transcode recording.ts -o movie.mkv
+tscutter transcode recording.ts -o movie.mp4 --codec h264 --bitrate 6000 --two-pass
+tscutter transcode recording.ts -o clip.mkv --range 60:300 --height 1080 --audio aac,stereo,192
+tscutter transcode recording.ts -o no-ads.mkv --range 600:780 --remove
+```
+
+**Ranges**: without a range the whole file is transcoded. `--range start:end` is written as in `cut`, in seconds from the start of the transcoded video. Repeat it for several ranges, or add `--remove` to leave them out instead. `--points` takes a clip point file saved by the desktop app. Several ranges are joined into one file. Starts and ends are always exact to the frame, whatever cut precision the clip point file was saved with.
+
+**Video options**
+
+| Option | Values | Meaning |
+| --- | --- | --- |
+| `--codec` | `h264`, `hevc`, `av1` | Default `hevc` |
+| `--encoder` | `auto`, `software`, `nvidia`, `intel`, `amd`, `apple` | Default `auto`: tries the hardware encoders of this computer in turn and uses software encoding when none works; if one fails midway, encoding starts over in software. When a hardware encoder named here is unavailable or fails, the command stops with an error |
+| `--quality` | `highest`, `higher`, `balanced`, `smaller`, `smallest` or a number | Default `balanced`. A number is the encoder's own quality value (CRF or similar); lower means higher quality, except with `apple`, and values are not comparable between encoders. With `auto`, a number rules out Apple silicon |
+| `--bitrate` | 100–200000 kbps | Encode to an average bitrate; not with `--quality` |
+| `--max-bitrate` | 100–200000 kbps | Highest bitrate |
+| `--two-pass` | | Analyze first, then encode; needs `--bitrate` |
+| `--speed` | `slowest`, `slow`, `balanced`, `fast`, `fastest` | Default `balanced`; slower compresses better |
+| `--bit-depth` | `8`, `10` | Follows the source by default, with 8-bit H.264; HDR is always 10-bit |
+| `--tune` | `film`, `animation`, `grain` | Tune for the content; software encoding only |
+| `--height` | `2160`, `1440`, `1080`, `720`, `576`, `480` | Largest height; never enlarges, and keeps the aspect ratio |
+| `--frame-rate` | `23.976`, `24`, `25`, `29.97`, `30`, `50`, `59.94`, `60` | Follows the source by default; the output has a constant frame rate |
+| `--keyframe-interval` | `1`, `2`, `4`, `5`, `10` seconds | Time between keyframes |
+| `--keep-interlaced` | | Keep interlaced video; by default it becomes progressive at double the frame rate, such as 25 to 50 |
+
+Options that do not work with the chosen codec or encoder are reported as argument errors before the file is read. `amd`, and `intel` with AV1, are experimental, and `auto` does not use them. The Linux builds only have software encoding.
+
+HDR stays HDR and cannot be written as H.264. HEVC output can keep Dolby Vision profiles 5 and 8. Otherwise only the base picture is written, with a warning on stderr; profile 5 can only be written as HEVC.
+
+**Audio and tracks**: by default the first video track and the other tracks of its program are written, and audio is copied. `--audio codec[,layout][,kbps]` converts the audio; the codec is `aac`, `ac3`, `eac3` or `flac` and the layout is `original`, `stereo` or `mono`, for example `--audio aac,stereo,192`. Audio the container cannot hold becomes AAC, text subtitles are converted to a format it can hold, and other tracks it cannot hold are left out; warnings on stderr name them. `--track` picks the tracks to write by FFmpeg stream index; repeat it, and include the video to transcode. With several video tracks, times and ranges follow the first one selected, and only one can be selected when ranges are given. `--track-language index=code` sets a language, and `--audio-delay-ms` moves all audio tracks (−5000 to 5000 ms).
+
+The result is written to a temporary file in the output folder and published when complete, so a failure or cancellation leaves no file. An existing file is replaced only with `--overwrite`. The result names the encoder that was used.
+
 ## MCP server
 
 `tscutter mcp` runs a Model Context Protocol (MCP) server over standard input and output, so AI assistants that support MCP can view frames, write clip point files and projects, and export them. The client starts the command as a child process, and it runs until the client closes its input. When the client closes its input or exits, a tool call still running is cancelled (an export leaves no partial file) and the server exits; standard output carries only protocol messages. For example, in Claude Code:
@@ -559,7 +600,7 @@ With `--progress json`, each progress update is one line holding a compact JSON 
 | Field | Type | Meaning |
 |---|---|---|
 | `type` | str | `progress` |
-| `stage` | str | Language-independent stage id, such as `export`, `audio_analysis`, `remux`, `copy` or `write` |
+| `stage` | str | Language-independent stage id, such as `export`, `audio_analysis`, `remux`, `transcode`, `copy` or `write` |
 | `label` | str | The localized text shown on the progress bar |
 | `state` | str | `running`, or `end` when the stage has finished, failed or been followed by another stage |
 | `percent` | num | 0–100 |
@@ -1034,6 +1075,47 @@ With `-o`, the report also includes the fields from the `cut` write summary, giv
   "output_bytes": 19722,
   "av3a_configuration_recovered": false,
   "output": "C:/exports/tone.mkv"
+}
+```
+
+### transcode
+
+Without `-o`, the fields are those of [probe](#probe).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `container` | `str` | Output container identifier |
+| `video_codec` | `str` | Video codec, written as in `--codec` |
+| `encoder` | `str` | The encoder that was used, written as in `--encoder`; never auto |
+| `gpu_failure` | `str?` | Why the automatically chosen hardware encoder failed midway, when software encoding replaced it |
+| `kept` | `obj[]` | The transcoded parts, with the fields of kept in [cut](#cut); empty when the whole file is transcoded |
+| `tracks[].track`, `.type` | `int`, `str` | FFmpeg stream index and type of the source track |
+| `tracks[].source_codec`, `.codec` | `str`, `str` | Codec in the source and in the output |
+| `tracks[].reencoded` | `bool` | Whether the video or audio was re-encoded |
+| `tracks[].bitrate_kbps` | `int?` | Bitrate set for re-encoded audio; null when not set |
+| `tracks[].language` | `str?` | The language written |
+| `encoded_seconds` | `num` | Length of the output video |
+| `output` | `str` | Absolute path of the published file |
+| `output_bytes` | `int` | Published file size in bytes |
+
+```json
+{
+  "schema_version": 1,
+  "command": "transcode",
+  "container": "mkv",
+  "video_codec": "hevc",
+  "encoder": "software",
+  "gpu_failure": null,
+  "kept": [
+    { "start": 60, "end": 300, "start_pts": 5400000, "end_pts": 27000000 }
+  ],
+  "tracks": [
+    { "track": 0, "type": "video", "source_codec": "H264", "codec": "HEVC", "reencoded": true, "bitrate_kbps": null, "language": null },
+    { "track": 1, "type": "audio", "source_codec": "MP2", "codec": "AAC", "reencoded": true, "bitrate_kbps": 192, "language": "eng" }
+  ],
+  "encoded_seconds": 240.04,
+  "output_bytes": 61573120,
+  "output": "C:/exports/clip.mkv"
 }
 ```
 

@@ -13,7 +13,7 @@ public sealed class CLIHelpTests
     public async Task RootIsAnIndexAndBothChildHelpEntrypointsRemainComplete(string language,
         string inspect, string edit, string transport, string repair, string examples, string segment)
     {
-        string[] names = ["probe", "mediainfo", "audio", "check", "snapshot", "cut", "export", "project", "concat", "remux", "mcp",
+        string[] names = ["probe", "mediainfo", "audio", "check", "snapshot", "cut", "export", "project", "concat", "remux", "transcode", "mcp",
             "filter", "extract", "copy-range", "merge", "edit", "repair", "timeline"];
         var root = await RunAsync(0, "--help", "--lang", language);
         var previous = -1;
@@ -107,7 +107,7 @@ public sealed class CLIHelpTests
     {
         var commands = new CLICommands(CLIText.For(CLILanguage.English));
         var commonOptions = commands.Root.Options.Where(option => option.Recursive).Append(commands.Help);
-        foreach (var name in new[] { "cut", "remux", "export", "edit", "merge", "repair" })
+        foreach (var name in new[] { "cut", "remux", "transcode", "export", "edit", "merge", "repair" })
         {
             var help = await RunAsync(0, name, "--help", "--lang", language);
             var lines = help.ReplaceLineEndings("\n").Split('\n');

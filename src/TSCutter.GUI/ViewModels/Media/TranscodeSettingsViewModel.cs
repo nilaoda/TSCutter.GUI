@@ -390,17 +390,14 @@ public sealed partial class TranscodeSettingsViewModel : ObservableObject
         var hints = new List<string>();
         if (settings.Any(item => HardwareEncoderSupport.IsExperimentalEncoder(item.Encoder, item.VideoCodec)))
             hints.Add(Strings.String_Transcoder_Encoder_ExperimentalHint);
-        foreach (var task in Editable.Where(task => task.Video is { IsHdr: true } or { DolbyVisionProfile: not null }))
-        {
-            var video = task.Video!;
-            if (task.Problem != TranscodeProblem.None)
-                continue;
-            var canKeep = TranscodePlan.CanKeepDolbyVision(video, task.Settings);
-            if (video.DolbyVisionProfile is not null && (!canKeep || task.Settings.VideoCodec != TranscodeVideoCodec.Hevc))
-                hints.Add(canKeep ? Strings.String_Transcoder_Encoder_DropsDolbyVision : Strings.String_Transcoder_Encoder_CannotKeepDolbyVision);
-            else if (task.Settings.VideoCodec == TranscodeVideoCodec.Av1)
-                hints.Add(Strings.String_Transcoder_Encoder_DropsDynamicHdr);
-        }
+        hints.AddRange(Editable.Where(task => task is { Video: not null, Problem: TranscodeProblem.None })
+            .Select(task => TranscodePlan.FindHdrLoss(task.Video!, task.Settings) switch
+            {
+                TranscodeHdrLoss.DolbyVision => Strings.String_Transcoder_Encoder_DropsDolbyVision,
+                TranscodeHdrLoss.UnsupportedDolbyVision => Strings.String_Transcoder_Encoder_CannotKeepDolbyVision,
+                TranscodeHdrLoss.DynamicMetadata => Strings.String_Transcoder_Encoder_DropsDynamicHdr,
+                _ => ""
+            }).Where(hint => hint.Length > 0));
         return string.Join(Environment.NewLine, hints.Distinct());
     }
 

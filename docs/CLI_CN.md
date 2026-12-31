@@ -2,7 +2,7 @@
 
 [English](CLI.md) | **简体中文** · [返回首页](../README_CN.md)
 
-`tscutter` 用于在脚本和批处理中使用 TSCutter 的 TS 工具：`probe` 列出媒体轨道，`mediainfo` 输出桌面版详细报告，`audio` 检测静音轨、杜比 E 与拆分的 5.1，`check` 检查 TS，`snapshot` 把视频画面保存为 PNG 或 JPG 图片，`copy-range` 复制一段字节区间，`merge` 合并同一源内的多个区间，`concat` 拼接多个完整 TS 文件，`extract` 提取原始 ES 轨道，`filter` 从整份录制中写出一个节目或选定的 PID，`edit` 编辑 TS 的节目与轨道，`repair` 用同一节目的其他录制修复受损的录制，`timeline` 修复单份录制的时间轴，`cut` 和 `export` 按时间剪辑或导出桌面端工程，`remux` 把一个或多个来源的轨道混流成新文件。`tscutter --help` 按用途分组列出简明命令索引，`tscutter help <命令>` 显示某个命令的参数和示例。
+`tscutter` 用于在脚本和批处理中使用 TSCutter 的 TS 工具：`probe` 列出媒体轨道，`mediainfo` 输出桌面版详细报告，`audio` 检测静音轨、杜比 E 与拆分的 5.1，`check` 检查 TS，`snapshot` 把视频画面保存为 PNG 或 JPG 图片，`copy-range` 复制一段字节区间，`merge` 合并同一源内的多个区间，`concat` 拼接多个完整 TS 文件，`extract` 提取原始 ES 轨道，`filter` 从整份录制中写出一个节目或选定的 PID，`edit` 编辑 TS 的节目与轨道，`repair` 用同一节目的其他录制修复受损的录制，`timeline` 修复单份录制的时间轴，`cut` 和 `export` 按时间剪辑或导出桌面端工程，`remux` 把一个或多个来源的轨道混流成新文件，`transcode` 把视频或其中的片段转码为 H.264、HEVC 或 AV1。`tscutter --help` 按用途分组列出简明命令索引，`tscutter help <命令>` 显示某个命令的参数和示例。
 
 ## 命令语法简表
 
@@ -25,6 +25,7 @@
 | `export` | `.tscut` 工程，位置参数 | 工程文件中的来源、模式、片段与队列，并列出时间线上的每个片段 | `-o`；`--separate` 或 `--by-name` 加 `--output-dir`；或 `--queue` |
 | `project` | `.tscut` 工程，位置参数 | 与只给工程的 `export` 相同 | 只输出报告 |
 | `remux` | 每个来源都用 `-i` | 来源与轨道；给了 `--track` 或逐轨设置时另列映射 | `-o` |
+| `transcode` | 一个视频文件，位置参数 | 轨道摘要 | `-o`；`--range` 或 `--points` 只转码其中的片段 |
 | `mcp` | 无 | 不适用：作为 MCP 服务运行，等待客户端请求 | 由客户端调用工具写出剪辑点文件、工程或导出视频 |
 
 ## 流水线构件
@@ -64,7 +65,7 @@ CLI 构件由 GitHub Actions 的 `Build and Release` workflow 生成。试用时
 
 ## FFmpeg 运行库
 
-`probe` 的轨道详情、`mediainfo`、`audio`、`remux` 和 `snapshot` 需要 FFmpeg 9；`cut` 与 `export` 在帧精确剪辑、输出 MKV 或 MP4、读取 TS 以外的来源或重建音轨（`--dolby-e`、`--merge-stereo`）时也需要。流水线构件静态链接了 FFmpeg，不需要其他文件，帮助中也不列出 `--ffmpeg-root`。未内置 FFmpeg 的开发构建按以下顺序查找运行库：
+`probe` 的轨道详情、`mediainfo`、`audio`、`remux`、`transcode` 和 `snapshot` 需要 FFmpeg 9；`cut` 与 `export` 在帧精确剪辑、输出 MKV 或 MP4、读取 TS 以外的来源或重建音轨（`--dolby-e`、`--merge-stereo`）时也需要。流水线构件静态链接了 FFmpeg，不需要其他文件，帮助中也不列出 `--ffmpeg-root`。未内置 FFmpeg 的开发构建按以下顺序查找运行库：
 
 1. `--ffmpeg-root <目录>`：只使用这个目录，运行库可以在目录本身或其 `lib` 子目录中。
 2. `tscutter` 可执行文件所在的目录。
@@ -510,6 +511,46 @@ tscutter remux -i main.mkv -i commentary.m4a -i captions.srt --track 0:0 --track
 
 输出不能与任何输入相同（包括没有选中轨道的来源）；已有文件只在指定 `--overwrite` 时替换。结果先写入目标旁的临时文件，完成后再发布；失败或取消时只删除本次的临时文件。其他命令使用 TS PID，例如 `extract recording.ts --pid 0x0101=audio.aac`。
 
+## 转码
+
+`tscutter transcode` 使用与桌面端转码台相同的引擎，把一个视频文件重新编码为 H.264、HEVC 或 AV1。封装格式由输出的扩展名决定：`.mp4`、`.mkv` 或 `.ts`，其中 `.ts` 不能存放 AV1。不给 `-o` 时列出轨道，不写文件。
+
+```sh
+tscutter transcode recording.ts
+tscutter transcode recording.ts -o movie.mkv
+tscutter transcode recording.ts -o movie.mp4 --codec h264 --bitrate 6000 --two-pass
+tscutter transcode recording.ts -o clip.mkv --range 60:300 --height 1080 --audio aac,stereo,192
+tscutter transcode recording.ts -o no-ads.mkv --range 600:780 --remove
+```
+
+**片段**：不给区间时转码整个文件。`--range 起点:终点` 与 `cut` 的写法相同，单位为相对所转码视频播放起点的秒数，可以重复指定，`--remove` 改为删除这些区间；也可以用 `--points` 指定桌面端保存的剪辑点文件。多个区间拼接为一个文件。起止始终精确到画面，与剪辑点文件保存时的剪辑精度无关。
+
+**视频选项**
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--codec` | `h264`、`hevc`、`av1` | 默认 `hevc` |
+| `--encoder` | `auto`、`software`、`nvidia`、`intel`、`amd`、`apple` | 默认 `auto`：依次尝试本机的硬件编码器，都不可用时用软件编码；中途失败时改用软件编码从头再来。明确指定的硬件编码器不可用或失败时，命令报错停止 |
+| `--quality` | `highest`、`higher`、`balanced`、`smaller`、`smallest` 或数字 | 默认 `balanced`。数字直接指定编码器的画质数值（CRF 一类），越小画质越高，`apple` 相反；各编码器的数值不能直接比较。`auto` 时填写数字不会使用 Apple 芯片 |
+| `--bitrate` | 100–200000 kbps | 按平均码率编码，不能与 `--quality` 同时使用 |
+| `--max-bitrate` | 100–200000 kbps | 码率上限 |
+| `--two-pass` | | 先分析一遍再编码，需要同时指定 `--bitrate` |
+| `--speed` | `slowest`、`slow`、`balanced`、`fast`、`fastest` | 默认 `balanced`，越慢压缩越好 |
+| `--bit-depth` | `8`、`10` | 默认与来源相同，H.264 为 8 位；HDR 固定为 10 位 |
+| `--tune` | `film`、`animation`、`grain` | 按内容优化，仅用于软件编码 |
+| `--height` | `2160`、`1440`、`1080`、`720`、`576`、`480` | 最大高度，不放大，宽高比不变 |
+| `--frame-rate` | `23.976`、`24`、`25`、`29.97`、`30`、`50`、`59.94`、`60` | 默认与来源相同，输出为恒定帧率 |
+| `--keyframe-interval` | `1`、`2`、`4`、`5`、`10` 秒 | 关键帧间隔 |
+| `--keep-interlaced` | | 保留隔行画面；默认转为逐行，帧率加倍，例如 25 变为 50 |
+
+不能与所选编码或编码器一起使用的选项，在读取文件之前按参数错误报告。`amd` 以及 `intel` 的 AV1 是实验性的，`auto` 不会使用它们。Linux 版只有软件编码。
+
+HDR 视频仍输出为 HDR，不能输出为 H.264。输出 HEVC 时可以保留杜比视界 5 和 8，其他情况只输出基础画面，并在标准错误中说明；杜比视界 5 只能输出为 HEVC。
+
+**声音与轨道**：默认输出第一条视频轨和同一节目的其他轨道，音轨直接复制。`--audio 编码[,布局][,码率]` 转换音轨，编码为 `aac`、`ac3`、`eac3` 或 `flac`，布局为 `original`、`stereo` 或 `mono`，例如 `--audio aac,stereo,192`。输出格式放不下的音轨转为 AAC，文字字幕转换为能存放的格式，其余放不下的轨道不输出，这些都会在标准错误中说明。`--track` 用 FFmpeg 流索引选择要输出的轨道，可重复，须包含要转码的视频；有多条视频时，时间和区间以选中的第一条视频为准，使用区间时只能选一条视频。`--track-language 流索引=代码` 设置语言，`--audio-delay-ms` 移动全部音轨（−5000 到 5000 毫秒）。
+
+结果先写到输出目录中的临时文件，完成后再发布，因此失败或取消不会留下文件；已有文件只在指定 `--overwrite` 时替换。结果中会列出实际使用的编码器。
+
 ## MCP 服务
 
 `tscutter mcp` 通过标准输入输出运行 MCP（Model Context Protocol）服务，供支持 MCP 的 AI 助手查看画面、写出剪辑点文件或工程并导出。命令由客户端作为子进程启动，一直运行到客户端关闭输入。客户端关闭输入或退出时，仍在执行的工具调用随即取消（导出不留下半成品），服务随之退出；标准输出只传送协议消息。例如在 Claude Code 中添加：
@@ -568,7 +609,7 @@ claude mcp add tscutter -- tscutter mcp
 | 字段 | 类型 | 含义 |
 |---|---|---|
 | `type` | str | `progress` |
-| `stage` | str | 与语言无关的阶段标识，例如 `export`、`audio_analysis`、`remux`、`copy`、`write` |
+| `stage` | str | 与语言无关的阶段标识，例如 `export`、`audio_analysis`、`remux`、`transcode`、`copy`、`write` |
 | `label` | str | 进度条上显示的本地化文字 |
 | `state` | str | `running`；阶段完成、失败或进入下一阶段时为 `end` |
 | `percent` | num | 0–100 |
@@ -1043,6 +1084,47 @@ claude mcp add tscutter -- tscutter mcp
   "output_bytes": 19722,
   "av3a_configuration_recovered": false,
   "output": "C:/exports/tone.mkv"
+}
+```
+
+### transcode
+
+不给 `-o` 时，字段与 [probe](#probe) 相同。
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `container` | `str` | 输出容器标识 |
+| `video_codec` | `str` | 视频编码，写法与 `--codec` 相同 |
+| `encoder` | `str` | 实际使用的编码器，写法与 `--encoder` 相同，不会是 auto |
+| `gpu_failure` | `str?` | 自动选择的硬件编码器中途失败、改用软件编码时的原因 |
+| `kept` | `obj[]` | 转码的各段，字段与 [cut](#cut) 的 kept 相同；转码整个文件时为空 |
+| `tracks[].track`, `.type` | `int`, `str` | 来源轨道的 FFmpeg 流索引与类型 |
+| `tracks[].source_codec`, `.codec` | `str`, `str` | 来源与输出的编码 |
+| `tracks[].reencoded` | `bool` | 视频或音轨是否重新编码 |
+| `tracks[].bitrate_kbps` | `int?` | 重新编码的音轨指定的码率，没有指定时为 null |
+| `tracks[].language` | `str?` | 写出的语言 |
+| `encoded_seconds` | `num` | 输出视频的时长 |
+| `output` | `str` | 发布文件的绝对路径 |
+| `output_bytes` | `int` | 发布文件的字节数 |
+
+```json
+{
+  "schema_version": 1,
+  "command": "transcode",
+  "container": "mkv",
+  "video_codec": "hevc",
+  "encoder": "software",
+  "gpu_failure": null,
+  "kept": [
+    { "start": 60, "end": 300, "start_pts": 5400000, "end_pts": 27000000 }
+  ],
+  "tracks": [
+    { "track": 0, "type": "video", "source_codec": "H264", "codec": "HEVC", "reencoded": true, "bitrate_kbps": null, "language": null },
+    { "track": 1, "type": "audio", "source_codec": "MP2", "codec": "AAC", "reencoded": true, "bitrate_kbps": 192, "language": "eng" }
+  ],
+  "encoded_seconds": 240.04,
+  "output_bytes": 61573120,
+  "output": "C:/exports/clip.mkv"
 }
 ```
 

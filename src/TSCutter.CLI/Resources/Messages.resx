@@ -848,4 +848,71 @@ Examples:
   <data name="String.Snapshot.TimeBeyondEnd" xml:space="preserve"><value>The time {0} is after the end of the video ({1}).</value></data>
   <data name="String.Snapshot.Capturing" xml:space="preserve"><value>Capturing frames</value></data>
   <data name="String.Snapshot.Failed" xml:space="preserve"><value>The frame at {0} cannot be captured: {1}</value></data>
+  <data name="String.Transcode.Summary" xml:space="preserve"><value>Re-encode a video, or parts of it, as H.264, HEVC or AV1.</value></data>
+  <data name="String.Transcode.Description" xml:space="preserve"><value>Re-encode a video as H.264, HEVC or AV1 with the same engine as the desktop app's transcoder. The output extension selects the container: .mp4, .mkv or .ts (.ts cannot hold AV1).
+With --range or --points only those parts are transcoded and joined into one file. Starts and ends are exact to the frame.
+Audio is copied unless --audio is given; tracks the container cannot hold become AAC. HDR stays HDR and is always written as 10-bit.
+Without -o, the tracks are listed; --track uses their FFmpeg stream indexes.
+Examples:
+  tscutter transcode recording.ts -o movie.mkv
+  tscutter transcode recording.ts -o movie.mp4 --codec h264 --bitrate 6000 --two-pass
+  tscutter transcode recording.ts -o clip.mkv --range 60:300 --height 1080 --audio aac,stereo,192</value></data>
+  <data name="String.Transcode.Input" xml:space="preserve"><value>The media file to transcode.</value></data>
+  <data name="String.Transcode.OutputOption" xml:space="preserve"><value>The output file (.mp4, .mkv or .ts).</value></data>
+  <data name="String.Transcode.RangeOption" xml:space="preserve"><value>Transcode only this range, start:end in seconds; the frame at end is kept, with or without --remove; start: runs to the end; repeat for several ranges; ranges are joined in source order and overlapping or touching ranges count once.</value></data>
+  <data name="String.Transcode.PointsOption" xml:space="preserve"><value>Transcode the clips in a clip point file (.tscutpoints) saved by the desktop app for this video.</value></data>
+  <data name="String.Transcode.CodecOption" xml:space="preserve"><value>The video codec. The default is hevc.</value></data>
+  <data name="String.Transcode.EncoderOption" xml:space="preserve"><value>What encodes the video. The default, auto, uses a GPU or Apple silicon encoder when this computer has one, and software encoding otherwise. amd, and intel with av1, are experimental and only used when chosen here.</value></data>
+  <data name="String.Transcode.QualityOption" xml:space="preserve"><value>The quality level, balanced by default, or a number N for the encoder's own quality value (CRF). Lower numbers mean higher quality, except with apple. Numbers are not comparable between encoders. Not with --bitrate.</value></data>
+  <data name="String.Transcode.BitrateOption" xml:space="preserve"><value>Encode to this average video bitrate instead of a quality level.</value></data>
+  <data name="String.Transcode.MaxBitrateOption" xml:space="preserve"><value>The highest video bitrate, with a quality level or --bitrate.</value></data>
+  <data name="String.Transcode.TwoPassOption" xml:space="preserve"><value>Analyze the video first, then encode it to --bitrate. Slower, with the bitrate spread better.</value></data>
+  <data name="String.Transcode.SpeedOption" xml:space="preserve"><value>The encoding speed, balanced by default. Slower compresses better.</value></data>
+  <data name="String.Transcode.BitDepthOption" xml:space="preserve"><value>Write 8-bit or 10-bit video. By default it follows the source, and H.264 is 8-bit. HDR is always 10-bit.</value></data>
+  <data name="String.Transcode.TuneOption" xml:space="preserve"><value>Tune software encoding for film, animation, or keeping film grain.</value></data>
+  <data name="String.Transcode.HeightOption" xml:space="preserve"><value>The largest height. A smaller video keeps its size; the aspect ratio stays the same.</value></data>
+  <data name="String.Transcode.FrameRateOption" xml:space="preserve"><value>The output frame rate. By default it follows the source.</value></data>
+  <data name="String.Transcode.KeyFrameIntervalOption" xml:space="preserve"><value>Seconds between keyframes.</value></data>
+  <data name="String.Transcode.KeepInterlacedOption" xml:space="preserve"><value>Keep interlaced video as it is. By default it becomes progressive at double the frame rate.</value></data>
+  <data name="String.Transcode.AudioOption" xml:space="preserve"><value>What to do with the audio: copy (the default), or codec[,layout][,kbps], where codec is aac, ac3, eac3 or flac, and layout is original, stereo or mono.</value></data>
+  <data name="String.Transcode.InvalidAudio" xml:space="preserve"><value>Invalid --audio '{0}'. Use copy, or codec[,layout][,kbps] with aac, ac3, eac3 or flac, for example aac,stereo,192. flac takes no bitrate.</value></data>
+  <data name="String.Transcode.AudioDelayOption" xml:space="preserve"><value>Delay the audio by this many milliseconds (-5000 to 5000; positive plays the sound later).</value></data>
+  <data name="String.Transcode.TrackOption" xml:space="preserve"><value>A track to write, as its FFmpeg stream index; repeat for several tracks. Include the video to transcode. By default, the first video and the other tracks of its program are written.</value></data>
+  <data name="String.Transcode.InvalidTrack" xml:space="preserve"><value>Invalid --track '{0}'. Use the FFmpeg stream index of a track.</value></data>
+  <data name="String.Transcode.TrackLanguageOption" xml:space="preserve"><value>The language of one written track, as stream index=code (for example 1=eng); an empty code writes no language; repeat for several tracks.</value></data>
+  <data name="String.Transcode.InvalidBitrate" xml:space="preserve"><value>Invalid {0} '{1}'. Use whole kbps from {2} to {3}.</value></data>
+  <data name="String.Transcode.QualityOrBitrate" xml:space="preserve"><value>Use either --quality or --bitrate.</value></data>
+  <data name="String.Transcode.TwoPassNeedsBitrate" xml:space="preserve"><value>--two-pass needs --bitrate.</value></data>
+  <data name="String.Transcode.InvalidQuality" xml:space="preserve"><value>The quality value {0} is out of range. This codec and encoder take {1} to {2}.</value></data>
+  <data name="String.Transcode.MaxBitrateTooLow" xml:space="preserve"><value>--max-bitrate must be at least {0} kbps with these settings.</value></data>
+  <data name="String.Transcode.UnsupportedOption" xml:space="preserve"><value>{0} with this value cannot be used with --codec {1} and --encoder {2}.</value></data>
+  <data name="String.Transcode.Av1InTs" xml:space="preserve"><value>TS cannot hold AV1. Use .mkv or .mp4, or another --codec.</value></data>
+  <data name="String.Transcode.FirstPass" xml:space="preserve"><value>Analyzing (pass 1 of 2)</value></data>
+  <data name="String.Transcode.Progress" xml:space="preserve"><value>Transcoding</value></data>
+  <data name="String.Transcode.SoftwareFallback" xml:space="preserve"><value>GPU encoding failed, so software encoding was used: {0}</value></data>
+  <data name="String.Transcode.TracksNeedVideo" xml:space="preserve"><value>--track must include the video to transcode, which is track {0}.</value></data>
+  <data name="String.Transcode.UnavailableTrack" xml:space="preserve"><value>Track {0} does not exist or cannot be used. Run transcode without -o to list the tracks.</value></data>
+  <data name="String.Transcode.OneVideoWithRanges" xml:space="preserve"><value>With --range or --points, only one video track can be transcoded.</value></data>
+  <data name="String.Transcode.LanguageUnselected" xml:space="preserve"><value>--track-language sets track {0}, which is not written.</value></data>
+  <data name="String.Transcode.AudioFallback" xml:space="preserve"><value>{0} cannot hold these audio tracks as requested, so they are converted to AAC: {1}</value></data>
+  <data name="String.Transcode.SubtitlesConverted" xml:space="preserve"><value>{0} cannot hold these subtitles as they are, so they are converted: {1}</value></data>
+  <data name="String.Transcode.Experimental" xml:space="preserve"><value>--encoder {0} with --codec {1} is experimental: quality and compatibility have not been verified. Try a short range first.</value></data>
+  <data name="String.Transcode.DropsDolbyVision" xml:space="preserve"><value>Dolby Vision is not kept; only the base picture is written. Use --codec hevc to keep it.</value></data>
+  <data name="String.Transcode.CannotKeepDolbyVision" xml:space="preserve"><value>This type of Dolby Vision cannot be kept; only the base picture is written.</value></data>
+  <data name="String.Transcode.DropsDynamicHdr" xml:space="preserve"><value>AV1 does not keep HDR10+ or HDR Vivid dynamic metadata; the video plays as standard HDR.</value></data>
+  <data name="String.Transcode.HdrWithH264" xml:space="preserve"><value>HDR video cannot be saved as H.264. Use --codec hevc or av1.</value></data>
+  <data name="String.Transcode.DolbyVisionNeedsHevc" xml:space="preserve"><value>This type of Dolby Vision can only be written as HEVC; otherwise the colors are wrong. Use --codec hevc.</value></data>
+  <data name="String.Transcode.EncoderUnavailable" xml:space="preserve"><value>The {0} encoder cannot encode this video as {1} on this computer. Use --encoder auto or software.</value></data>
+  <data name="String.Transcode.InterlacedNeedsSoftware" xml:space="preserve"><value>H.264 with --keep-interlaced needs --encoder software or auto.</value></data>
+  <data name="String.Transcode.DecoderUnavailable" xml:space="preserve"><value>A track in this file cannot be decoded</value></data>
+  <data name="String.Transcode.EncoderRejected" xml:space="preserve"><value>The encoder is unavailable or does not accept these settings</value></data>
+  <data name="String.Transcode.NoPicture" xml:space="preserve"><value>No decodable picture was found</value></data>
+  <data name="String.Transcode.RangeNotFound" xml:space="preserve"><value>The start of a range was not found in the source</value></data>
+  <data name="String.Transcode.HardwareEncoderFailed" xml:space="preserve"><value>GPU encoding failed; --encoder software can be used instead</value></data>
+  <data name="String.Transcode.EncodeFailed" xml:space="preserve"><value>An error occurred while encoding</value></data>
+  <data name="String.Transcode.InvalidMedia" xml:space="preserve"><value>The file cannot be transcoded ({0}): {1}</value></data>
+  <data name="String.Transcode.VideoCodec" xml:space="preserve"><value>Video codec</value></data>
+  <data name="String.Transcode.Encoder" xml:space="preserve"><value>Encoder</value></data>
+  <data name="String.Help.OptionsVideo" xml:space="preserve"><value>Video:</value></data>
+  <data name="String.Help.OptionsAudio" xml:space="preserve"><value>Audio:</value></data>
 </root>

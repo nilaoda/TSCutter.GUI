@@ -7,8 +7,8 @@ using Classic.CommonControls.Dialogs;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TSCutter.FFmpeg.Editing;
+using TSCutter.FFmpeg.Transcoding;
 using TSCutter.GUI.Models.Editing;
-using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.ViewModels.Editing.Export;

@@ -93,6 +93,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
                         statistics = analyze?.Invoke(actual);
                     encoder = OpenEncoder(actual, probe.First, deinterlace, fieldOrder, globalHeader,
                         (firstPass ?? statistics) is { } data ? new VideoTranscodePass(data, firstPass is not null) : null);
+                    Encoder = choice;
                     break;
                 }
                 catch (TranscodeException exception) when (settings.Encoder == TranscodeVideoEncoder.Automatic &&
@@ -178,6 +179,9 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
 
     /// <summary>已写出的画面的总时长（秒）。</summary>
     public double EncodedSeconds => stage!.Written * FrameSeconds;
+
+    /// <summary>实际使用的编码器，不会是 <see cref="TranscodeVideoEncoder.Automatic"/>。</summary>
+    public TranscodeVideoEncoder Encoder { get; private set; }
 
     /// <summary>来源一个画面的时长，以来源时基计。</summary>
     public long SourceFrameTicks => frameTicks;

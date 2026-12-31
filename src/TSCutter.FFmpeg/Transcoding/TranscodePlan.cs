@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.FFmpeg.Transcoding;
+using TSCutter.FFmpeg.Muxing;
 
-namespace TSCutter.GUI.Models.Media;
+namespace TSCutter.FFmpeg.Transcoding;
 
 /// <summary>开始之前就能确定转码不会成功的原因。</summary>
 public enum TranscodeProblem
@@ -31,6 +31,18 @@ public enum TranscodeTrackAction
     Exclude
 }
 
+/// <summary>输出不能保留的 HDR 信息。</summary>
+public enum TranscodeHdrLoss
+{
+    None,
+    /// <summary>杜比视界，输出为 HEVC 才能保留。</summary>
+    DolbyVision,
+    /// <summary>这种杜比视界，或改为 8 位时的杜比视界，都不能保留。</summary>
+    UnsupportedDolbyVision,
+    /// <summary>HDR10+ 与 HDR Vivid 的动态信息。</summary>
+    DynamicMetadata
+}
+
 /// <param name="Audio">音轨转码的设置。</param>
 /// <param name="IsFallback">输出格式放不下所选的编码，音轨改为 AAC。</param>
 public readonly record struct TranscodeTrackPlan(TranscodeTrackAction Action, AudioTranscodeSettings? Audio = null, bool IsFallback = false);
@@ -38,10 +50,11 @@ public readonly record struct TranscodeTrackPlan(TranscodeTrackAction Action, Au
 /// <summary>由来源规格与任务设置得出实际使用的编码器、各轨道的处理方式与导出请求。</summary>
 internal static class TranscodePlan
 {
-    /// <summary>默认输出第一条视频轨及同一节目的其他轨道；没有节目信息时输出全部非视频轨道。</summary>
-    public static bool IsIncludedByDefault(MediaMuxSource source, MediaMuxStream stream)
+    /// <summary>默认输出一条视频轨及同一节目的其他轨道；没有节目信息时输出全部非视频轨道。</summary>
+    /// <param name="video">要转码的视频轨；为空时取第一条。</param>
+    public static bool IsIncludedByDefault(MediaMuxSource source, MediaMuxStream stream, MediaMuxStream? video = null)
     {
-        var video = MainVideo(source);
+        video ??= MainVideo(source);
         if (stream.Video is not null)
             return stream == video;
         return video is null || video.Programs.Count == 0 || stream.Programs.Count == 0 || stream.Programs.Intersect(video.Programs).Any();
@@ -61,6 +74,20 @@ internal static class TranscodePlan
     /// <summary>输出为 HEVC 时可以保留这种杜比视界；其他类型和改为 8 位时只输出基础画面。</summary>
     public static bool CanKeepDolbyVision(MediaMuxVideoFormat video, TranscodeTaskSettings settings) =>
         video.DolbyVisionProfile is 5 or 8 && (video.IsHdr || settings.BitDepth != TranscodeBitDepth.Eight);
+
+    /// <summary>按这些设置输出时不能保留的 HDR 信息，用于提示。</summary>
+    public static TranscodeHdrLoss FindHdrLoss(MediaMuxVideoFormat video, TranscodeTaskSettings settings)
+    {
+        if (video.DolbyVisionProfile is not null)
+        {
+            if (!CanKeepDolbyVision(video, settings))
+                return TranscodeHdrLoss.UnsupportedDolbyVision;
+            if (settings.VideoCodec != TranscodeVideoCodec.Hevc)
+                return TranscodeHdrLoss.DolbyVision;
+        }
+        return settings.VideoCodec == TranscodeVideoCodec.Av1 && video.IsHdr
+            ? TranscodeHdrLoss.DynamicMetadata : TranscodeHdrLoss.None;
+    }
 
     /// <summary>“自动”实际会用的编码器。</summary>
     public static TranscodeVideoEncoder AutomaticEncoder(MediaMuxVideoFormat video, TranscodeTaskSettings settings,
