@@ -69,18 +69,21 @@ public sealed record TranscodeTaskSettings
         Tune = Allows(video => video with { Tune = Tune }) ? Tune : TranscodeTune.None
     };
 
-    /// <summary>编码器的画质数值范围，数值越小画质越高；自动选择时取各编码器都接受的范围。</summary>
+    /// <summary>画质数值越大画质越高；其他编码器都是越小越高。</summary>
+    public static bool HigherConstantQualityIsBetter(TranscodeVideoEncoder encoder) => encoder == TranscodeVideoEncoder.Apple;
+
+    /// <summary>编码器的画质数值范围；自动选择时取各编码器都接受的范围。</summary>
     public static (int Minimum, int Maximum) ConstantQualityRange(TranscodeVideoCodec codec, TranscodeVideoEncoder encoder) =>
-        codec != TranscodeVideoCodec.Av1 ? (1, 51) : encoder switch
+        encoder == TranscodeVideoEncoder.Apple ? (1, 100) : codec != TranscodeVideoCodec.Av1 ? (1, 51) : encoder switch
         {
             TranscodeVideoEncoder.Software => (1, 63),
             TranscodeVideoEncoder.Amd => (1, 255),
             _ => (1, 51)
         };
 
-    /// <summary>改为直接指定数值时的初始值，与“均衡”档相近。</summary>
+    /// <summary>改为直接指定数值时的初始值，与“均衡”档相近；Apple 芯片取 24/25 帧时的值。</summary>
     public static int DefaultConstantQuality(TranscodeVideoCodec codec, TranscodeVideoEncoder encoder) =>
-        codec != TranscodeVideoCodec.Av1 ? 22 : encoder == TranscodeVideoEncoder.Amd ? 110 : 30;
+        encoder == TranscodeVideoEncoder.Apple ? 71 : codec != TranscodeVideoCodec.Av1 ? 22 : encoder == TranscodeVideoEncoder.Amd ? 110 : 30;
 
     /// <summary>换成另一种编码或编码器：画质数值的含义随之改变，重新取初始值；AV1 不能写入 TS，改为 MKV。</summary>
     public TranscodeTaskSettings WithEncoder(TranscodeVideoCodec codec, TranscodeVideoEncoder encoder) => this with

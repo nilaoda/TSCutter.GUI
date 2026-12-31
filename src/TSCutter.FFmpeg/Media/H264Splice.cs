@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using FFmpeg.AutoGen.Abstractions;
 using TSCutter.Core.Editing;
 
 namespace TSCutter.FFmpeg.Media;
@@ -660,8 +661,75 @@ internal static class H264Splice
         catch (InvalidDataException) { return null; }
     }
 
+    /// <summary>
+    /// 在 SPS 的 VUI 中写入固定帧率，没有 VUI 时一并补上，其他内容不变；已有定时信息、语法截断或无效时返回 null。
+    /// </summary>
+    internal static byte[]? WithFrameRate(ReadOnlySpan<byte> sps, AVRational rate)
+    {
+        if (sps.Length < 2 || (sps[0] & 0x1F) != 7 || rate.num <= 0 || rate.den <= 0)
+            return null;
+        var rbsp = new byte[sps.Length];
+        var length = Unescape(sps[1..], rbsp);
+        try
+        {
+            // 末尾是停止位与补齐的 0，停止位之前才是内容。
+            while (length > 0 && rbsp[length - 1] == 0)
+                length--;
+            if (length == 0)
+                return null;
+            var end = length * 8 - 1 - System.Numerics.BitOperations.TrailingZeroCount(rbsp[length - 1]);
+            var r = new BitReader(rbsp.AsSpan(0, length));
+            if (!SkipToVui(ref r))
+                return null;
+            var output = new byte[length + 16];
+            var w = new BitWriter(output);
+            w.CopyBits(rbsp, 0, r.Position);
+            var start = r.Position;
+            var hasVui = r.ReadBit();
+            if (hasVui)
+            {
+                SkipVuiToTimingInfo(ref r);
+                w.CopyBits(rbsp, start, r.Position - start);
+                if (r.ReadBit())
+                    return null;
+            }
+            else
+            {
+                // 有 VUI，但不含宽高比、过扫描、颜色和色度位置。
+                w.WriteBits(1, 1);
+                w.WriteBits(0, 4);
+            }
+            w.WriteBits(1, 1);
+            w.WriteBits((uint)rate.den, 32);
+            // 一帧为两个时钟周期。
+            w.WriteBits((uint)rate.num * 2, 32);
+            w.WriteBits(1, 1);
+            if (hasVui)
+                w.CopyBits(rbsp, r.Position, end - r.Position);
+            else
+                w.WriteBits(0, 4);
+            w.WriteBits(1, 1);
+            while (w.Position % 8 != 0)
+                w.WriteBits(0, 1);
+            var escaped = new byte[MaxEscapedLength(w.Position / 8) + 1];
+            escaped[0] = sps[0];
+            var size = Escape(output.AsSpan(0, w.Position / 8), escaped.AsSpan(1));
+            return escaped.AsSpan(0, size + 1).ToArray();
+        }
+        catch (InvalidDataException) { return null; }
+    }
+
     /// <summary>从 SPS 的 RBSP 开头读到 VUI 的 timing_info_present_flag 之前；没有 VUI 或无法解析时返回 false。</summary>
     private static bool SkipToTimingInfo(ref BitReader r)
+    {
+        if (!SkipToVui(ref r) || !r.ReadBit())
+            return false;
+        SkipVuiToTimingInfo(ref r);
+        return true;
+    }
+
+    /// <summary>从 SPS 的 RBSP 开头读到 vui_parameters_present_flag 之前；无法解析时返回 false。</summary>
+    private static bool SkipToVui(ref BitReader r)
     {
         var profile = (int)r.ReadBits(8);
         r.Skip(16);
@@ -704,8 +772,12 @@ internal static class H264Splice
         if (r.ReadBit())
             for (var i = 0; i < 4; i++)
                 r.ReadUe();
-        if (!r.ReadBit())
-            return false;
+        return true;
+    }
+
+    /// <summary>从 VUI 的第一个字段读到 timing_info_present_flag 之前。</summary>
+    private static void SkipVuiToTimingInfo(ref BitReader r)
+    {
         if (r.ReadBit() && r.ReadBits(8) == 255)
             r.Skip(32);
         if (r.ReadBit())
@@ -721,7 +793,6 @@ internal static class H264Splice
             r.ReadUe();
             r.ReadUe();
         }
-        return true;
     }
 
     private static void SkipScalingList(ref BitReader r, int size)

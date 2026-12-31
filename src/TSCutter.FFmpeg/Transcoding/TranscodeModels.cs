@@ -39,11 +39,14 @@ public enum TranscodeVideoEncoder
     /// <summary>Intel 显卡；不能用或编码中途失败时报错，不改用其他编码器。</summary>
     Intel,
     /// <summary>AMD 显卡；不能用或编码中途失败时报错，不改用其他编码器。</summary>
-    Amd
+    Amd,
+    /// <summary>Apple 芯片，只有 H.264 与 HEVC；不能用或编码中途失败时报错，不改用其他编码器。</summary>
+    Apple
 }
 
 /// <summary>
-/// 视频转码设置。画质取值的优先顺序：<see cref="BitrateKbps"/>（平均码率）、<see cref="ConstantQuality"/>（软件编码器的 CRF 值，NVIDIA 显卡的 CQ 值，Intel 显卡的 ICQ 值，AMD 显卡的 QP 值，后两者取整数）、
+/// 视频转码设置。画质取值的优先顺序：<see cref="BitrateKbps"/>（平均码率）、<see cref="ConstantQuality"/>（软件编码器的 CRF 值，NVIDIA 显卡的 CQ 值，Intel 显卡的 ICQ 值，AMD 显卡的 QP 值，
+/// Apple 芯片的画质数值，只有它越大画质越高；软件编码与 NVIDIA 以外取整数）、
 /// <see cref="Quality"/>。<see cref="MaximumHeight"/> 只缩小不放大，保持画面比例，竖屏画面按短边计算；为空时与来源相同。
 /// <see cref="Deinterlace"/> 只处理隔行画面，每场输出一帧。HDR 画面固定输出 10 位，不受 <see cref="BitDepth"/> 影响。
 /// 有的编码器不支持其中一些设置，见 <see cref="IsSupportedBy"/>。
@@ -82,8 +85,9 @@ public sealed record VideoTranscodeSettings(TranscodeVideoCodec Codec) : TrackTr
             ? Tune != TranscodeTune.Film || Codec == TranscodeVideoCodec.H264
             // SVT-AV1 没有内容优化，码率上限也只是大致的目标，实际会超出很多，不提供。
             : Tune == TranscodeTune.None && MaximumBitrateKbps is null,
+        TranscodeVideoEncoder.Apple when Codec == TranscodeVideoCodec.Av1 => false,
         _ => Tune == TranscodeTune.None && (Codec != TranscodeVideoCodec.H264 || BitDepth != TranscodeBitDepth.Ten) &&
-             // Intel、AMD 显卡没有两遍编码，按画质编码时也不能限制码率。
+             // Intel、AMD 显卡和 Apple 芯片没有两遍编码，按画质编码时也不能限制码率。
              (encoder == TranscodeVideoEncoder.Nvidia
                  ? BitrateKbps is not null || MaximumBitrateKbps is null or >= LowestNvidiaMaximumKbps
                  : !UsesTwoPass && (BitrateKbps is not null || MaximumBitrateKbps is null))

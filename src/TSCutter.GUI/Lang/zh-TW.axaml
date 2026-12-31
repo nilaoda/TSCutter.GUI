@@ -1907,6 +1907,7 @@
     <x:String x:Key="String.Transcoder.Encoder.Nvidia">NVIDIA 顯示卡</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Intel">Intel 顯示卡</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Amd">AMD 顯示卡</x:String>
+    <x:String x:Key="String.Transcoder.Encoder.Apple">Apple 晶片</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Experimental">{0} · 實驗性</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Unavailable">{0}（無法使用）</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Detecting">正在偵測顯示卡編碼…</x:String>
@@ -1925,6 +1926,8 @@
     <x:String x:Key="String.Transcoder.Quality.Smaller">較小</x:String>
     <x:String x:Key="String.Transcoder.Quality.Smallest">最小</x:String>
     <x:String x:Key="String.Transcoder.Quality.ValueHint">數值越小，畫質越高，檔案越大。各編碼器的數值不能直接比較。</x:String>
+    <x:String x:Key="String.Transcoder.Quality.HigherValueHint">數值越大，畫質越高，檔案越大。各編碼器的數值不能直接比較。</x:String>
+    <x:String x:Key="String.Transcoder.Quality.MixedValueHint">所選任務的編碼器不同，數值的高低含義相反，請分開設定。</x:String>
     <x:String x:Key="String.Transcoder.Bitrate">位元率（kb/s）</x:String>
     <x:String x:Key="String.Transcoder.Speed">編碼速度</x:String>
     <x:String x:Key="String.Transcoder.Speed.Slow">慢</x:String>

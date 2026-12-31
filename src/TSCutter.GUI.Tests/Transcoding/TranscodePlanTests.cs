@@ -122,6 +122,11 @@ public sealed class TranscodePlanTests
         Assert.Equal("mkv", av1.Container);
         Assert.Equal(110, av1.ConstantQuality);
         Assert.Null((settings with { ConstantQuality = null }).WithEncoder(TranscodeVideoCodec.Av1, TranscodeVideoEncoder.Software).ConstantQuality);
+        // Apple 芯片的数值越大画质越高，不能沿用其他编码器的数值。
+        var apple = settings.WithEncoder(TranscodeVideoCodec.Hevc, TranscodeVideoEncoder.Apple);
+        Assert.Equal(71, apple.ConstantQuality);
+        Assert.Equal(90, (apple with { ConstantQuality = 90 }).Normalize().ConstantQuality);
+        Assert.Equal(22, apple.WithEncoder(TranscodeVideoCodec.Hevc, TranscodeVideoEncoder.Software).ConstantQuality);
     }
 
     [Fact]

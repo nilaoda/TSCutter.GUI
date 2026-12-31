@@ -110,6 +110,7 @@ FFmpeg 解码和重采样仍复用上文所述的现有运行库。
 | `TSCUTTER_DOVI_P84_TEST_SAMPLE` | 可选的单层 Dolby Vision Profile 8.4（兼容 HLG）MP4，视频轨道 0、音频轨道 1，用于关键帧导出检查（MP4 保留 `hvc1`）和帧精确检查；帧精确检查在 2–12 秒之间剪切，该范围内至少应有两个 IDR 帧 |
 | `TSCUTTER_DOVI_TEST_SAMPLE` | 可选的 Dolby Vision Profile 5 MP4，视频轨道 0、音频轨道 1，用于导出和 HDR 预览检查；帧精确检查在 2–12 秒之间剪切，该范围内至少应有两个 IDR 帧 |
 | `TSCUTTER_AV3A_TEST_SAMPLE` | 可选的 Audio Vivid MP4，用于 AV3A 导出检查 |
+| `TSCUTTER_ENCODER_SAMPLES`、`TSCUTTER_ENCODER_OUTPUT` | 仅用于校准显卡编码的画质档位：一个放有逐行视频的文件夹，和一个空的输出文件夹。从 1080p 与 4K 的 SDR、HDR 视频中按码率最多选五个，各剪出中间几秒，用软件编码的各个画质档位，以及显卡编码的各个档位和多个画质数值编码；片段、成品和 `report.txt` 写入输出文件夹。`TSCUTTER_ENCODER_FILTER` 可以只生成名称以它开头的成品，例如 `1080-sdr-1_apple_hevc` |
 | `TSCUTTER_AVS_STARTUP_TEST_SAMPLE` | 可选的 CAVS TS，片头关键帧密集且排空输出的 PTS 有偏差，至少 30 秒并含可解码音频；检查初次缩略图、波形读取及恢复并行扫描 |
 | `TSCUTTER_SUBTITLE_REAL_SAMPLE` | 可选的 MP4，恰有一个字幕轨道且 2.5 秒处有活动字幕 |
 | `TSCUTTER_DISC_PROJECT_SAMPLE` | 可选的真实 DVD 或蓝光 ISO／光盘文件夹；标记片段、保存工程后重新打开，核对桌面端与 CLI 的导出内容与保存前相同，并在不同的帧上用智能剪辑合并两段输出 MKV；另外核对往后跳到标题结尾时停在最后一个关键帧。`TSCUTTER_DISC_PROJECT_TITLE` 指定标题编号，默认使用推荐标题 |

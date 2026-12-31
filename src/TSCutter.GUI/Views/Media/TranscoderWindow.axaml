@@ -163,7 +163,7 @@
                                                    Increment="1" FormatString="0.##" Watermark="{DynamicResource String.Transcoder.MultipleValues}"
                                                    AutomationProperties.Name="{DynamicResource String.Transcoder.RateControl.Value}" />
                                 </Grid>
-                                <TextBlock Classes="hint" Text="{DynamicResource String.Transcoder.Quality.ValueHint}" IsVisible="{Binding UsesConstantQuality}" />
+                                <TextBlock Classes="hint" Text="{Binding ConstantQualityHint}" IsVisible="{Binding UsesConstantQuality}" />
                                 <Grid ColumnDefinitions="88,*" ColumnSpacing="8" IsVisible="{Binding UsesBitrate}">
                                     <TextBlock Text="{DynamicResource String.Transcoder.Bitrate}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                     <NumericUpDown x:Name="BitrateBox" Grid.Column="1" Value="{Binding BitrateKbps}" Minimum="100" Maximum="200000"
