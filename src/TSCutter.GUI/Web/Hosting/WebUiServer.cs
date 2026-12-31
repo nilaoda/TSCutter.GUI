@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TSCutter.GUI.Models.Application;
@@ -21,7 +22,11 @@ using TSCutter.GUI.Utils.Files;
 namespace TSCutter.GUI.Web;
 
 internal sealed record WebUiServerOptions(MediaWorkspace Workspace, int Port, bool AllowLan, int MaxWorkers,
-    string? Preferences, string? Theme, string? Locale, bool Dark, string? Executable = null, string? Assembly = null, bool EnableIpv6 = false);
+    string? Preferences, string? Theme, string? Locale, bool Dark, string? Executable = null, string? Assembly = null, bool EnableIpv6 = false)
+{
+    /// <summary>从终端启动，按 Ctrl+C 或收到停止信号时结束服务。桌面端不使用，信号仍按默认方式结束整个程序。</summary>
+    public bool StopsOnSignal { get; init; }
+}
 
 internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLoginStore logins) : IAsyncDisposable
 {
@@ -61,6 +66,11 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
         AddMcp(builder);
+        if (options.StopsOnSignal)
+            builder.Services.AddSingleton<IHostLifetime>(services => new WebUiTerminalLifetime(
+                services.GetRequiredService<IHostApplicationLifetime>(), () => Task.FromResult(DescribeUse())));
+        else
+            builder.Services.AddSingleton<IHostLifetime, OwnerLifetime>();
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.AddServerHeader = false;
@@ -112,6 +122,22 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
             maintenance = MaintainAsync();
         }
         catch { await server.DisposeAsync(); throw; }
+    }
+
+    /// <summary>列出正在使用服务的账号：浏览器已连接、工作区有内容、正在导出或 AI 助手正在执行工具；没有时返回 null。</summary>
+    internal string? DescribeUse()
+    {
+        var calling = mcpCalls.Keys.Select(call => call.Caller.AccountId).ToHashSet();
+        var users = logins.GetAccounts().Select(account =>
+        {
+            var state = workers.TryGetValue(account.Id, out var worker) && worker.IsRunning ? worker.State : null;
+            if (state?.Exporting == true)
+                return $"{account.UserName} (exporting)";
+            if (calling.Contains(account.Id))
+                return $"{account.UserName} (running an AI tool)";
+            return state?.HasWorkspace == true || connections.ContainsKey(account.Id) ? account.UserName : null;
+        }).OfType<string>().ToArray();
+        return users.Length == 0 ? null : $"In use by {string.Join(", ", users)}.";
     }
 
     internal async Task WaitForShutdownAsync()
@@ -509,6 +535,13 @@ internal sealed partial class WebUiServer(WebUiServerOptions options, WebUiLogin
             finally { await app.DisposeAsync(); app = null; }
         }
         http.Dispose();
+    }
+
+    /// <summary>服务由所在的程序启动和停止，不接管进程的停止信号。</summary>
+    private sealed class OwnerLifetime : IHostLifetime
+    {
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class WorkerLimitException : Exception;

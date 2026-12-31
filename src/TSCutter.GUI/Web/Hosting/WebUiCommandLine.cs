@@ -8,6 +8,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using TSCutter.GUI.Models.Application;
+using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Utils.Files;
 
 namespace TSCutter.GUI.Web;
@@ -256,7 +257,13 @@ internal static class WebUiCommandLine
             return command;
         }
 
-        private WebUiAccountStore Store(ParseResult result) => new(result.GetValue(config) ?? WebUiAccountStore.DefaultPath);
+        private WebUiAccountStore Store(ParseResult result)
+        {
+            if (result.GetValue(config) is { } path)
+                return new WebUiAccountStore(path);
+            MisplacedSettings.MoveToUserFolder(Console.Error);
+            return new WebUiAccountStore(WebUiAccountStore.DefaultPath);
+        }
 
         private static string AccountName(ParseResult result) =>
             result.GetValue<string>(result.CommandResult.Command.Arguments.OfType<Argument<string>>().First(argument => argument.Name == "username"))!;

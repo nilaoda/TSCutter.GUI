@@ -748,7 +748,7 @@ public sealed class UpdateService
 
     /// <summary>记录暂存目录的文件，每行一个完整路径。</summary>
     internal static string StagingRecordFilePath { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
         "TSCutter.GUI", "update-staging.txt");
 
     private static readonly Lock StagingRecordGate = new();
@@ -812,7 +812,7 @@ public sealed class UpdateService
     }
 
     internal static string UpdateLockFilePath { get; set; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
         "TSCutter.GUI", "update.lock");
 
     internal static bool TryAcquireUpdateLock()
@@ -852,7 +852,7 @@ public sealed class UpdateService
     }
 
     private static string ResultFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
         "TSCutter.GUI", ResultFileName);
 
     internal static void WriteHelperResult(bool success, string message)

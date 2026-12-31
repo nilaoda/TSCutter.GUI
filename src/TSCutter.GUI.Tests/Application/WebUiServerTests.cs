@@ -94,12 +94,15 @@ public sealed class WebUiServerTests
             await first.LoginAsync("alice", token);
             await second.LoginAsync("bob", token);
             await third.LoginAsync("carol", token);
+            // 只登录、没有打开工作区的账号不算正在使用。
+            Assert.Null(server.DescribeUse());
             using var aliceSocket = await first.ConnectAsync(token);
             using var bobSocket = await second.ConnectAsync(token);
             Assert.Equal("ready", Encoding.UTF8.GetString((await ReceiveAsync(aliceSocket, token)).Bytes));
             Assert.Equal("ready", Encoding.UTF8.GetString((await ReceiveAsync(bobSocket, token)).Bytes));
             await WaitForPictureAsync(aliceSocket, token);
             await WaitForPictureAsync(bobSocket, token);
+            Assert.Equal("In use by alice, bob.", server.DescribeUse());
             var initialStatus = server.GetUserStatus(accounts);
             var aliceProcess = initialStatus.Single(user => user.Id == alice.Id).ProcessId;
             Assert.NotEqual(aliceProcess, initialStatus.Single(user => user.Id == bob.Id).ProcessId);

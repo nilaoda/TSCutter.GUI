@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using TSCutter.GUI.Web;
 using TSCutter.Mcp;
 
 namespace TSCutter.GUI.Services.Mcp;
@@ -79,6 +80,8 @@ internal static class McpWorkerHost
         if (result is null)
             return Usage();
 
+        // 服务结束时会关闭标准输入，本进程据此取消并清理。
+        using var interrupts = WebUiTerminalLifetime.IgnoreInterrupts();
         FFmpegNativeBootstrapper.Configure(ffmpegRoot is null ? ffmpegPath : Path.GetFullPath(ffmpegRoot), exclusive: ffmpegRoot is not null);
         try
         {

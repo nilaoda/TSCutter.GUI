@@ -144,6 +144,14 @@ internal static class UnixPrivateOutput
     public static bool Matches(SafeFileHandle original, SafeFileHandle candidate) =>
         FStat(original, out var identity) == 0 && FStat(candidate, out var status) == 0 && status.Matches(identity);
 
+    /// <summary>是属于当前用户的普通文件，并且没有 <paramref name="forbidden"/> 中的权限。符号链接返回 false。</summary>
+    public static bool IsOwnedByUser(string path, UnixFileMode forbidden) =>
+        LStat(path, out var status) == 0 && status.IsOwnedBy(GetEffectiveUser(), forbidden);
+
+    /// <summary>同上，检查已经打开的文件。</summary>
+    public static bool IsOwnedByUser(SafeFileHandle handle, UnixFileMode forbidden) =>
+        FStat(handle, out var status) == 0 && status.IsOwnedBy(GetEffectiveUser(), forbidden);
+
     /// <summary>同卷内原子移动。系统或文件系统没有不覆盖的移动能力时返回 false。</summary>
     public static bool TryMoveNoReplace(string temporary, string output)
     {
@@ -199,6 +207,7 @@ internal static class UnixPrivateOutput
 
         public readonly FileVersionStamp Version => new((ulong)Device, (ulong)Inode, 0, CTime, CTimeNsec);
         public readonly bool IsRegular => (Mode & FileTypeMask) == RegularFile;
+        public readonly bool IsOwnedBy(uint user, UnixFileMode forbidden) => IsRegular && Uid == user && (Mode & (int)forbidden) == 0;
         public readonly bool Matches(FileStatus other) => IsRegular && Device == other.Device && Inode == other.Inode;
     }
 
@@ -210,6 +219,9 @@ internal static class UnixPrivateOutput
 
     [DllImport("System.Native", EntryPoint = "SystemNative_LStat", SetLastError = true)]
     private static extern int LStat([MarshalAs(UnmanagedType.LPUTF8Str)] string path, out FileStatus status);
+
+    [DllImport("System.Native", EntryPoint = "SystemNative_GetEUid")]
+    private static extern uint GetEffectiveUser();
 
     [DllImport("System.Native", EntryPoint = "SystemNative_Rename", SetLastError = true)]
     private static extern int Rename([MarshalAs(UnmanagedType.LPUTF8Str)] string path,

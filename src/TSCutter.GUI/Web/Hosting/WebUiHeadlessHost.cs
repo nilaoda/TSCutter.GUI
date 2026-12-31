@@ -77,7 +77,7 @@ internal sealed class WebUiHeadlessHost : IAsyncDisposable
             logins.UpdateAccounts(config.Accounts);
             server = new WebUiServer(new WebUiServerOptions(workspace, options.Port, options.AllowLan, workers,
                 WebUiPreferences.CreateSnapshot(preferences), dark ? preferences.DarkThemeName : preferences.ThemeName,
-                preferences.Language, dark, EnableIpv6: options.EnableIpv6), logins)
+                preferences.Language, dark, EnableIpv6: options.EnableIpv6) { StopsOnSignal = true }, logins)
             {
                 McpSelfService = config.McpSelfService
             };

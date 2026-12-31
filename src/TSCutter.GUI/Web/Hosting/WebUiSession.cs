@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using SkiaSharp;
@@ -58,6 +59,12 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
     private int audioRequested = 1;
     private WebUiAudioOutput? audioOutput;
 
+    // 登记被回收后不再生效，因此保留到进程结束。
+    private static IDisposable? ignoredInterrupts;
+
+    /// <summary>由桌面端或多账号服务启动和停止，标准输入关闭时退出。</summary>
+    private static bool IsManaged => Environment.GetEnvironmentVariable("TSCUTTER_WEB_MANAGED") is "1" or WebUiWorker.ManagedValue;
+
     public static WebUiSession? Current
     {
         get; private set;
@@ -74,6 +81,8 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
 
     public static WebUiSession Configure(string[] args)
     {
+        if (IsManaged)
+            ignoredInterrupts = WebUiTerminalLifetime.IgnoreInterrupts();
         var options = WebUiCommandLine.ParseLaunch(args);
         if (options.Accounts)
             throw new ArgumentException("Account mode requires the multi-user host.");
@@ -95,8 +104,14 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
             ? App.ConfigService?.CurrentConfig.Language : null;
         var stopping = new CancellationTokenSource();
         lifetime.Exit += (_, _) => { stopping.Cancel(); desktop.Dispose(); };
+        // 停止信号、宿主退出和服务出错可能同时发生，只退出一次。
+        void Exit(int exitCode) => Dispatcher.UIThread.Post(() =>
+        {
+            if (!stopping.IsCancellationRequested)
+                lifetime.Shutdown(exitCode);
+        });
         StartWorkerReporting(lifetime, mainWindow, stopping.Token);
-        var managed = Environment.GetEnvironmentVariable("TSCUTTER_WEB_MANAGED") is "1" or WebUiWorker.ManagedValue;
+        var managed = IsManaged;
         _ = Task.Run(async () =>
         {
             while (await Console.In.ReadLineAsync() is { } command)
@@ -124,13 +139,14 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
                 }
             }
             if (managed)
-                Dispatcher.UIThread.Post(() => lifetime.Shutdown());
+                Exit(0);
         });
         _ = Task.Run(async () =>
         {
             try
             {
-                await RunAsync(desktop, startupLanguage, managed, stopping.Token);
+                await RunAsync(desktop, startupLanguage, managed,
+                    managed ? null : () => DescribeUseAsync(lifetime, mainWindow), () => Exit(0), stopping.Token);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -138,15 +154,20 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
             catch (Exception error)
             {
                 Console.Error.WriteLine(error.Message);
-                Dispatcher.UIThread.Post(() => lifetime.Shutdown(1));
+                Exit(1);
             }
         });
     }
 
-    private async Task RunAsync(WebUiDesktop desktop, string? startupLanguage, bool managed, CancellationToken token)
+    /// <param name="describeUse">按 Ctrl+C 时说明工作区是否正在使用；为 null 时不响应 Ctrl+C。</param>
+    /// <param name="exit">确定停止时调用，结束整个程序。</param>
+    private async Task RunAsync(WebUiDesktop desktop, string? startupLanguage, bool managed, Func<Task<string?>>? describeUse,
+        Action exit, CancellationToken token)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
         builder.Logging.ClearProviders();
+        builder.Services.AddSingleton<IHostLifetime>(services => new WebUiTerminalLifetime(
+            services.GetRequiredService<IHostApplicationLifetime>(), describeUse));
         builder.WebHost.ConfigureKestrel(options =>
         {
             options.AddServerHeader = false;
@@ -201,6 +222,8 @@ internal sealed partial class WebUiSession(MediaWorkspace workspace, int port, s
         // HTTPS 下 Chromium 可以使用 HTTP/2 扩展 CONNECT 建立 WebSocket。
         app.MapMethods("/connect", [HttpMethods.Get, HttpMethods.Connect],
             (HttpContext context) => ConnectAsync(context, desktop, token));
+        // 退出程序会断开浏览器；只等待服务自行结束时，已连接的浏览器要到超时才会断开。
+        using var signaled = app.Lifetime.ApplicationStopping.Register(exit);
         await app.StartAsync(token);
         var listeningPort = port == 0 ? new Uri(app.Urls.Single()).Port : port;
         var addresses = GetAddresses(allowLan, enableIpv6).Select(address => address.ToString());
