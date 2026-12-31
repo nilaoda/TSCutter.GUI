@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Classic.CommonControls;
 using Classic.CommonControls.Dialogs;
 using FFmpeg.AutoGen.Abstractions;
 using HanumanInstitute.MvvmDialogs;
@@ -315,8 +317,12 @@ public sealed class JoinerWorkflowTests
             try
             {
                 editor.Show();
-                var tabs = editor.FindControl<TabControl>("RightTabControl")!;
-                tabs.SelectedIndex = 1;
+                // 编辑拼接条目时不显示导出队列的入口。
+                main.ExportQueue.Items.Add(new ExportQueueItem());
+                Dispatcher.UIThread.RunJobs();
+                var queueEntry = editor.FindControl<StatusBar>("EditorStatusBar")!.GetVisualDescendants().OfType<Button>()
+                    .Single(button => ReferenceEquals(button.Command, main.OpenExportQueueCommand));
+                Assert.True(queueEntry.IsEffectivelyVisible);
                 var save = editor.KeyBindings.Single(binding => binding.Gesture?.Key == Key.S);
                 window.Show();
                 var list = window.FindControl<ListBox>("EntryList")!;
@@ -332,7 +338,7 @@ public sealed class JoinerWorkflowTests
                 draft.EndPosition = 20;
                 draft.EndPts = 25;
                 Dispatcher.UIThread.RunJobs();
-                Assert.Equal(0, tabs.SelectedIndex);
+                Assert.False(queueEntry.IsEffectivelyVisible);
                 Assert.Contains(main.JoinerEditText, editor.Title);
                 Assert.Equal("应用修改", main.ClipExport.Text);
                 Assert.Same(main.ApplyJoinerEditCommand, main.ClipExport.Command);
@@ -340,7 +346,8 @@ public sealed class JoinerWorkflowTests
                 Assert.True(save.Command!.CanExecute(null));
                 save.Command.Execute(null);
                 await editing;
-                Assert.Equal(1, tabs.SelectedIndex);
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(queueEntry.IsEffectivelyVisible);
                 Assert.Same(main.ClipExport.SaveIncludedCommand, main.ClipExport.Command);
                 Assert.Same(main.ClipExport.Command, save.Command);
 
@@ -589,7 +596,7 @@ public sealed class JoinerWorkflowTests
         }, CancellationToken.None);
     }
 
-    private static JoinerQueue GetJoinerQueue(MainWindowViewModel vm) => (JoinerQueue)typeof(MainWindowViewModel)
+    internal static JoinerQueue GetJoinerQueue(MainWindowViewModel vm) => (JoinerQueue)typeof(MainWindowViewModel)
         .GetField("_joinerEntries", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
 
     private static async Task<string> WaitForQueueDurationAsync(MainWindowViewModel vm, int count)
@@ -718,7 +725,6 @@ public sealed class JoinerWorkflowTests
                 vm.Clips.Add(earlier);
                 earlier.IsSelected = false;
                 vm.SelectClip(later);
-                Assert.Equal(LocalizationManager.Instance.String_Joiner_AddOneToQueue, vm.AddToJoinerMenuText);
                 await vm.AddToJoinerCommand.ExecuteAsync(null);
                 Assert.Single(Assert.Single(entries).Entry.Ranges);
                 // 无法弹窗确认时，不应将剪辑模式不同的片段直接加入现有队列。
@@ -728,7 +734,6 @@ public sealed class JoinerWorkflowTests
                 Assert.Single(entries);
                 vm.ExportSettings.CutMode.Apply(ClipCutMode.FrameAccurate);
                 vm.SelectAllClipsCommand.Execute(null);
-                Assert.Equal(string.Format(LocalizationManager.Instance.String_Joiner_AddMultipleToQueue, 2), vm.AddToJoinerMenuText);
                 // 即使不打开合并窗口，状态栏也应显示两个条目的预计总时长。
                 var status = WaitForQueueDurationAsync(vm, 2);
                 await vm.AddToJoinerCommand.ExecuteAsync(null);

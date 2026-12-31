@@ -58,7 +58,7 @@ public partial class MainWindowViewModel : IProjectWorkspace
         return true;
     }
 
-    // 编辑合并队列条目时，界面只显示草稿。判断工程是否改动和生成恢复快照时，仍使用原片段列表及其模式。
+    // 编辑拼接条目时，界面只显示草稿。判断工程是否改动和生成恢复快照时，仍使用原片段列表及其模式。
     CutterProject IProjectWorkspace.CaptureProject(bool includeNavigation) => _joinerEdit is { } draft
         ? BuildProject(includeNavigation, draft.Clips, draft.Selected, draft.CutMode, draft.ListMode)
         : BuildProject(includeNavigation, Clips, SelectedClip, CutMode.Mode, ClipMode);

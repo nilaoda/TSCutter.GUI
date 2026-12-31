@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -22,14 +23,17 @@ public sealed partial class ExportResultsViewModel
     private readonly IDialogService dialogs;
     private readonly IConfigurationService configService;
     private readonly ExportPreparationViewModel preparation;
+    private readonly INotifyPropertyChanged owner;
 
+    /// <param name="owner">发起导出的窗口，结果窗口以它为所属窗口；为 null 时是主窗口。</param>
     internal ExportResultsViewModel(IEditorContext context, IDialogService dialogs, IConfigurationService configService,
-        ExportPreparationViewModel preparation)
+        ExportPreparationViewModel preparation, INotifyPropertyChanged? owner = null)
     {
         this.context = context;
         this.dialogs = dialogs;
         this.configService = configService;
         this.preparation = preparation;
+        this.owner = owner ?? context;
     }
 
     /// <summary>
@@ -62,7 +66,7 @@ public sealed partial class ExportResultsViewModel
             ReencodeText = success ? FormatReencodeSummary(output.LastFrameAccurateProgress) : null,
             ErrorText = output.Exception is { } error ? ExportErrorText.Format(error) : null
         });
-        await dialogs.ShowDialogAsync(context, viewModel);
+        await dialogs.ShowDialogAsync(owner, viewModel);
         if (success && viewModel.DontShowAgain)
             StopShowingResults();
     }
@@ -79,7 +83,7 @@ public sealed partial class ExportResultsViewModel
         if (completed.Count == 0 && failed.Count == 0)
         {
             if (output.Exception is { } exception)
-                await MainWindowMessages.ShowAsync(ExportErrorText.Format(exception), strings.String_Error, MessageBoxIcon.Error);
+                await WindowMessages.ShowAsync(owner, ExportErrorText.Format(exception), strings.String_Error, MessageBoxIcon.Error);
             return;
         }
         if (failed.Count == 0 && !configService.CurrentConfig.ShowExportResult)
@@ -121,7 +125,7 @@ public sealed partial class ExportResultsViewModel
         }
         var viewModel = new BatchExportResultWindowViewModel(dialogs);
         viewModel.Initialize(entries, output.BatchCancelled, output.BatchElapsed);
-        await dialogs.ShowDialogAsync(context, viewModel);
+        await dialogs.ShowDialogAsync(owner, viewModel);
         if (!viewModel.HasFailures && viewModel.DontShowAgain)
             StopShowingResults();
         if (viewModel.RecordToShow is { } recordId)

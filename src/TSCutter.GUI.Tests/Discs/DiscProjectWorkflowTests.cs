@@ -104,6 +104,18 @@ public sealed class DiscProjectWorkflowTests
                     RemuxSettings = queued.RemuxSettings, FrameAccurate = queued.FrameAccurate, StartPts = queued.StartPts,
                     EndPts = queued.EndPts, StartSignature = queued.StartSignature, EndSignature = queued.EndSignature
                 });
+                // 合并项包含全部片段，或删除范围之外的各段，成品与下面直接导出的相同。
+                var mergedPath = Path.Combine(directory, "queued-merged." + first.ExportSettings.Format.Extension);
+                var clips = first.Clips.OrderBy(clip => clip.StartTime).ToArray();
+                IReadOnlyList<KeptRange> ranges = remove ? first.ClipTasks.CreateKeptRanges(clips)
+                    : clips.Select(first.ClipTasks.CreateQueueRange).ToArray();
+                first.ExportQueue.Items.Add(new ExportQueueItem
+                {
+                    SourceFilePath = input.SourcePath, OutputFilePath = mergedPath, StartPosition = Math.Max(0, ranges[0].Start.Position),
+                    EndPosition = ranges[^1].End?.Position ?? -1, StartTimeSeconds = ranges[0].Start.Time,
+                    EndTimeSeconds = ranges[^1].End?.Time ?? -1, RemuxSettings = queued.RemuxSettings?.Snapshot(),
+                    FrameAccurate = queued.FrameAccurate?.Snapshot(), Merge = first.ClipTasks.CreateQueueMerge(ranges, remove)
+                });
                 first.IsRemoveMode = remove;
                 await RemoveModeWorkflowTests.Settle();
 
@@ -121,8 +133,9 @@ public sealed class DiscProjectWorkflowTests
                 Assert.Equal((smart, remove), (second.ExportSettings.CutMode.IsFrameAccurateMode, second.IsRemoveMode));
                 Assert.Equal(first.Clips.Select(clip => (clip.StartTime, clip.EndTime, clip.StartPts, clip.EndPts, clip.StartSignature)),
                     second.Clips.Select(clip => (clip.StartTime, clip.EndTime, clip.StartPts, clip.EndPts, clip.StartSignature)));
-                var restored = Assert.Single(second.ExportQueue.Items);
-                Assert.Same(second.Preview.Video.Disc, restored.FrameAccurate?.Disc ?? restored.RemuxSettings!.Disc);
+                Assert.Equal([null, ranges.Count], second.ExportQueue.Items.Select(item => item.Merge?.Ranges.Count));
+                Assert.All(second.ExportQueue.Items, item =>
+                    Assert.Same(second.Preview.Video.Disc, item.FrameAccurate?.Disc ?? item.RemuxSettings!.Disc));
                 Assert.Equal(expected, await ExportAsync(second, remove, Path.Combine(directory, "after." + second.ExportSettings.Format.Extension)));
 
                 // 命令行与 MCP 使用的规划：时间线与导出队列。
@@ -134,8 +147,9 @@ public sealed class DiscProjectWorkflowTests
                 var tasks = plans.Select(plan => plan.Task)
                     .Concat(await ProjectExportPlanner.PlanQueueAsync(project, null, new ProjectExportOptions(), CancellationToken.None));
                 var result = await ClipExportRunner.RunAsync(tasks.ToArray(), new ClipExportRunOptions(), CancellationToken.None);
-                Assert.True(result.Succeeded == 2, result.PrimaryError?.ToString());
+                Assert.True(result.Succeeded == 3, result.PrimaryError?.ToString());
                 Assert.Equal(expected, Packets(timeline));
+                Assert.Equal(expected, Packets(mergedPath));
                 Assert.NotEmpty(Packets(queuedPath));
             }
             finally
@@ -178,7 +192,7 @@ public sealed class DiscProjectWorkflowTests
         return Packets(path);
     }
 
-    private static unsafe List<string> Packets(string path)
+    internal static unsafe List<string> Packets(string path)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();

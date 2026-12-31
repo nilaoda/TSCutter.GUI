@@ -260,11 +260,15 @@ public partial class App : Application
             MessageBoxButtons.Ok, MessageBoxIcon.Error);
     }
 
-    /// <summary>Closes the app after the update helper has been started.</summary>
-    public static void ShutdownForUpdate()
+    /// <summary>更新程序启动后退出，不询问；导出队列正在导出时先停止，等没有写完的文件清理完。</summary>
+    public static async Task ShutdownForUpdateAsync()
     {
         if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            if (desktop.MainWindow?.DataContext is MainWindowViewModel main)
+                await main.StopQueueExportAsync();
             desktop.Shutdown();
+        }
         else
             Environment.Exit(0);
     }

@@ -359,7 +359,7 @@
   <data name="String.Cut.SubtitleLanguageSeveral" xml:space="preserve"><value>--subtitle-language {0}：這條字幕軌按頁包含多種語言，不能改成一種。</value></data>
   <data name="String.Cut.SubtitleLanguage" xml:space="preserve"><value>字幕語言</value></data>
   <data name="String.Export.Description" xml:space="preserve"><value>匯出桌面端專案（.tscut），不修改專案檔案。-o 把時間軸上的片段寫成一個檔案，與桌面端匯出同一專案相同：預設是勾選的片段，也可以用 --clip 和 --name 選擇。--separate 每個片段、--by-name 每個片段名稱各寫一個檔案到 --output-dir（只用於保留片段的專案），使用的片段與 -o 相同。--queue 按儲存的順序執行匯出佇列，每項使用儲存的來源、切點、設定和目標（--output-dir 改寫到該資料夾）。時間軸按專案儲存的剪輯模式匯出，佇列按每項儲存的模式執行；寫出任何檔案前檢查全部檔案的影格精確支援與目標。與專案一起移動的素材會在專案資料夾中找到，須與儲存的指紋一致。某個檔案失敗時，已寫出的檔案保留。
-只提供專案時，顯示來源、模式、片段數、合併項目數、匯出佇列和帶序號的時間軸片段，來源媒體不在也可以。--queue 不匯出合併項目。
+只提供專案時，顯示來源、模式、片段數、拼接項目數、匯出佇列和帶序號的時間軸片段，來源媒體不在也可以。--queue 不匯出拼接項目。
 範例：
   tscutter export highlights.tscut -o highlights.ts
   tscutter export remove-ads-exact.tscut -o no-ads-exact.mkv
@@ -412,7 +412,7 @@
   <data name="String.Export.NoClips" xml:space="preserve"><value>專案時間軸上沒有片段。</value></data>
   <data name="String.Export.EmptyName" xml:space="preserve"><value>--name 需要片段名稱。</value></data>
   <data name="String.Inspect.ClipNotes" xml:space="preserve"><value>      備註：{0}</value></data>
-  <data name="String.Project.Description" xml:space="preserve"><value>檢視桌面端專案（.tscut），不修改專案檔案：顯示來源及其是否可用、保留或刪除模式、剪輯精度、合併項目和匯出佇列，以及時間軸上每個片段的序號、名稱、起訖時間、是否勾選、邊界是否待核對。序號和名稱即 export 的 --clip 和 --name 所用的。來源媒體不在也可以檢視。
+  <data name="String.Project.Description" xml:space="preserve"><value>檢視桌面端專案（.tscut），不修改專案檔案：顯示來源及其是否可用、保留或刪除模式、剪輯精度、拼接項目和匯出佇列，以及時間軸上每個片段的序號、名稱、起訖時間、是否勾選、邊界是否待核對。序號和名稱即 export 的 --clip 和 --name 所用的。來源媒體不在也可以檢視。
 範例：
   tscutter project night.tscut
   tscutter project night.tscut --format json</value></data>
@@ -685,7 +685,7 @@
   <data name="String.Inspect.Clips" xml:space="preserve"><value>片段數</value></data>
   <data name="String.Inspect.SelectedClips" xml:space="preserve"><value>勾選的片段數</value></data>
   <data name="String.Inspect.AudioDelayEnabled" xml:space="preserve"><value>啟用音訊延遲</value></data>
-  <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>合併項目數</value></data>
+  <data name="String.Inspect.JoinerEntries" xml:space="preserve"><value>拼接項目數</value></data>
   <data name="String.Inspect.Queue" xml:space="preserve"><value>佇列項目數</value></data>
   <data name="String.Inspect.QueueHeading" xml:space="preserve"><value>佇列項目 {0}</value></data>
   <data name="String.Inspect.ClipsHeading" xml:space="preserve"><value>時間軸片段</value></data>

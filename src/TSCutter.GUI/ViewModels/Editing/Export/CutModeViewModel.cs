@@ -56,7 +56,7 @@ public sealed partial class CutModeViewModel : ObservableObject
         set => IsFrameAccurateMode = !value;
     }
 
-    /// <summary>编辑合并队列条目、导入导出剪辑点或素材不支持智能剪辑时，禁用开关。</summary>
+    /// <summary>编辑拼接条目、导入导出剪辑点或素材不支持智能剪辑时，禁用开关。</summary>
     private bool CanToggle => !export.Context.IsEditingJoinerEntry && !export.Context.IsTransferringClipPoints && !IsUnavailable;
 
     /// <summary>已开启智能剪辑但当前素材不支持：开关旁显示警告图标，说明原因并提示改用关键帧剪辑。</summary>

@@ -9,7 +9,17 @@
 3. Click the export button at the bottom right to export the checked clips, or add the current clip to the export queue.
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
-The Export menu gathers exporting the checked clips, the export queue, the Joiner and export settings.
+The Export menu gathers exporting the checked clips, the export queue, Video Joiner and export settings. When working with several videos, choose by the result you want:
+
+- **Export queue**: exports several files in one go. Each item becomes its own file: a single clip, or several clips of one video merged together. Choose how to add clips under **Add to Export Queue**. You can then open other videos and add more. **Open Export Queue** shows the items in their own window, where you can change their order, file names and folders, remove items, and export all of them or only the selected ones. Items that fail stay in the queue with the reason, so you can export them again. The status bar shows the number of items; click it to open the window.
+  - **Current Clip**: adds only the clip you are editing and asks where to save it.
+  - **Checked Clips, One File Each**: adds one item per clip. Files go to the same folder as exporting one file per clip and are named with your filename template. A number is added when a file or a queued item already has that name, so you are not asked for each one.
+  - **Checked Clips, Merged into One File**: adds these clips as one item and asks where to save it. Parts that overlap or follow each other directly are written once, and the file is the same as with **Merge Checked Clips**.
+- **Video Joiner**: joins different videos into one file. Choose **Add to Video Joiner**, then **Open Video Joiner** to arrange the order and export. The window is also available from **Tools → Merge and Mux**.
+
+Each item keeps the cut points and export settings it was added with, so opening another video or changing settings later does not affect it. A project with merged items needs a version that supports them (project version 10); other projects are unaffected.
+
+To merge clips from the current video just once, no queue is needed: use **Merge Checked Clips**.
 
 The check box on each clip card decides whether the clip is exported; new clips are checked. Clicking a card only makes it the current clip, the one whose start and end you edit, and does not change the check boxes. **Select All** and **Select None** below the list check or uncheck every clip. Ctrl-click (⌘-click on macOS) a card to toggle its box, and Shift-click to give every clip from the last clicked card to this one the same state. Unchecked clips are dimmed in the list and drawn as a thin line on the timeline.
 
@@ -189,7 +199,7 @@ Ranges to remove are shown in red on the timeline, the frame strip and the clip 
 
 In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start. For MKV, MP4 and similar sources and for discs, later video, audio and subtitles then move up so that no gap is left. Smart cut mode removes exact frames.
 
-Clips cannot be saved, queued, exported separately or exported by name in remove mode. The mode is saved with projects (project version 6, which older versions cannot open).
+Clips cannot be saved, exported separately or exported by name in remove mode. **Add to Export Queue** can only add the video that remains after removing the checked ranges, as one item. The mode is saved with projects (project version 6, which older versions cannot open).
 
 ## Smart cut mode
 
@@ -297,7 +307,7 @@ Turn on the **Smart cut** switch on the right side of the toolbar to place clip 
 - **DVD and Blu-ray titles**: Smart cut works on disc titles too, using the container chosen in the export options (DVD: VOB, MKV or MP4; Blu-ray: M2TS, MKV or MP4). Output is written by the muxer, so the packet-level preservation described under TS checks does not apply. DVD jumps rebuild timestamps, so each selected picture is remembered by a nearby keyframe and its offset, and the export reads forward from shortly before the first cut to find exactly that picture. DVD subtitles are kept in VOB and MKV output. Blu-ray PGS subtitles are kept in M2TS and MKV output: the subtitle on screen at a cut is restored by reading about 30 seconds back (if its start is not found there, the cut point is treated as having no subtitle), and the screen is cleared at each segment end.
 - **TS checks**: Directly copied parts of TS/M2TS output retain source transport packets, so continuity counter gaps, TEI, PCR/PTS jumps and similar source problems may still appear in the output. Use TS Quick Check to inspect them. Multi-program TS outputs only the program being previewed.
 - **Export progress**: The export window shows a plan bar with re-encoded (orange) and copied (green) parts, the current phase, and the share that needs no re-encoding.
-- **Saving and merging**: Save single clips, use the batch export queue, or merge several clips from one file.
+- **Saving and merging**: Save single clips, export many with the export queue, or merge several clips from one file.
 
 The switch is disabled for unsupported sources, and hovering over it explains why (for example 4:4:4). Each re-encoded part is limited to 60 seconds; if no joinable keyframe can be found, the export stops with a clear error before writing. Re-encoded pictures differ slightly from the original. The runtime bundled with official releases includes the required encoders. Implementation notes are in [the smart cut design document](technical/smart-cut.md) (Chinese).
 
@@ -362,7 +372,7 @@ Lossless export rejects playlist joins that enter a clip inside a GOP. Disc M2TS
 
 Playlists whose stream layout changes between PlayItems have not been validated; track selection reflects the streams detected when opening the title. Disc menus and protected Blu-ray discs are not supported.
 
-Disc sources can be saved in projects (project version 9, which older versions cannot open), including the selected title, clips, export settings and export queue. Reopening the project checks the disc contents and selects the same title. If the image or disc folder has moved, the app first looks for the same name in the project folder, then asks you to locate it: choose the ISO file for an image, or the folder containing `VIDEO_TS` or `BDMV` for a disc folder. Cut point files, the join queue and remote editing do not support disc sources.
+Disc sources can be saved in projects (project version 9, which older versions cannot open), including the selected title, clips, export settings and export queue. Reopening the project checks the disc contents and selects the same title. If the image or disc folder has moved, the app first looks for the same name in the project folder, then asks you to locate it: choose the ISO file for an image, or the folder containing `VIDEO_TS` or `BDMV` for a disc folder. Cut point files, Video Joiner and remote editing do not support disc sources.
 
 Standalone VOB does not carry the IFO subtitle palette; use MKV to preserve subtitle colors in one file.
 

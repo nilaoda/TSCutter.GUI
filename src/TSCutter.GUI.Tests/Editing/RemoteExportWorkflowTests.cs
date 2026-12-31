@@ -168,9 +168,7 @@ public sealed class RemoteExportWorkflowTests
                         owner.OwnedWindows.Single(window => window.IsVisible).Close();
                         await unusedSave;
                         Assert.True(queued.OverwriteApproval.Allows(queuedPath));
-                        var queueExport = main.ExportQueue.ExportCommand.ExecuteAsync(null);
-                        owner.OwnedWindows.Single(window => window.IsVisible).Close(MessageBoxResult.Yes);
-                        await queueExport.WaitAsync(TimeSpan.FromSeconds(15));
+                        await ExportQueueAsync(main).WaitAsync(TimeSpan.FromSeconds(15));
                         Assert.Equal(ClipExportStatus.Done, queued.Status);
                         Assert.True(new FileInfo(queuedPath).Length > "old queue output".Length);
                         Assert.False(queued.OverwriteApproval.Allows(queuedPath));
@@ -405,7 +403,7 @@ public sealed class RemoteExportWorkflowTests
         }
     }
 
-    private static async Task CloseAsync(MainWindowViewModel main)
+    internal static async Task CloseAsync(MainWindowViewModel main)
     {
         main.Project.Recovery.DiscardOnExit();
         main.Close();
@@ -413,7 +411,7 @@ public sealed class RemoteExportWorkflowTests
         await main.Preview.DisposalTask;
     }
 
-    private static IDisposable BindApplication(Avalonia.Application app)
+    internal static IDisposable BindApplication(Avalonia.Application app)
     {
         var type = typeof(AvaloniaObject).Assembly.GetType("Avalonia.AvaloniaLocator")!;
         var scope = (IDisposable)type.GetMethod("EnterScope")!.Invoke(null, null)!;
@@ -424,6 +422,14 @@ public sealed class RemoteExportWorkflowTests
             bind = bind.MakeGenericMethod(typeof(Avalonia.Application));
         bind.Invoke(binding, [app]);
         return scope;
+    }
+
+    /// <summary>打开队列窗口，导出全部条目。</summary>
+    internal static Task ExportQueueAsync(MainWindowViewModel main)
+    {
+        main.OpenExportQueueCommand.Execute(null);
+        Assert.True(main.ExportQueueWindow!.ExportCommand.CanExecute(null));
+        return main.ExportQueueWindow.ExportCommand.ExecuteAsync(null);
     }
 
     public class BatchDialogs : DispatchProxy
@@ -458,6 +464,8 @@ public sealed class RemoteExportWorkflowTests
                 BatchResult = batchResult;
                 return Task.FromResult<bool?>(true);
             }
+            if (method.Name is "Show" or "FindViewByViewModel")
+                return null;
             throw new NotSupportedException(method.ToString());
         }
 

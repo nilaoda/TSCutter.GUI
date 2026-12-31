@@ -120,6 +120,7 @@ internal static partial class McpTools
             if (item.Disc is { } itemDisc)
                 Field("  Disc title", ProjectSummary.DescribeDisc(itemDisc));
             Field("  Source available", Available(item.SourcePath, item.SourceAvailable, item.Disc));
+            Field("  Segments", string.Join("; ", item.Ranges.Select(range => $"{TsCheckEvent.FormatTime(range.Start)} – {(range.End is { } end ? TsCheckEvent.FormatTime(end) : "end of file")}")));
             Field("  Frame-accurate", YesNo(item.FrameAccurate));
         }
         return McpText(text.ToString().TrimEnd());
@@ -343,7 +344,7 @@ internal static partial class McpTools
 
     /// <summary>读取工程；来源不在原位置而在工程文件夹中时改用那里的同名文件（仍须通过指纹核对），并在结果中说明。</summary>
     /// <summary>
-    /// 读取工程并核对其中的全部来源（时间线、导出队列与合并队列），与桌面端打开工程相同：原位置没有时改用工程文件夹中的同名文件。
+    /// 读取工程并核对其中的全部来源（时间线、导出队列与拼接条目），与桌面端打开工程相同：原位置没有时改用工程文件夹中的同名文件。
     /// 有范围时，核对之前先确定每个来源用哪个位置：原位置在范围内且存在就用原位置，否则用范围内工程文件夹中的同名文件；
     /// 两者都不在范围内时不读取来源，直接报告，范围外的文件既不打开也不查看是否存在。
     /// </summary>

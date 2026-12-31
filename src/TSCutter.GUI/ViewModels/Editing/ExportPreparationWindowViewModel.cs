@@ -20,6 +20,8 @@ public partial class ExportPreparationWindowViewModel : ViewModelBase, IModalDia
     public bool? DialogResult { get; private set; }
     internal Task Operation { get; set; } = Task.CompletedTask;
     internal Action? CancelOperation { get; set; }
+    /// <summary>发起准备工作的窗口，任务栏进度也显示在它的按钮上。</summary>
+    internal object? ProgressOwner { get; set; }
     public event Action? RequestClose;
     private readonly Lock progressSync = new();
     private ExportPreparationProgress latestProgress;
@@ -58,7 +60,7 @@ public partial class ExportPreparationWindowViewModel : ViewModelBase, IModalDia
 
     internal async Task ObserveCompletionAsync()
     {
-        using var systemProgress = SystemProgressService.Begin(this);
+        using var systemProgress = SystemProgressService.Begin(ProgressOwner ?? this);
         _systemProgress = systemProgress;
         RefreshProgress();
         try

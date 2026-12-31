@@ -49,7 +49,6 @@ public partial class MainWindow : ClassicWindow
 
     private MainWindowViewModel ViewModel => (DataContext as MainWindowViewModel)!;
     private MainWindowViewModel? _boundViewModel;
-    private bool _restoreExportQueueTab;
     private bool _restoreFocusOnActivation;
     private bool _closePromptActive;
     private bool _closeApproved;
@@ -297,19 +296,7 @@ public partial class MainWindow : ClassicWindow
 
     private void SyncJoinerEditMode()
     {
-        if (_boundViewModel?.IsEditingJoinerEntry != true)
-        {
-            ExportQueueTab.IsVisible = true;
-            if (_restoreExportQueueTab)
-                RightTabControl.SelectedItem = ExportQueueTab;
-            _restoreExportQueueTab = false;
-            return;
-        }
-
-        _restoreExportQueueTab = RightTabControl.SelectedItem == ExportQueueTab;
-        RightTabControl.SelectedIndex = 0;
-        ExportQueueTab.IsVisible = false;
-        if (!IsVisible)
+        if (_boundViewModel?.IsEditingJoinerEntry != true || !IsVisible)
             return;
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
@@ -488,7 +475,8 @@ public partial class MainWindow : ClassicWindow
         HideDropMask();
         var remoteRunning = WebUiLauncher.IsRunning;
         var mcpRunning = DesktopMcpService.Current?.Status.State == DesktopMcpState.Running;
-        if (!_closeApproved && (_closePromptActive || remoteRunning || mcpRunning || ViewModel.IsEditingJoinerEntry || ViewModel.Project.HasUnsavedChanges))
+        if (!_closeApproved && (_closePromptActive || remoteRunning || mcpRunning || ViewModel.IsExportingQueue ||
+                                ViewModel.IsEditingJoinerEntry || ViewModel.Project.HasUnsavedChanges))
         {
             e.Cancel = true;
             if (_closePromptActive)
@@ -501,6 +489,13 @@ public partial class MainWindow : ClassicWindow
                 if (mcpRunning && !await WebUiLauncher.ConfirmCloseAsync(this, LocalizationManager.Instance.String_Mcp_ServiceTitle,
                         LocalizationManager.Instance.String_Mcp_ExitWarning))
                     return;
+                if (ViewModel.IsExportingQueue)
+                {
+                    if (!await WebUiLauncher.ConfirmCloseAsync(this, LocalizationManager.Instance.String_ExportQueue,
+                            LocalizationManager.Instance.String_ExportQueue_ExitWarning))
+                        return;
+                    await ViewModel.StopQueueExportAsync();
+                }
                 if (!await ViewModel.Project.ConfirmReplacementAsync())
                     return;
 
@@ -516,6 +511,7 @@ public partial class MainWindow : ClassicWindow
         }
         // 正常关闭：删除本实例的恢复文件，下次启动不再提示恢复。
         ViewModel.StopJoinerUpdates();
+        ViewModel.CloseExportQueue();
         ViewModel.Project.Recovery.DiscardOnExit();
         ViewModel.Close();
     }
@@ -561,14 +557,6 @@ public partial class MainWindow : ClassicWindow
     {
         if (sender is MenuItem { DataContext: PickedClip clip })
             ViewModel.ClipExport.ExportOnlyCommand.Execute(clip);
-    }
-
-    private void QueueRemove_OnPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (sender is TextBlock { DataContext: ExportQueueItem item })
-        {
-            ViewModel.ExportQueue.RemoveCommand.Execute(item);
-        }
     }
 
     private async void Timeline_OnSeekRequested(object? sender, double time) =>

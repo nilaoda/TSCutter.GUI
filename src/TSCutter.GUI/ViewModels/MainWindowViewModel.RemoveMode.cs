@@ -51,7 +51,6 @@ public partial class MainWindowViewModel
 
     private void NotifyRemoveModeCommands()
     {
-        ExportQueue.Refresh();
         AddToJoinerCommand.NotifyCanExecuteChanged();
         NotifyClipOutputChanged();
     }

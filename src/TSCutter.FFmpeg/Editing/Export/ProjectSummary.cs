@@ -16,12 +16,18 @@ namespace TSCutter.FFmpeg.Editing.Export;
 internal sealed record ProjectSummaryClip(int Number, string Name, string Notes, double Start, double? End, long StartPts,
     long? EndPts, bool Selected, bool NeedsReview);
 
-/// <summary>导出队列中的一项：目标（保存的路径或生成的文件名）、来源及是否可用、是否帧精确；来源是光盘时 <see cref="Disc"/> 为所选标题。</summary>
+/// <summary>
+/// 导出队列中的一项：目标（保存的路径或生成的文件名）、来源及是否可用、写入目标的各段、是否帧精确；来源是光盘时
+/// <see cref="Disc"/> 为所选标题。单个片段只有一段；合并项的各段保持加入时的标记，重叠或相接的在导出时合并。
+/// </summary>
 internal sealed record ProjectSummaryQueueItem(int Number, string Output, string SourcePath, bool SourceAvailable,
-    bool FrameAccurate, ProjectDisc? Disc);
+    IReadOnlyList<ProjectSummaryRange> Ranges, bool FrameAccurate, ProjectDisc? Disc);
+
+/// <summary>导出队列项中的一段（秒）；到文件结尾时 <see cref="End"/> 为 null。</summary>
+internal readonly record struct ProjectSummaryRange(double Start, double? End);
 
 /// <summary>
-/// 工程的内容摘要：源文件及是否可用、保留或删除模式、剪辑方式、时间线上的片段、合并条目数与导出队列。
+/// 工程的内容摘要：源文件及是否可用、保留或删除模式、剪辑方式、时间线上的片段、拼接条目数与导出队列。
 /// 只读取工程文件，不打开来源；来源在原位置或工程文件夹中有同名文件时算作可用。没有时间线的工程 <see cref="SourcePath"/> 为 null。
 /// 来源是 DVD 或蓝光时 <see cref="Disc"/> 为所选标题。
 /// <see cref="AudioDelayMs"/> 是保存的音频延迟，<see cref="AudioDelayEnabled"/> 为真时导出时间线才应用它。
@@ -57,7 +63,10 @@ internal sealed record ProjectSummary(string ProjectPath, string? SourcePath, bo
                 clip.StartPts, clip.EndPosition < 0 ? null : clip.EndPts, clip.IsSelected, clip.NeedsBoundaryReview)).ToArray();
         var queue = project.Queue.Select((item, index) => new ProjectSummaryQueueItem(index + 1,
             item.OutputFilePath.Length > 0 ? item.OutputFilePath : item.GeneratedFileName, item.Source.Path,
-            Available(item.Source), item.FrameAccurate is not null, item.Source.Disc)).ToArray();
+            Available(item.Source), item.Merge is { } merge
+                ? merge.Ranges.Select(range => new ProjectSummaryRange(range.Start.Time, range.End?.Time)).ToArray()
+                : [new ProjectSummaryRange(item.StartTime, item.EndPosition < 0 ? null : item.EndTime)],
+            item.FrameAccurate is not null, item.Source.Disc)).ToArray();
         return new ProjectSummary(projectPath, project.Source?.Path, project.Source is { } source && Available(source),
             project.ClipMode == ClipListMode.Remove, project.CutMode == ClipCutMode.FrameAccurate, clips,
             project.Joiner?.Entries.Count ?? 0, queue, project.Source?.Disc,

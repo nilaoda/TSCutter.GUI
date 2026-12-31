@@ -104,33 +104,20 @@ public sealed class ExportPreparationTests
         {
             for (var i = 0; i < 5000; i++) main.ExportQueue.Items.Add(new ExportQueueItem { SourceFileName = $"file-{i:0000}.ts" });
             main.Project.MarkSaved();
-            var window = new MainWindow { DataContext = main, Width = 1000, Height = 720 };
+            var queue = new ExportQueueWindowViewModel(main, new DialogService(DispatchProxy.Create<IDialogManager, PreparationDialogManager>()),
+                new ConfigurationService(App.LocalizationService), main.ExportSettings.CutMode, main.ExportQueue);
+            var window = new ExportQueueWindow { DataContext = queue };
             var warning = new TsExportWarningView
             {
                 DataContext = new TsExportWarningViewModel { FileNames = main.ExportQueue.Items.Select(item => item.SourceFileName).ToArray() }
             };
             try
             {
-                var tabs = window.FindControl<TabControl>("RightTabControl")!;
                 window.Show();
                 Flush(window);
-                double FooterBottom(object command)
-                {
-                    var button = window.GetVisualDescendants().OfType<Button>()
-                        .Single(control => ReferenceEquals(control.Command, command));
-                    return button.TranslatePoint(new Point(0, button.Bounds.Height), window)!.Value.Y;
-                }
-                var clipsFooter = FooterBottom(main.SelectAllClipsCommand);
-                tabs.SelectedIndex = 1;
-                Flush(window);
-                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ClearCommand), 6);
-                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ExportCommand), 6);
-                CheckList(window.FindControl<ItemsControl>("ExportQueueList")!, window);
+                CheckList(window.FindControl<ListBox>("ItemList")!, window);
                 main.ExportQueue.Items.Clear();
-                main.Project.MarkSaved();
                 Flush(window);
-                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ClearCommand), 6);
-                Assert.Equal(clipsFooter, FooterBottom(main.ExportQueue.ExportCommand), 6);
                 warning.Show();
                 Flush(warning);
                 CheckList(warning.FindControl<ItemsControl>("FilesList")!, warning);
@@ -166,7 +153,7 @@ public sealed class ExportPreparationTests
     {
         Assert.Equal(5000, list.Items.Count);
         Assert.InRange(list.GetRealizedContainers().Count(), 1, 100);
-        var scroll = list.GetVisualAncestors().OfType<ScrollViewer>().First();
+        var scroll = list.GetVisualDescendants().Concat(list.GetVisualAncestors()).OfType<ScrollViewer>().First();
         scroll.Offset = new Vector(0, scroll.Extent.Height);
         Flush(window);
         Assert.InRange(list.GetRealizedContainers().Count(), 1, 100);

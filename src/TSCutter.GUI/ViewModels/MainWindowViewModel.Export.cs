@@ -42,7 +42,11 @@ public partial class MainWindowViewModel : IEditorContext
         };
         CutMode.Changed += OnCutModeChanged;
         ClipExport.ModeChanged += ResultPreview.RefreshAvailability;
-        ExportQueue.Changed += () => Project.RefreshCommands();
+        ExportQueue.Changed += () =>
+        {
+            Project.RefreshCommands();
+            Project.NotifyChanged();
+        };
         ExportPreparation.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(ExportPreparationViewModel.IsCheckingTimestamps))

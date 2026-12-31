@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Text.Json.Nodes;
 using TSCutter.Core.Discs;
 using TSCutter.Core.Editing;
 using Xunit;
@@ -383,6 +384,49 @@ public sealed class CutExportCommandTests : IDisposable
         Assert.Equal(18_000, FirstPts(packets));
     }
 
+    /// <summary>合并项写成一个文件，与合并同样的几段相同；同一队列中的单段项照常逐字节复制。摘要列出每一段。</summary>
+    [Fact]
+    public async Task MergedQueueItemsAreListedAndWrittenAsOneFile()
+    {
+        RepairCommandTests.WriteStream(Source, 200, _ => true);
+        var length = new FileInfo(Source).Length;
+        var projectPath = QueueProject(Source, length);
+        var json = JsonNode.Parse(File.ReadAllText(projectPath))!;
+        json["Version"] = 10;
+        var merged = json["Queue"]![0]!.DeepClone();
+        merged["OutputFilePath"] = Output("merged.ts");
+        // 前两段相接，写出时并成一段；最后一段到文件结尾。
+        merged["Merge"] = new JsonObject
+        {
+            ["Ranges"] = new JsonArray(Range(0, 40), Range(40, 60), Range(120, null)),
+            ["VideoPid"] = 0x100, ["AudioPids"] = new JsonArray()
+        };
+        json["Queue"]!.AsArray().Add(merged);
+        File.WriteAllText(projectPath, json.ToJsonString());
+
+        var summary = (await RunAsync(ExitCodes.Success, "export", projectPath)).Output.Report().Rows("queue").ToArray();
+        Assert.Single(summary[0].Rows("ranges"));
+        var ranges = summary[1].Rows("ranges").ToArray();
+        Assert.Equal([0, 1.6, 4.8], ranges.Select(range => range.GetProperty("start").GetDouble()));
+        Assert.Equal(1.6, ranges[0].GetProperty("end").GetDouble());
+        Assert.Equal(JsonValueKind.Null, ranges[2].GetProperty("end").ValueKind);
+        var text = (await RunAsync(ExitCodes.Success, "export", projectPath, "--format", "text")).Output;
+        Assert.Contains("00:00:01.600 – 00:00:02.400", text);
+
+        await RunAsync(ExitCodes.Success, "export", projectPath, "--queue", "--missing-tables", "keep");
+        await RunAsync(ExitCodes.Success, "merge", Source, "-o", Output("expected.ts"),
+            "--segment", $"0:{Position(60)}:0:2.4", "--segment", $"{Position(120)}:{length}:4.8:8");
+        Assert.Equal(File.ReadAllBytes(Output("expected.ts")), File.ReadAllBytes(Output("merged.ts")));
+        Assert.Equal(File.ReadAllBytes(Source), File.ReadAllBytes(Output("a.ts")));
+
+        // 素材开头有两个节目表包，每帧一个视频包，每秒 25 帧。
+        static long Position(int frame) => frame == 0 ? 0 : 188L * (frame + 2);
+        static JsonObject Range(int start, int? end) =>
+            new() { ["Start"] = Boundary(start), ["End"] = end is { } frame ? Boundary(frame) : null };
+        static JsonObject Boundary(int frame) =>
+            new() { ["Time"] = frame / 25.0, ["Pts"] = frame * 3600, ["Position"] = Position(frame), ["Signature"] = null };
+    }
+
     [Fact]
     public async Task ProcessingThatNoQueuedItemCanUseIsRejected()
     {
@@ -459,7 +503,7 @@ public sealed class CutExportCommandTests : IDisposable
         int code;
         try
         {
-            code = await CommandLine.RunAsync([.. args, "--lang", "en-US", "--format", "json"], token);
+            code = await CommandLine.RunAsync([.. args, "--lang", "en-US", .. args.Contains("--format") ? [] : new[] { "--format", "json" }], token);
         }
         finally
         {

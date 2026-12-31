@@ -384,7 +384,7 @@ internal static partial class Commands
 
     /// <summary>
     /// 查看工程（project 命令、export 仅指定工程文件时与 MCP 的 read_project）：显示源文件、保留或删除模式、剪辑方式、
-    /// 片段数、合并条目数、导出队列和时间线上的每个片段。片段的序号从 1 起，与 export 的 --clip 一致。
+    /// 片段数、拼接条目数、导出队列和时间线上的每个片段。片段的序号从 1 起，与 export 的 --clip 一致。
     /// 源文件不在时照常显示，并标明它是否可用（原位置或工程文件夹中的同名文件）。
     /// </summary>
     internal static async Task<int> DescribeProjectAsync(CLIText text, string projectPath, JsonObject? json, CancellationToken token)
@@ -435,6 +435,11 @@ internal static partial class Commands
                 ["source"] = item.SourcePath,
                 ["disc"] = JsonDisc(item.Disc),
                 ["source_available"] = item.SourceAvailable,
+                ["ranges"] = JsonRows(item.Ranges, range => new JsonObject
+                {
+                    ["start"] = JsonSeconds(range.Start),
+                    ["end"] = range.End is { } end ? JsonSeconds(end) : null
+                }),
                 ["frame_accurate"] = item.FrameAccurate
             });
             return ExitCodes.Success;
@@ -486,6 +491,7 @@ internal static partial class Commands
                 WriteTextField("  " + text.String_Inspect_DiscTitle, ProjectSummary.DescribeDisc(itemDisc));
             WriteTextField("  " + text.String_Inspect_SourceAvailable, YesNo(text, item.SourceAvailable),
                 item.SourceAvailable ? null : Tone.Error);
+            WriteTextField("  " + text.String_Merge_Segments, string.Join("; ", item.Ranges.Select(range => $"{ClipTime(text, range.Start)} – {ClipTime(text, range.End)}")));
             WriteTextField("  " + text.String_Inspect_FrameAccurate, YesNo(text, item.FrameAccurate));
         }
         return ExitCodes.Success;

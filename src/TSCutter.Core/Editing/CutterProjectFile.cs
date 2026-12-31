@@ -15,7 +15,7 @@ namespace TSCutter.Core.Editing;
 
 /// <summary>
 /// 工程（.tscut）与剪辑点文件（.tscutpoints）的读取、校验与源文件定位，桌面端与命令行共用。
-/// 支持工程版本 1–9。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
+/// 支持工程版本 1–10。按保存的长度和采样指纹校验源文件，允许录制中的文件继续增长。
 /// </summary>
 public static class CutterProjectFile
 {
@@ -154,7 +154,7 @@ public static class CutterProjectFile
             throw new InvalidDataException(tooLargeMessage);
     }
 
-    /// <summary>当前素材、批量导出队列与合并队列的所有来源，包含重复项。</summary>
+    /// <summary>当前素材、导出队列与片段拼接的所有来源，包含重复项。</summary>
     public static IEnumerable<ProjectSource> EnumerateSources(CutterProject project)
     {
         if (project.Source is not null)
@@ -200,7 +200,8 @@ public static class CutterProjectFile
         foreach (var path in paths.Distinct(comparer))
         {
             var boundaries = queue[path].SelectMany(item => new[] { item.StartPosition, item.EndPosition })
-                .Concat(joiner[path].SelectMany(item => item.Ranges)
+                .Concat(queue[path].SelectMany(item => item.Merge?.Ranges ?? [])
+                    .Concat(joiner[path].SelectMany(item => item.Ranges))
                     .SelectMany(range => new[] { range.Start.Position, range.End?.Position ?? -1 }));
             if (comparer.Equals(path, currentPath))
                 boundaries = boundaries.Concat(project.Clips.SelectMany(clip =>
@@ -253,6 +254,9 @@ public static class CutterProjectFile
     public static bool HasDiscSources(CutterProject project) =>
         project.Source?.Disc is not null || project.Queue?.Any(item => item?.Source?.Disc is not null) == true;
 
+    /// <summary>导出队列中是否有合并为一个文件的项，须使用版本 10。</summary>
+    public static bool HasMergedQueueItems(CutterProject project) => project.Queue?.Any(item => item?.Merge is not null) == true;
+
     /// <summary>
     /// 工程是否保存了旧版程序不能写出的输出，须使用版本 8：MOV、M4V 或 WebM，以及 MP4、MKV 等来源的 TS。
     /// 队列中的帧精确任务不记录来源格式，写 TS 时不能区分来源，不作判断。
@@ -276,16 +280,18 @@ public static class CutterProjectFile
         if (project.PreviewSelection is { } selection &&
             (project.Source is null || selection.StreamIndex < 0))
             throw new InvalidDataException("The saved preview track is invalid.");
-        if (project.Version is < 1 or > 9)
+        if (project.Version is < 1 or > 10)
             throw new InvalidDataException($"Unsupported project version: {project.Version}.");
         if (project.Version < 9 && HasDiscSources(project))
             throw new InvalidDataException("Disc sources require project version 9.");
+        if (project.Version < 10 && HasMergedQueueItems(project))
+            throw new InvalidDataException("Merged items in the export queue require project version 10.");
         // 光盘标题按时间剪辑，没有封装设置就无法导出。
         if (project.Source?.Disc is not null && (project.TsExportContainer is not null ||
                 project.RemuxSettings is null && project.Clips is { Count: > 0 }))
             throw new InvalidDataException("Invalid media export settings.");
         if (project.Joiner is not null && project.Version < 7)
-            throw new InvalidDataException("A join queue requires project version 7.");
+            throw new InvalidDataException("Joiner entries require project version 7.");
         if (project.Version < 8 && (project.TsExportContainer is not null ||
                 project.Queue?.Any(item => item?.TsExportContainer is not null) == true))
             throw new InvalidDataException("Changing the container of a TS source requires project version 8.");
@@ -302,7 +308,7 @@ public static class CutterProjectFile
             throw new InvalidDataException("The project contains an invalid item list.");
         if (project.Clips.Count > 0 && project.Source is null)
             throw new InvalidDataException("The project has clips without a source file.");
-        // 只有合并队列的工程在清空队列后仍可保存，因此要区分空队列和未设置队列。
+        // 只有片段拼接的工程在清空条目后仍可保存，因此要区分没有条目和未设置片段拼接。
         if (project.Source is null && project.Queue.Count == 0 && project.Joiner is null)
             throw new InvalidDataException("The project is empty.");
         if (project.SelectedClipIndex < -1 || project.SelectedClipIndex >= project.Clips.Count)
@@ -331,7 +337,8 @@ public static class CutterProjectFile
                 item.Source.Disc is not null && (item.TsExportContainer is not null ||
                     item.RemuxSettings is null && item.FrameAccurate is null) ||
                 !TsExportContainers.IsValid(item.TsExportContainer) || !AudioTrackLanguages.IsValid(item.AudioLanguages) ||
-                !IsValidSignature(item.StartSignature) || !IsValidSignature(item.EndSignature))
+                !IsValidSignature(item.StartSignature) || !IsValidSignature(item.EndSignature) ||
+                item.Merge is not null && !ValidMerge(item))
                 throw new InvalidDataException("A queued export is invalid.");
             ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);
             var maximumPosition = MaximumPosition(item.Source);
@@ -340,7 +347,7 @@ public static class CutterProjectFile
                       item.StartPosition <= maximumPosition
                     : ValidRange(item.StartTime, item.EndTime,
                         item.StartPosition, item.EndPosition, maximumPosition,
-                        item.RemuxSettings is not null || item.Source.Disc is not null)) ||
+                        item.RemuxSettings is not null || item.Source.Disc is not null || item.Merge is not null)) ||
                 !IsValidProjectPath(item.OutputFilePath, checkSourceFiles) ||
                 !paths.Add(MediaFileUtil.CanonicalPath(item.OutputFilePath)))
                 throw new InvalidDataException("A queued export has invalid boundaries or output path.");
@@ -350,18 +357,18 @@ public static class CutterProjectFile
         {
             if (!Enum.IsDefined(joiner.CutMode) || joiner.PreferredContainer is not (null or "MP4" or "MKV") ||
                 joiner.Entries is null || joiner.Entries.Count > MaximumItems)
-                throw new InvalidDataException("The saved join queue is invalid.");
+                throw new InvalidDataException("The saved joiner entries are invalid.");
             foreach (var item in joiner.Entries)
             {
                 if (item?.Source is null or { Disc: not null } || item.Ranges is not { Count: > 0 and <= MaximumItems } ||
                     !ValidJoinerTracks(item))
-                    throw new InvalidDataException("A join queue entry is invalid.");
+                    throw new InvalidDataException("A joiner entry is invalid.");
                 ValidateSourceOnce(item.Source, validatedSources, checkSourceFiles);
                 foreach (var range in item.Ranges)
                 {
-                    if (!ValidJoinerBoundary(range.Start, item.Source.Length) ||
-                        range.End is { } end && (!ValidJoinerBoundary(end, item.Source.Length) || end.Time < range.Start.Time))
-                        throw new InvalidDataException("A join queue entry has invalid boundaries.");
+                    if (!ValidBoundary(range.Start, item.Source.Length) ||
+                        range.End is { } end && (!ValidBoundary(end, item.Source.Length) || end.Time < range.Start.Time))
+                        throw new InvalidDataException("A joiner entry has invalid boundaries.");
                 }
             }
         }
@@ -374,9 +381,24 @@ public static class CutterProjectFile
     private static long MaximumPosition(ProjectSource source) => source.Disc is null ? source.Length : long.MaxValue;
 
     // 按时间标记的切点可能没有 PTS（long.MinValue）或包位置（-1）；画面显示顺序也可能与文件中的包顺序不同。
-    private static bool ValidJoinerBoundary(KeptBoundary boundary, long length) =>
+    private static bool ValidBoundary(KeptBoundary boundary, long length) =>
         IsFiniteNonnegative(boundary.Time) && boundary.Time <= TimeSpan.MaxValue.TotalSeconds / 4 &&
         boundary.Position >= -1 && boundary.Position <= length && IsValidSignature(boundary.Signature);
+
+    // TS 关键帧剪辑按字节位置导出，每段都要有位置，并记录接缝处衔接时间戳的轨道；其他剪辑方式按时间或画面定位。
+    private static bool ValidMerge(ProjectQueueItem item)
+    {
+        var merge = item.Merge!;
+        var maximumPosition = MaximumPosition(item.Source);
+        var byPosition = item.RemuxSettings is null && item.FrameAccurate is null;
+        if (merge.Ranges is not { Count: > 0 and <= MaximumItems } ||
+            byPosition && (merge.VideoPid is not (> 0 and < 0x1FFF) || merge.AudioPids is null) ||
+            merge.AudioPids is { } pids && (pids.Count > MaximumItems || pids.Any(pid => pid is <= 0 or >= 0x1FFF)))
+            return false;
+        return merge.Ranges.All(range => ValidBoundary(range.Start, maximumPosition) &&
+            (range.End is not { } end || ValidBoundary(end, maximumPosition) && end.Time > range.Start.Time) &&
+            (!byPosition || range.Start.Position >= 0 && (range.End is not { } last || last.Position > range.Start.Position)));
+    }
 
     private static bool ValidJoinerTracks(ProjectJoinerItem item)
     {

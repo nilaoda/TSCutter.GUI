@@ -81,7 +81,7 @@ public sealed partial class ProjectViewModel : ObservableObject
     /// <summary>有可以写入工程的内容。</summary>
     internal bool HasContent => workspace.IsVideoInitialized || workspace.ExportQueue.Count > 0 || HasJoinerEntries || CanSaveClearedJoiner;
 
-    // 仅含合并队列的工程在清空队列后仍可保存；新建的空工作区不能保存。
+    // 仅含拼接条目的工程在清空条目后仍可保存；新建的空工作区不能保存。
     private bool CanSaveClearedJoiner => !workspace.IsVideoInitialized && workspace.ExportQueue.Count == 0 && !HasJoinerEntries &&
         (IsRecovered || FilePath is not null && savedJoinerState is not null);
 
@@ -89,7 +89,7 @@ public sealed partial class ProjectViewModel : ObservableObject
         ? JsonSerializer.Serialize(joiner, AppJsonContext.Default.ProjectJoiner) : null;
 
     /// <summary>
-    /// 视频、片段或导出队列有未保存的修改。换源时保留合并队列，不因队列改动提示保存；替换整个工程或退出时才检查队列。
+    /// 视频、片段或导出队列有未保存的修改。换源时保留拼接条目，不因条目改动提示保存；替换整个工程或退出时才检查队列。
     /// </summary>
     internal bool HasUnsavedVideoChanges
     {
@@ -115,7 +115,7 @@ public sealed partial class ProjectViewModel : ObservableObject
         NotifyChanged();
     }
 
-    /// <summary>采集要写入工程的全部内容，含合并队列，不含缩略图。</summary>
+    /// <summary>采集要写入工程的全部内容，含拼接条目，不含缩略图。</summary>
     internal CutterProject Capture(bool includeNavigation)
     {
         var project = workspace.CaptureProject(includeNavigation);
@@ -128,6 +128,8 @@ public sealed partial class ProjectViewModel : ObservableObject
             project.Version = Math.Max(project.Version, 8);
         if (CutterProjectFile.HasDiscSources(project))
             project.Version = Math.Max(project.Version, 9);
+        if (CutterProjectFile.HasMergedQueueItems(project))
+            project.Version = Math.Max(project.Version, 10);
         return project;
     }
 
@@ -207,7 +209,7 @@ public sealed partial class ProjectViewModel : ObservableObject
             joiner.Entries.Any(item => sourceLocations.Values.Contains(item.Source.Path, MediaFileUtil.PathComparer));
         if (recoveryPath is not null)
         {
-            // 从恢复文件载入的内容尚未保存。换源后，合并队列仍须按未保存的内容处理。
+            // 从恢复文件载入的内容尚未保存。换源后，拼接条目仍须按未保存的内容处理。
             savedState = null;
             savedJoinerState = null;
             IsRecovered = true;
@@ -428,7 +430,7 @@ public sealed partial class ProjectViewModel : ObservableObject
         return string.IsNullOrWhiteSpace(name) ? "TSCutter" : name;
     }
 
-    /// <summary>替换当前内容前确认未保存的修改；<paramref name="keepJoiner"/> 表示合并队列会保留，不必检查。</summary>
+    /// <summary>替换当前内容前确认未保存的修改；<paramref name="keepJoiner"/> 表示拼接条目会保留，不必检查。</summary>
     public async Task<bool> ConfirmReplacementAsync(bool keepJoiner = false)
     {
         if (workspace.IsEditingJoinerEntry && !await workspace.DiscardJoinerEditAsync())

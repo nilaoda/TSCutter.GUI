@@ -60,10 +60,11 @@ internal sealed record ClipExportTask(string Label, string SourcePath, string Ou
 
     public static ClipExportTask TsMerge(string label, TsClipMergeRequest request, AudioRebuildPlan? rebuild,
         IReadOnlyList<int>? excludedPids, TsOutputProcessing processing = TsOutputProcessing.None,
-        IReadOnlyDictionary<int, string>? audioLanguages = null) =>
+        IReadOnlyDictionary<int, string>? audioLanguages = null, string? remuxContainer = null) =>
         From(label, ClipExportJob.Create(request, new ClipExportOptions(excludedPids ?? [])
         {
-            CombineSegments = true, AudioRebuild = rebuild, OutputProcessing = processing, AudioLanguages = audioLanguages
+            CombineSegments = true, AudioRebuild = rebuild, OutputProcessing = processing, RemuxContainer = remuxContainer,
+            AudioLanguages = audioLanguages
         }));
 
     public static ClipExportTask TsSingle(string label, string sourcePath, string outputPath, long start, long end,

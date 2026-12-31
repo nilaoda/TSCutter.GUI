@@ -79,7 +79,7 @@ public partial class UpdatesInfoWindowViewModel : ViewModelBase, IModalDialogVie
                 config.Save();
             }
             RequestClose?.Invoke();
-            App.ShutdownForUpdate();
+            await App.ShutdownForUpdateAsync();
         }
         catch (Exception ex)
         {

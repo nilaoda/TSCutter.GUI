@@ -78,7 +78,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         ExportResults = new ExportResultsViewModel(this, dialogService, configService, ExportPreparation);
         ClipExport = new ClipExportViewModel(this, dialogService, configService, ExportSettings, ClipTasks,
             ExportPreparation, ExportResults, ApplyJoinerEditCommand);
-        ExportQueue = new ExportQueueViewModel(this, dialogService, ExportSettings, ClipTasks, ExportPreparation, ExportResults);
+        ExportQueue = new ExportQueueViewModel(this, dialogService, ExportSettings, ClipTasks);
         RecentItems = new RecentItemsViewModel(this, configService);
         Project = new ProjectViewModel(this, dialogService, configService, RecentItems);
         // 配置监听覆盖整个窗口生命周期，关闭或重新打开视频时仍需保持同步。
@@ -121,6 +121,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 Clips[index].DisplayNumber = index + 1;
             OnPropertyChanged(nameof(ClipRanges));
             ClipExport.RefreshText();
+            ExportQueue.Refresh();
             ResultPreview.RefreshAvailability();
         };
         // 沿用上次的删除模式选择；打开工程时再按工程记录的模式恢复。
@@ -155,7 +156,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         OnPropertyChanged(nameof(JoinerQueueText));
         OnPropertyChanged(nameof(JoinerEditText));
         OnPropertyChanged(nameof(JoinerEditHeading));
-        OnPropertyChanged(nameof(AddToJoinerMenuText));
     }
 
     private bool _isResolvingClipEnd;
@@ -295,7 +295,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     /// </summary>
     public void SelectClip(PickedClip clip, KeyModifiers modifiers = KeyModifiers.None)
     {
-        // 合并队列条目的草稿总是使用全部片段。
+        // 拼接条目的草稿总是使用全部片段。
         if (IsEditingJoinerEntry)
             modifiers = KeyModifiers.None;
         if (modifiers.HasFlag(KeyModifiers.Shift) && _clipSelectionAnchor is { } anchor &&
@@ -323,7 +323,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         ExportClipPointsCommand.NotifyCanExecuteChanged();
         Playback.PlayClipCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(SelectedClipCount));
-        OnPropertyChanged(nameof(AddToJoinerMenuText));
         AddToJoinerCommand.NotifyCanExecuteChanged();
         ApplyJoinerEditCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(ClipRanges));
@@ -356,6 +355,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     private void NotifyClipOutputChanged()
     {
         ClipExport.Refresh();
+        ExportQueue.Refresh();
         SelectAllClipsCommand.NotifyCanExecuteChanged();
         SelectNoClipsCommand.NotifyCanExecuteChanged();
         ResultPreview.RefreshAvailability();
@@ -723,7 +723,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         await Preview.SeekToTimeAndDrawFrameAsync(TimeSpan.FromSeconds(item.JumpStartSeconds));
         if (!CanMarkVideo || !ReferenceEquals(draft, _joinerEdit) || !ReferenceEquals(video, Preview.Video))
             return;
-        // 定位终点前，片段会暂时延伸到文件末尾。此时禁止加入合并队列或应用条目修改。
+        // 定位终点前，片段会暂时延伸到文件末尾。此时禁止加入片段拼接或应用条目修改。
         _addingBoundedSegmentClip = !item.EndsAtEnd;
         AddToJoinerCommand.NotifyCanExecuteChanged();
         ApplyJoinerEditCommand.NotifyCanExecuteChanged();
@@ -1673,7 +1673,6 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         MarkClipEndCommand.NotifyCanExecuteChanged();
         MarkClipStartShortcutCommand.NotifyCanExecuteChanged();
         MarkClipEndShortcutCommand.NotifyCanExecuteChanged();
-        ExportQueue.Refresh();
         CutMode.Refresh();
         // 打开、关闭视频或加载状态变化后，各导出命令的可用性需要重新取值。
         NotifyClipOutputChanged();

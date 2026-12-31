@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -21,14 +22,18 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
     private readonly IEditorContext context;
     private readonly IDialogService dialogs;
     private readonly CutModeViewModel cutMode;
+    private readonly INotifyPropertyChanged owner;
     private CancellationTokenSource? timestampCancellation;
     private VideoInstance? gradualRefreshWarnedVideo;
 
-    internal ExportPreparationViewModel(IEditorContext context, IDialogService dialogs, CutModeViewModel cutMode)
+    /// <param name="owner">发起导出的窗口，进度与提示都以它为所属窗口；为 null 时是主窗口。</param>
+    internal ExportPreparationViewModel(IEditorContext context, IDialogService dialogs, CutModeViewModel cutMode,
+        INotifyPropertyChanged? owner = null)
     {
         this.context = context;
         this.dialogs = dialogs;
         this.cutMode = cutMode;
+        this.owner = owner ?? context;
     }
 
     [ObservableProperty]
@@ -62,6 +67,7 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
         var progressViewModel = dialogs.CreateViewModel<ExportPreparationWindowViewModel>();
         if (caption is not null) progressViewModel.Caption = caption;
         progressViewModel.CanCancel = canCancel;
+        progressViewModel.ProgressOwner = owner;
         using var cancellation = new CancellationTokenSource();
         using var delayCancellation = new CancellationTokenSource();
         progressViewModel.CancelOperation = cancellation.Cancel;
@@ -72,7 +78,7 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
             // 快速完成时不创建窗口；同一任务只判断一次，避免进度窗口反复闪现。
             await Task.WhenAny(work, Task.Delay(ExportPreparationWindowViewModel.DisplayDelay, delayCancellation.Token));
             if (!work.IsCompleted && (isCurrent?.Invoke() ?? true))
-                await dialogs.ShowDialogAsync(context, progressViewModel);
+                await dialogs.ShowDialogAsync(owner, progressViewModel);
             return await work;
         }
         finally
@@ -115,7 +121,7 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
                 var warning = dialogs.CreateViewModel<TsExportWarningViewModel>();
                 warning.FileNames = clips ?? missing.Select(path => Path.GetFileName(path)).ToArray();
                 warning.SetWarnings(output.ProgramTableWarnings);
-                await dialogs.ShowDialogAsync(context, warning);
+                await dialogs.ShowDialogAsync(owner, warning);
                 choice = warning.Choice;
             }
             if (choice == ProgramTablesChoice.Cancel || !isCurrent()) return false;
@@ -145,7 +151,7 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
             {
                 var warning = dialogs.CreateViewModel<TsTimestampWarningViewModel>();
                 warning.FileNames = sources.Select(path => Path.GetFileName(path)).ToArray();
-                await dialogs.ShowDialogAsync(context, warning);
+                await dialogs.ShowDialogAsync(owner, warning);
                 cancellation.Token.ThrowIfCancellationRequested();
                 if (warning.DialogResult != true || !isCurrent())
                     return false;
@@ -165,10 +171,10 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
         }
     }
 
-    private static async Task ShowErrorAsync(Exception exception, Func<bool> isCurrent)
+    private async Task ShowErrorAsync(Exception exception, Func<bool> isCurrent)
     {
         if (isCurrent())
-            await MainWindowMessages.ShowAsync(ExportErrorText.Format(exception), LocalizationManager.Instance.String_Error,
+            await WindowMessages.ShowAsync(owner, ExportErrorText.Format(exception), LocalizationManager.Instance.String_Error,
                 MessageBoxIcon.Error);
     }
 
@@ -201,6 +207,6 @@ public sealed partial class ExportPreparationViewModel : ObservableObject
         var duration = context.DurationMax;
         double? SourceDuration(string path) =>
             duration > 0 && !string.IsNullOrEmpty(videoPath) && MediaFileUtil.PathsEqual(path, videoPath) ? duration : null;
-        return ExportSpaceWarningViewModel.ConfirmAsync(dialogs, context, output.DescribeSpaceTasks(), SourceDuration, isCurrent);
+        return ExportSpaceWarningViewModel.ConfirmAsync(dialogs, owner, output.DescribeSpaceTasks(), SourceDuration, isCurrent);
     }
 }

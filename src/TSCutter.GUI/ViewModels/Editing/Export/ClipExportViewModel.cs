@@ -52,7 +52,7 @@ public sealed partial class ClipExportViewModel : ObservableObject
     private PickedClip[] IncludedClips => context.Clips.Where(clip => clip.IsSelected).ToArray();
 
     /// <summary>
-    /// 导出按钮、“导出”菜单第一项与 Ctrl+S 执行的操作：编辑合并队列条目时应用草稿，删除模式下删除勾选的范围；
+    /// 导出按钮、“导出”菜单第一项与 Ctrl+S 执行的操作：编辑拼接条目时应用草稿，删除模式下删除勾选的范围；
     /// 其他情况下只勾选一个片段时保存该片段，勾选多个时按 <see cref="Mode"/> 导出。
     /// </summary>
     public IRelayCommand Command => context.IsEditingJoinerEntry ? applyJoinerEdit
@@ -409,22 +409,13 @@ public sealed partial class ClipExportViewModel : ObservableObject
         if (removed.Length == 0 || context.Video is null)
             return;
         var kept = taskBuilder.CreateKeptRanges(removed);
-        if (kept.Count == 0)
+        if (taskBuilder.FindRemovalProblem(kept) is { } problem)
         {
-            await MainWindowMessages.ShowAsync(strings.String_RemoveMode_NothingLeft, strings.String_RemoveMode_Title,
-                MessageBoxIcon.Information);
-            return;
-        }
-        // TS 关键帧剪辑从删除终点画面所在的包开始保留；旧工程中未记录该位置时需要重新标记终点。
-        var frameAccurate = export.CutMode.UsesFrameAccurate;
-        if (!frameAccurate && !export.Format.IsRemux && kept.Any(range => range.Start.Position < 0))
-        {
-            await MainWindowMessages.ShowAsync(strings.String_RemoveMode_RemarkEnd, strings.String_RemoveMode_Title,
-                MessageBoxIcon.Warning);
+            await ShowRemovalProblemAsync(problem, kept);
             return;
         }
 
-        var snapshot = taskBuilder.CreateRemoveSnapshot(removed, kept, frameAccurate);
+        var snapshot = taskBuilder.CreateRemoveSnapshot(removed, kept, export.CutMode.UsesFrameAccurate);
         var boundaries = removed.Select(ClipStateSnapshot.Create).ToArray();
         bool IsCurrent() => context.IsRemoveMode && ReferenceEquals(context.Video, snapshot.Video) &&
                             export.Revision == snapshot.SettingsRevision &&
@@ -442,6 +433,9 @@ public sealed partial class ClipExportViewModel : ObservableObject
         await results.ShowAsync(output.Window, output.Path, string.Format(strings.String_ExportResult_Removed,
             removed.Length, CommonUtil.FormatSeconds(Math.Max(0, keptSeconds))), strings.String_ExportResult_RemoveTag);
     }
+
+    internal static Task ShowRemovalProblemAsync(string problem, IReadOnlyList<KeptRange> kept) => MainWindowMessages.ShowAsync(problem,
+        LocalizationManager.Instance.String_RemoveMode_Title, kept.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
 
     private bool CanExportFiles => CanExportOnly && IncludedCount > 0;
 
@@ -502,7 +496,7 @@ public sealed partial class ClipExportViewModel : ObservableObject
         await ExportFilesAsync(clips, groups, tasks, video);
     }
 
-    private static string OutputDirectory(PickedClip[] clips) =>
+    internal static string OutputDirectory(PickedClip[] clips) =>
         MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(clips[0].InFileInfo.FullName)!;
 
     private HashSet<string> ReservedPaths() => new(StringComparer.OrdinalIgnoreCase) { Path.GetFullPath(context.VideoPath) };

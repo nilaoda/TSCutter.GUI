@@ -16,7 +16,7 @@ namespace TSCutter.GUI.ViewModels.Editing.Export;
 
 /// <summary>
 /// 导出的封装与轨道选择：默认保持来源格式。TS 来源也可以换成其他封装，轨道按 PID 记录取消勾选的轨道，默认全部保留（输出与原来相同）；
-/// 其他来源使用封装导出设置。选择随工程、导出任务和合并队列条目保存，打开另一个文件时恢复默认；修改后把已导出的片段标为待导出。
+/// 其他来源使用封装导出设置。选择随工程、导出任务和拼接条目保存，打开另一个文件时恢复默认；修改后把已导出的片段标为待导出。
 /// 预览视频所在的轨道始终输出。
 /// </summary>
 public sealed partial class ExportFormatViewModel : ObservableObject

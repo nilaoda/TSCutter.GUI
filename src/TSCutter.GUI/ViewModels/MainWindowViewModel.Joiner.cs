@@ -65,13 +65,6 @@ public partial class MainWindowViewModel
         OnPropertyChanged(nameof(JoinerQueueText));
     }
 
-    public string AddToJoinerMenuText => SelectedClipCount switch
-    {
-        0 => LocalizationManager.Instance.String_Joiner_AddToQueue,
-        1 => LocalizationManager.Instance.String_Joiner_AddOneToQueue,
-        var count => string.Format(LocalizationManager.Instance.String_Joiner_AddMultipleToQueue, count)
-    };
-
     private bool CanAddToJoiner => CanEditVideo && !_joinerEntries.IsEditing && !IsEditingJoinerEntry && !IsRemoveMode && _discInput is null &&
                                    !_isResolvingClipEnd && !_addingBoundedSegmentClip && SelectedClipCount > 0;
 
@@ -123,7 +116,7 @@ public partial class MainWindowViewModel
         .OrderBy(clip => clip.StartTime).ThenBy(clip => clip.StartPosition)
         .Select(clip =>
         {
-            // 合并队列的出点记录所选帧的位置，而不是 TS 按字节剪辑时的结束位置。
+            // 拼接条目的出点记录所选帧的位置，而不是 TS 按字节剪辑时的结束位置。
             var start = new KeptBoundary(clip.StartTime, clip.StartPts,
                 clip.StartPts == long.MinValue ? -1 : clip.StartPosition, clip.StartSignature);
             KeptBoundary? end = clip.EndPosition < 0 ? null : new(clip.EndTime, clip.EndPts, clip.EndFramePosition, clip.EndSignature);
