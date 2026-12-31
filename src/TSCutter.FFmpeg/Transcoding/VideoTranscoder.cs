@@ -25,6 +25,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
     private readonly Frame decoded = new();
     private readonly Packet hdrPacket = new();
     private readonly ClosedCaptionQueue closedCaptions = new();
+    private DolbyVisionRpuTransfer? dolbyVision;
     private CodecContext? decoder;
     private VideoTranscodeFilter? filter;
     private ConstantFrameRateStage? stage;
@@ -72,9 +73,9 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             var globalHeader = container != "ts";
             var choices = settings.Encoder switch
             {
-                TranscodeVideoEncoder.Automatic when !VideoTranscodeEncoder.CanKeepDolbyVision(settings, first, stream->codecpar) =>
-                    AutomaticEncoders(settings),
-                TranscodeVideoEncoder.Automatic => [TranscodeVideoEncoder.Software],
+                TranscodeVideoEncoder.Automatic when stream->codecpar->codec_id != AVCodecID.AV_CODEC_ID_HEVC && VideoTranscodeEncoder.CanKeepDolbyVision(
+                    settings with { Encoder = TranscodeVideoEncoder.Software }, first, stream->codecpar) => [TranscodeVideoEncoder.Software],
+                TranscodeVideoEncoder.Automatic => AutomaticEncoders(settings),
                 _ => [settings.Encoder]
             };
             foreach (var choice in choices)
@@ -97,6 +98,8 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             if (stream->codecpar->codec_id == AVCodecID.AV_CODEC_ID_HEVC)
                 lengthSize = VideoBitstream.ReadParameterSets(
                     new ReadOnlySpan<byte>(stream->codecpar->extradata, stream->codecpar->extradata_size), true, []);
+            if (encoder!.DolbyVisionConfigurationRecord is { Length: > 0 } record)
+                dolbyVision = new DolbyVisionRpuTransfer(lengthSize, record);
             decoder = OpenDecoder(stream);
             stage = new ConstantFrameRateStage(rate, Encode);
             filter = new VideoTranscodeFilter(format, deinterlace, stream->time_base, stage.Push);
@@ -193,7 +196,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
                 // 该帧的动态元数据损坏，画面照常转码。
             }
         }
-        Decode(packet);
+        Decode(dolbyVision is null ? packet : dolbyVision.Expand(packet));
         hdrPacket.Unref();
     }
 
@@ -231,7 +234,13 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             lastTime = time;
             if (encoder!.DolbyVision && frame->height > 0 && format.Fit(frame->width, frame->height, frame->sample_aspect_ratio) is var size &&
                 size != (frame->width, frame->height))
-                DolbyVisionMetadata.ScaleActiveArea(frame, (double)size.Width / frame->width, (double)size.Height / frame->height);
+            {
+                var (horizontal, vertical) = ((double)size.Width / frame->width, (double)size.Height / frame->height);
+                if (dolbyVision is null)
+                    DolbyVisionMetadata.ScaleActiveArea(frame, horizontal, vertical);
+                else
+                    DolbyVisionRpuTransfer.ScaleActiveArea(frame, horizontal, vertical);
+            }
             closedCaptions.Add(time, ClosedCaptionMetadata.Read(frame));
             filter!.Push(decoded, time);
         }
@@ -269,6 +278,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         // 编码器关闭后才能删除它读取的统计文件。
         statistics?.Dispose();
         decoder?.Dispose();
+        dolbyVision?.Dispose();
         decoded.Dispose();
         hdrPacket.Dispose();
     }

@@ -144,38 +144,6 @@ public sealed class HardwareTranscodeTests
         Assert.All(FrameAccurateExportTests.Repeats(output), frame => Assert.Equal(!deinterlace, frame.Flags.Interlaced));
     }
 
-    [NativeMediaTheory(sampleVariable: "TSCUTTER_DOVI_P81_TEST_SAMPLE")]
-    [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, TenBit = true)]
-    [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, TenBit = true)]
-    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, TenBit = true)]
-    public async Task OnlySoftwareEncodingKeepsDolbyVision(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec)
-    {
-        using var directory = new TemporaryDirectory();
-        var path = Environment.GetEnvironmentVariable("TSCUTTER_DOVI_P81_TEST_SAMPLE")!;
-        var video = Hardware(encoder, codec) with { MaximumHeight = 720 };
-        var plain = await TranscodeAsync(path, Path.Combine(directory.Path, "plain.mp4"), video);
-        Assert.Null(DolbyVision(plain));
-        Assert.DoesNotContain(62, HevcNalTypes(plain));
-        FrameAccurateExportTests.AssertFirstFrameHdr(plain, AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084, expectMastering: true);
-        Assert.NotNull(DolbyVision(await TranscodeAsync(path, Path.Combine(directory.Path, "kept.mp4"),
-            video with { Encoder = TranscodeVideoEncoder.Automatic })));
-    }
-
-    [NativeMediaTheory(sampleVariable: "TSCUTTER_DOVI_TEST_SAMPLE")]
-    [HardwareInlineData(Nvidia, TranscodeVideoCodec.Hevc, TenBit = true)]
-    [HardwareInlineData(Intel, TranscodeVideoCodec.Hevc, TenBit = true)]
-    [HardwareInlineData(Apple, TranscodeVideoCodec.Hevc, TenBit = true)]
-    public async Task DolbyVisionProfile5NeedsSoftwareEncoding(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec)
-    {
-        using var directory = new TemporaryDirectory();
-        var path = Environment.GetEnvironmentVariable("TSCUTTER_DOVI_TEST_SAMPLE")!;
-        var video = Hardware(encoder, codec) with { MaximumHeight = 720 };
-        var error = await Assert.ThrowsAsync<TranscodeException>(() => TranscodeAsync(path, Path.Combine(directory.Path, "out.mp4"), video));
-        Assert.Equal(TranscodeError.DolbyVisionBaseLayerIncompatible, error.Code);
-        var kept = await TranscodeAsync(path, Path.Combine(directory.Path, "kept.mp4"), video with { Encoder = TranscodeVideoEncoder.Automatic });
-        Assert.Equal(5, DolbyVision(kept)!.Value.Profile);
-    }
-
     [NativeMediaTheory("frameaccurate")]
     [InlineData(Amd, TranscodeVideoCodec.H264, null)]
     [InlineData(Amd, TranscodeVideoCodec.Hevc, null)]

@@ -49,8 +49,8 @@ internal static unsafe class VideoToolboxBitstream
     }
 
     /// <summary>
-    /// macOS 会给 HDR 画面自动加上杜比视界的逐帧元数据，而显卡编码不输出杜比视界，成品也没有相应的配置记录；
-    /// 不论来源是不是杜比视界都去掉。
+    /// macOS 会给 HDR 画面自动加上杜比视界的逐帧元数据。来源不是杜比视界时成品没有相应的配置记录，
+    /// 来源是杜比视界时另外写入来源的元数据，所以都去掉。
     /// </summary>
     public static void RemoveDolbyVision(AVPacket* packet)
     {

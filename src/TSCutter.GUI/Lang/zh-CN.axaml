@@ -1912,7 +1912,7 @@
     <x:String x:Key="String.Transcoder.Encoder.Unavailable">{0}（不可用）</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Detecting">正在检测显卡编码…</x:String>
     <x:String x:Key="String.Transcoder.Encoder.ExperimentalHint">实验性：还没有在这类显卡上核对过画质和兼容性，建议先转一小段确认。</x:String>
-    <x:String x:Key="String.Transcoder.Encoder.DropsDolbyVision">不保留杜比视界，只输出基础画面。要保留请选 HEVC 和软件编码。</x:String>
+    <x:String x:Key="String.Transcoder.Encoder.DropsDolbyVision">不保留杜比视界，只输出基础画面。要保留请选 HEVC。</x:String>
     <x:String x:Key="String.Transcoder.Encoder.CannotKeepDolbyVision">这种杜比视界不能保留，只输出基础画面。</x:String>
     <x:String x:Key="String.Transcoder.Encoder.DropsDynamicHdr">AV1 不保留 HDR10+ 和 HDR Vivid 的动态信息，按普通 HDR 显示。</x:String>
     <x:String x:Key="String.Transcoder.RateControl">控制方式</x:String>
@@ -1982,7 +1982,7 @@
     <x:String x:Key="String.Transcoder.Track.Exclude">{0} 放不下，不输出</x:String>
     <x:String x:Key="String.Transcoder.Problem.NoVideo">没有选中可以转码的视频。</x:String>
     <x:String x:Key="String.Transcoder.Problem.HdrWithH264">HDR 视频不能输出为 H.264，请选 HEVC 或 AV1。</x:String>
-    <x:String x:Key="String.Transcoder.Problem.DolbyVision">这种杜比视界只能用软件编码输出为 HEVC，否则颜色会错。</x:String>
+    <x:String x:Key="String.Transcoder.Problem.DolbyVision">这种杜比视界只能输出为 HEVC，否则颜色会错。</x:String>
     <x:String x:Key="String.Transcoder.Problem.EncoderUnavailable">{0}不能把这个视频编码为 {1}，请换一个编码器。</x:String>
     <x:String x:Key="String.Transcoder.Problem.Interlaced">保留隔行画面的 H.264 只能用软件编码。</x:String>
     <x:String x:Key="String.Transcoder.Error.Decoder">不能解码这个文件中的轨道。</x:String>

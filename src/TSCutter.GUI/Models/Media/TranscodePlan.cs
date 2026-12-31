@@ -13,7 +13,7 @@ public enum TranscodeProblem
     /// <summary>HDR 需要 10 位，H.264 只输出 8 位。</summary>
     HdrWithH264,
     /// <summary>杜比视界 5 只有软件 HEVC 编码能保留，去掉它颜色会错。</summary>
-    DolbyVisionNeedsSoftwareHevc,
+    DolbyVisionNeedsHevc,
     /// <summary>指定的显卡不能编码这种格式。</summary>
     EncoderUnavailable,
     /// <summary>保留隔行的 H.264 只能用软件编码。</summary>
@@ -56,7 +56,7 @@ internal static class TranscodePlan
         video.IsHdr || settings.BitDepth == TranscodeBitDepth.Ten ||
         settings.BitDepth == TranscodeBitDepth.Automatic && video.BitDepth > 8 && settings.VideoCodec != TranscodeVideoCodec.H264;
 
-    /// <summary>软件 HEVC 编码可以保留这种杜比视界；其他类型和改为 8 位时只输出基础画面。</summary>
+    /// <summary>输出为 HEVC 时可以保留这种杜比视界；其他类型和改为 8 位时只输出基础画面。</summary>
     public static bool CanKeepDolbyVision(MediaMuxVideoFormat video, TranscodeTaskSettings settings) =>
         video.DolbyVisionProfile is 5 or 8 && (video.IsHdr || settings.BitDepth != TranscodeBitDepth.Eight);
 
@@ -64,8 +64,7 @@ internal static class TranscodePlan
     public static TranscodeVideoEncoder AutomaticEncoder(MediaMuxVideoFormat video, TranscodeTaskSettings settings,
         IReadOnlyCollection<HardwareEncoderSupport> supports)
     {
-        if (settings.VideoCodec == TranscodeVideoCodec.Hevc && CanKeepDolbyVision(video, settings) ||
-            settings.VideoCodec == TranscodeVideoCodec.H264 && KeepsInterlacing(video, settings))
+        if (settings.VideoCodec == TranscodeVideoCodec.H264 && KeepsInterlacing(video, settings))
             return TranscodeVideoEncoder.Software;
         var tenBit = IsTenBit(video, settings);
         return VideoTranscoder.AutomaticEncoders(settings.ToVideoSettings()).First(encoder => encoder == TranscodeVideoEncoder.Software ||
@@ -77,8 +76,8 @@ internal static class TranscodePlan
         IReadOnlyCollection<HardwareEncoderSupport>? supports)
     {
         var hardware = settings.Encoder is not (TranscodeVideoEncoder.Automatic or TranscodeVideoEncoder.Software);
-        if (video.NeedsDolbyVision && (settings.VideoCodec != TranscodeVideoCodec.Hevc || hardware))
-            return TranscodeProblem.DolbyVisionNeedsSoftwareHevc;
+        if (video.NeedsDolbyVision && settings.VideoCodec != TranscodeVideoCodec.Hevc)
+            return TranscodeProblem.DolbyVisionNeedsHevc;
         if (video.IsHdr && settings.VideoCodec == TranscodeVideoCodec.H264)
             return TranscodeProblem.HdrWithH264;
         if (!hardware)

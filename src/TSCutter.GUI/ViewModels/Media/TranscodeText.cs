@@ -122,7 +122,7 @@ internal static class TranscodeText
     public static string Problem(TranscodeProblem problem, TranscodeTaskSettings settings) => problem switch
     {
         TranscodeProblem.HdrWithH264 => Strings.String_Transcoder_Problem_HdrWithH264,
-        TranscodeProblem.DolbyVisionNeedsSoftwareHevc => Strings.String_Transcoder_Problem_DolbyVision,
+        TranscodeProblem.DolbyVisionNeedsHevc => Strings.String_Transcoder_Problem_DolbyVision,
         TranscodeProblem.EncoderUnavailable => string.Format(Strings.String_Transcoder_Problem_EncoderUnavailable,
             Encoder(settings.Encoder, settings.VideoCodec), Codec(settings.VideoCodec)),
         TranscodeProblem.InterlacedNeedsSoftware => Strings.String_Transcoder_Problem_Interlaced,

@@ -350,7 +350,7 @@ Failed or cancelled operations retain an existing destination and remove the tem
 - **Resolution and frame rate**: Videos are only made smaller, never enlarged. Changing the frame rate repeats or drops pictures as needed; the length stays the same.
 - **Deinterlace**: "Automatic" turns interlaced video into progressive video at double the frame rate. "Off" keeps it interlaced.
 - **Tracks**: The first video and the audio and subtitles of the same program are included by default. Audio is copied, or converted to AAC when the output format cannot hold it. When converting audio you can choose the codec, bitrate and channels. Subtitles that do not fit are left out, with a note next to the track.
-- **HDR**: Written as 10-bit HEVC or AV1; H.264 is not available. Software HEVC encoding keeps Dolby Vision, and Dolby Vision Profile 5 can only be written this way.
+- **HDR**: Written as 10-bit HEVC or AV1; H.264 is not available. HEVC keeps single-layer Dolby Vision with both software and GPU encoding, and Dolby Vision Profile 5 can only be written as HEVC.
 
 Files are saved next to the source unless you choose a folder. Existing files are never replaced; a number is added instead. Stopping deletes the unfinished file and puts the current task back in the queue. The list is kept after you close the window, until you exit the app. In the web UI, transcoding uses the server's GPU and folders.
 

@@ -334,7 +334,8 @@ public sealed class TranscoderWorkflowTests
 
     [Theory]
     [InlineData(8, true, TranscodeVideoCodec.Hevc, TranscodeVideoEncoder.Automatic, "")]
-    [InlineData(8, true, TranscodeVideoCodec.Hevc, TranscodeVideoEncoder.Nvidia, "Drops")]
+    [InlineData(8, true, TranscodeVideoCodec.Hevc, TranscodeVideoEncoder.Nvidia, "")]
+    [InlineData(8, true, TranscodeVideoCodec.Av1, TranscodeVideoEncoder.Automatic, "Drops")]
     [InlineData(8, false, TranscodeVideoCodec.H264, TranscodeVideoEncoder.Automatic, "Drops")]
     [InlineData(7, true, TranscodeVideoCodec.Hevc, TranscodeVideoEncoder.Software, "CannotKeep")]
     [InlineData(null, true, TranscodeVideoCodec.Av1, TranscodeVideoEncoder.Software, "DynamicHdr")]

@@ -91,23 +91,32 @@ internal sealed unsafe class DolbyVisionMetadata
     /// </summary>
     internal static void ScaleActiveArea(AVFrame* frame, double horizontal, double vertical)
     {
+        if (FindActiveArea(frame) is var offsets && offsets == null)
+            return;
+        for (var edge = 0; edge < 4; edge++)
+            offsets[edge] = (ushort)Math.Round(offsets[edge] * (edge < 2 ? horizontal : vertical));
+    }
+
+    /// <summary>元数据中的有效画面范围，依次为左、右、上、下的边距；没有时为 null。</summary>
+    internal static ushort[]? ActiveArea(AVFrame* frame) =>
+        FindActiveArea(frame) is var offsets && offsets == null ? null : new ReadOnlySpan<ushort>(offsets, 4).ToArray();
+
+    private static ushort* FindActiveArea(AVFrame* frame)
+    {
         var side = FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
         if (side == null || side->data == null || side->size < (ulong)(6 * sizeof(nuint)))
-            return;
+            return null;
         var parts = (nuint*)side->data;
         var (start, size, count) = (parts[3], parts[4], *(int*)(parts + 5));
         if (count <= 0 || size < 12 || start > side->size || (ulong)count * size > side->size - start)
-            return;
+            return null;
         for (var index = 0; index < count; index++)
         {
             var block = side->data + start + (nuint)index * size;
-            if (block[0] != 5)
-                continue;
-            // 依次为左、右、上、下。
-            var offsets = (ushort*)(block + 4);
-            for (var edge = 0; edge < 4; edge++)
-                offsets[edge] = (ushort)Math.Round(offsets[edge] * (edge < 2 ? horizontal : vertical));
+            if (block[0] == 5)
+                return (ushort*)(block + 4);
         }
+        return null;
     }
 
     private static T* ReadPart<T>(AVFrameSideData* side, nuint offset) where T : unmanaged

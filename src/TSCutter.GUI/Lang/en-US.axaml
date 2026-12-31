@@ -1912,7 +1912,7 @@
     <x:String x:Key="String.Transcoder.Encoder.Unavailable">{0} (unavailable)</x:String>
     <x:String x:Key="String.Transcoder.Encoder.Detecting">Checking for GPU encoding…</x:String>
     <x:String x:Key="String.Transcoder.Encoder.ExperimentalHint">Experimental: quality and compatibility have not been verified on this type of GPU. Try a short file first.</x:String>
-    <x:String x:Key="String.Transcoder.Encoder.DropsDolbyVision">Dolby Vision is not kept; only the base picture is written. Choose HEVC with software encoding to keep it.</x:String>
+    <x:String x:Key="String.Transcoder.Encoder.DropsDolbyVision">Dolby Vision is not kept; only the base picture is written. Choose HEVC to keep it.</x:String>
     <x:String x:Key="String.Transcoder.Encoder.CannotKeepDolbyVision">This type of Dolby Vision cannot be kept; only the base picture is written.</x:String>
     <x:String x:Key="String.Transcoder.Encoder.DropsDynamicHdr">AV1 does not keep HDR10+ or HDR Vivid dynamic metadata; the video plays as standard HDR.</x:String>
     <x:String x:Key="String.Transcoder.RateControl">Rate control</x:String>
@@ -1982,7 +1982,7 @@
     <x:String x:Key="String.Transcoder.Track.Exclude">{0} cannot hold it; left out</x:String>
     <x:String x:Key="String.Transcoder.Problem.NoVideo">There is no video selected to transcode.</x:String>
     <x:String x:Key="String.Transcoder.Problem.HdrWithH264">HDR video cannot be saved as H.264. Choose HEVC or AV1.</x:String>
-    <x:String x:Key="String.Transcoder.Problem.DolbyVision">This type of Dolby Vision needs HEVC with software encoding; otherwise the colors are wrong.</x:String>
+    <x:String x:Key="String.Transcoder.Problem.DolbyVision">This type of Dolby Vision can only be written as HEVC; otherwise the colors are wrong.</x:String>
     <x:String x:Key="String.Transcoder.Problem.EncoderUnavailable">{0} cannot encode this video as {1}. Choose another encoder.</x:String>
     <x:String x:Key="String.Transcoder.Problem.Interlaced">H.264 that keeps interlacing needs software encoding.</x:String>
     <x:String x:Key="String.Transcoder.Error.Decoder">A track in this file cannot be decoded.</x:String>
