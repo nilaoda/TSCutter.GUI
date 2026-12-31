@@ -283,6 +283,18 @@ public static unsafe partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_hwframe_transfer_data(AVFrame* @dst, AVFrame* @src, int @flags);
 
+    [LibraryImport("tscutter.avutil", EntryPoint = "av_hwframe_ctx_alloc")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial AVBufferRef* av_hwframe_ctx_alloc(AVBufferRef* device);
+
+    [LibraryImport("tscutter.avutil", EntryPoint = "av_hwframe_ctx_init")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int av_hwframe_ctx_init(AVBufferRef* frames);
+
+    [LibraryImport("tscutter.avutil", EntryPoint = "av_hwframe_get_buffer")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int av_hwframe_get_buffer(AVBufferRef* frames, AVFrame* frame, int flags);
+
     [LibraryImport("tscutter.avutil", EntryPoint = "av_dict_set", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int av_dict_set(AVDictionary** @pm, string @key, string @value, int @flags);

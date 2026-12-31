@@ -29,6 +29,9 @@ public sealed class ClosedCaptionExportTests
     [HardwareInlineData(TranscodeVideoEncoder.Nvidia, TranscodeVideoCodec.Av1, "h264.ts", "mkv")]
     [HardwareInlineData(TranscodeVideoEncoder.Intel, TranscodeVideoCodec.H264, "h264.ts", "mkv")]
     [HardwareInlineData(TranscodeVideoEncoder.Intel, TranscodeVideoCodec.Hevc, "interlaced.ts", "mp4")]
+    [HardwareInlineData(TranscodeVideoEncoder.Amd, TranscodeVideoCodec.H264, "interlaced.ts", "mp4")]
+    [HardwareInlineData(TranscodeVideoEncoder.Amd, TranscodeVideoCodec.Hevc, "h264.ts", "ts")]
+    [HardwareInlineData(TranscodeVideoEncoder.Amd, TranscodeVideoCodec.Av1, "h264.ts", "mkv")]
     [HardwareInlineData(TranscodeVideoEncoder.Apple, TranscodeVideoCodec.H264, "h264.ts", "mkv")]
     [HardwareInlineData(TranscodeVideoEncoder.Apple, TranscodeVideoCodec.Hevc, "interlaced.ts", "mp4")]
     public Task HardwareTranscodingKeepsEachCaptionOnce(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, string name, string container) =>

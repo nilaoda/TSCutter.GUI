@@ -26,6 +26,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     private readonly Frame lastDolbyVision = new();
     private byte[] lastDolbyVisionRpu = [];
     private AVCodecContext* context;
+    private VaapiFrameUploader? uploader;
     private EncodedColorDescription? colorDescription;
     private long? decodeShift;
     private byte[] staticHdr = [];
@@ -96,6 +97,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         var attempts = settings.Encoder switch
         {
             TranscodeVideoEncoder.Nvidia => 3,
+            TranscodeVideoEncoder.Amd when OperatingSystem.IsLinux() => 1,
             TranscodeVideoEncoder.Intel or TranscodeVideoEncoder.Amd => 2,
             _ => 1
         };
@@ -121,6 +123,9 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             (TranscodeVideoEncoder.Intel, TranscodeVideoCodec.H264) => "h264_qsv",
             (TranscodeVideoEncoder.Intel, TranscodeVideoCodec.Hevc) => "hevc_qsv",
             (TranscodeVideoEncoder.Intel, _) => "av1_qsv",
+            (TranscodeVideoEncoder.Amd, TranscodeVideoCodec.H264) when OperatingSystem.IsLinux() => "h264_vaapi",
+            (TranscodeVideoEncoder.Amd, TranscodeVideoCodec.Hevc) when OperatingSystem.IsLinux() => "hevc_vaapi",
+            (TranscodeVideoEncoder.Amd, _) when OperatingSystem.IsLinux() => "av1_vaapi",
             (TranscodeVideoEncoder.Amd, TranscodeVideoCodec.H264) => "h264_amf",
             (TranscodeVideoEncoder.Amd, TranscodeVideoCodec.Hevc) => "hevc_amf",
             (TranscodeVideoEncoder.Amd, _) => "av1_amf",
@@ -171,6 +176,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             {
                 case (TranscodeVideoEncoder.Nvidia, _): encoder.ConfigureNvenc(first, attempt); break;
                 case (TranscodeVideoEncoder.Intel, _): encoder.ConfigureQsv(attempt); break;
+                case (TranscodeVideoEncoder.Amd, _) when OperatingSystem.IsLinux(): encoder.ConfigureVaapi(name); break;
                 case (TranscodeVideoEncoder.Amd, _): encoder.ConfigureAmf(attempt); break;
                 case (TranscodeVideoEncoder.Apple, _): encoder.ConfigureVideoToolbox(); break;
                 case (_, TranscodeVideoCodec.H264): encoder.ConfigureH264(interlaced); break;
@@ -404,14 +410,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             : settings.Codec == TranscodeVideoCodec.Hevc && tenBit ? "main10" : "main");
         if (settings.BitrateKbps is null)
         {
-            // AV1 的 QP 范围是 0 到 255，其他编码是 0 到 51。
-            ReadOnlySpan<double> levels = settings.Codec switch
-            {
-                TranscodeVideoCodec.H264 => [18, 20, 22, 25, 28],
-                TranscodeVideoCodec.Hevc => [19, 21, 23, 27, 30],
-                _ => [70, 90, 110, 140, 170]
-            };
-            var quality = Math.Round(settings.ConstantQuality ?? levels[(int)settings.Quality]).ToString(CultureInfo.InvariantCulture);
+            var quality = AmdQp().ToString(CultureInfo.InvariantCulture);
             Set("rc", "cqp");
             Set("qp_i", quality);
             Set("qp_p", quality);
@@ -425,6 +424,53 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             LimitPeaks();
         }
         context->max_b_frames = settings.Codec == TranscodeVideoCodec.H264 && attempt == 0 ? HardwareBFrames : 0;
+    }
+
+    // AV1 的 QP 范围是 0 到 255，其他编码是 0 到 51。
+    private int AmdQp()
+    {
+        ReadOnlySpan<double> levels = settings.Codec switch
+        {
+            TranscodeVideoCodec.H264 => [18, 20, 22, 25, 28],
+            TranscodeVideoCodec.Hevc => [19, 21, 23, 27, 30],
+            _ => [70, 90, 110, 140, 170]
+        };
+        return (int)Math.Round(settings.ConstantQuality ?? levels[(int)settings.Quality]);
+    }
+
+    /// <summary>Linux 上的 AMD 显卡编码，经 VAAPI 使用系统的显卡驱动，各档 QP 与 <see cref="ConfigureAmf"/> 相同。</summary>
+    private void ConfigureVaapi(string name)
+    {
+        Set("profile", settings.Codec == TranscodeVideoCodec.H264 ? "high"
+            : settings.Codec == TranscodeVideoCodec.Hevc && context->pix_fmt == AVPixelFormat.AV_PIX_FMT_P010LE ? "main10" : "main");
+        // HDR10 元数据由 staticHdr 写入每个关键帧，编码器不再重复写。
+        if (settings.Codec == TranscodeVideoCodec.Hevc)
+            Set("sei", "0");
+        // AMD 驱动的取值：0 最快，1 为默认，5 为画质优先。
+        context->compression_level = PresetName(settings.Encoder, settings.Codec, settings.Speed) switch { "quality" => 5, "speed" => 0, _ => 1 };
+        if (settings.BitrateKbps is null)
+        {
+            // 以 QSCALE 方式指定时固定使用 CQP，关键帧与其他画面的 QP 相同。
+            context->flags |= AV_CODEC_FLAG_QSCALE;
+            context->global_quality = AmdQp() * FF_QP2LAMBDA;
+            context->i_quant_factor = 1;
+            context->i_quant_offset = 0;
+        }
+        else
+        {
+            Set("rc_mode", "VBR");
+            LimitPeaks();
+        }
+        // 有的 VAAPI 驱动编码 B 帧时不报错，画面却是坏的。
+        context->max_b_frames = 0;
+        try
+        {
+            uploader = new VaapiFrameUploader(context);
+        }
+        catch (FFmpegException exception)
+        {
+            throw new TranscodeException(TranscodeError.HardwareEncoderFailed, $"{name}: {exception.Message}");
+        }
     }
 
     /// <summary>
@@ -475,6 +521,9 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     public void Describe(AVStream* stream, AVCodecParameters* source)
     {
         FFmpegException.Check(FF.avcodec_parameters_from_context(stream->codecpar, context));
+        // 画面在显存中时，编码上下文的格式不是画面本身的像素格式。
+        if (context->hw_frames_ctx != null)
+            stream->codecpar->format = (int)((AVHWFramesContext*)context->hw_frames_ctx->data)->sw_format;
         if (IsHdr(context->color_trc))
         {
             new Hdr10Metadata(source, null).CopyTo(stream->codecpar);
@@ -527,6 +576,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             if (ClosedCaptionMetadata.Create(captions, context->codec_id) is { Length: > 0 } unit)
                 closedCaptions[index] = unit;
         }
+        if (raw != null && uploader is not null)
+            Check(uploader.Upload(ref raw));
         Check(FF.avcodec_send_frame(context, raw));
         AVPacket* packet = output;
         while (true)
@@ -619,6 +670,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     {
         output.Dispose();
         lastDolbyVision.Dispose();
+        uploader?.Dispose();
         if (context != null)
         {
             var raw = context;

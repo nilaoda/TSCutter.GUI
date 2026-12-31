@@ -237,8 +237,16 @@ internal static partial class Commands
         if (problem != TranscodeProblem.None || settings.Encoder is TranscodeVideoEncoder.Automatic or TranscodeVideoEncoder.Software)
             return problem;
         var support = new HardwareEncoderSupport(settings.Encoder, settings.VideoCodec, TranscodePlan.IsTenBit(video, settings));
-        return await Task.Run(() => HardwareEncoderProbe.CanEncode(support), token).WaitAsync(token)
-            ? TranscodeProblem.None : TranscodeProblem.EncoderUnavailable;
+        try
+        {
+            return await Task.Run(() => HardwareEncoderProbe.CanEncode(support), token).WaitAsync(HardwareEncoderDetector.DefaultTimeout, token)
+                ? TranscodeProblem.None : TranscodeProblem.EncoderUnavailable;
+        }
+        catch (TimeoutException)
+        {
+            // 显卡驱动一直不返回，这种编码不能用。
+            return TranscodeProblem.EncoderUnavailable;
+        }
     }
 
     private static string ProblemText(CLIText text, TranscodeProblem problem, TranscodeTaskSettings settings) => problem switch
