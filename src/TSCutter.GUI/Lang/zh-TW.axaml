@@ -1893,7 +1893,7 @@
     <x:String x:Key="String.Transcoder.Retry">重試</x:String>
     <x:String x:Key="String.Transcoder.RetryWithSoftware">改用軟體編碼重試</x:String>
     <x:String x:Key="String.Transcoder.RunAgain">再轉一次</x:String>
-    <x:String x:Key="String.Transcoder.RunAgainTip">回到等待，改好設定後再開始。已有的輸出檔案會保留。</x:String>
+    <x:String x:Key="String.Transcoder.RunAgainTip">回到等待，改好設定後再開始。&#10;已有的輸出檔案會保留。</x:String>
     <x:String x:Key="String.Transcoder.Interlaced">隔行</x:String>
     <x:String x:Key="String.Transcoder.DolbyVision">杜比視界 {0}</x:String>
     <x:String x:Key="String.Transcoder.Status.Reading">正在讀取…</x:String>
@@ -1946,7 +1946,7 @@
     <x:String x:Key="String.Transcoder.Quality.Smallest">最小</x:String>
     <x:String x:Key="String.Transcoder.Quality.ValueHint">數值越小，畫質越高，檔案越大。各編碼器的數值不能直接比較。</x:String>
     <x:String x:Key="String.Transcoder.Quality.HigherValueHint">數值越大，畫質越高，檔案越大。各編碼器的數值不能直接比較。</x:String>
-    <x:String x:Key="String.Transcoder.Quality.MixedValueHint">所選任務的編碼器不同，數值的高低含義相反，請分開設定。</x:String>
+    <x:String x:Key="String.Transcoder.Quality.MixedValueHint">所選工作的編碼器不同，數值的高低含義相反，請分開設定。</x:String>
     <x:String x:Key="String.Transcoder.Bitrate">位元率（kb/s）</x:String>
     <x:String x:Key="String.Transcoder.Speed">編碼速度</x:String>
     <x:String x:Key="String.Transcoder.Speed.Slow">慢</x:String>
@@ -1955,8 +1955,8 @@
     <x:String x:Key="String.Transcoder.Passes">編碼遍數</x:String>
     <x:String x:Key="String.Transcoder.Passes.One">1 遍</x:String>
     <x:String x:Key="String.Transcoder.Passes.Two">2 遍（2-pass）</x:String>
-    <x:String x:Key="String.Transcoder.Passes.SoftwareHint">先分析整個影片，再依畫面的複雜程度分配位元率，耗時更長。</x:String>
-    <x:String x:Key="String.Transcoder.Passes.NvidiaHint">NVIDIA 顯示卡是每幀編碼兩遍。要先分析整個影片再編碼，請選軟體編碼。</x:String>
+    <x:String x:Key="String.Transcoder.Passes.SoftwareHint">先分析整個影片，再依畫面的複雜程度分配位元率，用時更長。</x:String>
+    <x:String x:Key="String.Transcoder.Passes.NvidiaHint">NVIDIA 顯示卡是每個影格編碼兩遍。要先分析整個影片再編碼，請選軟體編碼。</x:String>
     <x:String x:Key="String.Transcoder.Passes.Unsupported">這個編碼器沒有 2-pass。需要時請選 NVIDIA 顯示卡或軟體編碼。</x:String>
     <x:String x:Key="String.Transcoder.MaximumBitrate">位元率上限</x:String>
     <x:String x:Key="String.Transcoder.MaximumBitrate.None">不限制</x:String>
@@ -1973,10 +1973,10 @@
     <x:String x:Key="String.Transcoder.Tune.Film">電影</x:String>
     <x:String x:Key="String.Transcoder.Tune.Animation">動畫</x:String>
     <x:String x:Key="String.Transcoder.Tune.Grain">保留顆粒</x:String>
-    <x:String x:Key="String.Transcoder.KeyFrames">關鍵幀間隔</x:String>
+    <x:String x:Key="String.Transcoder.KeyFrames">關鍵影格間隔</x:String>
     <x:String x:Key="String.Transcoder.KeyFrames.Seconds">最長 {0} 秒</x:String>
     <x:String x:Key="String.Transcoder.Picture">畫面</x:String>
-    <x:String x:Key="String.Transcoder.FrameRate">幀率</x:String>
+    <x:String x:Key="String.Transcoder.FrameRate">影格率</x:String>
     <x:String x:Key="String.Transcoder.FrameRate.Hint">視需要重複或捨棄畫面，時長和聲音不變。</x:String>
     <x:String x:Key="String.Transcoder.Audio.Bitrate">位元率</x:String>
     <x:String x:Key="String.Transcoder.Audio.Layout">聲道</x:String>
@@ -2013,7 +2013,7 @@
     <x:String x:Key="String.Transcoder.AddClip">新增目前片段</x:String>
     <x:String x:Key="String.Transcoder.AddClipTip">加入主視窗正在編輯的片段，起訖精確到畫面。&#10;要加入多個片段或合併，請用主視窗的「匯出 → 加入轉碼台」。</x:String>
     <x:String x:Key="String.Transcoder.Try">試轉 10 秒</x:String>
-    <x:String x:Key="String.Transcoder.TryTip">用目前設定轉碼所選工作中間的 10 秒，用來看畫質，並估算完整輸出的大小和用時。</x:String>
+    <x:String x:Key="String.Transcoder.TryTip">用目前設定轉碼所選工作中間的 10 秒。&#10;用來看畫質，並估算完整輸出的大小和用時。</x:String>
     <x:String x:Key="String.Transcoder.OpenTrial">開啟試轉</x:String>
     <x:String x:Key="String.Transcoder.TrialProgress">試轉 {0}/{1} · {2:0}%</x:String>
     <x:String x:Key="String.Transcoder.TrialFinished">試轉完成，共 {0} 個。</x:String>
