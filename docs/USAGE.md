@@ -397,4 +397,10 @@ DVD seeking is only VOBU-accurate, so preview times may be off by less than a se
 
 Lossless clipping supports 188-byte TS and 192-byte M2TS based on the actual packet layout. M2TS defaults to `.m2ts` output and retains arrival headers. `.tp` and `.trp` files are 188-byte TS, and output keeps the source extension by default. Quick checks (including batch checks), raw cutting, packet viewing, service splitting, and ES extraction also support M2TS. Timeline repair, stream filtering, stream editing, multi-source repair, and TS binary merge currently require 188-byte TS; unsupported packet sizes are reported explicitly.
 
+## System requirements
+
+- **macOS**: macOS 14 or later.
+- **Linux**: The desktop package needs glibc 2.39 or later, such as Ubuntu 24.04. The `linux-musl-x64` and `linux-musl-arm64` packages have no desktop interface. They only run remote editing, started from the [command line](#command-line), and use the installed system fonts for Chinese text.
+- **x64 CPUs**: SSE4.2 and POPCNT (x86-64-v2) are required. Unsupported CPUs include Intel Core 2 and Atom models before 2013, and AMD Athlon 64, Phenom, Athlon II, A-series 3000 and E-series (Bobcat). On these, the app exits right after launch; use version 0.7.1 or earlier. Apple silicon and Arm64 devices are not affected.
+
 See the [documentation index](README.md) and [theme gallery](THEMES.md).
