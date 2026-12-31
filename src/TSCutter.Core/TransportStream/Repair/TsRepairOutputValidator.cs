@@ -99,25 +99,24 @@ internal sealed class TsRepairOutputValidator(IReadOnlySet<int> selectedPids)
             state.HasPendingTransportError = false;
             state.HasContinuity = false;
         }
-        if (!ProcessContinuity(packet, state, continuityCounter))
+        if (!ProcessContinuity(packet[payloadOffset..], state, continuityCounter))
             return;
 
         ProcessPesSize(packet[payloadOffset..], payloadStart, state);
     }
 
-    private bool ProcessContinuity(ReadOnlySpan<byte> packet, PidState state, int counter)
+    private static bool IsDuplicate(ReadOnlySpan<byte> payload, PidState state, int counter) =>
+        counter == state.LastContinuityCounter &&
+        payload.SequenceEqual(state.LastPayload.AsSpan(0, state.LastPayloadLength));
+
+    private bool ProcessContinuity(ReadOnlySpan<byte> payload, PidState state, int counter)
     {
-        var packetBody = packet[4..];
         if (state.HasContinuity)
         {
             var expected = (state.LastContinuityCounter + 1) & 0x0F;
-            if (counter == state.LastContinuityCounter)
-            {
-                // 与快速检查保持一致：重复包本身不计入 CC 缺口；内容冲突时只放弃当前 PES。
-                if (!packetBody.SequenceEqual(state.LastPacketBody))
-                    state.DiscardPes();
+            // 与参考源分析保持同一计数口径：负载相同才是重复包；CC 相同而负载不同时按丢包计数。
+            if (IsDuplicate(payload, state, counter))
                 return false;
-            }
             if (counter != expected)
             {
                 ContinuityErrors++;
@@ -127,7 +126,8 @@ internal sealed class TsRepairOutputValidator(IReadOnlySet<int> selectedPids)
 
         state.HasContinuity = true;
         state.LastContinuityCounter = counter;
-        packetBody.CopyTo(state.LastPacketBody);
+        payload.CopyTo(state.LastPayload);
+        state.LastPayloadLength = payload.Length;
         return true;
     }
 
@@ -188,7 +188,8 @@ internal sealed class TsRepairOutputValidator(IReadOnlySet<int> selectedPids)
         public bool HasContinuity;
         public bool HasPendingTransportError;
         public int LastContinuityCounter;
-        public byte[] LastPacketBody { get; } = new byte[PacketSize - 4];
+        public byte[] LastPayload { get; } = new byte[PacketSize - 4];
+        public int LastPayloadLength;
         public bool PesActive;
         public int PesExpectedLength = -1;
         public long PesActualLength;

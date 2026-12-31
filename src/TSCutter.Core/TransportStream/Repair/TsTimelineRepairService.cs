@@ -1034,6 +1034,13 @@ public sealed partial class TsTimelineRepairService
 
     private static long Modulo(long timestamp) => (timestamp % TimestampWrap + TimestampWrap) % TimestampWrap;
 
+    /// <summary>两个 33 位时间戳的差 a − b，按回绕取绝对值最小的一个。</summary>
+    internal static long Difference(long a, long b)
+    {
+        var difference = Modulo(a - b);
+        return difference > TimestampWrap / 2 ? difference - TimestampWrap : difference;
+    }
+
     /// <summary>两个 33 位时间戳之间的最短距离（考虑回绕）。</summary>
     internal static long Distance(long a, long b)
     {

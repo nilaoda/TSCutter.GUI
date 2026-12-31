@@ -150,6 +150,17 @@ public sealed class TsRepairGap
     public required int ExpectedContinuityCounter { get; init; }
     public required int MissingPacketModulo { get; init; }
     public long ReferencePts90k { get; set; } = long.MinValue;
+    /// <summary>未经时间轴校正的 <see cref="ReferencePts90k"/>，与大段缺口各边界的时间一致。</summary>
+    internal long ReferenceOriginalPts90k { get; init; } = long.MinValue;
+    /// <summary>
+    /// 秒级缺失的一侧是连续相同的填充数据，按包匹配会把少量填充包误认为缺失内容，只能作为大段缺口补回。
+    /// </summary>
+    internal bool RequiresLargeGapRepair { get; set; }
+    /// <summary>
+    /// 缺口后是连续相同的填充数据时，缺口后首个 PES 与 <see cref="ReferenceOriginalPts90k"/> 的时间差，用来核对
+    /// 补入的长度；其他缺口为 null。
+    /// </summary>
+    internal long? NextPesDistance90k { get; set; }
     public required ulong[] BeforeAnchor { get; init; }
     public required ulong[] AfterAnchor { get; init; }
     public byte[]? BeforeElementaryAnchor { get; init; }
@@ -200,6 +211,14 @@ public sealed class TsRepairLargeGapTrackBoundary
     public ulong[] StartPacketAnchor { get; init; } = [];
     public ulong[] BeforePacketAnchor { get; init; } = [];
     public ulong[] AfterPacketAnchor { get; init; } = [];
+    /// <summary>缺包处所在参考 PES 的 PTS，未经时间轴校正；未知时为 <see cref="long.MinValue"/>。</summary>
+    public long PacketAnchorPts90k { get; init; } = long.MinValue;
+    /// <summary>
+    /// 丢包落在 PES 中间时，丢包后首个参考包的位置；它早于 <see cref="ReferenceAfterOffset"/>（下一个完整 PES 的起点）。
+    /// 没有这样的位置时为 -1。
+    /// </summary>
+    public long ReferenceLossOffset { get; init; } = -1;
+    public int ReferenceLossContinuityCounter { get; init; }
 }
 
 public sealed class TsRepairLargeGapTrackCandidate
@@ -211,6 +230,8 @@ public sealed class TsRepairLargeGapTrackCandidate
     public required long TimestampOffset90k { get; init; }
     public required long SourceStartOffset { get; init; }
     public required long SourceEndOffset { get; init; }
+    /// <summary>辅助源内容止于 <see cref="TsRepairLargeGapTrackBoundary.ReferenceLossOffset"/>，而不是下一个完整 PES。</summary>
+    public bool EndsAtReferenceLoss { get; init; }
 }
 
 public sealed class TsRepairLargeGapCandidate
