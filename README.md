@@ -53,7 +53,7 @@ Keyframe-mode MP4/MKV exports rewrite the container and timestamps. Smart cut su
 - **Preview and navigate**: Audio playback, full screen, keyframe or frame thumbnails, a zoomable timeline, embedded subtitles and image search. Preview the finished result before exporting and check each joint.
 - **HDR preview**: SDR mapping for HDR10/PQ, HLG and Dolby Vision Profile 5, with GPU presentation and CPU fallback.
 - **Media muxer**: Select and reorder tracks, edit languages and time offsets, convert text subtitles to suit the output format, and output MP4, MKV, TS or M2TS.
-- **Transcoder**: Re-encode files or clips one by one to H.264, HEVC or AV1 with NVIDIA, Intel or software encoding, with 2-pass and 10-bit output, and save your settings as presets.
+- **Transcoder**: Re-encode files or clips one by one to H.264, HEVC or AV1 using an NVIDIA or Intel GPU, Apple silicon or software encoding, with 2-pass and 10-bit output, and save your settings as presets.
 - **Audio tracks**: Choose output tracks on TS export, detect silent tracks, transcode Dolby E to regular audio tracks, or merge three stereo tracks into 5.1.
 - **DVD and Blu-ray**: Open ISO images or disc folders, select titles and playlists, preview VOB/PGS subtitles, and export clips. Disc menus and protected Blu-ray are not supported.
 - **Export summaries**: View export records and TS check results. Checks run as the output is written, without a second scan.

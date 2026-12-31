@@ -1893,7 +1893,7 @@
     <x:String x:Key="String.Transcoder.Retry">重试</x:String>
     <x:String x:Key="String.Transcoder.RetryWithSoftware">改用软件编码重试</x:String>
     <x:String x:Key="String.Transcoder.RunAgain">再转一次</x:String>
-    <x:String x:Key="String.Transcoder.RunAgainTip">回到等待，改好设置后再开始。已有的输出文件会保留。</x:String>
+    <x:String x:Key="String.Transcoder.RunAgainTip">回到等待，改好设置后再开始。&#10;已有的输出文件会保留。</x:String>
     <x:String x:Key="String.Transcoder.Interlaced">隔行</x:String>
     <x:String x:Key="String.Transcoder.DolbyVision">杜比视界 {0}</x:String>
     <x:String x:Key="String.Transcoder.Status.Reading">正在读取…</x:String>
@@ -2013,7 +2013,7 @@
     <x:String x:Key="String.Transcoder.AddClip">添加当前片段</x:String>
     <x:String x:Key="String.Transcoder.AddClipTip">加入主窗口正在编辑的片段，起止精确到画面。&#10;要加入多个片段或合并，请用主窗口的“导出 → 加入转码台”。</x:String>
     <x:String x:Key="String.Transcoder.Try">试转 10 秒</x:String>
-    <x:String x:Key="String.Transcoder.TryTip">用当前设置转码选中任务中间的 10 秒，用来看画质，并估算完整输出的大小和用时。</x:String>
+    <x:String x:Key="String.Transcoder.TryTip">用当前设置转码选中任务中间的 10 秒。&#10;用来看画质，并估算完整输出的大小和用时。</x:String>
     <x:String x:Key="String.Transcoder.OpenTrial">打开试转</x:String>
     <x:String x:Key="String.Transcoder.TrialProgress">试转 {0}/{1} · {2:0}%</x:String>
     <x:String x:Key="String.Transcoder.TrialFinished">试转完成，共 {0} 个。</x:String>

@@ -386,7 +386,7 @@
     <x:String x:Key="String.ClipTranscode.AddMenu">Add to Transcoder</x:String>
     <x:String x:Key="String.ClipTranscode.AddCurrent">Current Clip</x:String>
     <x:String x:Key="String.ClipTranscode.AddMerged">Checked Clips ({0}), Merged into One File</x:String>
-    <x:String x:Key="String.ClipTranscode.AddRemaining">Video with the {0} Checked Ranges Removed</x:String>
+    <x:String x:Key="String.ClipTranscode.AddRemaining">Video without Checked Ranges ({0})</x:String>
     <x:String x:Key="String.ClipTranscode.OpenMenu">Open Transcoder...</x:String>
     <x:String x:Key="String.ClipTranscode.OpenMenuCount">Open Transcoder ({0})...</x:String>
     <x:String x:Key="String.ClipTranscode.Count">Transcoder ({0})</x:String>
@@ -1893,7 +1893,7 @@
     <x:String x:Key="String.Transcoder.Retry">Retry</x:String>
     <x:String x:Key="String.Transcoder.RetryWithSoftware">Retry with software encoding</x:String>
     <x:String x:Key="String.Transcoder.RunAgain">Transcode again</x:String>
-    <x:String x:Key="String.Transcoder.RunAgainTip">Puts the task back in the queue so you can change its settings. The existing output is kept.</x:String>
+    <x:String x:Key="String.Transcoder.RunAgainTip">Puts the task back in the queue so you can change its settings.&#10;The existing output is kept.</x:String>
     <x:String x:Key="String.Transcoder.Interlaced">interlaced</x:String>
     <x:String x:Key="String.Transcoder.DolbyVision">Dolby Vision {0}</x:String>
     <x:String x:Key="String.Transcoder.Status.Reading">Reading…</x:String>
@@ -1945,7 +1945,7 @@
     <x:String x:Key="String.Transcoder.Quality.Smaller">Smaller file</x:String>
     <x:String x:Key="String.Transcoder.Quality.Smallest">Smallest file</x:String>
     <x:String x:Key="String.Transcoder.Quality.ValueHint">Lower values mean higher quality and larger files. Values are not comparable between encoders.</x:String>
-    <x:String x:Key="String.Transcoder.Quality.HigherValueHint">Higher values give better quality and larger files. Values of different encoders cannot be compared directly.</x:String>
+    <x:String x:Key="String.Transcoder.Quality.HigherValueHint">Higher values mean higher quality and larger files. Values are not comparable between encoders.</x:String>
     <x:String x:Key="String.Transcoder.Quality.MixedValueHint">The selected tasks use encoders whose values work in opposite directions. Set them separately.</x:String>
     <x:String x:Key="String.Transcoder.Bitrate">Bitrate (kb/s)</x:String>
     <x:String x:Key="String.Transcoder.Speed">Encoding speed</x:String>
@@ -2010,11 +2010,11 @@
     <x:String x:Key="String.Transcoder.Error.HardwareEncoder">GPU encoding failed. You can retry with software encoding.</x:String>
     <x:String x:Key="String.Transcoder.Error.Encode">An error occurred while encoding.</x:String>
     <x:String x:Key="String.Transcoder.Error.OutputFolder">The output folder does not exist: {0}</x:String>
-    <x:String x:Key="String.Transcoder.AddClip">Add Current Clip</x:String>
+    <x:String x:Key="String.Transcoder.AddClip">Add current clip</x:String>
     <x:String x:Key="String.Transcoder.AddClipTip">Adds the clip being edited in the main window, cut to the exact frame.&#10;To add or merge several clips, use Export → Add to Transcoder in the main window.</x:String>
-    <x:String x:Key="String.Transcoder.Try">Try 10 Seconds</x:String>
-    <x:String x:Key="String.Transcoder.TryTip">Transcodes 10 seconds from the middle of the selected tasks with the current settings, so you can check the quality and see the estimated size and time.</x:String>
-    <x:String x:Key="String.Transcoder.OpenTrial">Open Trial</x:String>
+    <x:String x:Key="String.Transcoder.Try">Try 10 seconds</x:String>
+    <x:String x:Key="String.Transcoder.TryTip">Transcodes 10 seconds from the middle of the selected tasks with the current settings.&#10;Use it to check the quality and see the estimated size and time.</x:String>
+    <x:String x:Key="String.Transcoder.OpenTrial">Open trial</x:String>
     <x:String x:Key="String.Transcoder.TrialProgress">Trial {0}/{1} · {2:0}%</x:String>
     <x:String x:Key="String.Transcoder.TrialFinished">Trials completed: {0}.</x:String>
     <x:String x:Key="String.Transcoder.TrialStopped">Trial stopped.</x:String>
