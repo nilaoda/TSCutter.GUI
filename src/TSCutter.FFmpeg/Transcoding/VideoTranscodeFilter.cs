@@ -58,6 +58,8 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
     private AVFilterContext* sink;
     private AVRational outputTimeBase;
     private (int Width, int Height, int Format, int Num, int Den, int Space, int Range) current;
+    // 当前滤镜处理的 YUV 画面原有的矩阵；RGB 画面为空，矩阵由滤镜写入。
+    private AVColorSpace? matrix;
 
     /// <param name="time">画面的显示时间，以来源时基计。</param>
     public void Push(Frame frame, long time)
@@ -75,6 +77,8 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
                 Build(raw, aspect);
                 current = properties;
             }
+            if (matrix != null)
+                raw->colorspace = AVColorSpace.AVCOL_SPC_UNSPECIFIED;
             FFmpegException.Check(FF.av_buffersrc_add_frame_flags(source, raw, FF.AV_BUFFERSRC_FLAG_KEEP_REF));
         }
         finally { input.Unref(); }
@@ -100,6 +104,8 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
             if (result == FF.AVERROR_EAGAIN || result == FF.AVERROR_EOF)
                 return;
             FFmpegException.Check(result);
+            if (matrix is { } original)
+                ((AVFrame*)output)->colorspace = original;
             emit(output, output.Pts, outputTimeBase);
         }
     }
@@ -109,9 +115,15 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
         graph = FF.avfilter_graph_alloc();
         if (graph == null)
             throw new OutOfMemoryException();
+        // 调色板中的颜色也是 RGB。
+        var rgb = (FF.av_pix_fmt_desc_get((AVPixelFormat)frame->format)->flags &
+                   (ffmpeg.AV_PIX_FMT_FLAG_RGB | ffmpeg.AV_PIX_FMT_FLAG_PAL)) != 0;
+        // YUV 之间转换用不到矩阵，但缩放滤镜会拒绝它不支持的矩阵（如杜比视界的 IPT-C2），所以处理时不带矩阵，取出后还原。
+        matrix = rgb ? null : frame->colorspace;
+        var space = rgb ? frame->colorspace : AVColorSpace.AVCOL_SPC_UNSPECIFIED;
         source = Create("buffer", string.Create(CultureInfo.InvariantCulture,
             $"video_size={frame->width}x{frame->height}:pix_fmt={frame->format}:time_base={timeBase.num}/{timeBase.den}" +
-            $":pixel_aspect={aspect.num}/{aspect.den}:colorspace={(int)frame->colorspace}:range={(int)frame->color_range}"));
+            $":pixel_aspect={aspect.num}/{aspect.den}:colorspace={(int)space}:range={(int)frame->color_range}"));
         var filters = new List<(string Name, string Arguments)>();
         if (deinterlace)
             filters.Add(("bwdif", "mode=send_field:parity=auto:deint=interlaced"));
@@ -121,10 +133,9 @@ internal sealed unsafe class VideoTranscodeFilter(TranscodePictureFormat target,
         {
             // interl=-1：不去隔行时，隔行画面的两场分别缩放和转换。
             // RGB 画面没有 YUV 矩阵，按输出尺寸取高清或标清的常用矩阵，并写入输出的颜色描述。
-            var rgb = (FF.av_pix_fmt_desc_get((AVPixelFormat)frame->format)->flags & ffmpeg.AV_PIX_FMT_FLAG_RGB) != 0;
-            var matrix = rgb ? $":out_color_matrix={(target.Height >= 720 ? "bt709" : "smpte170m")}:out_range=limited" : "";
+            var conversion = rgb ? $":out_color_matrix={(target.Height >= 720 ? "bt709" : "smpte170m")}:out_range=limited" : "";
             filters.Add(("scale", string.Create(CultureInfo.InvariantCulture,
-                $"w={width}:h={height}:interl=-1:flags={(resize ? "lanczos" : "bicubic")}+accurate_rnd+full_chroma_int{matrix}")));
+                $"w={width}:h={height}:interl=-1:flags={(resize ? "lanczos" : "bicubic")}+accurate_rnd+full_chroma_int{conversion}")));
             filters.Add(("format", $"pix_fmts={PixelFormatName(target.PixelFormat)}"));
         }
         if ((width, height) != (target.Width, target.Height))

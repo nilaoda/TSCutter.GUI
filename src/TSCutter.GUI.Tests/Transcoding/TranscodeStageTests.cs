@@ -190,6 +190,69 @@ public sealed unsafe class TranscodeStageTests
     }
 
     [NativeMediaTheory]
+    [InlineData(320, 180, false)]
+    [InlineData(160, 90, false)]
+    [InlineData(160, 90, true)]
+    public void YuvPicturesKeepTheirMatrixWhileScaling(int width, int height, bool deinterlace)
+    {
+        // 其中有缩放不支持换算的矩阵；中途改变时，每个画面仍带着自己的矩阵。
+        AVColorSpace[] matrices =
+        [
+            AVColorSpace.AVCOL_SPC_UNSPECIFIED, AVColorSpace.AVCOL_SPC_IPT_C2, AVColorSpace.AVCOL_SPC_IPT_C2,
+            AVColorSpace.AVCOL_SPC_BT709, AVColorSpace.AVCOL_SPC_YCGCO, AVColorSpace.AVCOL_SPC_BT2020_CL, AVColorSpace.AVCOL_SPC_ICTCP
+        ];
+        var target = TranscodePictureFormat.Create(width, height, default, null, AVPixelFormat.AV_PIX_FMT_YUV420P10LE);
+        var output = new List<AVColorSpace>();
+        using var filter = new VideoTranscodeFilter(target, deinterlace, Clock, (frame, _, _) =>
+        {
+            AVFrame* raw = frame;
+            Assert.Equal((width, height, AVColorRange.AVCOL_RANGE_JPEG), (raw->width, raw->height, raw->color_range));
+            Assert.InRange(((ushort*)raw->data[0])[raw->linesize[0] / 2 * 20 + 20], 599, 601);
+            Assert.InRange(((ushort*)raw->data[1])[raw->linesize[1] / 2 * 20 + 20], 299, 301);
+            output.Add(raw->colorspace);
+        });
+        for (var i = 0; i < matrices.Length; i++)
+        {
+            using var frame = Frame.CreateVideo(320, 180, AVPixelFormat.AV_PIX_FMT_YUV420P10LE);
+            AVFrame* raw = frame;
+            (raw->colorspace, raw->color_range) = (matrices[i], AVColorRange.AVCOL_RANGE_JPEG);
+            if (deinterlace)
+                raw->flags |= ffmpeg.AV_FRAME_FLAG_INTERLACED | ffmpeg.AV_FRAME_FLAG_TOP_FIELD_FIRST;
+            for (uint plane = 0; plane < 3; plane++)
+                new Span<ushort>(raw->data[plane], raw->linesize[plane] / 2 * (plane == 0 ? 180 : 90)).Fill(plane == 0 ? (ushort)600 : (ushort)300);
+            filter.Push(frame, i * 3600);
+            Assert.Equal(matrices[i], raw->colorspace);
+        }
+        filter.Complete();
+        // 去隔行后画面数加倍，只核对矩阵出现的次序。
+        Assert.Equal(deinterlace ? Order(matrices) : matrices, deinterlace ? Order(output) : output);
+
+        static IEnumerable<AVColorSpace> Order(IReadOnlyList<AVColorSpace> items) =>
+            items.Where((item, index) => index == 0 || item != items[index - 1]);
+    }
+
+    [NativeMediaFact]
+    public void PalettePicturesCarryTheMatrixTheyWereConvertedWith()
+    {
+        var target = TranscodePictureFormat.Create(1280, 720, default, null, AVPixelFormat.AV_PIX_FMT_YUV420P);
+        var frames = 0;
+        using var filter = new VideoTranscodeFilter(target, deinterlace: false, Clock, (frame, _, _) =>
+        {
+            AVFrame* raw = frame;
+            Assert.Equal((AVColorSpace.AVCOL_SPC_BT709, AVColorRange.AVCOL_RANGE_MPEG), (raw->colorspace, raw->color_range));
+            Assert.InRange(raw->data[0][raw->linesize[0] * 20 + 20], 62, 64);
+            frames++;
+        });
+        using var frame = Frame.CreateVideo(1280, 720, AVPixelFormat.AV_PIX_FMT_PAL8);
+        AVFrame* source = frame;
+        new Span<byte>(source->data[0], source->linesize[0] * 720).Clear();
+        ((uint*)source->data[1])[0] = 0xFFFF0000;
+        filter.Push(frame, 0);
+        filter.Complete();
+        Assert.Equal(1, frames);
+    }
+
+    [NativeMediaTheory]
     [InlineData(1280, 720, AVColorSpace.AVCOL_SPC_BT709, 63)]
     [InlineData(640, 360, AVColorSpace.AVCOL_SPC_BT470BG, 81)]
     public void RgbPicturesCarryTheMatrixTheyWereConvertedWith(int width, int height, AVColorSpace matrix, int red)
