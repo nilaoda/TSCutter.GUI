@@ -87,5 +87,6 @@ public sealed class ExportSettingsViewModel
         DolbyE.RefreshLocalizedText();
         ChannelMerge.RefreshLocalizedText();
         CutMode.RefreshLocalizedText();
+        Format.RefreshLocalizedText();
     }
 }

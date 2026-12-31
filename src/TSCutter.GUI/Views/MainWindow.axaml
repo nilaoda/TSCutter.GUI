@@ -946,7 +946,7 @@
                             <GridSplitter Grid.Column="1" Width="3" />
                             <ClassicBorderDecorator Grid.Column="2" Classes="app-section-frame app-sidebar-frame" BorderStyle="Sunken">
                                 <!-- 片段列表 -->
-                                <DockPanel IsEnabled="{Binding !ResultPreview.IsActive}">
+                                <DockPanel IsEnabled="{Binding !ResultPreview.IsActive}" Margin="6">
                                     <Grid DockPanel.Dock="Top" IsVisible="{Binding IsEditingJoinerEntry}" Margin="0,0,0,5">
                                         <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
                                         <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,6">

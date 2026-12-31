@@ -238,6 +238,19 @@ public sealed class TsContainerExportTests
                 Assert.True(format.HasCustomTs);
                 Assert.True(clip.SizeIsUpperBound);
                 Assert.Equal(string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux, "MP4", 1, 2), format.TrackSummary);
+                // 切换语言后，界面重新读取摘要。
+                var summaries = new List<string>();
+                format.PropertyChanged += (_, change) =>
+                {
+                    if (change.PropertyName == nameof(format.TrackSummary))
+                        summaries.Add(format.TrackSummary);
+                };
+                foreach (var language in new[] { "en-US", "zh-CN" })
+                {
+                    Locator.Current.GetService<ILocalizationService>()!.SwitchLanguage(language);
+                    Assert.Equal(string.Format(LocalizationManager.Instance.String_TsTracks_SummaryRemux, "MP4", 1, 2), summaries.LastOrDefault());
+                }
+                Assert.Equal(2, summaries.Distinct().Count());
                 var task = main.ClipTasks.CreateSeparateTask(clip, "out.mp4");
                 Assert.Equal(("mp4", 0x101), (task.RemuxContainer, Assert.Single(task.ExcludedPids!)));
 
