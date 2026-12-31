@@ -401,4 +401,6 @@ public sealed partial class ExportFormatViewModel : ObservableObject
         OnPropertyChanged(nameof(HasCustomTs));
         OnPropertyChanged(nameof(TrackSummary));
     }
+
+    internal void RefreshLocalizedText() => OnPropertyChanged(nameof(TrackSummary));
 }
