@@ -8,7 +8,7 @@ namespace TSCutter.GUI.ViewModels.Preview;
 /// <summary>预览打开、定位与解码失败时显示的文字。</summary>
 internal static class PreviewFailureText
 {
-    /// <param name="isJoinerEntry">正在编辑合并队列条目，使用拼接的错误说明。</param>
+    /// <param name="isJoinerEntry">正在编辑拼接条目，使用拼接的错误说明。</param>
     public static string FormatDecode(Exception exception, bool isJoinerEntry) => isJoinerEntry ? JoinerText.FormatError(exception) : exception switch
     {
         IncompleteMatroskaSeekException => LocalizationManager.Instance.String_Matroska_SeekFailed,

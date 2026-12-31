@@ -46,9 +46,12 @@
             <Setter Property="Foreground" Value="{DynamicResource {x:Static commonControls:SystemColors.ControlTextBrushKey}}" />
             <Setter Property="Template">
                 <ControlTemplate>
-                    <TextBlock x:Name="StatusText" Text="{TemplateBinding Content}"
-                               Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}"
-                               VerticalAlignment="Center" />
+                    <!-- 透明底让文字上下的空白也能点到。 -->
+                    <Panel Background="Transparent">
+                        <TextBlock x:Name="StatusText" Text="{TemplateBinding Content}"
+                                   Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}"
+                                   VerticalAlignment="Center" />
+                    </Panel>
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover /template/ TextBlock#StatusText">
@@ -294,10 +297,6 @@
                         <MenuItem Header="{Binding ClipExport.CurrentClipMenuText}"
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.ExportCurrentCommand}"
                                   InputGesture="{OnPlatform Ctrl+E, macOS=⌘+E}" />
-                        <MenuItem Header="{DynamicResource String.AddToQueue}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportQueue.AddCommand}" />
-                        <MenuItem Header="{Binding AddToJoinerMenuText}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
                         <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
                         <MenuItem Header="{DynamicResource String.MergeClips.Menu}"
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.MergeCommand}" />
@@ -305,11 +304,22 @@
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.ExportSeparatelyCommand}" />
                         <MenuItem Header="{DynamicResource String.ExportByName.Menu}"
                                   IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ClipExport.ExportByNameCommand}" />
+                        <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
+                        <MenuItem Header="{DynamicResource String.AddToQueueTitle}" IsVisible="{Binding !IsEditingJoinerEntry}">
+                            <MenuItem Header="{DynamicResource String.ExportQueue.AddCurrent}" Command="{Binding ExportQueue.AddCommand}" />
+                            <MenuItem Header="{Binding ExportQueue.AddSeparatelyText}" Command="{Binding ExportQueue.AddSeparatelyCommand}" />
+                            <MenuItem Header="{Binding ExportQueue.AddMergedText}" Command="{Binding ExportQueue.AddMergedCommand}" />
+                        </MenuItem>
+                        <MenuItem Header="{Binding ExportQueue.OpenMenuText}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding OpenExportQueueCommand}" />
+                        <Separator IsVisible="{Binding !IsEditingJoinerEntry}" />
+                        <MenuItem Header="{DynamicResource String.Joiner.AddMenu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding AddToJoinerCommand}" />
+                        <MenuItem Header="{DynamicResource String.Joiner.OpenMenu}"
+                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding OpenJoinerCommand}" />
                         <Separator />
                         <MenuItem Header="{DynamicResource String.RemuxExport.Options}"
                                   IsVisible="{Binding ExportSettings.Format.IsAvailable}" Command="{Binding ExportSettings.Format.ConfigureCommand}" />
-                        <MenuItem Header="{DynamicResource String.Menu.ExportQueue}"
-                                  IsVisible="{Binding !IsEditingJoinerEntry}" Command="{Binding ExportQueue.ExportCommand}" />
                         <MenuItem Header="{DynamicResource String.Menu.ExportRecords}"
                                   Command="{Binding ExportResults.ShowAllRecordsCommand}" />
                     </MenuItem>
@@ -475,15 +485,31 @@
             <!-- 状态栏 -->
             <commonControls:StatusBar x:Name="EditorStatusBar" DockPanel.Dock="Bottom"
                                       VerticalAlignment="Center">
+                <commonControls:StatusBar.Styles>
+                    <!-- 状态栏贴着窗口底部，提示放在上方，不盖住按钮。 -->
+                    <Style Selector="Button">
+                        <Setter Property="ToolTip.Placement" Value="Top" />
+                        <Setter Property="ToolTip.VerticalOffset" Value="-6" />
+                    </Style>
+                </commonControls:StatusBar.Styles>
                 <commonControls:StatusBarItem IsVisible="{Binding IsTranscoding}">
                     <Button Classes="desktop-template-button" Theme="{StaticResource PreviewStatusTextTheme}"
                             Content="{Binding TranscoderProgressText}" Command="{Binding OpenTranscoderCommand}"
                             ToolTip.Tip="{DynamicResource String.Transcoder.Title}" />
                 </commonControls:StatusBarItem>
+                <commonControls:StatusBarItem>
+                    <commonControls:StatusBarItem.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="ExportQueue.HasItems" />
+                            <Binding Path="!IsEditingJoinerEntry" />
+                        </MultiBinding>
+                    </commonControls:StatusBarItem.IsVisible>
+                    <Button Classes="desktop-template-button" Theme="{StaticResource PreviewStatusTextTheme}"
+                            Content="{Binding ExportQueue.StatusText}" Command="{Binding OpenExportQueueCommand}" />
+                </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem IsVisible="{Binding HasJoinerEntries}">
                     <Button Classes="desktop-template-button" Theme="{StaticResource PreviewStatusTextTheme}"
-                            Content="{Binding JoinerQueueText}" Command="{Binding OpenJoinerCommand}"
-                            ToolTip.Tip="{DynamicResource String.Joiner.Title}" />
+                            Content="{Binding JoinerQueueText}" Command="{Binding OpenJoinerCommand}" />
                 </commonControls:StatusBarItem>
                 <commonControls:StatusBarItem>
                     <TextBlock Margin="4,0,0,0"
@@ -679,7 +705,7 @@
                             <ClassicBorderDecorator Grid.Column="0" Classes="app-preview-frame" BorderStyle="Etched">
                                 <Grid x:Name="PreviewImageHost" RowDefinitions="Auto,*">
                                     <DockPanel Grid.Row="0">
-                                        <!-- 预览成片时的横条，与编辑合并条目的横条样式一致。 -->
+                                        <!-- 预览成片时的横条，与编辑拼接条目的横条样式一致。 -->
                                         <Grid DockPanel.Dock="Top" Name="ResultPreviewBar" IsVisible="{Binding ResultPreview.IsActive}">
                                             <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
                                             <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,4">
@@ -911,374 +937,241 @@
                             </ClassicBorderDecorator>
                             <GridSplitter Grid.Column="1" Width="3" />
                             <ClassicBorderDecorator Grid.Column="2" Classes="app-section-frame app-sidebar-frame" BorderStyle="Sunken">
-                                <DockPanel>
-                                    <!-- TabControl：片段列表和导出队列 -->
-                                    <TabControl Name="RightTabControl">
-                                        <!-- 片段列表 Tab -->
-                                        <TabItem>
-                                            <TabItem.Header>
-                                                <TextBlock>
-                                                    <Run Text="{DynamicResource String.Clips}" />
-                                                </TextBlock>
-                                            </TabItem.Header>
-                                            <DockPanel IsEnabled="{Binding !ResultPreview.IsActive}">
-                                                <Grid DockPanel.Dock="Top" IsVisible="{Binding IsEditingJoinerEntry}" Margin="0,0,0,5">
-                                                    <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
-                                                    <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,6">
-                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                            <StackPanel VerticalAlignment="Center" Spacing="2" ToolTip.Tip="{Binding JoinerEditText}">
-                                                                <TextBlock Text="{Binding JoinerEditHeading}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                                <TextBlock Text="{Binding JoinerEditSource}" TextTrimming="CharacterEllipsis" />
-                                                            </StackPanel>
-                                                            <Button Grid.Column="1" Content="{DynamicResource String.Joiner.CancelEdit}"
-                                                                    Padding="6,3" VerticalAlignment="Center" Command="{Binding CancelJoinerEditCommand}" />
+                                <!-- 片段列表 -->
+                                <DockPanel IsEnabled="{Binding !ResultPreview.IsActive}">
+                                    <Grid DockPanel.Dock="Top" IsVisible="{Binding IsEditingJoinerEntry}" Margin="0,0,0,5">
+                                        <Border Background="{DynamicResource AppAccentBrush}" Opacity="0.12" />
+                                        <Border BorderBrush="{DynamicResource AppAccentBrush}" BorderThickness="3,0,0,0" Padding="8,6">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <StackPanel VerticalAlignment="Center" Spacing="2" ToolTip.Tip="{Binding JoinerEditText}">
+                                                    <TextBlock Text="{Binding JoinerEditHeading}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding JoinerEditSource}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="{DynamicResource String.Joiner.CancelEdit}"
+                                                        Padding="6,3" VerticalAlignment="Center" Command="{Binding CancelJoinerEditCommand}" />
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+                                    <!-- 底部按钮先停靠，始终贴底；导出设置排在按钮上方。 -->
+                                    <Grid DockPanel.Dock="Bottom" IsVisible="{Binding !IsEditingJoinerEntry}"
+                                          ColumnDefinitions="*,*" ColumnSpacing="4" Margin="0,2,0,0">
+                                        <Button Command="{Binding SelectAllClipsCommand}" HorizontalAlignment="Stretch"
+                                                ToolTip.Tip="{DynamicResource String.Clips.SelectAllTip}">
+                                            <TextBlock Text="{DynamicResource String.Clips.SelectAll}" />
+                                        </Button>
+                                        <Button Grid.Column="1" Command="{Binding SelectNoClipsCommand}" HorizontalAlignment="Stretch"
+                                                ToolTip.Tip="{DynamicResource String.Clips.SelectNoneTip}">
+                                            <TextBlock Text="{DynamicResource String.Clips.SelectNone}" />
+                                        </Button>
+                                    </Grid>
+                                    <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding ExportSettings.Format.IsAvailable}" Margin="0,4,0,4">
+                                        <StackPanel Spacing="4" IsVisible="{Binding ExportSettings.Format.IsRemux}">
+                                            <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" />
+                                            <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding ExportSettings.Format.ConfigureCommand}" />
+                                        </StackPanel>
+                                        <!-- TS 导出：显示换成的封装与输出轨道数；换了封装或排除部分轨道时，按钮上显示圆点。 -->
+                                        <StackPanel Spacing="4" IsVisible="{Binding ExportSettings.Format.IsTsTrackExport}">
+                                            <TextBlock Text="{Binding ExportSettings.Format.TrackSummary}" TextWrapping="Wrap" FontSize="11" />
+                                            <Button Command="{Binding ExportSettings.Format.ConfigureCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.RemuxExport.Options}" />
+                                                    <Ellipse Width="7" Height="7" VerticalAlignment="Center"
+                                                             IsVisible="{Binding ExportSettings.Format.HasCustomTs}"
+                                                             Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <Grid>
+                                        <!-- Empty state -->
+                                        <TextBlock Text="{DynamicResource String.Clips.Empty}"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                                                   IsVisible="{Binding Clips.Count, Converter={x:Static converters:ZeroToVisibilityConverter.Instance}}" />
+                                        <!-- Cards -->
+                                        <ScrollViewer Name="ClipsScrollViewer"
+                                                      HorizontalScrollBarVisibility="Disabled"
+                                                      IsVisible="{Binding Clips.Count, Converter={x:Static converters:PositiveToVisibilityConverter.Instance}}">
+                                            <ItemsControl ItemsSource="{Binding Clips}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Margin="0,0,0,4"
+                                                            Padding="4" BorderThickness="2"
+                                                            Classes="clip-card"
+                                                            Classes.active="{Binding IsActive}" Classes.excluded="{Binding !IsSelected}"
+                                                            Classes.removal="{Binding IsRemoval}"
+                                                            PointerPressed="ClipCard_OnPointerPressed">
+                                                        <Border.Styles>
+                                                            <Style Selector="Border.clip-card">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static commonControls:SystemColors.ControlDarkBrushKey}}" />
+                                                                <Setter Property="Background" Value="Transparent" />
+                                                            </Style>
+                                                            <Style Selector="Border.clip-card.active">
+                                                                <Setter Property="Background" Value="{DynamicResource ClipSelectionBackgroundBrush}" />
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
+                                                            </Style>
+                                                            <Style Selector="Border.clip-card.removal.active">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
+                                                                <Setter Property="Background" Value="{DynamicResource AppStatusErrorBackgroundBrush}" />
+                                                            </Style>
+                                                            <!-- 不参与导出的片段变淡，复选框保持清晰。 -->
+                                                            <Style Selector="Border.clip-card.excluded :is(Control).clip-content">
+                                                                <Setter Property="Opacity" Value="0.45" />
+                                                            </Style>
+                                                        </Border.Styles>
+                                                        <Border.ContextMenu>
+                                                            <ContextMenu Opening="ClipCardMenu_OnOpening">
+                                                                <MenuItem Header="{DynamicResource String.Clips.ExportOnly}" Click="ExportOnlyClip_OnClick" />
+                                                            </ContextMenu>
+                                                        </Border.ContextMenu>
+                                                        <Grid>
+                                                            <Border Width="3" Background="{DynamicResource AppStatusErrorForegroundBrush}"
+                                                                    HorizontalAlignment="Left" IsHitTestVisible="False"
+                                                                    IsVisible="{Binding IsRemoval}" Classes="clip-content" />
+                                                            <!-- Content -->
+                                                            <Grid Margin="4"
+                                                                  RowDefinitions="Auto,64,Auto,Auto"
+                                                                  ColumnDefinitions="*,8,*">
+                                                                <Grid Grid.Row="0" Grid.ColumnSpan="3"
+                                                                      RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,0,0,4">
+                                                                    <CheckBox IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                                                              Click="ClipSelection_OnClick"
+                                                                              IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
+                                                                              MinWidth="0" MinHeight="20" Padding="0" Margin="0,0,6,0"
+                                                                              VerticalAlignment="Center"
+                                                                              AutomationProperties.Name="{DynamicResource String.Clips.Select}"
+                                                                              ToolTip.Tip="{DynamicResource String.Clips.Select}" />
+                                                                    <Border Grid.Column="1" Background="{Binding LabelBrush}" IsVisible="{Binding HasColor}" Width="6" Height="12" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="2" Text="{Binding DisplayName}" MaxLines="1" ToolTip.Tip="{Binding DisplayName}" FontWeight="Bold" FontSize="12"
+                                                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="3" Classes="clip-current-editor" Classes.active="{Binding IsActive}"
+                                                                               Text="{DynamicResource String.Clips.CurrentEditor}"
+                                                                               FontSize="11" VerticalAlignment="Center" Margin="6,0,6,0"
+                                                                               Foreground="{DynamicResource AppSecondaryTextBrush}">
+                                                                        <TextBlock.Styles>
+                                                                            <Style Selector="TextBlock.clip-current-editor">
+                                                                                <Setter Property="Opacity" Value="0" />
+                                                                            </Style>
+                                                                            <Style Selector="TextBlock.clip-current-editor.active">
+                                                                                <Setter Property="Opacity" Value="1" />
+                                                                            </Style>
+                                                                        </TextBlock.Styles>
+                                                                    </TextBlock>
+                                                                    <Button Grid.Column="4" Theme="{StaticResource ClipEditButtonTheme}" Classes="desktop-template-button"
+                                                                            IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
+                                                                            AutomationProperties.Name="{DynamicResource String.ClipDetails.Edit}"
+                                                                            Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).EditClipDetailsCommand}"
+                                                                            CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource String.ClipDetails.Edit}" />
+                                                                    <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Text="{Binding Notes}" MaxLines="1"
+                                                                               IsVisible="{Binding HasNotes}" TextTrimming="CharacterEllipsis" MaxHeight="20"
+                                                                               Foreground="{DynamicResource AppSecondaryTextBrush}" Margin="0,2,0,3">
+                                                                        <ToolTip.Tip>
+                                                                            <TextBlock Text="{Binding Notes}" MaxWidth="320" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" />
+                                                                        </ToolTip.Tip>
+                                                                    </TextBlock>
+                                                                    <!-- 按时间生成的片段在核对起止前提示。 -->
+                                                                    <TextBlock Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3" Text="{DynamicResource String.Clips.ReviewBoundaries}"
+                                                                               IsVisible="{Binding NeedsBoundaryReview}" MaxLines="1" TextTrimming="CharacterEllipsis"
+                                                                               Foreground="{DynamicResource AppStatusWarningForegroundBrush}" Margin="0,0,0,3" />
+                                                                </Grid>
+                                                                <Button Grid.Row="1" Grid.Column="0" Padding="2" Classes="clip-content"
+                                                                        MinWidth="0"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        VerticalContentAlignment="Stretch"
+                                                                        IsEnabled="{Binding HasStartThumbnail}"
+                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToStartTimeCommand}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <Grid Background="{DynamicResource ClipThumbnailBackgroundBrush}"
+                                                                          ClipToBounds="True">
+                                                                        <Image Source="{Binding StartThumbnail}"
+                                                                               Stretch="Uniform" />
+                                                                        <TextBlock Text="—"
+                                                                                   IsVisible="{Binding HasStartThumbnail, Converter={x:Static local:App.InverseBoolConverter}}"
+                                                                                   Foreground="{DynamicResource ClipThumbnailPlaceholderBrush}"
+                                                                                   HorizontalAlignment="Center"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </Button>
+                                                                <Button Grid.Row="1" Grid.Column="2" Padding="2" Classes="clip-content"
+                                                                        MinWidth="0"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        VerticalContentAlignment="Stretch"
+                                                                        IsEnabled="{Binding HasEndThumbnail}"
+                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToEndTimeCommand}"
+                                                                        CommandParameter="{Binding}">
+                                                                    <Grid Background="{DynamicResource ClipThumbnailBackgroundBrush}"
+                                                                          ClipToBounds="True">
+                                                                        <Image Source="{Binding EndThumbnail}"
+                                                                               Stretch="Uniform" />
+                                                                        <TextBlock Text="—"
+                                                                                   IsVisible="{Binding HasEndThumbnail, Converter={x:Static local:App.InverseBoolConverter}}"
+                                                                                   Foreground="{DynamicResource ClipThumbnailPlaceholderBrush}"
+                                                                                   HorizontalAlignment="Center"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </Button>
+
+                                                                <Button Grid.Row="2" Grid.Column="0"
+                                                                        Content="{Binding StartBoundaryTimeStr}"
+                                                                        Classes="hyperlink clip-content"
+                                                                        HorizontalAlignment="Center"
+                                                                        IsEnabled="{Binding HasStartThumbnail}"
+                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToStartTimeCommand}"
+                                                                        CommandParameter="{Binding}" />
+                                                                <Button Grid.Row="2" Grid.Column="2"
+                                                                        Content="{Binding EndBoundaryTimeStr}"
+                                                                        Classes="hyperlink clip-content"
+                                                                        HorizontalAlignment="Center"
+                                                                        IsEnabled="{Binding HasEndThumbnail}"
+                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToEndTimeCommand}"
+                                                                        CommandParameter="{Binding}" />
+                                                                <!-- 大小、导出状态与输出路径。 -->
+                                                                <Grid Grid.Row="3" Grid.ColumnSpan="3"
+                                                                      IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
+                                                                      ColumnDefinitions="*,Auto" MinHeight="20" Margin="0,2,0,0">
+                                                                    <!-- 宽度不够时先省略状态文字，保存图标始终完整。 -->
+                                                                    <DockPanel>
+                                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding EstimatedSizeStr}"
+                                                                                   IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ShowRawClipSizeEstimate}"
+                                                                                   VerticalAlignment="Center"
+                                                                                   Margin="0,0,8,0" />
+                                                                        <TextBlock DockPanel.Dock="Left" Text="{Binding ExportSizeStr}"
+                                                                                   IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsProgramExportFiltered}"
+                                                                                   VerticalAlignment="Center"
+                                                                                   Margin="0,0,8,0" />
+                                                                        <Button DockPanel.Dock="Left" Theme="{StaticResource ClipExportStatusTheme}" Classes="desktop-template-button"
+                                                                                Classes.export-warning="{Binding HasExportWarning}" Classes.export-error="{Binding HasExportError}"
+                                                                                Content="{Binding StatusText}" IsVisible="{Binding HasExportStatus}"
+                                                                                IsEnabled="{Binding HasExportCheck}" VerticalAlignment="Center"
+                                                                                Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ExportResults.OpenClipRecordCommand}"
+                                                                                CommandParameter="{Binding}">
+                                                                            <ToolTip.Tip>
+                                                                                <TextBlock Text="{Binding ExportCheckTooltip}" MaxWidth="420" TextWrapping="Wrap" />
+                                                                            </ToolTip.Tip>
+                                                                        </Button>
+                                                                        <Button Content="{Binding OutputFilePathStr}"
+                                                                                Classes="hyperlink"
+                                                                                HorizontalContentAlignment="Stretch"
+                                                                                IsVisible="{Binding OutputFileInfo, Converter={x:Static converters:NullToVisibilityConverter.Instance}}"
+                                                                                Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).FindFileCommand}"
+                                                                                CommandParameter="{Binding OutputFileInfo}" />
+                                                                    </DockPanel>
+                                                                    <!-- 单独导出这一段，不改变勾选；删除模式的片段是要删除的范围，不单独导出。 -->
+                                                                    <Button Grid.Column="1" Theme="{StaticResource ClipExportButtonTheme}" Classes="desktop-template-button"
+                                                                            IsVisible="{Binding !IsRemoval}" VerticalAlignment="Center"
+                                                                            AutomationProperties.Name="{DynamicResource String.Clips.ExportOnlyTip}"
+                                                                            Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ClipExport.ExportOnlyCommand}"
+                                                                            CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource String.Clips.ExportOnlyTip}" />
+                                                                </Grid>
+                                                            </Grid>
                                                         </Grid>
                                                     </Border>
-                                                </Grid>
-                                                <!-- 底部按钮先停靠，始终贴底，与导出队列页的按钮同一高度；导出设置排在按钮上方。 -->
-                                                <Grid DockPanel.Dock="Bottom" IsVisible="{Binding !IsEditingJoinerEntry}"
-                                                      ColumnDefinitions="*,*" ColumnSpacing="4" Margin="0,2,0,0">
-                                                    <Button Command="{Binding SelectAllClipsCommand}" HorizontalAlignment="Stretch"
-                                                            ToolTip.Tip="{DynamicResource String.Clips.SelectAllTip}">
-                                                        <TextBlock Text="{DynamicResource String.Clips.SelectAll}" />
-                                                    </Button>
-                                                    <Button Grid.Column="1" Command="{Binding SelectNoClipsCommand}" HorizontalAlignment="Stretch"
-                                                            ToolTip.Tip="{DynamicResource String.Clips.SelectNoneTip}">
-                                                        <TextBlock Text="{DynamicResource String.Clips.SelectNone}" />
-                                                    </Button>
-                                                </Grid>
-                                                <StackPanel DockPanel.Dock="Bottom" IsVisible="{Binding ExportSettings.Format.IsAvailable}" Margin="0,4,0,4">
-                                                    <StackPanel Spacing="4" IsVisible="{Binding ExportSettings.Format.IsRemux}">
-                                                        <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" />
-                                                        <Button Content="{DynamicResource String.RemuxExport.Options}" Command="{Binding ExportSettings.Format.ConfigureCommand}" />
-                                                    </StackPanel>
-                                                    <!-- TS 导出：显示换成的封装与输出轨道数；换了封装或排除部分轨道时，按钮上显示圆点。 -->
-                                                    <StackPanel Spacing="4" IsVisible="{Binding ExportSettings.Format.IsTsTrackExport}">
-                                                        <TextBlock Text="{Binding ExportSettings.Format.TrackSummary}" TextWrapping="Wrap" FontSize="11" />
-                                                        <Button Command="{Binding ExportSettings.Format.ConfigureCommand}">
-                                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                                <TextBlock VerticalAlignment="Center" Text="{DynamicResource String.RemuxExport.Options}" />
-                                                                <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                                                         IsVisible="{Binding ExportSettings.Format.HasCustomTs}"
-                                                                         Fill="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                            </StackPanel>
-                                                        </Button>
-                                                    </StackPanel>
-                                                </StackPanel>
-                                                <Grid>
-                                                    <!-- Empty state -->
-                                                    <TextBlock Text="{DynamicResource String.Clips.Empty}"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                                                               IsVisible="{Binding Clips.Count, Converter={x:Static converters:ZeroToVisibilityConverter.Instance}}" />
-                                                    <!-- Cards -->
-                                                    <ScrollViewer Name="ClipsScrollViewer"
-                                                                  HorizontalScrollBarVisibility="Disabled"
-                                                                  IsVisible="{Binding Clips.Count, Converter={x:Static converters:PositiveToVisibilityConverter.Instance}}">
-                                                        <ItemsControl ItemsSource="{Binding Clips}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate>
-                                                                <Border Margin="0,0,0,4"
-                                                                        Padding="4" BorderThickness="2"
-                                                                        Classes="clip-card"
-                                                                        Classes.active="{Binding IsActive}" Classes.excluded="{Binding !IsSelected}"
-                                                                        Classes.removal="{Binding IsRemoval}"
-                                                                        PointerPressed="ClipCard_OnPointerPressed">
-                                                                    <Border.Styles>
-                                                                        <Style Selector="Border.clip-card">
-                                                                            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static commonControls:SystemColors.ControlDarkBrushKey}}" />
-                                                                            <Setter Property="Background" Value="Transparent" />
-                                                                        </Style>
-                                                                        <Style Selector="Border.clip-card.active">
-                                                                            <Setter Property="Background" Value="{DynamicResource ClipSelectionBackgroundBrush}" />
-                                                                            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static commonControls:SystemColors.HighlightBrushKey}}" />
-                                                                        </Style>
-                                                                        <Style Selector="Border.clip-card.removal.active">
-                                                                            <Setter Property="BorderBrush" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
-                                                                            <Setter Property="Background" Value="{DynamicResource AppStatusErrorBackgroundBrush}" />
-                                                                        </Style>
-                                                                        <!-- 不参与导出的片段变淡，复选框保持清晰。 -->
-                                                                        <Style Selector="Border.clip-card.excluded :is(Control).clip-content">
-                                                                            <Setter Property="Opacity" Value="0.45" />
-                                                                        </Style>
-                                                                    </Border.Styles>
-                                                                    <Border.ContextMenu>
-                                                                        <ContextMenu Opening="ClipCardMenu_OnOpening">
-                                                                            <MenuItem Header="{DynamicResource String.Clips.ExportOnly}" Click="ExportOnlyClip_OnClick" />
-                                                                        </ContextMenu>
-                                                                    </Border.ContextMenu>
-                                                                    <Grid>
-                                                                        <Border Width="3" Background="{DynamicResource AppStatusErrorForegroundBrush}"
-                                                                                HorizontalAlignment="Left" IsHitTestVisible="False"
-                                                                                IsVisible="{Binding IsRemoval}" Classes="clip-content" />
-                                                                        <!-- Content -->
-                                                                        <Grid Margin="4"
-                                                                              RowDefinitions="Auto,64,Auto,Auto"
-                                                                              ColumnDefinitions="*,8,*">
-                                                                            <Grid Grid.Row="0" Grid.ColumnSpan="3"
-                                                                                  RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="Auto,Auto,*,Auto,Auto" Margin="0,0,0,4">
-                                                                                <CheckBox IsChecked="{Binding IsSelected, Mode=OneWay}"
-                                                                                          Click="ClipSelection_OnClick"
-                                                                                          IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
-                                                                                          MinWidth="0" MinHeight="20" Padding="0" Margin="0,0,6,0"
-                                                                                          VerticalAlignment="Center"
-                                                                                          AutomationProperties.Name="{DynamicResource String.Clips.Select}"
-                                                                                          ToolTip.Tip="{DynamicResource String.Clips.Select}" />
-                                                                                <Border Grid.Column="1" Background="{Binding LabelBrush}" IsVisible="{Binding HasColor}" Width="6" Height="12" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                                                                <TextBlock Grid.Column="2" Text="{Binding DisplayName}" MaxLines="1" ToolTip.Tip="{Binding DisplayName}" FontWeight="Bold" FontSize="12"
-                                                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                                <TextBlock Grid.Column="3" Classes="clip-current-editor" Classes.active="{Binding IsActive}"
-                                                                                           Text="{DynamicResource String.Clips.CurrentEditor}"
-                                                                                           FontSize="11" VerticalAlignment="Center" Margin="6,0,6,0"
-                                                                                           Foreground="{DynamicResource AppSecondaryTextBrush}">
-                                                                                    <TextBlock.Styles>
-                                                                                        <Style Selector="TextBlock.clip-current-editor">
-                                                                                            <Setter Property="Opacity" Value="0" />
-                                                                                        </Style>
-                                                                                        <Style Selector="TextBlock.clip-current-editor.active">
-                                                                                            <Setter Property="Opacity" Value="1" />
-                                                                                        </Style>
-                                                                                    </TextBlock.Styles>
-                                                                                </TextBlock>
-                                                                                <Button Grid.Column="4" Theme="{StaticResource ClipEditButtonTheme}" Classes="desktop-template-button"
-                                                                                        IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
-                                                                                        AutomationProperties.Name="{DynamicResource String.ClipDetails.Edit}"
-                                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).EditClipDetailsCommand}"
-                                                                                        CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource String.ClipDetails.Edit}" />
-                                                                                <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Text="{Binding Notes}" MaxLines="1"
-                                                                                           IsVisible="{Binding HasNotes}" TextTrimming="CharacterEllipsis" MaxHeight="20"
-                                                                                           Foreground="{DynamicResource AppSecondaryTextBrush}" Margin="0,2,0,3">
-                                                                                    <ToolTip.Tip>
-                                                                                        <TextBlock Text="{Binding Notes}" MaxWidth="320" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" />
-                                                                                    </ToolTip.Tip>
-                                                                                </TextBlock>
-                                                                                <!-- 按时间生成的片段在核对起止前提示。 -->
-                                                                                <TextBlock Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3" Text="{DynamicResource String.Clips.ReviewBoundaries}"
-                                                                                           IsVisible="{Binding NeedsBoundaryReview}" MaxLines="1" TextTrimming="CharacterEllipsis"
-                                                                                           Foreground="{DynamicResource AppStatusWarningForegroundBrush}" Margin="0,0,0,3" />
-                                                                            </Grid>
-                                                                            <Button Grid.Row="1" Grid.Column="0" Padding="2" Classes="clip-content"
-                                                                                    MinWidth="0"
-                                                                                    HorizontalContentAlignment="Stretch"
-                                                                                    VerticalContentAlignment="Stretch"
-                                                                                    IsEnabled="{Binding HasStartThumbnail}"
-                                                                                    Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToStartTimeCommand}"
-                                                                                    CommandParameter="{Binding}">
-                                                                                <Grid Background="{DynamicResource ClipThumbnailBackgroundBrush}"
-                                                                                      ClipToBounds="True">
-                                                                                    <Image Source="{Binding StartThumbnail}"
-                                                                                           Stretch="Uniform" />
-                                                                                    <TextBlock Text="—"
-                                                                                               IsVisible="{Binding HasStartThumbnail, Converter={x:Static local:App.InverseBoolConverter}}"
-                                                                                               Foreground="{DynamicResource ClipThumbnailPlaceholderBrush}"
-                                                                                               HorizontalAlignment="Center"
-                                                                                               VerticalAlignment="Center" />
-                                                                                </Grid>
-                                                                            </Button>
-                                                                            <Button Grid.Row="1" Grid.Column="2" Padding="2" Classes="clip-content"
-                                                                                    MinWidth="0"
-                                                                                    HorizontalContentAlignment="Stretch"
-                                                                                    VerticalContentAlignment="Stretch"
-                                                                                    IsEnabled="{Binding HasEndThumbnail}"
-                                                                                    Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToEndTimeCommand}"
-                                                                                    CommandParameter="{Binding}">
-                                                                                <Grid Background="{DynamicResource ClipThumbnailBackgroundBrush}"
-                                                                                      ClipToBounds="True">
-                                                                                    <Image Source="{Binding EndThumbnail}"
-                                                                                           Stretch="Uniform" />
-                                                                                    <TextBlock Text="—"
-                                                                                               IsVisible="{Binding HasEndThumbnail, Converter={x:Static local:App.InverseBoolConverter}}"
-                                                                                               Foreground="{DynamicResource ClipThumbnailPlaceholderBrush}"
-                                                                                               HorizontalAlignment="Center"
-                                                                                               VerticalAlignment="Center" />
-                                                                                </Grid>
-                                                                            </Button>
-
-                                                                            <Button Grid.Row="2" Grid.Column="0"
-                                                                                    Content="{Binding StartBoundaryTimeStr}"
-                                                                                    Classes="hyperlink clip-content"
-                                                                                    HorizontalAlignment="Center"
-                                                                                    IsEnabled="{Binding HasStartThumbnail}"
-                                                                                    Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToStartTimeCommand}"
-                                                                                    CommandParameter="{Binding}" />
-                                                                            <Button Grid.Row="2" Grid.Column="2"
-                                                                                    Content="{Binding EndBoundaryTimeStr}"
-                                                                                    Classes="hyperlink clip-content"
-                                                                                    HorizontalAlignment="Center"
-                                                                                    IsEnabled="{Binding HasEndThumbnail}"
-                                                                                    Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).JumpToEndTimeCommand}"
-                                                                                    CommandParameter="{Binding}" />
-                                                                            <!-- 大小、导出状态与输出路径。 -->
-                                                                            <Grid Grid.Row="3" Grid.ColumnSpan="3"
-                                                                                  IsVisible="{Binding !#CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsEditingJoinerEntry}"
-                                                                                  ColumnDefinitions="*,Auto" MinHeight="20" Margin="0,2,0,0">
-                                                                                <!-- 宽度不够时先省略状态文字，保存图标始终完整。 -->
-                                                                                <DockPanel>
-                                                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding EstimatedSizeStr}"
-                                                                                               IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ShowRawClipSizeEstimate}"
-                                                                                               VerticalAlignment="Center"
-                                                                                               Margin="0,0,8,0" />
-                                                                                    <TextBlock DockPanel.Dock="Left" Text="{Binding ExportSizeStr}"
-                                                                                               IsVisible="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).IsProgramExportFiltered}"
-                                                                                               VerticalAlignment="Center"
-                                                                                               Margin="0,0,8,0" />
-                                                                                    <Button DockPanel.Dock="Left" Theme="{StaticResource ClipExportStatusTheme}" Classes="desktop-template-button"
-                                                                                            Classes.export-warning="{Binding HasExportWarning}" Classes.export-error="{Binding HasExportError}"
-                                                                                            Content="{Binding StatusText}" IsVisible="{Binding HasExportStatus}"
-                                                                                            IsEnabled="{Binding HasExportCheck}" VerticalAlignment="Center"
-                                                                                            Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ExportResults.OpenClipRecordCommand}"
-                                                                                            CommandParameter="{Binding}">
-                                                                                        <ToolTip.Tip>
-                                                                                            <TextBlock Text="{Binding ExportCheckTooltip}" MaxWidth="420" TextWrapping="Wrap" />
-                                                                                        </ToolTip.Tip>
-                                                                                    </Button>
-                                                                                    <Button Content="{Binding OutputFilePathStr}"
-                                                                                            Classes="hyperlink"
-                                                                                            HorizontalContentAlignment="Stretch"
-                                                                                            IsVisible="{Binding OutputFileInfo, Converter={x:Static converters:NullToVisibilityConverter.Instance}}"
-                                                                                            Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).FindFileCommand}"
-                                                                                            CommandParameter="{Binding OutputFileInfo}" />
-                                                                                </DockPanel>
-                                                                                <!-- 单独导出这一段，不改变勾选；删除模式的片段是要删除的范围，不单独导出。 -->
-                                                                                <Button Grid.Column="1" Theme="{StaticResource ClipExportButtonTheme}" Classes="desktop-template-button"
-                                                                                        IsVisible="{Binding !IsRemoval}" VerticalAlignment="Center"
-                                                                                        AutomationProperties.Name="{DynamicResource String.Clips.ExportOnlyTip}"
-                                                                                        Command="{Binding #CutterMainWindow.((vm:MainWindowViewModel)DataContext).ClipExport.ExportOnlyCommand}"
-                                                                                        CommandParameter="{Binding}" ToolTip.Tip="{DynamicResource String.Clips.ExportOnlyTip}" />
-                                                                            </Grid>
-                                                                        </Grid>
-                                                                    </Grid>
-                                                                </Border>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </ScrollViewer>
-                                                </Grid>
-                                            </DockPanel>
-                                        </TabItem>
-                                        <!-- 导出队列 Tab -->
-                                        <TabItem x:Name="ExportQueueTab">
-                                            <TabItem.Header>
-                                                <StackPanel Orientation="Horizontal" Spacing="4">
-                                                    <TextBlock Text="{DynamicResource String.ExportQueue}" />
-                                                    <Border CornerRadius="8"
-                                                            Padding="4,1"
-                                                            MinWidth="18"
-                                                            HorizontalAlignment="Center"
-                                                            BorderBrush="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                                                            BorderThickness="1"
-                                                            IsVisible="{Binding ExportQueue.HasItems}">
-                                                        <TextBlock FontSize="10"
-                                                                   FontWeight="Bold"
-                                                                   HorizontalAlignment="Center"
-                                                                   Text="{Binding ExportQueue.Count}" />
-                                                    </Border>
-                                                </StackPanel>
-                                            </TabItem.Header>
-                                            <DockPanel>
-                                                <!-- 底部按钮 -->
-                                                <Grid DockPanel.Dock="Bottom"
-                                                      ColumnDefinitions="*,*"
-                                                      ColumnSpacing="4"
-                                                      Margin="0,2,0,0">
-                                                    <Grid.Styles>
-                                                        <Style Selector="Button:disabled Image">
-                                                            <Setter Property="Opacity" Value="0.3" />
-                                                        </Style>
-                                                    </Grid.Styles>
-                                                    <Button Grid.Column="0"
-                                                            Command="{Binding ExportQueue.ClearCommand}">
-                                                        <TextBlock Text="{DynamicResource String.ClearQueue}" />
-                                                    </Button>
-                                                    <Button Grid.Column="1"
-                                                            Command="{Binding ExportQueue.ExportCommand}"
-                                                            Classes="accent">
-                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                                                            <Image Classes="theme-icon" Height="16" Margin="0,-1" Source="{DynamicResource Icon.save}" />
-                                                            <TextBlock VerticalAlignment="Center"
-                                                                       Text="{DynamicResource String.BatchExportQueue}"
-                                                                       Margin="4,0,0,0" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                </Grid>
-                                                <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="0,4,0,4" IsVisible="{Binding ExportQueue.HasRemuxItems}">
-                                                    <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap"
-                                                               FontSize="11" />
-                                                </StackPanel>
-                                                <Grid>
-                                                    <!-- Empty state -->
-                                                    <TextBlock Text="{DynamicResource String.QueueEmpty}"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                                                               IsVisible="{Binding ExportQueue.HasItems, Converter={x:Static local:App.InverseBoolConverter}}" />
-                                                    <!-- Queue cards -->
-                                                    <ScrollViewer HorizontalScrollBarVisibility="Disabled"
-                                                                  IsVisible="{Binding ExportQueue.HasItems}">
-                                                        <ItemsControl Name="ExportQueueList" ItemsSource="{Binding ExportQueue.Items}">
-                                                        <ItemsControl.ItemsPanel>
-                                                            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
-                                                        </ItemsControl.ItemsPanel>
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="models:ExportQueueItem">
-                                                                <Border Margin="0,0,0,4"
-                                                                        Padding="6">
-                                                                    <Border.Styles>
-                                                                        <Style Selector="Border">
-                                                                            <Setter Property="Background" Value="Transparent" />
-                                                                        </Style>
-                                                                    </Border.Styles>
-                                                                    <Grid>
-                                                                        <ClassicBorderDecorator Classes="app-item-frame" BorderStyle="Raised" />
-                                                                        <Grid ColumnDefinitions="*,Auto">
-                                                                        <StackPanel Grid.Column="0" Margin="4" Spacing="2">
-                                                                            <Grid ColumnDefinitions="6,*" ColumnSpacing="6">
-                                                                                <Border Background="{Binding LabelBrush}" IsVisible="{Binding HasColor}" Height="12" VerticalAlignment="Center" />
-                                                                                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" MaxLines="1" ToolTip.Tip="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontWeight="Bold" FontSize="12" />
-                                                                            </Grid>
-                                                                            <TextBlock Text="{Binding Notes}" MaxLines="1" IsVisible="{Binding HasNotes}" TextTrimming="CharacterEllipsis"
-                                                                                       Foreground="{DynamicResource AppSecondaryTextBrush}" MaxHeight="20">
-                                                                                <ToolTip.Tip>
-                                                                                    <TextBlock Text="{Binding Notes}" MaxWidth="320" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" />
-                                                                                </ToolTip.Tip>
-                                                                            </TextBlock>
-                                                                            <!-- Boundary times -->
-                                                                            <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,2,0,0">
-                                                                                <TextBlock Text="{Binding StartBoundaryTimeStr}" />
-                                                                                <TextBlock Grid.Column="2"
-                                                                                           Text="{Binding EndBoundaryTimeStr}" />
-                                                                            </Grid>
-                                                                            <!-- Size + Output path -->
-                                                                            <Grid ColumnDefinitions="Auto,*" Margin="0,2,0,0">
-                                                                                <TextBlock Text="{Binding EstimatedSizeStr}"
-                                                                                           VerticalAlignment="Center"
-                                                                                           Margin="0,0,8,0" />
-                                                                                <TextBlock Grid.Column="1"
-                                                                                           Text="{Binding OutputFilePathStr}"
-                                                                                           TextTrimming="CharacterEllipsis" />
-                                                                            </Grid>
-                                                                        </StackPanel>
-                                                                        <!-- 关闭按钮 × -->
-                                                                        <TextBlock Grid.Column="1"
-                                                                                   Text="×"
-                                                                                   FontSize="14"
-                                                                                   VerticalAlignment="Top"
-                                                                                   Margin="0,2,4,0"
-                                                                                   Cursor="Hand"
-                                                                                   PointerPressed="QueueRemove_OnPointerPressed"
-                                                                                   ToolTip.Tip="{DynamicResource String.QueueRemove}" />
-                                                                        </Grid>
-                                                                    </Grid>
-                                                                </Border>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </ScrollViewer>
-                                                </Grid>
-                                            </DockPanel>
-                                        </TabItem>
-                                    </TabControl>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                    </Grid>
                                 </DockPanel>
                             </ClassicBorderDecorator>
                         </Grid>

@@ -42,7 +42,7 @@ public sealed class CutterProject : IJsonOnSerializing, IJsonOnDeserialized
     /// </summary>
     public bool SelectionMeansExport { get; set; }
     public List<ProjectQueueItem> Queue { get; set; } = [];
-    /// <summary>独立于批量导出任务的合并队列；从工程版本 7 开始保存。</summary>
+    /// <summary>片段拼接中的条目，独立于导出队列；从工程版本 7 开始保存。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProjectJoiner? Joiner { get; set; }
     public int SelectedClipIndex { get; set; } = -1;
@@ -170,6 +170,11 @@ public sealed class ProjectQueueItem
     public long EndPosition { get; set; }
     public string? StartSignature { get; set; }
     public string? EndSignature { get; set; }
+    /// <summary>
+    /// 不为 null 时本项把其中的各段合并为一个文件，上面的起止是首段起点与最晚的终点，不用于导出。从工程版本 10 开始保存。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QueueMerge? Merge { get; set; }
 }
 
 /// <summary>TS 剪辑可以换成的输出容器；剪出的 TS 直接重新封装，不重新编码。</summary>

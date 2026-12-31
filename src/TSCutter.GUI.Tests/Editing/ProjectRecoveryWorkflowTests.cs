@@ -16,7 +16,7 @@ namespace TSCutter.GUI.Tests.Editing;
 
 /// <summary>
 /// 主窗口的自动保存与恢复：标记片段后写入恢复文件，另一个实例按遗留文件恢复出相同的片段并标记为未保存；
-/// 已打开的工程只在有修改时写入，恢复后仍指向原工程；关闭视频后若仍有未保存的合并队列，则保留恢复文件。
+/// 已打开的工程只在有修改时写入，恢复后仍指向原工程；关闭视频后若仍有未保存的拼接条目，则保留恢复文件。
 /// </summary>
 [Collection("Avalonia UI")]
 public sealed class ProjectRecoveryWorkflowTests
@@ -219,7 +219,7 @@ public sealed class ProjectRecoveryWorkflowTests
                 await first.AddToJoinerCommand.ExecuteAsync(null);
                 Assert.True(first.Project.HasUnsavedChanges);
 
-                // 即使删掉草稿中唯一的片段，恢复文件也应保留编辑前的片段和合并队列。
+                // 即使删掉草稿中唯一的片段，恢复文件也应保留编辑前的片段和拼接条目。
                 var entries = (JoinerQueue)typeof(MainWindowViewModel).GetField("_joinerEntries", Private)!.GetValue(first)!;
                 entries.IsEditing = true;
                 var edit = first.BeginJoinerDraft(Assert.Single(entries));

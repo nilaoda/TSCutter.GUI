@@ -6,6 +6,7 @@ using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.Preview;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Services.Editing;
+using TSCutter.GUI.Utils.Application;
 
 namespace TSCutter.GUI.ViewModels.Editing.Export;
 
@@ -155,10 +156,42 @@ internal sealed class ClipTaskBuilder(IEditorContext context, ExportSettingsView
             new KeptBoundary(video.FirstKeyFrameSeconds, video.FirstFramePts, 0), context.DurationMax);
     }
 
+    /// <summary>
+    /// 删除范围后不能导出的原因，可以导出时为 null：没有剩余内容，或 TS 关键帧剪辑缺少恢复播放的画面位置（旧工程没有记录，需要重新标记终点）。
+    /// </summary>
+    public string? FindRemovalProblem(IReadOnlyList<KeptRange> kept) =>
+        kept.Count == 0 ? LocalizationManager.Instance.String_RemoveMode_NothingLeft
+        : !CutMode.UsesFrameAccurate && !Format.IsRemux && kept.Any(range => range.Start.Position < 0)
+            ? LocalizationManager.Instance.String_RemoveMode_RemarkEnd : null;
+
     // 按开始时间排序，重叠或相接的片段合并；终点取较晚者，签名随之取对应片段的终点（与命令行共用同一规则）。
     public IReadOnlyList<RemuxExportSegment> CreateRemuxSegments(IEnumerable<PickedClip> clips) =>
         ClipSegmentMerger.Merge(clips.Select(clip => ClipExportSegments.Remux(clip.InFileInfo.FullName,
             ExportRange(clip), Format.Remux!, endExclusive: false)));
+
+    /// <summary>
+    /// 片段加入导出队列时记录的起止。智能剪辑的起点早于时间轴原点时记为原点的画面，此时它不再是标记的画面，不按签名定位。
+    /// </summary>
+    public KeptRange CreateQueueRange(PickedClip clip)
+    {
+        var range = ExportRange(clip);
+        if (!CutMode.UsesFrameAccurate)
+            return range;
+        var start = FrameAccurateStartPts(clip);
+        return start == clip.StartPts ? range : range with { Start = range.Start with { Pts = start, Signature = null } };
+    }
+
+    /// <summary>
+    /// 把各段记录为队列中的合并项；<paramref name="endExclusive"/> 表示它们是删除范围之外的保留段。
+    /// 队列导出时来源不一定还打开着，TS 接缝处衔接时间戳的轨道在这里记下。
+    /// </summary>
+    public QueueMerge CreateQueueMerge(IReadOnlyList<KeptRange> ranges, bool endExclusive)
+    {
+        if (CutMode.UsesFrameAccurate || Format.IsRemux)
+            return new QueueMerge { Ranges = ranges, EndExclusive = endExclusive };
+        var streams = context.Video!.GetMergeStreamPids(context.OutputProgramId is not null);
+        return new QueueMerge { Ranges = ranges, EndExclusive = endExclusive, VideoPid = streams.VideoPid, AudioPids = streams.AudioPids };
+    }
 
     private static KeptRange ExportRange(PickedClip clip) => new(
         new(clip.StartTime, clip.StartPts, clip.StartPosition, clip.StartSignature),

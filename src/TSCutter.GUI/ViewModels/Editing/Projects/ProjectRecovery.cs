@@ -22,7 +22,7 @@ namespace TSCutter.GUI.ViewModels.Editing.Projects;
 /// <summary>
 /// 自动保存与崩溃恢复：按设定间隔把未保存的剪辑状态写入本实例的恢复文件，
 /// 正常关闭、保存工程或放弃修改时删除；启动时对已不在运行的实例留下的恢复文件提示恢复。
-/// 光盘来源不写入恢复文件。打开光盘时，若导出队列为空，可单独保存有改动的合并队列。
+/// 光盘来源不写入恢复文件。打开光盘时，若导出队列为空，可单独保存有改动的拼接条目。
 /// </summary>
 internal sealed class ProjectRecovery(ProjectViewModel session, IProjectWorkspace workspace, IConfigurationService configService)
 {
@@ -92,7 +92,7 @@ internal sealed class ProjectRecovery(ProjectViewModel session, IProjectWorkspac
         try
         {
             var clips = workspace.ProjectClips;
-            // 换源会解除工程路径关联，但未改动的已保存合并队列仍不需要自动保存。
+            // 换源会解除工程路径关联，但未改动的已保存拼接条目仍不需要自动保存。
             var hasLooseEdits = session.FilePath is null && (clips.Count > 0 || workspace.ExportQueue.Count > 0);
             if (!session.HasContent || !hasLooseEdits && !session.HasUnsavedChanges)
             {

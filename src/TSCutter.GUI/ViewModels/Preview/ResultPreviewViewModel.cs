@@ -39,7 +39,7 @@ public sealed partial class ResultPreviewViewModel : ObservableObject
 
     public bool IsActive => activePlan is not null;
 
-    /// <summary>有可以预览的导出内容；编辑合并队列条目时没有单独的输出文件。</summary>
+    /// <summary>有可以预览的导出内容；编辑拼接条目时没有单独的输出文件。</summary>
     private bool CanPreview => host.CanEditVideo && !host.IsEditingJoinerEntry && host.Clips.Any(clip => clip.IsSelected) &&
         host.Clips.Where(clip => clip.IsSelected).All(clip => clip.EndTime < 0 || clip.EndTime > clip.StartTime);
 

@@ -1,0 +1,106 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TSCutter.GUI.ViewModels.Editing"
+        xmlns:models="using:TSCutter.GUI.Models.Editing"
+        xmlns:themes="using:TSCutter.GUI.Themes"
+        x:Class="TSCutter.GUI.Views.Editing.ExportQueueWindow"
+        x:DataType="vm:ExportQueueWindowViewModel"
+        Title="{DynamicResource String.ExportQueue}" Width="820" Height="520" MinWidth="350" MinHeight="370"
+        WindowStartupLocation="CenterScreen">
+    <Window.Styles>
+        <Style Selector="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="Foreground" Value="{DynamicResource AppStatusErrorForegroundBrush}" />
+        </Style>
+        <!-- 选中行的底色在部分主题中很深，状态文字沿用行的前景色。 -->
+        <Style Selector="ListBoxItem:selected TextBlock.error">
+            <Setter Property="Foreground" Value="{Binding $parent[ListBoxItem].Foreground}" />
+        </Style>
+    </Window.Styles>
+    <Grid Margin="12" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+        <WrapPanel Orientation="Horizontal">
+            <Button Content="{DynamicResource String.ExportQueue.ChangeOutput}" Command="{Binding ChangeOutputCommand}" Margin="0,0,16,4"
+                    ToolTip.ShowOnDisabled="True">
+                <ToolTip.Tip>
+                    <TextBlock Text="{DynamicResource String.ExportQueue.ChangeOutputTip}" TextWrapping="Wrap" MaxWidth="320" />
+                </ToolTip.Tip>
+            </Button>
+            <Button Content="{DynamicResource String.QueueRemove}" Command="{Binding RemoveCommand}" Margin="0,0,6,4" />
+            <Button Content="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" Margin="0,0,6,4" />
+            <Button Content="{DynamicResource String.MediaMux.MoveDown}" Command="{Binding MoveDownCommand}" Margin="0,0,16,4" />
+            <Button Content="{DynamicResource String.ClearQueue}" Command="{Binding ClearCommand}" Margin="0,0,0,4" />
+        </WrapPanel>
+        <Grid Grid.Row="1">
+            <ListBox x:Name="ItemList" ItemsSource="{Binding Queue.Items}" SelectedItems="{Binding SelectedItems}" SelectionMode="Multiple"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="{DynamicResource String.ExportQueue.ChangeOutput}" Command="{Binding ChangeOutputCommand}" />
+                        <MenuItem Header="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" />
+                        <MenuItem Header="{DynamicResource String.MediaMux.MoveDown}" Command="{Binding MoveDownCommand}" />
+                        <MenuItem Header="{DynamicResource String.QueueRemove}" Command="{Binding RemoveCommand}" />
+                        <Separator />
+                        <MenuItem Header="{Binding ExportSelectedText}" Command="{Binding ExportSelectedCommand}" />
+                    </ContextMenu>
+                </ListBox.ContextMenu>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:ExportQueueItem">
+                        <StackPanel Spacing="2" Margin="2,3">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Border Background="{Binding LabelBrush}" IsVisible="{Binding HasColor}" Width="6" Height="12" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SourceFilePath}" />
+                                <TextBlock Grid.Column="2" Text="{Binding EstimatedSizeStr}" Margin="10,0,0,0" />
+                            </Grid>
+                            <TextBlock Text="{Binding Notes}" IsVisible="{Binding HasNotes}" MaxLines="1" TextTrimming="CharacterEllipsis" Opacity="0.8">
+                                <ToolTip.Tip>
+                                    <TextBlock Text="{Binding Notes}" MaxWidth="320" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" />
+                                </ToolTip.Tip>
+                            </TextBlock>
+                            <!-- 合并项写明段数并列出各段，放不下的部分在提示中查看。 -->
+                            <TextBlock Text="{Binding RangeText}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis">
+                                <ToolTip.Tip>
+                                    <TextBlock Text="{Binding RangeDetails}" MaxWidth="320" TextWrapping="Wrap" />
+                                </ToolTip.Tip>
+                            </TextBlock>
+                            <TextBlock Text="{Binding OutputFilePath}" TextTrimming="PathSegmentEllipsis" ToolTip.Tip="{Binding OutputFilePath}" />
+                            <WrapPanel ItemSpacing="6">
+                                <TextBlock Text="{Binding StatusText}" Classes.error="{Binding HasError}" />
+                                <TextBlock Text="{Binding ErrorText}" Classes="error" IsVisible="{Binding HasError}" TextWrapping="Wrap" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Text="{DynamicResource String.QueueEmpty}" IsVisible="{Binding !Queue.HasItems}" IsHitTestVisible="False"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                       Margin="12" Foreground="{DynamicResource AppSecondaryTextBrush}" />
+        </Grid>
+        <Panel Grid.Row="2">
+            <TextBlock Text="{DynamicResource String.RemuxExport.Notice}" TextWrapping="Wrap" FontSize="11" VerticalAlignment="Center">
+                <TextBlock.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="Queue.HasRemuxItems" />
+                        <Binding Path="!Preparation.ShowProgress" />
+                    </MultiBinding>
+                </TextBlock.IsVisible>
+            </TextBlock>
+            <DockPanel IsVisible="{Binding Preparation.ShowProgress}">
+                <Button DockPanel.Dock="Right" Content="{DynamicResource String.Cancel}" Command="{Binding Preparation.CancelCommand}" MinWidth="72" Margin="8,0,0,0" />
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="{DynamicResource String.TsExport.Checking}" TextWrapping="Wrap" />
+                    <ProgressBar IsIndeterminate="True" Height="8" MinHeight="0" />
+                </StackPanel>
+            </DockPanel>
+        </Panel>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <WrapPanel HorizontalAlignment="Right" ItemSpacing="6" LineSpacing="6" ItemsAlignment="End">
+                <Button Classes="dialog-action" Content="{Binding ExportSelectedText}" Command="{Binding ExportSelectedCommand}" />
+                <Button Classes="dialog-action accent" Content="{DynamicResource String.ExportQueue.ExportAll}" Command="{Binding ExportCommand}" />
+                <Button Classes="dialog-action" Content="{DynamicResource String.Window.Close}" Command="{x:Static themes:WindowCommands.Close}"
+                        CommandParameter="{Binding $parent[Window]}" />
+            </WrapPanel>
+        </Border>
+    </Grid>
+</Window>

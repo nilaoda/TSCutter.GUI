@@ -343,7 +343,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         var merged = merge.Ts!;
         return new ExportSizeTask(merged.OutputPath, merged.SourcePath,
             merged.Ranges.Select(range => new ExportSizeSegment(range.StartPosition, range.EndPosition,
-                range.StartTimeSeconds, range.EndTimeSeconds)).ToArray(),
+                range.StartTimeSeconds, KnownEnd(range))).ToArray(),
             remuxContainer is null ? ExportSizeAccuracy.Exact : ExportSizeAccuracy.Approximate,
             AudioRebuild: rebuild, OverwriteApproval: approval);
     }
@@ -370,7 +370,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         _outputProcessing = ResolveOutputProcessing();
         if (!await CheckProgramTablesAsync() || !await CheckTimestampNormalizationAsync())
             return;
-        using var systemProgress = SystemProgressService.Begin(this);
+        using var systemProgress = SystemProgressService.Begin(ProgressOwner ?? this);
         _systemProgress = systemProgress;
         try
         {
@@ -399,6 +399,9 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     }
 
     private SystemProgressOperation? _systemProgress;
+
+    /// <summary>发起导出的窗口，任务栏进度也显示在它的按钮上。</summary>
+    internal object? ProgressOwner { get; set; }
 
     partial void OnPercentChanged(double value) => ReportSystemProgress();
 
@@ -466,7 +469,7 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
             modifiers = (plan.ProgramId is null ? ExportModifiers.None : ExportModifiers.ProgramOnly) |
                         (plan.AddProgramTables ? ExportModifiers.TablesSupplemented : ExportModifiers.None);
             clipCount = request.Ranges.Count;
-            rangeSummary = FormatRangeList(request.Ranges.Select(item => (item.StartTimeSeconds, (double?)item.EndTimeSeconds)));
+            rangeSummary = FormatRangeList(request.Ranges.Select(item => (item.StartTimeSeconds, KnownEnd(item))));
         }
         modifiers |= DelayModifier(delay);
         // 合并的 TS 总是检测，换封装时检测封装前的数据；其他格式只在输出为 TS 时检测。
@@ -508,7 +511,10 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
     private static string FormatRange(double startSeconds, double? endSeconds) =>
         $"{CommonUtil.FormatSeconds(startSeconds)} – {(endSeconds is { } end ? CommonUtil.FormatSeconds(end) : "Inf.")}";
 
-    private static string FormatRangeList(IEnumerable<(double Start, double? End)> ranges)
+    // 导出队列中到文件结尾的段没有记录结尾的时间，终点为正无穷。
+    private static double? KnownEnd(TsClipMergeRange range) => double.IsFinite(range.EndTimeSeconds) ? range.EndTimeSeconds : null;
+
+    internal static string FormatRangeList(IEnumerable<(double Start, double? End)> ranges)
     {
         var parts = new List<string>();
         foreach (var (start, end) in ranges)
@@ -905,14 +911,10 @@ public partial class OutputWindowViewModel : ViewModelBase, IModalDialogViewMode
         }
     }
     
+    /// <summary>窗口关闭前取消还在进行的导出，等停止并清理完再由 <see cref="RequestClose"/> 关闭。</summary>
     public void OnClosing(CancelEventArgs e)
     {
-        // 单个导出总是等到停止并清理后才关闭；批量导出只为会自行清理的任务等待。
-        if ((checkingProgramTables || !IsBatchMode ||
-             _tasks.Exists(task => task.Merge is not null || task.ProgramId is not null || task.RemuxSettings is not null ||
-                                   task.RemuxContainer is not null ||
-                                   task.FrameAccurate is not null)) &&
-            DialogResult is null)
+        if (DialogResult is null && OutputCommand.IsRunning)
             e.Cancel = true;
         CancelOutput();
     }

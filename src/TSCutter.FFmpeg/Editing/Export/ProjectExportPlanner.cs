@@ -88,7 +88,7 @@ internal static class ProjectExportPlanner
     /// <summary>剪辑终点为文件结尾、又不知道视频时长时，合并区间使用的终点时间（只需晚于起点）。</summary>
     private const double UnknownEndSeconds = 1e9;
 
-    /// <summary>导出时不能被覆盖的文件：工程文件与工程中的全部来源（包括未参与本次导出的合并条目）。</summary>
+    /// <summary>导出时不能被覆盖的文件：工程文件与工程中的全部来源（包括未参与本次导出的拼接条目）。</summary>
     public static IReadOnlyList<string> ProtectedPaths(string projectPath, CutterProject project) =>
         [projectPath, .. CutterProjectFile.EnumerateSources(project).Select(source => source.Path)];
 
@@ -530,8 +530,8 @@ internal static class ProjectExportPlanner
     }
 
     /// <summary>
-    /// 按保存的顺序得出导出队列的任务。每项使用保存的来源、切点、节目、导出设置与目标；删除模式下加入队列的项目已是实际输出的片段，
-    /// 直接执行，不再取反。给出 <paramref name="outputDirectory"/> 时全部写到该文件夹，文件名不变。
+    /// 按保存的顺序得出导出队列的任务。每项使用保存的来源、切点、节目、导出设置与目标，合并项的各段写成一个文件；
+    /// 删除模式下加入队列的项目保存的是实际输出的各段，直接执行，不再取反。给出 <paramref name="outputDirectory"/> 时全部写到该文件夹，文件名不变。
     /// TS 输出处理用于写出 TS 或 M2TS 的项目（去除纯填充包只用于 188 字节包的 TS）；没有任何项目适用某个处理时报错。
     /// </summary>
     public static async Task<IReadOnlyList<ClipExportTask>> PlanQueueAsync(CutterProject project, string? outputDirectory,
@@ -565,9 +565,10 @@ internal static class ProjectExportPlanner
             {
                 var settings = saved.Snapshot();
                 settings.AudioDelayMs = delayMs;
-                var request = await ClipCutPlanning.PrepareFrameAccurateAsync(new FrameAccurateExportRequest(output,
-                    [new FrameAccurateExportSegment(source, item.StartPts, item.EndPts, settings,
-                        StartSignature: item.StartSignature, EndSignature: item.EndSignature)]),
+                var request = await ClipCutPlanning.PrepareFrameAccurateAsync(item.Merge is { } merge
+                        ? QueueMergeRequests.FrameAccurate(merge, source, output, settings)
+                        : new FrameAccurateExportRequest(output, [new FrameAccurateExportSegment(source, item.StartPts, item.EndPts, settings,
+                            StartSignature: item.StartSignature, EndSignature: item.EndSignature)]),
                     options.TimestampsNormalized is { } normalized ? () => normalized(output) : null, token);
                 tasks.Add(ClipExportTask.FrameAccurate(label, request, item.AudioRebuild, excluded, processing,
                     item.TsExportContainer, item.AudioLanguages));
@@ -576,9 +577,11 @@ internal static class ProjectExportPlanner
             {
                 var settings = remux.Snapshot();
                 settings.AudioDelayMs = delayMs;
-                tasks.Add(ClipExportTask.Remux(label, new RemuxExportRequest(output, [new RemuxExportSegment(source, item.StartTime,
-                    item.EndPosition < 0 ? null : item.EndTime, settings, StartSignature: item.StartSignature,
-                    EndSignature: item.EndSignature)]), processing));
+                tasks.Add(ClipExportTask.Remux(label, item.Merge is { } merge
+                    ? QueueMergeRequests.Remux(merge, source, output, settings)
+                    : new RemuxExportRequest(output, [new RemuxExportSegment(source, item.StartTime,
+                        item.EndPosition < 0 ? null : item.EndTime, settings, StartSignature: item.StartSignature,
+                        EndSignature: item.EndSignature)]), processing));
             }
             else
             {
@@ -586,9 +589,12 @@ internal static class ProjectExportPlanner
                 var itemProcessing = processing.HasFlag(TsOutputProcessing.RemoveStuffingPackets) &&
                                      TsPacketLayout.Detect(source, token).Extension == "m2ts"
                     ? processing & ~TsOutputProcessing.RemoveStuffingPackets : processing;
-                tasks.Add(ClipExportTask.TsSingle(label, source, output, item.StartPosition, item.EndPosition, item.ProgramId,
-                    delayMs, item.AudioDelayProgramId, item.AudioRebuild, excluded, itemProcessing, item.TsExportContainer,
-                    item.AudioLanguages));
+                tasks.Add(item.Merge is { } merge
+                    ? ClipExportTask.TsMerge(label, QueueMergeRequests.Transport(merge, source, output, item.ProgramId, delayMs,
+                        item.AudioDelayProgramId), item.AudioRebuild, excluded, itemProcessing, item.AudioLanguages, item.TsExportContainer)
+                    : ClipExportTask.TsSingle(label, source, output, item.StartPosition, item.EndPosition, item.ProgramId,
+                        delayMs, item.AudioDelayProgramId, item.AudioRebuild, excluded, itemProcessing, item.TsExportContainer,
+                        item.AudioLanguages));
             }
         }
         foreach (var flag in new[]

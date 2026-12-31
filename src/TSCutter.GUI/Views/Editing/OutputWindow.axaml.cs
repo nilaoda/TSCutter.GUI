@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Classic.Avalonia.Theme;
 using TSCutter.FFmpeg.Editing.Export;
 using TSCutter.GUI.ViewModels.Editing;
+using TSCutter.GUI.Web;
 
 namespace TSCutter.GUI.Views.Editing;
 
@@ -38,6 +39,16 @@ public partial class OutputWindow : ClassicWindow
     {
         if (e.PropertyName == nameof(OutputWindowViewModel.ShowsFrameAccuratePlan) && viewModel?.ShowsFrameAccuratePlan == true)
             SizeToContent = SizeToContent.Height;
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.CloseReason == WindowCloseReason.WindowClosing)
+            viewModel?.OnClosing(e);
+        // 退出程序时由主窗口询问是否停止队列的导出，同意之前不取消。网页端由宿主直接结束，不询问。
+        else if (Owner is ExportQueueWindow && e.CloseReason == WindowCloseReason.ApplicationShutdown && WebUiSession.Current is null)
+            e.Cancel = true;
     }
 
     protected override void OnClosed(EventArgs e)

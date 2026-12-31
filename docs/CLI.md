@@ -452,7 +452,7 @@ Two options write several files into the folder given with `--output-dir`, for p
 
 The format follows the project: for a TS or M2TS source, the format chosen in the desktop export settings, or the same as the source if it was not changed, so a `.tp` or `.trp` source gives files with that extension; the saved container of a remux project; any other project keeps the format of its source, such as `.mov` for a MOV source, or uses MP4 or MKV when only those can hold its tracks. Audio and subtitle languages chosen in the desktop export settings are written too, as they are for queued items. Names that collide within one run get `_2`, `_3` and so on. As with `--queue`, every target is checked before anything is written, an existing file needs `--overwrite`, and if one file fails the files already written are kept. The summary lists each file, and the JSON report also gives the clips in it.
 
-`--queue` runs the export queue in its saved order; items are not sorted or merged with each other. A project that contains only a queue is valid. Each item uses its saved snapshot (source, cut points, program, settings and target), so a Remove-mode project's queue is not inverted a second time. By default each item goes to its saved path. `--output-dir` writes every item into that folder, keeping its file name.
+`--queue` runs the export queue in its saved order and writes one file per item; items are not sorted or merged with each other. An item is a single clip or several segments of one source merged together, and the file is the same as the desktop app writes; an item added in remove mode holds the segments left after the removed ranges. A project that contains only a queue is valid. Each item uses its saved snapshot (source, cut points, program, settings and target), so a Remove-mode project's queue is not inverted a second time. By default each item goes to its saved path. `--output-dir` writes every item into that folder, keeping its file name.
 
 Before anything is written, the queue checks:
 - every source and its fingerprint;
@@ -942,6 +942,7 @@ With `-o`, the report also includes the fields from the `cut` write summary, giv
 | `timeline_clips[].selected`, `.needs_review` | `bool`, `bool` | Checked for export in the project, and boundaries not yet checked in the desktop app |
 | `queue` | `obj[]` | Saved queue on inspection |
 | `queue[].queue_item`, `.output`, `.source`, `.source_available`, `.frame_accurate` | `int`, `str`, `str`, `bool`, `bool` | One-based index, output, source, source availability and frame-accurate flag |
+| `queue[].ranges[].start`, `.end` | `num`, `num?` | Start and end of each segment in the item, in seconds; a single clip has one, and a null end means the end of the file |
 | `items` | `obj[]` | Results of `--queue`, `--separate` or `--by-name`, including results when a file failed |
 | `items[].index`, `.state`, `.output` | `int`, `str`, `str` | One-based index, done/failed/skipped state and absolute target path |
 | `items[].output_processing` | `str[]` | TS output processing applied to the item, named as in `cut` |

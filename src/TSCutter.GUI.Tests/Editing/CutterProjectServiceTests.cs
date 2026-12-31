@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
@@ -188,6 +189,74 @@ public sealed class CutterProjectServiceTests
         Assert.All(project.Queue, item => Assert.Same(project.Source, item.Source));
         Assert.InRange(project.Source!.AnchorOffsets.Count, 2, 32);
         CutterProjectService.Validate(project);
+    }
+
+    /// <summary>队列中的合并项保存各段的边界，须使用版本 10；没有合并项的工程不写出这一项，版本也不变。</summary>
+    [Fact]
+    public async Task MergedQueueItemsKeepEveryRangeAndFollowAMovedSource()
+    {
+        using var files = new ProjectTestFiles();
+        var project = CreateProject(files.CreateSource());
+        Assert.DoesNotContain("\"Merge\"", CutterProjectService.Serialize(project));
+
+        var json = WithMerge(project, 10, "[1, 188, 1880], [3, 3760, null]");
+        var restored = CutterProjectService.Deserialize(json);
+        Assert.Equal(10, restored.Version);
+        CutterProjectService.PopulateSources(restored);
+        // 来源的采样位置覆盖每一段的边界，不只是整体的起止。
+        Assert.Superset(new HashSet<long> { 188, 1880, 3760 }, restored.Queue[0].Source.AnchorOffsets.ToHashSet());
+        var saved = CutterProjectService.Serialize(restored);
+        var ranges = JsonNode.Parse(saved)!["Queue"]![0]!["Merge"]!["Ranges"]!.AsArray();
+        Assert.Equal([188L, 3760L], ranges.Select(range => (long)range!["Start"]!["Position"]!));
+        Assert.Equal(1880, (long)ranges[0]!["End"]!["Position"]!);
+        Assert.Null(ranges[1]!["End"]);
+
+        var projectPath = Path.Combine(files.DirectoryPath, "session.tscut");
+        await File.WriteAllTextAsync(projectPath, saved);
+        var moved = Path.Combine(files.DirectoryPath, "renamed.ts");
+        var original = restored.Queue[0].Source.Path;
+        File.Move(original, moved);
+        var relocated = await CutterProjectService.LoadAsync(projectPath,
+            sourceLocations: new Dictionary<string, string> { [original] = moved });
+        Assert.Equal(moved, relocated.Queue[0].Source.Path);
+        Assert.Contains("3760", CutterProjectService.Serialize(relocated));
+    }
+
+    [Theory]
+    [InlineData(9, "[1, 188, 1880]")]
+    [InlineData(11, "[1, 188, 1880]")]
+    [InlineData(10, "")]
+    // 起点在终点之后、负的位置与超出文件的位置。
+    [InlineData(10, "[1, 1880, 188]")]
+    [InlineData(10, "[1, -1, 1880]")]
+    [InlineData(10, "[1, 188, 1880], [2, 188, 999999]")]
+    public void InvalidMergedQueueItemsAreRejected(int version, string ranges)
+    {
+        using var files = new ProjectTestFiles();
+        var project = CreateProject(files.CreateSource());
+        CutterProjectService.Deserialize(WithMerge(project, 10, "[1, 188, 1880]"));
+        Assert.Throws<InvalidDataException>(() => CutterProjectService.Deserialize(WithMerge(project, version, ranges)));
+    }
+
+    // 每段写成 [起点秒数, 起点位置, 终点位置]，终点位置为 null 表示到文件结尾。
+    private static string WithMerge(CutterProject project, int version, string ranges)
+    {
+        var json = JsonNode.Parse(CutterProjectService.Serialize(project))!;
+        json["Version"] = version;
+        var item = json["Queue"]![0]!;
+        item["Merge"] = new JsonObject
+        {
+            ["Ranges"] = new JsonArray(JsonNode.Parse($"[{ranges}]")!.AsArray().Select(range => (JsonNode)new JsonObject
+            {
+                ["Start"] = Boundary((double)range![0]!, (long)range[1]!),
+                ["End"] = range[2] is { } end ? Boundary((double)range[0]! + 1, (long)end) : null
+            }).ToArray()),
+            ["VideoPid"] = 256, ["AudioPids"] = new JsonArray(257)
+        };
+        return json.ToJsonString();
+
+        static JsonObject Boundary(double time, long position) =>
+            new() { ["Time"] = time, ["Pts"] = (long)(time * 90000), ["Position"] = position, ["Signature"] = null };
     }
 
     [Fact]
