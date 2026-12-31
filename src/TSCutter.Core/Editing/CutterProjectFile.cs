@@ -389,6 +389,9 @@ public static class CutterProjectFile
         if (item.ExcludedStreamPids is { } pids && (pids.Count > MaximumItems ||
             pids.Any(pid => pid is <= 0 or >= 0x1FFF || pid == item.VideoPid) || new HashSet<int>(pids).Count != pids.Count))
             return false;
+        if (item.TrackPairs is { } pairs && (pairs.Count > MaximumItems || pairs.Any(pair => pair.Output < 0 || pair.Source < 0) ||
+            pairs.DistinctBy(pair => pair.Output).Count() != pairs.Count || pairs.DistinctBy(pair => pair.Source).Count() != pairs.Count))
+            return false;
         return true;
     }
 

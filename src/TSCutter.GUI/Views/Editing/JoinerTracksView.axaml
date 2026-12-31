@@ -1,0 +1,54 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TSCutter.GUI.ViewModels.Editing"
+        x:Class="TSCutter.GUI.Views.Editing.JoinerTracksView"
+        x:DataType="vm:JoinerTracksViewModel"
+        Width="520" SizeToContent="Height" CanResize="False"
+        CanMinimize="False" CanMaximize="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Title="{DynamicResource String.Joiner.Tracks.Title}">
+    <Grid Margin="12" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="4">
+            <TextBlock Text="{DynamicResource String.Joiner.Tracks.FirstSource}" />
+            <TextBlock Grid.Column="1" Text="{Binding FirstSource}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FirstSource}" />
+            <TextBlock Grid.Row="1" Text="{DynamicResource String.Joiner.Tracks.Source}" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Source}" FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Source}" />
+        </Grid>
+        <ScrollViewer Grid.Row="1" MaxHeight="300" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasRows}">
+            <ItemsControl Name="RowsList" ItemsSource="{Binding Rows}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:JoinerTrackRow">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="{Binding OutputText}" TextWrapping="Wrap" />
+                            <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="{Binding OutputText}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:JoinerTrackChoice">
+                                        <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+        <StackPanel Grid.Row="2" Spacing="6">
+            <TextBlock Text="{DynamicResource String.Joiner.Tracks.NoOutputs}" TextWrapping="Wrap" IsVisible="{Binding !HasRows}" />
+            <TextBlock Text="{DynamicResource String.Joiner.Tracks.Incomplete}" TextWrapping="Wrap" IsVisible="{Binding !IsComplete}" />
+            <TextBlock Text="{DynamicResource String.Joiner.Tracks.OmitNote}" TextWrapping="Wrap" IsVisible="{Binding OmitsOutput}" />
+            <TextBlock Text="{Binding UnusedText}" TextWrapping="Wrap" Foreground="{DynamicResource AppSecondaryTextBrush}"
+                       IsVisible="{Binding UnusedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        </StackPanel>
+        <Border Grid.Row="3" Classes="dialog-footer">
+            <StackPanel Classes="dialog-actions">
+                <Button Classes="dialog-action" Content="{DynamicResource String.Ok}" Command="{Binding ConfirmCommand}" IsDefault="True" />
+                <Button Classes="dialog-action" Content="{DynamicResource String.Cancel}" Command="{Binding CancelCommand}" IsCancel="True" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

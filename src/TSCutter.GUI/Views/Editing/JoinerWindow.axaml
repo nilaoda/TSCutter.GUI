@@ -14,6 +14,12 @@
                 <WrapPanel Orientation="Horizontal">
                     <Button Content="{DynamicResource String.Joiner.AddFiles}" Command="{Binding AddFilesCommand}" Margin="0,0,6,4" />
                     <Button Content="{DynamicResource String.Joiner.EditRanges}" Command="{Binding EditRangesCommand}" Margin="0,0,6,4" />
+                    <Button Content="{DynamicResource String.Joiner.ChooseTracks}" Command="{Binding ChooseTracksCommand}" Margin="0,0,6,4"
+                            ToolTip.ShowOnDisabled="True">
+                        <ToolTip.Tip>
+                            <TextBlock Text="{DynamicResource String.Joiner.ChooseTracksTip}" TextWrapping="Wrap" MaxWidth="320" />
+                        </ToolTip.Tip>
+                    </Button>
                     <Button Content="{DynamicResource String.Joiner.Duplicate}" Command="{Binding DuplicateSelectedCommand}" Margin="0,0,6,4" />
                     <Button Content="{DynamicResource String.MediaMux.RemoveFile}" Command="{Binding RemoveEntryCommand}" Margin="0,0,16,4" />
                     <Button Content="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" Margin="0,0,6,4" />
@@ -31,6 +37,7 @@
                         <ListBox.ContextMenu>
                             <ContextMenu>
                                 <MenuItem Header="{DynamicResource String.Joiner.EditRanges}" Command="{Binding EditRangesCommand}" />
+                                <MenuItem Header="{DynamicResource String.Joiner.ChooseTracks}" Command="{Binding ChooseTracksCommand}" />
                                 <MenuItem Header="{DynamicResource String.Joiner.Duplicate}" Command="{Binding DuplicateSelectedCommand}" />
                                 <MenuItem Header="{DynamicResource String.MediaMux.MoveUp}" Command="{Binding MoveUpCommand}" />
                                 <MenuItem Header="{DynamicResource String.MediaMux.MoveDown}" Command="{Binding MoveDownCommand}" />
@@ -90,7 +97,11 @@
                         </MultiBinding>
                     </Path.IsVisible>
                 </Path>
-                <TextBlock x:Name="OperationStatus" Text="{Binding StatusText}" TextWrapping="Wrap" Classes.error="{Binding HasError}"
+                <Button x:Name="ChooseUnmatchedTracks" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Center"
+                        Content="{DynamicResource String.Joiner.ChooseTracks}" Command="{Binding ChooseTracksCommand}"
+                        CommandParameter="{Binding UnmatchedEntry}"
+                        IsVisible="{Binding UnmatchedEntry, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <TextBlock x:Name="OperationStatus" Text="{Binding StatusText}" TextWrapping="Wrap" VerticalAlignment="Center" Classes.error="{Binding HasError}"
                            MaxLines="3" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusText}"
                            IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </DockPanel>

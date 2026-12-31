@@ -1618,6 +1618,17 @@
     <x:String x:Key="String.Joiner.AddFiles">添加文件…</x:String>
     <x:String x:Key="String.Joiner.EmptyQueue">添加媒体文件，或通过主窗口的“导出”菜单加入勾选的片段。</x:String>
     <x:String x:Key="String.Joiner.EditRanges">编辑范围…</x:String>
+    <x:String x:Key="String.Joiner.ChooseTracks">选择轨道…</x:String>
+    <x:String x:Key="String.Joiner.ChooseTracksTip">选择这个文件的哪条音轨、字幕轨接在首个文件的各条轨道后面。&#10;成品有哪些轨道由首个文件决定。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Title">选择轨道</x:String>
+    <x:String x:Key="String.Joiner.Tracks.FirstSource">首个文件：</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Source">此文件：</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Output">输出轨道 {0} · {1}</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Incomplete">请为每条输出轨道选择一条轨道。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Omit">不输出这条轨道</x:String>
+    <x:String x:Key="String.Joiner.Tracks.OmitNote">不输出的轨道，队列中所有文件都不会写入。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.NoOutputs">首个文件没有音轨和字幕轨，此文件的音轨和字幕轨也不会写入。</x:String>
+    <x:String x:Key="String.Joiner.Tracks.Unused">没有用到、不会写入的轨道：&#10;{0}</x:String>
     <x:String x:Key="String.Joiner.PreviewSeam">微调接缝…</x:String>
     <x:String x:Key="String.Joiner.SeamMark">标记：{0}</x:String>
     <x:String x:Key="String.Joiner.SeamActual">实际：{0}</x:String>
@@ -1706,7 +1717,7 @@
     <x:String x:Key="String.Joiner.Error.VideoUnavailable">所选视频轨不可用。</x:String>
     <x:String x:Key="String.Joiner.Error.ProgramUnavailable">找不到所选视频所属的可用 TS 节目。</x:String>
     <x:String x:Key="String.Joiner.Error.TrackUnavailable">无法在拼接中保留所选轨道：{0}。</x:String>
-    <x:String x:Key="String.Joiner.Error.TrackCount">所选轨道的数量与首个条目不同。</x:String>
+    <x:String x:Key="String.Joiner.Error.TrackCount">轨道数量与首个文件不同，请选择要拼接的轨道。</x:String>
     <x:String x:Key="String.Joiner.Error.TrackMatch">请为输出轨道 {0} 选择匹配的轨道（语言：{1}）。</x:String>
     <x:String x:Key="String.Joiner.Error.HdrMismatch">HDR 传递函数、位深或元数据配置不兼容。请选择与主体 HDR 规格一致的素材。</x:String>
     <x:String x:Key="String.Joiner.Error.NoSafeConversion">源轨道 #{0}：{1}。在此模式下无法安全转换。</x:String>

@@ -206,7 +206,7 @@ public sealed class CutterProjectServiceTests
         };
         var second = new ProjectJoinerItem
         {
-            Source = new ProjectSource { Path = other }, VideoStreamIndex = 0, StreamIndices = [0, 1],
+            Source = new ProjectSource { Path = other }, VideoStreamIndex = 0, StreamIndices = [0, 1], TrackPairs = [new(258, 1)],
             Ranges = Enumerable.Range(0, 257).Select(i => new KeptRange(
                 new KeptBoundary(i, long.MinValue, -1), new KeptBoundary(i + 0.5, long.MinValue, -1))).ToList()
         };
@@ -240,8 +240,17 @@ public sealed class CutterProjectServiceTests
         Assert.Equal(first.PreviewSelection, joiner.Entries[0].PreviewSelection);
         Assert.Equal(first.ExcludedStreamPids, joiner.Entries[0].ExcludedStreamPids);
         Assert.Equal(second.StreamIndices, joiner.Entries[1].StreamIndices);
+        Assert.Equal(second.TrackPairs, joiner.Entries[1].TrackPairs);
+        Assert.Null(joiner.Entries[0].TrackPairs);
         Assert.Equal(second.Ranges, joiner.Entries[1].Ranges);
         Assert.Equal(last.Ranges, joiner.Entries[2].Ranges);
+
+        // 序号为负，或一条轨道重复使用的对应关系无效。
+        foreach (var pairs in new List<JoinerTrackPair>[] { [new(-1, 1)], [new(1, -1)], [new(1, 2), new(1, 3)], [new(1, 2), new(3, 2)] })
+        {
+            joiner.Entries[1].TrackPairs = pairs;
+            Assert.Throws<InvalidDataException>(() => CutterProjectService.Validate(restored));
+        }
     }
 
     // 旧版程序会忽略换封装设置并按来源格式写出，因此只在版本 8 中有效；取值限于 mp4 与 mkv。

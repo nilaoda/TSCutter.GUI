@@ -227,6 +227,13 @@ The preview plays the source picture. It shows where the cuts are and how the pa
 
 Video Joiner matches the audio and subtitle tracks of each file by language, title and format. When these cannot tell several tracks apart, two TS files whose track PIDs are exactly the same are matched by PID; otherwise a track mismatch is reported.
 
+When tracks cannot be matched, or the files have a different number of tracks, click **Choose tracks…** next to the error message (or select the entry and use the button of the same name in the toolbar or context menu). For each audio and subtitle track of the first file, choose the track of this file that continues it:
+
+- The first file decides which tracks the output has and their languages, so there is nothing to choose for the first file itself.
+- Tracks that are not chosen are not written. If this file lacks a track, choose **Leave out this output track**, and that track is not written for any file in the queue.
+- Several entries of the same file share one choice. The choice can be undone and is saved in the project. When another file becomes the first entry, matching is automatic again.
+- If the chosen audio has another codec or channel layout, the shorter part is re-encoded as before; if it cannot be converted, the reason is shown.
+
 ### Playback performance test
 
 Use **Playback performance test…** in the toolbar's Tools dropdown to test the current file, track, position and preview settings. **Tools → Analyze and Inspect → Playback performance test…** in the menu bar asks for another file.

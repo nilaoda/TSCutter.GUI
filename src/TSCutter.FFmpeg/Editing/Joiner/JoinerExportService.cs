@@ -17,7 +17,11 @@ internal static partial class JoinerExportService
 {
     private const int MaxRangeCount = 256;
 
-    private sealed record SourceTracks(bool Transport, int? ProgramId, MediaStream Video, MediaStream[] Tracks);
+    private sealed record SourceTracks(bool Transport, int? ProgramId, MediaStream Video, MediaStream[] Tracks)
+    {
+        /// <summary>轨道由用户手动配对。</summary>
+        public bool ChosenByUser { get; init; }
+    }
 
     internal readonly record struct LocatedRange(ClipFrame First, ClipFrame? Last, ClipFrame? EndExclusive);
 
@@ -75,12 +79,14 @@ internal static partial class JoinerExportService
                 if (expected.SourcePath != actual.SourcePath || expected.ProgramId != actual.ProgramId ||
                     expected.VideoStreamIndex != actual.VideoStreamIndex || expected.VideoPid != actual.VideoPid ||
                     !expected.Ranges.SequenceEqual(actual.Ranges) || !SameTracks(expected.StreamIndices, actual.StreamIndices) ||
-                    !SameTracks(expected.ExcludedStreamPids, actual.ExcludedStreamPids))
+                    !SameTracks(expected.ExcludedStreamPids, actual.ExcludedStreamPids) ||
+                    expected.TrackPairing?.ReferencePath != actual.TrackPairing?.ReferencePath ||
+                    !SameTracks(expected.TrackPairing?.Pairs, actual.TrackPairing?.Pairs))
                     return false;
             }
             return true;
 
-            static bool SameTracks(IReadOnlyList<int>? left, IReadOnlyList<int>? right) =>
+            static bool SameTracks<T>(IReadOnlyList<T>? left, IReadOnlyList<T>? right) =>
                 left is null ? right is null : right is not null && left.SequenceEqual(right);
         }
     }
@@ -96,7 +102,8 @@ internal static partial class JoinerExportService
         var snapshot = entries.Select(entry => entry with
         {
             Ranges = entry.Ranges.ToArray(), StreamIndices = entry.StreamIndices?.ToArray(),
-            ExcludedStreamPids = entry.ExcludedStreamPids?.ToArray()
+            ExcludedStreamPids = entry.ExcludedStreamPids?.ToArray(),
+            TrackPairing = entry.TrackPairing is { } pairing ? pairing with { Pairs = pairing.Pairs.ToArray() } : null
         }).ToArray();
         var sources = SnapshotSources(snapshot);
         var plan = await PrepareAsync(snapshot, precision, container, token, previewOnly, progress).ConfigureAwait(false);
@@ -337,7 +344,7 @@ internal static partial class JoinerExportService
             var entry = entries[entryIndex];
             using var otherInput = entryIndex == 0 ? null : Open(entry, token);
             var tracks = otherInput is null ? reference : MatchTracks(reference, SelectTracks(otherInput, entry, container),
-                entry, slotLanguages, string.Equals(Path.GetFullPath(first.SourcePath), Path.GetFullPath(entry.SourcePath), StringComparison.Ordinal));
+                entries, entryIndex, slotLanguages);
             // 常规直拷无需额外探测。发现双向修补时，先按全部实际选段选出主体，再按原顺序生成写出计划。
             if (repair is null && (IsPatchPair(reference.Video, tracks.Video) || NeedsAudioRepair(reference, tracks, container)))
             {
@@ -566,66 +573,88 @@ internal static partial class JoinerExportService
         return new(transport, program?.Id, video, [video, .. tracks]);
     }
 
-    private static SourceTracks MatchTracks(SourceTracks reference, SourceTracks source, JoinerEntry entry,
-        string[] slotLanguages, bool sameSource)
+    private static SourceTracks MatchTracks(SourceTracks reference, SourceTracks source, IReadOnlyList<JoinerEntry> entries,
+        int entryIndex, string[] slotLanguages)
     {
+        var entry = entries[entryIndex];
+        if (ApplyPairing(reference, source, entries[0], entry) is { } paired)
+        {
+            for (var slot = 1; slot < slotLanguages.Length; slot++)
+            {
+                if (slotLanguages[slot].Length == 0)
+                    slotLanguages[slot] = TrackRole(paired.Tracks[slot]).Language;
+            }
+            return paired;
+        }
         if (source.Tracks.Length != reference.Tracks.Length)
-            throw WithJoinerError(new InvalidDataException($"{entry.SourcePath}: the selected track counts differ."),
-                JoinerExportError.TrackCount, entry.SourcePath);
+            throw Unmatched(entryIndex, JoinerExportError.TrackCount, entry.SourcePath,
+                $"{entry.SourcePath}: the selected track counts differ.");
         var remaining = source.Tracks.Skip(1).ToList();
+        var sameSource = SameSource(entries[0], entry);
         var samePids = HasSamePids(reference, source);
         var slots = new List<MediaStream> { source.Video };
         foreach (var expected in reference.Tracks.Skip(1))
         {
-            var candidates = remaining.Where(track => track.Codecpar?.CodecType == expected.Codecpar?.CodecType).ToArray();
-            var title = TrackRole(expected).Title;
             // 每条输出轨道以首次明确标注的语言为准，避免因首段未标语言而把不同语言的轨道拼在一起。
             var language = slotLanguages[slots.Count];
-            var sameLanguage = candidates.Where(track => TrackRole(track).Language == language).ToArray();
-            if (sameLanguage.Length > 0)
-                candidates = sameLanguage;
-            else if (language.Length > 0)
-                candidates = candidates.Where(track => TrackRole(track).Language.Length == 0).ToArray();
-
-            // 同源条目可同时核对流索引和 ID 来区分候选轨道；不同来源之间不按流索引猜测轨道对应关系。
-            if (sameSource && candidates.Length > 1)
-            {
-                var original = candidates.Where(track => track.Index == expected.Index && track.Id == expected.Id).ToArray();
-                if (original.Length == 1)
-                    candidates = original;
-            }
-            if (candidates.Length > 1 && title.Length > 0)
-            {
-                var sameTitle = candidates.Where(track => string.Equals(TrackRole(track).Title, title, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (sameTitle.Length > 0)
-                    candidates = sameTitle;
-            }
-            if (candidates.Length > 1)
-            {
-                var compatible = candidates.Where(track => Mismatch(expected, track) is null).ToArray();
-                if (compatible.Length > 0)
-                    candidates = compatible;
-            }
-            // 语言、标题和格式都区分不了时，两个 TS 的轨道 PID 完全一致才按 PID 配对。
-            if (candidates.Length > 1 && samePids)
-            {
-                var samePid = candidates.Where(track => track.Id == expected.Id).ToArray();
-                if (samePid.Length == 1)
-                    candidates = samePid;
-            }
-            if (candidates.Length != 1)
+            if (FindMatch(expected, remaining, language, sameSource, samePids) is not { } match)
             {
                 var expectedLanguage = language.Length == 0 ? "und" : language;
-                throw WithJoinerError(new InvalidDataException($"{entry.SourcePath}: select matching tracks for output slot {slots.Count + 1} ({expectedLanguage})."),
-                    JoinerExportError.TrackMatch, entry.SourcePath, slots.Count + 1, expectedLanguage);
+                throw Unmatched(entryIndex, JoinerExportError.TrackMatch, entry.SourcePath,
+                    $"{entry.SourcePath}: select matching tracks for output slot {slots.Count + 1} ({expectedLanguage}).",
+                    slots.Count + 1, expectedLanguage);
             }
             if (language.Length == 0)
-                slotLanguages[slots.Count] = TrackRole(candidates[0]).Language;
-            slots.Add(candidates[0]);
-            remaining.Remove(candidates[0]);
+                slotLanguages[slots.Count] = TrackRole(match).Language;
+            slots.Add(match);
+            remaining.Remove(match);
         }
         return source with { Tracks = slots.ToArray() };
     }
+
+    /// <summary>在 <paramref name="remaining"/> 中找出唯一能与输出轨道对应的一条；没有或不止一条时返回 null。</summary>
+    private static MediaStream? FindMatch(MediaStream expected, IEnumerable<MediaStream> remaining, string language,
+        bool sameSource, bool samePids)
+    {
+        var candidates = remaining.Where(track => track.Codecpar?.CodecType == expected.Codecpar?.CodecType).ToArray();
+        var title = TrackRole(expected).Title;
+        var sameLanguage = candidates.Where(track => TrackRole(track).Language == language).ToArray();
+        if (sameLanguage.Length > 0)
+            candidates = sameLanguage;
+        else if (language.Length > 0)
+            candidates = candidates.Where(track => TrackRole(track).Language.Length == 0).ToArray();
+
+        // 同源条目可同时核对流索引和 ID 来区分候选轨道；不同来源之间不按流索引猜测轨道对应关系。
+        if (sameSource && candidates.Length > 1)
+        {
+            var original = candidates.Where(track => track.Index == expected.Index && track.Id == expected.Id).ToArray();
+            if (original.Length == 1)
+                candidates = original;
+        }
+        if (candidates.Length > 1 && title.Length > 0)
+        {
+            var sameTitle = candidates.Where(track => string.Equals(TrackRole(track).Title, title, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (sameTitle.Length > 0)
+                candidates = sameTitle;
+        }
+        if (candidates.Length > 1)
+        {
+            var compatible = candidates.Where(track => Mismatch(expected, track) is null).ToArray();
+            if (compatible.Length > 0)
+                candidates = compatible;
+        }
+        // 语言、标题和格式都区分不了时，两个 TS 的轨道 PID 完全一致才按 PID 配对。
+        if (candidates.Length > 1 && samePids)
+        {
+            var samePid = candidates.Where(track => track.Id == expected.Id).ToArray();
+            if (samePid.Length == 1)
+                candidates = samePid;
+        }
+        return candidates.Length == 1 ? candidates[0] : null;
+    }
+
+    private static bool SameSource(JoinerEntry first, JoinerEntry entry) =>
+        string.Equals(Path.GetFullPath(first.SourcePath), Path.GetFullPath(entry.SourcePath), StringComparison.Ordinal);
 
     /// <summary>两个 TS 的音频与字幕轨是否一一对应：每个 PID 在两边都有，且类型相同。视频轨已单独选定，不参与比较。</summary>
     private static bool HasSamePids(SourceTracks reference, SourceTracks source)
