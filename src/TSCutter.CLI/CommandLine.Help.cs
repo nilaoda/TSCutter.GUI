@@ -11,7 +11,7 @@ internal sealed partial class CLICommands
 {
     private enum OptionGroup
     {
-        Input, Output, Range, Frames, Image, Tracks, Metadata, AudioDelay, DolbyE, StereoMerge, Processing, Analysis, General
+        Input, Output, Range, Frames, Image, Video, Audio, Tracks, Metadata, AudioDelay, DolbyE, StereoMerge, Processing, Analysis, General
     }
 
     private readonly HashSet<Command> _sectionedHelp = [];
@@ -30,6 +30,8 @@ internal sealed partial class CLICommands
         OptionGroup.Range => _text.String_Help_OptionsRange,
         OptionGroup.Frames => _text.String_Help_OptionsFrames,
         OptionGroup.Image => _text.String_Help_OptionsImage,
+        OptionGroup.Video => _text.String_Help_OptionsVideo,
+        OptionGroup.Audio => _text.String_Help_OptionsAudio,
         OptionGroup.Tracks => _text.String_Help_OptionsTracks,
         OptionGroup.Metadata => _text.String_Help_OptionsMetadata,
         OptionGroup.AudioDelay => _text.String_Help_OptionsAudioDelay,

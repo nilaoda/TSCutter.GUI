@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
+using TSCutter.FFmpeg.Transcoding;
 using TSCutter.GUI.Models.Media;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.ViewModels.Media;

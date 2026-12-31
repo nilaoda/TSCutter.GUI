@@ -3,7 +3,7 @@ using System.Linq;
 using TSCutter.FFmpeg.Editing;
 using TSCutter.FFmpeg.Muxing;
 
-namespace TSCutter.GUI.Models.Media;
+namespace TSCutter.FFmpeg.Transcoding;
 
 /// <summary>
 /// 从主窗口加入转码台的内容：来源中的一段，或首尾相接的几段。加入时记下起止、轨道选择与音频延迟，

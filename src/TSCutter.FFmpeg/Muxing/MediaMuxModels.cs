@@ -88,6 +88,8 @@ public sealed record MediaMuxResult(bool Av3aConfigurationRecovered, bool Tracks
     public string? HardwareEncoderFailure { get; init; }
     /// <summary>重新编码的视频在输出中的时长（秒）；没有时为 0。</summary>
     public double EncodedSeconds { get; init; }
+    /// <summary>重新编码视频实际使用的编码器；没有重新编码视频时为 null。</summary>
+    public TranscodeVideoEncoder? VideoEncoder { get; init; }
 }
 
 public enum MediaMuxError

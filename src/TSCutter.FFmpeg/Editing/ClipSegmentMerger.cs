@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using TSCutter.Core.Editing;
 
 namespace TSCutter.FFmpeg.Editing;
 
@@ -10,6 +11,20 @@ namespace TSCutter.FFmpeg.Editing;
 /// </summary>
 internal static class ClipSegmentMerger
 {
+    /// <param name="ranges">终点画面都输出，或都不输出。</param>
+    public static List<KeptRange> Merge(IEnumerable<KeptRange> ranges)
+    {
+        var merged = new List<KeptRange>();
+        foreach (var range in ranges.OrderBy(range => range.Start.Pts))
+        {
+            if (merged.Count == 0 || merged[^1].End is { } previousEnd && range.Start.Pts > previousEnd.Pts)
+                merged.Add(range);
+            else if (merged[^1].End is { } end && (range.End is not { } last || last.Pts > end.Pts))
+                merged[^1] = merged[^1] with { End = range.End };
+        }
+        return merged;
+    }
+
     public static List<FrameAccurateExportSegment> Merge(IEnumerable<FrameAccurateExportSegment> segments)
     {
         var merged = new List<FrameAccurateExportSegment>();

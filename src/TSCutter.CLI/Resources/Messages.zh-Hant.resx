@@ -848,4 +848,71 @@
   <data name="String.Snapshot.TimeBeyondEnd" xml:space="preserve"><value>時間 {0} 晚於視訊結尾（{1}）。</value></data>
   <data name="String.Snapshot.Capturing" xml:space="preserve"><value>正在截取畫面</value></data>
   <data name="String.Snapshot.Failed" xml:space="preserve"><value>無法截取 {0} 的畫面：{1}</value></data>
+  <data name="String.Transcode.Summary" xml:space="preserve"><value>把視訊或其中的片段轉碼為 H.264、HEVC 或 AV1。</value></data>
+  <data name="String.Transcode.Description" xml:space="preserve"><value>使用與桌面端轉碼台相同的引擎，把視訊轉碼為 H.264、HEVC 或 AV1。封裝格式由輸出的副檔名決定：.mp4、.mkv 或 .ts（.ts 不能存放 AV1）。
+提供 --range 或 --points 時只轉碼這些片段，並拼接為一個檔案，起止精確到畫面。
+不提供 --audio 時複製音軌，輸出格式放不下的轉為 AAC。HDR 視訊仍輸出為 HDR，固定為 10 位元。
+不提供 -o 時列出軌道；--track 使用其中的 FFmpeg 串流索引。
+範例：
+  tscutter transcode recording.ts -o movie.mkv
+  tscutter transcode recording.ts -o movie.mp4 --codec h264 --bitrate 6000 --two-pass
+  tscutter transcode recording.ts -o clip.mkv --range 60:300 --height 1080 --audio aac,stereo,192</value></data>
+  <data name="String.Transcode.Input" xml:space="preserve"><value>要轉碼的媒體檔案。</value></data>
+  <data name="String.Transcode.OutputOption" xml:space="preserve"><value>輸出檔案（.mp4、.mkv 或 .ts）。</value></data>
+  <data name="String.Transcode.RangeOption" xml:space="preserve"><value>只轉碼這個區間，寫成 起點:終點（秒），保留或刪除時終點畫面都保留；起點: 表示到結尾；可重複指定多個區間；按素材中的位置拼接，重疊或相接的區間只算一次。</value></data>
+  <data name="String.Transcode.PointsOption" xml:space="preserve"><value>只轉碼桌面端為該視訊儲存的剪輯點檔案（.tscutpoints）中的片段。</value></data>
+  <data name="String.Transcode.CodecOption" xml:space="preserve"><value>視訊編碼，預設 hevc。</value></data>
+  <data name="String.Transcode.EncoderOption" xml:space="preserve"><value>使用的編碼器。預設 auto：本機有可用的顯示卡或 Apple 晶片編碼器時使用它，否則用軟體編碼。amd 以及 intel 的 av1 是實驗性的，只在這裡指定時使用。</value></data>
+  <data name="String.Transcode.QualityOption" xml:space="preserve"><value>畫質等級，預設 balanced；也可以寫數字 N，直接指定編碼器的畫質數值（CRF）。數值越小畫質越高，apple 相反；各編碼器的數值不能直接比較。不能與 --bitrate 同時使用。</value></data>
+  <data name="String.Transcode.BitrateOption" xml:space="preserve"><value>按平均視訊位元率編碼，代替畫質等級。</value></data>
+  <data name="String.Transcode.MaxBitrateOption" xml:space="preserve"><value>視訊位元率的上限，可與畫質等級或 --bitrate 一起使用。</value></data>
+  <data name="String.Transcode.TwoPassOption" xml:space="preserve"><value>先分析一遍再按 --bitrate 編碼。耗時更長，位元率分配更合理。</value></data>
+  <data name="String.Transcode.SpeedOption" xml:space="preserve"><value>編碼速度，預設 balanced；越慢壓縮越好。</value></data>
+  <data name="String.Transcode.BitDepthOption" xml:space="preserve"><value>輸出 8 位元或 10 位元。預設與來源相同，H.264 為 8 位元；HDR 固定為 10 位元。</value></data>
+  <data name="String.Transcode.TuneOption" xml:space="preserve"><value>軟體編碼按內容最佳化：電影、動畫或保留顆粒。</value></data>
+  <data name="String.Transcode.HeightOption" xml:space="preserve"><value>最大高度。較小的視訊不放大，寬高比不變。</value></data>
+  <data name="String.Transcode.FrameRateOption" xml:space="preserve"><value>輸出影格率，預設與來源相同。</value></data>
+  <data name="String.Transcode.KeyFrameIntervalOption" xml:space="preserve"><value>關鍵影格間隔（秒）。</value></data>
+  <data name="String.Transcode.KeepInterlacedOption" xml:space="preserve"><value>保留隔行畫面。預設轉為逐行，影格率加倍。</value></data>
+  <data name="String.Transcode.AudioOption" xml:space="preserve"><value>音軌的處理方式：copy（預設，直接複製），或 編碼[,配置][,位元率]。編碼為 aac、ac3、eac3 或 flac，配置為 original、stereo 或 mono，位元率單位 kbps。</value></data>
+  <data name="String.Transcode.InvalidAudio" xml:space="preserve"><value>--audio 的值「{0}」無效。請寫 copy，或 編碼[,配置][,位元率]，編碼為 aac、ac3、eac3 或 flac，例如 aac,stereo,192。flac 不能指定位元率。</value></data>
+  <data name="String.Transcode.AudioDelayOption" xml:space="preserve"><value>音訊延遲毫秒數（-5000 到 5000，正數表示聲音推後）。</value></data>
+  <data name="String.Transcode.TrackOption" xml:space="preserve"><value>要輸出的軌道，寫 FFmpeg 串流索引；可重複指定，須包含要轉碼的視訊。預設輸出第一條視訊軌和同一節目的其他軌道。</value></data>
+  <data name="String.Transcode.InvalidTrack" xml:space="preserve"><value>--track 的值「{0}」無效，請寫軌道的 FFmpeg 串流索引。</value></data>
+  <data name="String.Transcode.TrackLanguageOption" xml:space="preserve"><value>一條輸出軌道的語言，寫成 串流索引=代碼（例如 1=chi）；代碼留空表示不寫語言；可重複指定。</value></data>
+  <data name="String.Transcode.InvalidBitrate" xml:space="preserve"><value>{0} 的值「{1}」無效，須為 {2} 到 {3} 之間的整數 kbps。</value></data>
+  <data name="String.Transcode.QualityOrBitrate" xml:space="preserve"><value>--quality 和 --bitrate 只能使用其中一個。</value></data>
+  <data name="String.Transcode.TwoPassNeedsBitrate" xml:space="preserve"><value>--two-pass 需要同時指定 --bitrate。</value></data>
+  <data name="String.Transcode.InvalidQuality" xml:space="preserve"><value>畫質數值 {0} 超出範圍，所選編碼和編碼器可用 {1} 到 {2}。</value></data>
+  <data name="String.Transcode.MaxBitrateTooLow" xml:space="preserve"><value>按目前設定，--max-bitrate 不能低於 {0} kbps。</value></data>
+  <data name="String.Transcode.UnsupportedOption" xml:space="preserve"><value>{0} 的這個設定不能與 --codec {1}、--encoder {2} 一起使用。</value></data>
+  <data name="String.Transcode.Av1InTs" xml:space="preserve"><value>TS 不能存放 AV1，請輸出 .mkv 或 .mp4，或換用其他 --codec。</value></data>
+  <data name="String.Transcode.FirstPass" xml:space="preserve"><value>正在分析（第 1 遍，共 2 遍）</value></data>
+  <data name="String.Transcode.Progress" xml:space="preserve"><value>正在轉碼</value></data>
+  <data name="String.Transcode.SoftwareFallback" xml:space="preserve"><value>顯示卡編碼中途失敗，已改用軟體編碼：{0}</value></data>
+  <data name="String.Transcode.TracksNeedVideo" xml:space="preserve"><value>--track 須包含要轉碼的視訊，即軌道 {0}。</value></data>
+  <data name="String.Transcode.UnavailableTrack" xml:space="preserve"><value>軌道 {0} 不存在或不能使用。不提供 -o 執行 transcode 可列出軌道。</value></data>
+  <data name="String.Transcode.OneVideoWithRanges" xml:space="preserve"><value>使用 --range 或 --points 時只能轉碼一條視訊軌。</value></data>
+  <data name="String.Transcode.LanguageUnselected" xml:space="preserve"><value>--track-language 指定了軌道 {0}，但它不在輸出的軌道中。</value></data>
+  <data name="String.Transcode.AudioFallback" xml:space="preserve"><value>{0} 不能按要求存放這些音軌，已改為轉換成 AAC：{1}</value></data>
+  <data name="String.Transcode.SubtitlesConverted" xml:space="preserve"><value>{0} 不能直接存放這些字幕，將轉換格式：{1}</value></data>
+  <data name="String.Transcode.Experimental" xml:space="preserve"><value>--encoder {0} 編碼 {1} 是實驗性功能，畫質和相容性還沒有核對過，建議先用一小段試試。</value></data>
+  <data name="String.Transcode.DropsDolbyVision" xml:space="preserve"><value>不保留杜比視界，只輸出基礎畫面。要保留請用 --codec hevc。</value></data>
+  <data name="String.Transcode.CannotKeepDolbyVision" xml:space="preserve"><value>這種杜比視界不能保留，只輸出基礎畫面。</value></data>
+  <data name="String.Transcode.DropsDynamicHdr" xml:space="preserve"><value>AV1 不保留 HDR10+ 和 HDR Vivid 的動態資訊，以一般 HDR 顯示。</value></data>
+  <data name="String.Transcode.HdrWithH264" xml:space="preserve"><value>HDR 視訊不能輸出為 H.264，請用 --codec hevc 或 av1。</value></data>
+  <data name="String.Transcode.DolbyVisionNeedsHevc" xml:space="preserve"><value>這種杜比視界只能輸出為 HEVC，否則顏色會錯。請用 --codec hevc。</value></data>
+  <data name="String.Transcode.EncoderUnavailable" xml:space="preserve"><value>本機的 {0} 編碼器不能把這個視訊編碼為 {1}，請用 --encoder auto 或 software。</value></data>
+  <data name="String.Transcode.InterlacedNeedsSoftware" xml:space="preserve"><value>用 --keep-interlaced 輸出 H.264 時，須用 --encoder software 或 auto。</value></data>
+  <data name="String.Transcode.DecoderUnavailable" xml:space="preserve"><value>不能解碼這個檔案中的軌道</value></data>
+  <data name="String.Transcode.EncoderRejected" xml:space="preserve"><value>編碼器無法使用，或不接受目前設定</value></data>
+  <data name="String.Transcode.NoPicture" xml:space="preserve"><value>沒有找到可以解碼的畫面</value></data>
+  <data name="String.Transcode.RangeNotFound" xml:space="preserve"><value>來源中沒有找到區間的起點</value></data>
+  <data name="String.Transcode.HardwareEncoderFailed" xml:space="preserve"><value>顯示卡編碼失敗，可以改用 --encoder software</value></data>
+  <data name="String.Transcode.EncodeFailed" xml:space="preserve"><value>編碼過程中發生錯誤</value></data>
+  <data name="String.Transcode.InvalidMedia" xml:space="preserve"><value>無法轉碼檔案（{0}）：{1}</value></data>
+  <data name="String.Transcode.VideoCodec" xml:space="preserve"><value>視訊編碼</value></data>
+  <data name="String.Transcode.Encoder" xml:space="preserve"><value>編碼器</value></data>
+  <data name="String.Help.OptionsVideo" xml:space="preserve"><value>視訊：</value></data>
+  <data name="String.Help.OptionsAudio" xml:space="preserve"><value>音訊：</value></data>
 </root>

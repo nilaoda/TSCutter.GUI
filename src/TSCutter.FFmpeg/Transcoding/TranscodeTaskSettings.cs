@@ -1,11 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using TSCutter.FFmpeg.Transcoding;
 
-namespace TSCutter.GUI.Models.Media;
+namespace TSCutter.FFmpeg.Transcoding;
 
-/// <summary>转码台中一个任务的设置；预设和上次使用的设置也按它保存。</summary>
+/// <summary>一次转码的设置，转码台与命令行共用；转码台的预设和上次使用的设置也按它保存。</summary>
 public sealed record TranscodeTaskSettings
 {
     public const int LowestBitrateKbps = 100;
@@ -120,28 +119,4 @@ public sealed record TranscodeTaskSettings
             AudioLayout = Enum.IsDefined(AudioLayout) ? AudioLayout : fallback.AudioLayout
         }).WithoutUnsupportedOptions();
     }
-}
-
-/// <summary>用户保存的预设。</summary>
-public sealed record TranscodePreset(string Name, TranscodeTaskSettings Settings);
-
-/// <summary>转码台记住的内容：上次使用的设置、自己存的预设和输出文件夹。</summary>
-public sealed record TranscodePreferences
-{
-    public const int MaximumPresets = 50;
-    public const int MaximumPresetNameLength = 60;
-
-    public TranscodeTaskSettings LastSettings { get; init; } = new();
-    public IReadOnlyList<TranscodePreset> Presets { get; init; } = [];
-    /// <summary>输出文件夹；为空时与来源文件相同。</summary>
-    public string? OutputFolder { get; init; }
-
-    public TranscodePreferences Normalize() => this with
-    {
-        LastSettings = (LastSettings ?? new()).Normalize(),
-        Presets = (Presets ?? []).Where(preset => preset?.Settings is not null && !string.IsNullOrWhiteSpace(preset.Name))
-            .DistinctBy(preset => preset.Name).Take(MaximumPresets)
-            .Select(preset => preset with { Settings = preset.Settings.Normalize() }).ToArray(),
-        OutputFolder = string.IsNullOrWhiteSpace(OutputFolder) ? null : OutputFolder
-    };
 }

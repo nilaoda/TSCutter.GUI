@@ -1,3 +1,4 @@
+using TSCutter.Core.Media;
 using Xunit;
 
 namespace TSCutter.CLI.Tests;
@@ -22,6 +23,8 @@ public sealed class CommandSyntaxTests : IDisposable
     [InlineData("edit", "--codec", "256=ac3")]
     [InlineData("edit", "--fix-codecs")]
     [InlineData("cut", "--range", "10:20")]
+    [InlineData("transcode", "--range", "10:20")]
+    [InlineData("transcode", "--codec", "hevc")]
     public async Task OutputIsOnlyTheOptionAndJobOptionsNeedIt(string command, params string[] options)
     {
         var source = Path.Combine(_directory, "missing.ts");
@@ -50,6 +53,7 @@ public sealed class CommandSyntaxTests : IDisposable
     [InlineData("edit")]
     [InlineData("timeline")]
     [InlineData("cut")]
+    [InlineData("transcode")]
     [InlineData("export")]
     public async Task SingleInputCommandsTakeThePositionalInputOnly(string command)
     {
@@ -156,6 +160,46 @@ public sealed class CommandSyntaxTests : IDisposable
             ? Path.Combine(_directory, arg) : arg).ToArray());
         Assert.Contains(message, error);
         Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    [Theory]
+    [InlineData("Use either --quality or --bitrate", "--quality", "higher", "--bitrate", "5000")]
+    [InlineData("--two-pass needs --bitrate", "--two-pass")]
+    [InlineData("Use either --range or --points", "--range", "1:2", "--points", "a.tscutpoints")]
+    [InlineData("--remove only applies to --range", "--remove")]
+    [InlineData("Allowed values: h264, hevc, av1", "--codec", "vp9")]
+    [InlineData("Allowed values: highest, higher, balanced, smaller, smallest, N", "--quality", "best")]
+    [InlineData("take 1 to 51", "--quality", "60")]
+    [InlineData("take 1 to 63", "--quality", "64", "--codec", "av1", "--encoder", "software")]
+    [InlineData("whole kbps from 100 to 200000", "--bitrate", "99")]
+    [InlineData("must be at least 5000 kbps", "--bitrate", "5000", "--max-bitrate", "4000")]
+    [InlineData("must be at least 2000 kbps", "--encoder", "nvidia", "--max-bitrate", "1500")]
+    [InlineData("--codec with this value cannot be used with --codec av1 and --encoder apple", "--codec", "av1", "--encoder", "apple")]
+    [InlineData("--bit-depth with this value cannot be used with --codec h264 and --encoder nvidia", "--codec", "h264", "--encoder", "nvidia", "--bit-depth", "10")]
+    [InlineData("--tune with this value cannot be used with --codec av1", "--codec", "av1", "--tune", "film")]
+    [InlineData("Invalid --audio 'pcm'", "--audio", "pcm")]
+    [InlineData("Invalid --audio 'flac,256'", "--audio", "flac,256")]
+    [InlineData("Invalid --audio 'aac,,,eng'", "--audio", "aac,,,eng")]
+    [InlineData("Invalid --track '0:1'", "--track", "0:1")]
+    [InlineData("Invalid --track-language '1=english'", "--track-language", "1=english")]
+    [InlineData("--track-language gives one track several languages: eng, chi", "--track-language", "1=eng", "--track-language", "1=chi")]
+    public async Task TranscodeOptionsAreCheckedBeforeReadingTheSource(string message, params string[] options)
+    {
+        Assert.Contains(message, await RunAsync(1, ["transcode", "missing.ts", "-o", Path.Combine(_directory, "out.mkv"), .. options]));
+        Assert.Empty(Directory.GetFiles(_directory));
+    }
+
+    [Theory]
+    [InlineData("copy", null, AudioOutputLayout.Original, null)]
+    [InlineData("aac", AudioOutputCodec.Aac, AudioOutputLayout.Original, null)]
+    [InlineData("ac3,stereo,192", AudioOutputCodec.Ac3, AudioOutputLayout.Stereo, 192)]
+    [InlineData("flac,mono", AudioOutputCodec.Flac, AudioOutputLayout.Mono, null)]
+    public void TranscodeAudioIsReadLikeOtherAudioOutputs(string value, AudioOutputCodec? codec, AudioOutputLayout layout, int? bitrate)
+    {
+        Assert.True(CLICommands.TryParseAudio(value, out var spec));
+        Assert.Equal(codec, spec?.Codec);
+        Assert.Equal(layout, spec?.Layout ?? AudioOutputLayout.Original);
+        Assert.Equal(bitrate, spec?.BitrateKbps);
     }
 
     [Fact]

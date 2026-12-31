@@ -554,15 +554,59 @@ internal static partial class Commands
         }
     }
 
-    private static async Task<CutPlan> PlanRangesAsync(CLIText text, string label, string inputPath, string outputPath,
-        string container, string? sourceTs, IReadOnlyList<ManualRange> ranges, bool remove, bool frameAccurate,
-        MediaClipIndex index, int? programId, CutOutputOptions options, Core.TransportStream.Analysis.TsCheckResult? catalog,
-        CancellationToken token)
+    private static void CheckRangeStarts(CLIText text, IReadOnlyList<ManualRange> ranges, MediaClipIndex index)
     {
         foreach (var range in ranges)
             if (range.Start >= index.Duration + ClipRangePlanner.BoundaryTolerance)
                 throw new ClipPlanException(text.String_Cut_RangeBeyondEnd(TsTime(range.Start), TsTime(index.Duration)),
                     ExitCodes.InvalidInput);
+    }
+
+    /// <summary>
+    /// 手输区间对应的保留段，起止精确到画面，重叠或相接的合为一段；<paramref name="remove"/> 时区间是要删除的范围。
+    /// 各段的终点都是第一个不输出的画面。
+    /// </summary>
+    private static List<KeptRange> PreciseRanges(CLIText text, MediaClipIndex index, IReadOnlyList<ManualRange> ranges, bool remove)
+    {
+        var kept = new List<KeptRange>();
+        foreach (var interval in remove ? KeptIntervals(MergeRemoved(ranges)) : ranges)
+        {
+            var start = interval.Start <= 0 ? index.FrameAtOrAfter(index.OriginPts)
+                : index.FrameAtOrAfter(FirstPtsFrom(index, interval.Start));
+            // 保留模式与桌面端的出点相同，终点时刻显示的画面保留，片段止于其后一帧；
+            // 删除模式取反得到的保留段止于删除起点，该画面属于删除范围。
+            ClipFrame? end = null;
+            var empty = false;
+            if (interval.End is { } endTime)
+            {
+                if (remove)
+                    end = index.FrameAtOrAfter(FirstPtsFrom(index, endTime));
+                else if (index.FrameAtOrBefore(ShownByPts(index, endTime)) is { } lastKept && start is { } opening && lastKept.Pts >= opening.Pts)
+                    end = index.FrameAtOrAfter(lastKept.Pts + 1);
+                else
+                    empty = true;
+            }
+            if (start is not { } first || empty || end is { } last && last.Pts <= first.Pts)
+            {
+                if (remove)
+                    continue;
+                throw new ClipPlanException(text.String_Cut_EmptyRange(TsTime(interval.Start), ClipTime(text, interval.End)),
+                    ExitCodes.InvalidInput);
+            }
+            kept.Add(new KeptRange(Boundary(first), end is { } stop ? Boundary(stop) : null));
+        }
+        return kept.Count > 0 ? ClipSegmentMerger.Merge(kept)
+            : throw new ClipPlanException(text.String_Cut_NothingLeft, ExitCodes.InvalidInput);
+
+        KeptBoundary Boundary(ClipFrame frame) => new(index.Seconds(frame.Pts), frame.Pts, frame.Position);
+    }
+
+    private static async Task<CutPlan> PlanRangesAsync(CLIText text, string label, string inputPath, string outputPath,
+        string container, string? sourceTs, IReadOnlyList<ManualRange> ranges, bool remove, bool frameAccurate,
+        MediaClipIndex index, int? programId, CutOutputOptions options, Core.TransportStream.Analysis.TsCheckResult? catalog,
+        CancellationToken token)
+    {
+        CheckRangeStarts(text, ranges, index);
         var requested = ranges.Select(range => new ClipSpan(range.Start, range.End)).ToArray();
         var removedUnion = remove ? MergeRemoved(ranges) : [];
         var kept = new List<ClipSpan>();
@@ -574,41 +618,11 @@ internal static partial class Commands
                 options.AudioDelayMs, TracksExcluded(text));
             if (sourceTs is null)
                 settings.AudioLanguages = AudioTrackLanguages.Snapshot(options.Languages);
-            var segments = new List<FrameAccurateExportSegment>();
-            var intervals = remove ? KeptIntervals(removedUnion) : ranges;
-            foreach (var interval in intervals)
-            {
-                var start = interval.Start <= 0 ? index.FrameAtOrAfter(index.OriginPts)
-                    : index.FrameAtOrAfter(FirstPtsFrom(index, interval.Start));
-                // 片段终点是第一个不输出的画面。保留模式与桌面端的出点相同，终点时刻显示的画面保留，片段止于其后一帧；
-                // 删除模式取反得到的保留段止于删除起点，该画面属于删除范围。
-                ClipFrame? end = null;
-                var empty = false;
-                if (interval.End is { } endTime)
-                {
-                    if (remove)
-                        end = index.FrameAtOrAfter(FirstPtsFrom(index, endTime));
-                    else if (index.FrameAtOrBefore(ShownByPts(index, endTime)) is { } lastKept && start is { } opening && lastKept.Pts >= opening.Pts)
-                        end = index.FrameAtOrAfter(lastKept.Pts + 1);
-                    else
-                        empty = true;
-                }
-                if (start is not { } first || empty || end is { } last && last.Pts <= first.Pts)
-                {
-                    if (remove)
-                        continue;
-                    throw new ClipPlanException(text.String_Cut_EmptyRange(TsTime(interval.Start), ClipTime(text, interval.End)),
-                        ExitCodes.InvalidInput);
-                }
-                segments.Add(new FrameAccurateExportSegment(inputPath, first.Pts, end?.Pts, settings.Snapshot(),
-                    EndExclusive: end is not null));
-            }
-            segments = ClipSegmentMerger.Merge(segments);
+            var segments = PreciseRanges(text, index, ranges, remove).Select(range => new FrameAccurateExportSegment(inputPath,
+                range.Start.Pts, range.End?.Pts, settings.Snapshot(), EndExclusive: range.End is not null)).ToList();
             kept.AddRange(FrameAccurateSpans(index, segments));
             if (remove)
                 removedApplied.AddRange(removedUnion.Select(range => new ClipSpan(range.Start, range.End)));
-            if (segments.Count == 0)
-                throw new ClipPlanException(text.String_Cut_NothingLeft, ExitCodes.InvalidInput);
             var request = await PrepareFrameAccurateAsync(text, new FrameAccurateExportRequest(outputPath, segments), token);
             return new CutPlan(ClipExportTask.FrameAccurate(label, request, options.Rebuild, options.ExcludedPids, options.Processing,
                 audioLanguages: sourceTs is null ? null : options.Languages), remove, true, requested, kept,

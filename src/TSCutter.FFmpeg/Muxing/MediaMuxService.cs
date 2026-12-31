@@ -744,10 +744,12 @@ public sealed unsafe partial class MediaMuxService(IMediaFileAccess? fileAccess 
             fileAccess.PublishOutput(temporary, request.OutputPath, overwrite: false);
             temporaryOwned = false;
             progress?.Report(new(100, bytes, bytes / Math.Max(timer.Elapsed.TotalSeconds, 0.001)));
+            var transcoders = cursors.Values.SelectMany(cursor => cursor.Tracks.Values).Select(state => state.Transcoder)
+                .OfType<VideoTranscoder>().ToArray();
             return new MediaMuxResult(configurationRecovered, cursors.Values.Any(cursor => cursor.ExcludedStreamAppeared))
             {
-                EncodedSeconds = cursors.Values.SelectMany(cursor => cursor.Tracks.Values).Select(state => state.Transcoder)
-                    .OfType<VideoTranscoder>().Select(transcoder => transcoder.EncodedSeconds).DefaultIfEmpty(0).Max()
+                EncodedSeconds = transcoders.Select(transcoder => transcoder.EncodedSeconds).DefaultIfEmpty(0).Max(),
+                VideoEncoder = transcoders.FirstOrDefault()?.Encoder
             };
 
             // 写出一个时间戳已换算为输出时基的包。
