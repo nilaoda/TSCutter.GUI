@@ -393,12 +393,10 @@ public sealed partial class TranscodeSettingsViewModel : ObservableObject
         foreach (var task in Editable.Where(task => task.Video is { IsHdr: true } or { DolbyVisionProfile: not null }))
         {
             var video = task.Video!;
-            var encoder = ActualEncoder(task);
             if (task.Problem != TranscodeProblem.None)
                 continue;
             var canKeep = TranscodePlan.CanKeepDolbyVision(video, task.Settings);
-            if (video.DolbyVisionProfile is not null &&
-                (!canKeep || task.Settings.VideoCodec != TranscodeVideoCodec.Hevc || encoder != TranscodeVideoEncoder.Software))
+            if (video.DolbyVisionProfile is not null && (!canKeep || task.Settings.VideoCodec != TranscodeVideoCodec.Hevc))
                 hints.Add(canKeep ? Strings.String_Transcoder_Encoder_DropsDolbyVision : Strings.String_Transcoder_Encoder_CannotKeepDolbyVision);
             else if (task.Settings.VideoCodec == TranscodeVideoCodec.Av1)
                 hints.Add(Strings.String_Transcoder_Encoder_DropsDynamicHdr);

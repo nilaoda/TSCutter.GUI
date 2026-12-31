@@ -22,7 +22,9 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     private readonly Packet output = new();
     private readonly Dictionary<long, byte[]> dynamicHdr = [];
     private readonly Dictionary<long, byte[]> closedCaptions = [];
+    private readonly Dictionary<long, byte[]> dolbyVisionRpus = [];
     private readonly Frame lastDolbyVision = new();
+    private byte[] lastDolbyVisionRpu = [];
     private AVCodecContext* context;
     private EncodedColorDescription? colorDescription;
     private long? decodeShift;
@@ -35,14 +37,19 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     /// <summary>编码结果保留了杜比视界。</summary>
     public bool DolbyVision { get; private set; }
 
+    /// <summary>显卡编码保留杜比视界时输出的配置记录，见 <see cref="DolbyVisionRpuTransfer"/>；其他情况为空。</summary>
+    public byte[] DolbyVisionConfigurationRecord { get; private set; } = [];
+
     public static bool IsHdr(AVColorTransferCharacteristic transfer) =>
         transfer is AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084 or AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67;
 
-    /// <summary>来源的杜比视界可以在编码后保留；只有软件 HEVC 编码能重新生成杜比视界。</summary>
+    /// <summary>来源的杜比视界可以在编码后保留；只能输出为 HEVC。</summary>
     public static bool CanKeepDolbyVision(VideoTranscodeSettings settings, AVFrame* first, AVCodecParameters* source)
     {
         var metadata = FF.av_frame_get_side_data(first, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+        // 显卡编码写回来源的元数据，只有 HEVC 来源带有这种写法。
         return settings.Codec == TranscodeVideoCodec.Hevc && metadata != null &&
+               (settings.Encoder == TranscodeVideoEncoder.Software || source->codec_id == AVCodecID.AV_CODEC_ID_HEVC) &&
                (settings.BitDepth != TranscodeBitDepth.Eight || IsHdr(Transfer(first, source)) || NeedsDolbyVision(source)) &&
                FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) switch
                {
@@ -182,7 +189,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
                 if (settings.Codec == TranscodeVideoCodec.Hevc && settings.Encoder != TranscodeVideoEncoder.Intel)
                     encoder.staticHdr = new Hdr10Metadata(source, first).HevcSei();
             }
-            if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) is { Profile: 5 } && encoder.DolbyVision)
+            if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) is { Profile: 5 } && encoder is { DolbyVision: true, IsHardware: false })
                 encoder.colorDescription = EncodedColorDescription.Create(context);
             if (settings.Encoder == TranscodeVideoEncoder.Apple && settings.Codec == TranscodeVideoCodec.H264)
                 VideoToolboxBitstream.AddFrameRate(context);
@@ -199,17 +206,23 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         frame->color_trc != AVColorTransferCharacteristic.AVCOL_TRC_UNSPECIFIED ? frame->color_trc : source->color_trc;
 
     /// <summary>
-    /// 杜比视界由 x265 按每帧的元数据重新生成，支持单层的 Profile 5 与 8；其他配置和显卡编码只输出兼容的基础层。
+    /// 支持单层的 Profile 5 与 8，其他配置只输出兼容的基础层。软件编码由 x265 按每帧的元数据重新生成，显卡编码写回来源的元数据。
     /// 基础层没有兼容格式时，去掉元数据会使颜色完全错误，不能按其他编码输出。
     /// </summary>
     private void ConfigureDolbyVision(AVFrame* first, AVCodecParameters* source)
     {
         var metadata = FF.av_frame_get_side_data(first, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
-        DolbyVision = settings.Encoder == TranscodeVideoEncoder.Software && CanKeepDolbyVision(settings, first, source);
+        DolbyVision = CanKeepDolbyVision(settings, first, source);
         if (!DolbyVision && NeedsDolbyVision(source))
             throw new TranscodeException(TranscodeError.DolbyVisionBaseLayerIncompatible);
         if (!DolbyVision)
             return;
+        if (IsHardware)
+        {
+            DolbyVisionConfigurationRecord = DolbyVisionRpuTransfer.CreateRecord(FrameAccurateVideoEncoder.DolbyVisionConfiguration(source),
+                context->color_trc, context->width, context->height, context->framerate);
+            return;
+        }
         Set("dolbyvision", "1");
         FFmpegException.Check(FF.av_frame_side_data_clone(&context->decoded_side_data, &context->nb_decoded_side_data, metadata, 0));
     }
@@ -467,6 +480,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             new Hdr10Metadata(source, null).CopyTo(stream->codecpar);
             new Hdr10Metadata(context).CopyTo(stream->codecpar);
         }
+        if (DolbyVisionConfigurationRecord.Length > 0)
+            DolbyVisionRpuTransfer.WriteRecord(stream->codecpar, DolbyVisionConfigurationRecord);
         for (var i = 0; i < source->nb_coded_side_data; i++)
         {
             var side = source->coded_side_data[i];
@@ -495,7 +510,15 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             // 解码帧带有原来的画面类型，保留时编码器会照搬原来的 GOP 结构。
             raw->pict_type = AVPictureType.AV_PICTURE_TYPE_NONE;
             raw->flags &= ~FF.AV_FRAME_FLAG_KEY;
-            if (DolbyVision)
+            if (DolbyVisionConfigurationRecord.Length > 0)
+            {
+                // 每一帧都必须带有元数据；来源损坏处缺少时沿用前一帧的。
+                if (DolbyVisionRpuTransfer.Read(raw) is { IsEmpty: false } rpu)
+                    lastDolbyVisionRpu = rpu.ToArray();
+                if (lastDolbyVisionRpu.Length > 0)
+                    dolbyVisionRpus[index] = lastDolbyVisionRpu;
+            }
+            else if (DolbyVision)
                 KeepDolbyVision(frame);
             if (settings.Codec == TranscodeVideoCodec.Hevc && ReadDynamicHdr(raw) is { Length: > 0 } hdr)
                 dynamicHdr[index] = hdr;
@@ -530,6 +553,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
                     HevcDynamicHdrMetadata.Insert(packet, staticHdr);
                 if (closedCaptions.Remove(packet->pts, out var unit))
                     ClosedCaptionMetadata.Insert(packet, unit, context->codec_id);
+                if (dolbyVisionRpus.Remove(packet->pts, out var rpu))
+                    DolbyVisionRpuTransfer.Append(packet, rpu);
                 write(packet);
             }
             finally { FF.av_packet_unref(packet); }

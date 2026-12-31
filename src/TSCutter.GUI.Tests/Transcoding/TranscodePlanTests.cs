@@ -33,8 +33,8 @@ public sealed class TranscodePlanTests
         Assert.Equal(TranscodeProblem.None, TranscodePlan.FindProblem(Hd, h264, []));
         Assert.Equal(TranscodeProblem.HdrWithH264, TranscodePlan.FindProblem(Hdr, h264, []));
         Assert.Equal(TranscodeProblem.None, TranscodePlan.FindProblem(profile5, hevc, []));
-        Assert.Equal(TranscodeProblem.DolbyVisionNeedsSoftwareHevc, TranscodePlan.FindProblem(profile5, nvidia, [NvidiaHevc with { TenBit = true }]));
-        Assert.Equal(TranscodeProblem.DolbyVisionNeedsSoftwareHevc,
+        Assert.Equal(TranscodeProblem.None, TranscodePlan.FindProblem(profile5, nvidia, [NvidiaHevc with { TenBit = true }]));
+        Assert.Equal(TranscodeProblem.DolbyVisionNeedsHevc,
             TranscodePlan.FindProblem(profile5, hevc with { VideoCodec = TranscodeVideoCodec.Av1 }, []));
         // 显卡支持 8 位不代表支持 10 位；检测完成前不判断。
         Assert.Equal(TranscodeProblem.None, TranscodePlan.FindProblem(Hd, nvidia, [NvidiaHevc]));
@@ -55,13 +55,13 @@ public sealed class TranscodePlanTests
     }
 
     [Fact]
-    public void TheAutomaticEncoderSkipsExperimentalOnesAndKeepsDolbyVision()
+    public void TheAutomaticEncoderSkipsExperimentalOnes()
     {
         var settings = new TranscodeTaskSettings();
         HardwareEncoderSupport[] amd = [new(TranscodeVideoEncoder.Amd, TranscodeVideoCodec.Hevc, false)];
         Assert.Equal(TranscodeVideoEncoder.Software, TranscodePlan.AutomaticEncoder(Hd, settings, amd));
         Assert.Equal(TranscodeVideoEncoder.Nvidia, TranscodePlan.AutomaticEncoder(Hd, settings, [.. amd, NvidiaHevc]));
-        Assert.Equal(TranscodeVideoEncoder.Software, TranscodePlan.AutomaticEncoder(Hdr with { DolbyVisionProfile = 8 }, settings,
+        Assert.Equal(TranscodeVideoEncoder.Nvidia, TranscodePlan.AutomaticEncoder(Hdr with { DolbyVisionProfile = 8 }, settings,
             [NvidiaHevc with { TenBit = true }]));
     }
 
