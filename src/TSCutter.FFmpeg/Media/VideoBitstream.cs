@@ -102,12 +102,18 @@ internal static class VideoBitstream
         }
         if (insertion < 0)
             return false;
-        var oldSize = packet->size;
-        FFmpegException.Check(NativeMethods.av_grow_packet(packet, nal.Length));
-        var target = new Span<byte>(packet->data, packet->size);
-        target.Slice(insertion, oldSize - insertion).CopyTo(target[(insertion + nal.Length)..]);
-        nal.CopyTo(target[insertion..]);
+        Insert(packet, insertion, nal);
         return true;
+    }
+
+    /// <summary>在包中的 <paramref name="offset"/> 处插入数据。</summary>
+    public static unsafe void Insert(AVPacket* packet, int offset, ReadOnlySpan<byte> bytes)
+    {
+        var oldSize = packet->size;
+        FFmpegException.Check(NativeMethods.av_grow_packet(packet, bytes.Length));
+        var target = new Span<byte>(packet->data, packet->size);
+        target[offset..oldSize].CopyTo(target[(offset + bytes.Length)..]);
+        bytes.CopyTo(target[offset..]);
     }
 
     public static List<Range> SplitNals(ReadOnlySpan<byte> data, int lengthSize)

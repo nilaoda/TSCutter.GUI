@@ -24,6 +24,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
     private readonly TranscodePictureFormat format;
     private readonly Frame decoded = new();
     private readonly Packet hdrPacket = new();
+    private readonly ClosedCaptionQueue closedCaptions = new();
     private CodecContext? decoder;
     private VideoTranscodeFilter? filter;
     private ConstantFrameRateStage? stage;
@@ -174,7 +175,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
         Decode(null);
         filter!.Complete();
         stage!.Complete();
-        encoder!.Send(null, 0, Write);
+        encoder!.Send(null, 0, [], Write);
     }
 
     private void Decode(AVPacket* packet)
@@ -203,6 +204,7 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
             if (encoder!.DolbyVision && frame->height > 0 && format.Fit(frame->width, frame->height, frame->sample_aspect_ratio) is var size &&
                 size != (frame->width, frame->height))
                 DolbyVisionMetadata.ScaleActiveArea(frame, (double)size.Width / frame->width, (double)size.Height / frame->height);
+            closedCaptions.Add(time, ClosedCaptionMetadata.Read(frame));
             filter!.Push(decoded, time);
         }
     }
@@ -210,7 +212,11 @@ internal sealed unsafe class VideoTranscoder : ITrackTranscoder
     private void Encode(Frame frame, long index)
     {
         token.ThrowIfCancellationRequested();
-        encoder!.Send(frame, index, Write);
+        // 与排帧一致：字幕归入时间最接近的位置，即不晚于这个位置与下一个位置的中点。
+        var (origin, originTimeBase) = stage!.Origin!.Value;
+        var end = MediaTime.Rescale(origin, originTimeBase, source->time_base) +
+                  MediaTime.Rescale(2 * index + 1, new AVRational { num = rate.den, den = checked(rate.num * 2) }, source->time_base);
+        encoder!.Send(frame, index, closedCaptions.Take(end), Write);
     }
 
     // 编码器的时间以帧间隔计，加上首个画面的时间后换算；起点只取整一次，各帧间隔保持恒定。

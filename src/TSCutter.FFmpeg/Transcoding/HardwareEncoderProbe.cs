@@ -50,8 +50,8 @@ internal static unsafe class HardwareEncoderProbe
             using var encoder = VideoTranscodeEncoder.Open(new(support.Codec) { Encoder = support.Encoder }, raw, &source,
                 new AVRational { num = 25, den = 1 }, AVFieldOrder.AV_FIELD_PROGRESSIVE, globalHeader: true);
             for (var index = 0; index < Pictures; index++)
-                encoder.Send(picture, index, _ => packets++);
-            encoder.Send(null, 0, _ => packets++);
+                encoder.Send(picture, index, [], _ => packets++);
+            encoder.Send(null, 0, [], _ => packets++);
         }
         catch (TranscodeException)
         {

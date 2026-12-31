@@ -42,6 +42,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     private EncodedColorDescription? colorDescription;
     private readonly Packet output = new();
     private readonly Dictionary<long, byte[]> dynamicHdr = [];
+    private readonly Dictionary<long, byte[]> closedCaptions = [];
 
     /// <summary>编码器全局头中的参数集（H.264 与 HEVC）；HEVC 同时在每个 IDR 前带内输出。</summary>
     public List<byte[]> ParameterSets { get; } = [];
@@ -651,6 +652,10 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             var hdr = HevcDynamicHdrMetadata.ReadFrame(frame, context->codec_id);
             if (!hdr.IsEmpty && !dynamicHdr.TryAdd(frame->pts, hdr.ToArray()))
                 throw new FrameAccurateExportException(FrameAccurateExportError.NonMonotonicTimestamp, "dynamic HDR PTS");
+            // HEVC 与 AV1 编码器不写隐藏字幕，由这里写入；其他编码器自己写。
+            if (context->codec_id is AVCodecID.AV_CODEC_ID_HEVC or AVCodecID.AV_CODEC_ID_AV1 &&
+                ClosedCaptionMetadata.Create(ClosedCaptionMetadata.Read(frame), context->codec_id) is { Length: > 0 } unit)
+                closedCaptions[frame->pts] = unit;
             // 解码帧带有原始画面类型，必须清除，否则编码器会照搬原 GOP 结构。
             frame->pict_type = forceKey ? AVPictureType.AV_PICTURE_TYPE_I : AVPictureType.AV_PICTURE_TYPE_NONE;
             frame->flags &= ~FF.AV_FRAME_FLAG_KEY;
@@ -684,6 +689,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
                     throw new FrameAccurateExportException(FrameAccurateExportError.EncodeFailed, "pulldown flags");
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
+                if (closedCaptions.Remove(packet->pts, out var captions))
+                    ClosedCaptionMetadata.Insert(packet, captions, context->codec_id);
                 write(packet);
             }
             finally { FF.av_packet_unref(packet); }
