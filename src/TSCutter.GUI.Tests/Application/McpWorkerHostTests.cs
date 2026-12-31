@@ -64,6 +64,22 @@ public sealed class McpWorkerHostTests : IDisposable
         Assert.Contains("FFmpeg", Text(result));
     }
 
+    /// <summary>工具进程运行期间，桌面端关闭的文件可以立即改名或删除。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public async Task ToolProcessesDoNotHoldFilesOfTheApplication()
+    {
+        var worker = new McpWorker(Executable, [McpWorkerHost.Option, "--ffmpeg-root", NativeTestEnvironment.RuntimeDirectory!]);
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        var path = Path.Combine(_directory.FullName, "statistics");
+        Task<CallToolResult> call;
+        // x264、x265 打开的文件同样可以被子进程继承。
+        await using (new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Inheritable))
+            call = McpTools.CallToolInWorkerAsync(worker, "media_info", Arguments(new { path = source }), CancellationToken.None);
+        File.Delete(path);
+        Assert.False(call.IsCompleted);
+        Assert.NotEqual(true, (await call).IsError);
+    }
+
     private static Dictionary<string, JsonElement> Arguments(object arguments) =>
         JsonSerializer.SerializeToElement(arguments).EnumerateObject()
             .ToDictionary(property => property.Name, property => property.Value.Clone());

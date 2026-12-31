@@ -80,7 +80,9 @@ internal static partial class McpTools
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8
+            StandardErrorEncoding = Encoding.UTF8,
+            // 不继承当前程序打开的文件，否则工具运行期间这些文件关闭后仍被占住。
+            InheritedHandles = []
         };
         foreach (var argument in worker.Arguments)
             start.ArgumentList.Add(argument);

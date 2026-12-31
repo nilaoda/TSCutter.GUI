@@ -63,7 +63,9 @@ internal sealed class WebUiWorker : IAsyncDisposable
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            // 工作进程会运行很久。x264、x265 等原生库打开的文件默认会被子进程继承，关闭后仍被占住，两遍编码的统计就不能改名。
+            InheritedHandles = []
         };
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             info.ArgumentList.Add(assembly ?? typeof(WebUiWorker).Assembly.Location);
