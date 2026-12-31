@@ -2,16 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using FFmpeg.AutoGen.Abstractions;
-using TSCutter.FFmpeg.Media;
 using TSCutter.FFmpeg.Media.Colors;
 using FF = TSCutter.FFmpeg.NativeMethods;
 
 namespace TSCutter.FFmpeg.Transcoding;
 
-/// <summary>整段转码用的软件视频编码器：带 B 帧与预读，按画质档位或平均码率编码，输出恒定帧率。</summary>
+/// <summary>整段转码用的视频编码器，软件或显卡编码：带 B 帧与预读，按画质档位或平均码率编码，输出恒定帧率。</summary>
 internal sealed unsafe class VideoTranscodeEncoder : IDisposable
 {
     private const int KeyFrameSeconds = 4;
+    private const int NvencBFrames = 3;
     private const int AV_CODEC_FLAG_INTERLACED_DCT = 1 << 18;
     private const int AV_CODEC_FLAG_INTERLACED_ME = 1 << 29;
 
@@ -21,6 +21,8 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     private readonly Frame lastDolbyVision = new();
     private AVCodecContext* context;
     private EncodedColorDescription? colorDescription;
+    private long? decodeShift;
+    private byte[] staticHdr = [];
 
     private VideoTranscodeEncoder(VideoTranscodeSettings settings) => this.settings = settings;
 
@@ -30,22 +32,63 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
     public static bool IsHdr(AVColorTransferCharacteristic transfer) =>
         transfer is AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084 or AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67;
 
+    /// <summary>来源的杜比视界可以在编码后保留；只有软件 HEVC 编码能重新生成杜比视界。</summary>
+    public static bool CanKeepDolbyVision(VideoTranscodeSettings settings, AVFrame* first, AVCodecParameters* source)
+    {
+        var metadata = FF.av_frame_get_side_data(first, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
+        return settings.Codec == TranscodeVideoCodec.Hevc && metadata != null &&
+               FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) switch
+               {
+                   { } record => record is { Profile: 5 or 8, EnhancementLayer: false },
+                   null => IsHdr(Transfer(first, source)) && DolbyVisionMetadata.IsProfile8Rpu(metadata)
+               };
+    }
+
+    /// <summary>编码器接受的 4:2:0 像素格式。</summary>
+    public static AVPixelFormat PixelFormat(TranscodeVideoEncoder encoder, bool tenBit) => !tenBit
+        ? AVPixelFormat.AV_PIX_FMT_YUV420P
+        : encoder == TranscodeVideoEncoder.Nvidia ? AVPixelFormat.AV_PIX_FMT_P010LE : AVPixelFormat.AV_PIX_FMT_YUV420P10LE;
+
+    /// <param name="settings">编码器须已确定，不能是 <see cref="TranscodeVideoEncoder.Automatic"/>。</param>
     /// <param name="first">处理后的首个画面，编码器的颜色描述与 HDR 元数据以它为准，缺少的取来源的流参数。</param>
     /// <param name="interlaced">来源画面的场序；画面已是逐行时为 PROGRESSIVE。</param>
     /// <param name="globalHeader">封装要求参数集存放在文件头中。</param>
     public static VideoTranscodeEncoder Open(VideoTranscodeSettings settings, AVFrame* first, AVCodecParameters* source,
         AVRational rate, AVFieldOrder interlaced, bool globalHeader)
     {
+        if (settings.Encoder != TranscodeVideoEncoder.Nvidia)
+            return Open(settings, first, source, rate, interlaced, globalHeader, 0, false);
+        // 较早的显卡不支持把 B 帧用作参考，更早的不支持 HEVC 的 B 帧，依次去掉后再试。
+        try
+        {
+            return Open(settings, first, source, rate, interlaced, globalHeader, NvencBFrames, true);
+        }
+        catch (TranscodeException exception) when (exception.Code == TranscodeError.HardwareEncoderFailed) { }
+        try
+        {
+            return Open(settings, first, source, rate, interlaced, globalHeader, NvencBFrames, false);
+        }
+        catch (TranscodeException exception) when (exception.Code == TranscodeError.HardwareEncoderFailed) { }
+        return Open(settings, first, source, rate, interlaced, globalHeader, 0, false);
+    }
+
+    /// <param name="bFrames">显卡编码时连续 B 帧的最大数量；软件编码由预设决定。</param>
+    /// <param name="bReference">显卡编码时把 B 帧用作参考。</param>
+    private static VideoTranscodeEncoder Open(VideoTranscodeSettings settings, AVFrame* first, AVCodecParameters* source,
+        AVRational rate, AVFieldOrder interlaced, bool globalHeader, int bFrames, bool bReference)
+    {
+        var hardware = settings.Encoder == TranscodeVideoEncoder.Nvidia;
         var name = settings.Codec switch
         {
-            TranscodeVideoCodec.H264 => "libx264",
-            TranscodeVideoCodec.Hevc => "libx265",
-            _ => "libsvtav1"
+            TranscodeVideoCodec.H264 => hardware ? "h264_nvenc" : "libx264",
+            TranscodeVideoCodec.Hevc => hardware ? "hevc_nvenc" : "libx265",
+            _ => hardware ? "av1_nvenc" : "libsvtav1"
         };
+        var encoder = new VideoTranscodeEncoder(settings);
         var codec = FF.avcodec_find_encoder_by_name(name);
         if (codec == null)
-            throw new TranscodeException(TranscodeError.EncoderUnavailable, name);
-        var encoder = new VideoTranscodeEncoder(settings) { context = FF.avcodec_alloc_context3(codec) };
+            throw new TranscodeException(encoder.OpenError, name);
+        encoder.context = FF.avcodec_alloc_context3(codec);
         try
         {
             var context = encoder.context;
@@ -70,16 +113,22 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             if (settings.BitrateKbps is { } bitrate)
                 context->bit_rate = bitrate * 1000L;
             encoder.ConfigureDolbyVision(first, source);
-            var hdr10 = new Hdr10Metadata(source, first);
             switch (settings.Codec)
             {
+                case var _ when hardware: encoder.ConfigureNvenc(first, interlaced, bFrames, bReference); break;
                 case TranscodeVideoCodec.H264: encoder.ConfigureH264(interlaced); break;
-                case TranscodeVideoCodec.Hevc: encoder.ConfigureHevc(hdr10); break;
+                case TranscodeVideoCodec.Hevc: encoder.ConfigureHevc(new Hdr10Metadata(source, first)); break;
                 default: encoder.ConfigureAv1(first); break;
             }
             var result = FF.avcodec_open2(context, codec, null);
             if (result < 0)
-                throw new TranscodeException(TranscodeError.EncoderUnavailable, $"{name}: {FFmpegException.FromErrorCode(result).Message}");
+                throw new TranscodeException(encoder.OpenError, $"{name}: {FFmpegException.FromErrorCode(result).Message}");
+            if (hardware && settings.Codec == TranscodeVideoCodec.Hevc && IsHdr(context->color_trc))
+            {
+                // 运行库中的 HEVC 显卡编码器不写 HDR10 静态元数据，由这里补进码流；编码器打开后再登记，以后的运行库支持时也不会重复。
+                encoder.AttachHdr10(first);
+                encoder.staticHdr = new Hdr10Metadata(source, first).HevcSei();
+            }
             if (FrameAccurateVideoEncoder.DolbyVisionConfiguration(source) is { Profile: 5 } && encoder.DolbyVision)
                 encoder.colorDescription = EncodedColorDescription.Create(context);
             return encoder;
@@ -95,7 +144,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         frame->color_trc != AVColorTransferCharacteristic.AVCOL_TRC_UNSPECIFIED ? frame->color_trc : source->color_trc;
 
     /// <summary>
-    /// 杜比视界由 x265 按每帧的元数据重新生成，支持单层的 Profile 5 与 8；其他配置只输出兼容的基础层。
+    /// 杜比视界由 x265 按每帧的元数据重新生成，支持单层的 Profile 5 与 8；其他配置和显卡编码只输出兼容的基础层。
     /// 基础层没有兼容格式时，去掉元数据会使颜色完全错误，不能按其他编码输出。
     /// </summary>
     private void ConfigureDolbyVision(AVFrame* first, AVCodecParameters* source)
@@ -103,9 +152,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         var record = FrameAccurateVideoEncoder.DolbyVisionConfiguration(source);
         var metadata = FF.av_frame_get_side_data(first, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA);
         var compatible = record is not { Compatibility: 0, EnhancementLayer: false };
-        DolbyVision = settings.Codec == TranscodeVideoCodec.Hevc && metadata != null &&
-                      (record is { Profile: 5 or 8, EnhancementLayer: false } ||
-                       record is null && IsHdr(context->color_trc) && DolbyVisionMetadata.IsProfile8Rpu(metadata));
+        DolbyVision = settings.Encoder == TranscodeVideoEncoder.Software && CanKeepDolbyVision(settings, first, source);
         if (!DolbyVision && !compatible)
             throw new TranscodeException(TranscodeError.DolbyVisionBaseLayerIncompatible);
         if (!DolbyVision)
@@ -113,6 +160,10 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         Set("dolbyvision", "1");
         FFmpegException.Check(FF.av_frame_side_data_clone(&context->decoded_side_data, &context->nb_decoded_side_data, metadata, 0));
     }
+
+    private bool IsHardware => settings.Encoder == TranscodeVideoEncoder.Nvidia;
+
+    private TranscodeError OpenError => IsHardware ? TranscodeError.HardwareEncoderFailed : TranscodeError.EncoderUnavailable;
 
     private bool IsLargePicture => (long)context->width * context->height > 1920 * 1088;
 
@@ -151,14 +202,45 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         Set("x265-params", parameters + hdr10.X265Parameters());
     }
 
+    /// <summary>
+    /// NVIDIA 显卡编码。各档的数值与软件编码的同一档画质相当，包括镜头切换后和暗部的画面。
+    /// </summary>
+    private void ConfigureNvenc(AVFrame* first, AVFieldOrder interlaced, int bFrames, bool bReference)
+    {
+        if (settings.Codec == TranscodeVideoCodec.H264 && interlaced != AVFieldOrder.AV_FIELD_PROGRESSIVE)
+            throw new TranscodeException(OpenError, "h264_nvenc: interlaced");
+        if (settings.Codec == TranscodeVideoCodec.Av1)
+            AttachHdr10(first);
+        Set("preset", settings.Speed switch { TranscodeSpeed.Slow => "p7", TranscodeSpeed.Fast => "p3", _ => "p5" });
+        Set("tune", "hq");
+        Set("rc", "vbr");
+        if (settings.Codec == TranscodeVideoCodec.H264)
+            Set("profile", "high");
+        else if (settings.Codec == TranscodeVideoCodec.Hevc)
+            Set("profile", context->pix_fmt == AVPixelFormat.AV_PIX_FMT_P010LE ? "main10" : "main");
+        if (settings.BitrateKbps is null)
+        {
+            context->bit_rate = 0;
+            Set("cq", Quality(settings.Codec switch
+            {
+                TranscodeVideoCodec.H264 => [19, 21, 24, 27, 29],
+                TranscodeVideoCodec.Hevc => [19, 21, 24, 28, 30],
+                _ => [27, 30, 33, 37, 41]
+            }));
+        }
+        // 不设上限时按普通级别的码率上限编码，复杂的画面和镜头切换后的画面会明显变差。
+        var ceiling = Math.Max(IsLargePicture ? 100_000_000L : 40_000_000L, context->bit_rate * 2);
+        context->rc_max_rate = ceiling;
+        context->rc_buffer_size = (int)Math.Min(int.MaxValue, ceiling);
+        // 预读的画面都要整帧保存，4K 时每 16 帧约占 1.2 GB。
+        Set("rc-lookahead", IsLargePicture ? "16" : "32");
+        context->max_b_frames = bFrames;
+        Set("b_ref_mode", bReference ? "middle" : "disabled");
+    }
+
     private void ConfigureAv1(AVFrame* first)
     {
-        // SVT-AV1 从编码上下文的附加数据写入 HDR10 静态元数据。
-        ReadOnlySpan<AVFrameSideDataType> types =
-            [AVFrameSideDataType.AV_FRAME_DATA_MASTERING_DISPLAY_METADATA, AVFrameSideDataType.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL];
-        foreach (var type in types)
-            if (FF.av_frame_get_side_data(first, type) is var side && side != null)
-                FFmpegException.Check(FF.av_frame_side_data_clone(&context->decoded_side_data, &context->nb_decoded_side_data, side, 0));
+        AttachHdr10(first);
         Set("preset", settings.Speed switch { TranscodeSpeed.Slow => "6", TranscodeSpeed.Fast => "10", _ => "8" });
         if (settings.BitrateKbps is null)
             Set("crf", Quality([20, 25, 30, 36, 42]));
@@ -166,12 +248,25 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         Set("svtav1-params", IsLargePicture ? "lp=3" : "lp=4");
     }
 
+    /// <summary>在编码上下文中登记 HDR10 静态元数据，由 SVT-AV1 写入码流，并写入输出轨道。</summary>
+    private void AttachHdr10(AVFrame* first)
+    {
+        ReadOnlySpan<AVFrameSideDataType> types =
+            [AVFrameSideDataType.AV_FRAME_DATA_MASTERING_DISPLAY_METADATA, AVFrameSideDataType.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL];
+        foreach (var type in types)
+            if (FF.av_frame_get_side_data(first, type) is var side && side != null)
+                FFmpegException.Check(FF.av_frame_side_data_clone(&context->decoded_side_data, &context->nb_decoded_side_data, side, 0));
+    }
+
     /// <summary>把编码器的参数写入输出轨道；没有进入码流的 HDR10 元数据与旋转信息从来源补上。</summary>
     public void Describe(AVStream* stream, AVCodecParameters* source)
     {
         FFmpegException.Check(FF.avcodec_parameters_from_context(stream->codecpar, context));
         if (IsHdr(context->color_trc))
+        {
             new Hdr10Metadata(source, null).CopyTo(stream->codecpar);
+            new Hdr10Metadata(context).CopyTo(stream->codecpar);
+        }
         for (var i = 0; i < source->nb_coded_side_data; i++)
         {
             var side = source->coded_side_data[i];
@@ -214,13 +309,27 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             Check(result);
             try
             {
+                if (IsHardware)
+                    AlignDecodeTime(packet);
                 colorDescription?.Restore(packet);
                 if (dynamicHdr.Remove(packet->pts, out var hdr))
                     HevcDynamicHdrMetadata.Insert(packet, hdr);
+                if (staticHdr.Length > 0 && (packet->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0)
+                    HevcDynamicHdrMetadata.Insert(packet, staticHdr);
                 write(packet);
             }
             finally { FF.av_packet_unref(packet); }
         }
+    }
+
+    /// <summary>
+    /// 显卡编码器按连续 B 帧的数量提前解码时间，多于实际需要。MP4 封装器会因此把画面的起点算早，与声音错开，
+    /// 所以与软件编码一样只提前两帧，足以排好以 B 帧作参考的顺序；AV1 的包按显示顺序输出，不需要提前。
+    /// </summary>
+    private void AlignDecodeTime(AVPacket* packet)
+    {
+        decodeShift ??= Math.Max(0, packet->pts - packet->dts - (settings.Codec == TranscodeVideoCodec.Av1 ? 0 : 2));
+        packet->dts = Math.Min(packet->pts, packet->dts + decodeShift.Value);
     }
 
     // 杜比视界输出的每一帧都必须带有元数据；来源损坏处缺少时沿用前一帧的。
@@ -249,17 +358,18 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         }
     }
 
-    private static void Check(int result)
+    private void Check(int result)
     {
         if (result < 0)
-            throw new TranscodeException(TranscodeError.EncodeFailed, FFmpegException.FromErrorCode(result).Message);
+            throw new TranscodeException(IsHardware ? TranscodeError.HardwareEncoderFailed : TranscodeError.EncodeFailed,
+                FFmpegException.FromErrorCode(result).Message);
     }
 
     private void Set(string name, string value)
     {
         var result = FF.av_opt_set(context->priv_data, name, value, 0);
         if (result < 0)
-            throw new TranscodeException(TranscodeError.EncoderUnavailable,
+            throw new TranscodeException(OpenError,
                 $"{name}={value}: {FFmpegException.FromErrorCode(result).Message}");
     }
 

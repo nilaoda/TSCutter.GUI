@@ -31,7 +31,24 @@ public sealed unsafe class MediaMuxService(IMediaFileAccess? fileAccess = null)
 
     public Task<MediaMuxResult> ExportAsync(MediaMuxRequest request, IProgress<MediaMuxProgress>? progress = null,
         CancellationToken token = default) =>
-        Task.Run(() => Export(request, progress, fileAccess ?? MediaFileAccessHost.Current, token), token);
+        Task.Run(() => ExportWithSoftwareFallback(request,
+            attempt => Export(attempt, progress, fileAccess ?? MediaFileAccessHost.Current, token)), token);
+
+    /// <summary>自动选择的显卡编码中途失败时，改用软件编码从头再来；明确指定了显卡时不替换。</summary>
+    internal static MediaMuxResult ExportWithSoftwareFallback(MediaMuxRequest request, Func<MediaMuxRequest, MediaMuxResult> export)
+    {
+        try
+        {
+            return export(request);
+        }
+        catch (TranscodeException exception) when (exception.Code == TranscodeError.HardwareEncoderFailed &&
+            request.Tracks.Any(track => track.Transcode is VideoTranscodeSettings { Encoder: TranscodeVideoEncoder.Automatic }))
+        {
+            var tracks = request.Tracks.Select(track => track.Transcode is VideoTranscodeSettings { Encoder: TranscodeVideoEncoder.Automatic } video
+                ? track with { Transcode = video with { Encoder = TranscodeVideoEncoder.Software } } : track).ToArray();
+            return export(request with { Tracks = tracks }) with { HardwareEncoderFailure = exception.Message };
+        }
+    }
 
     /// <summary>
     /// 把顺序写出的剪辑 TS 封装为 <paramref name="container"/>。<paramref name="excludedPids"/> 是不输出的源 TS PID：

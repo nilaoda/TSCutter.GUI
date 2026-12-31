@@ -1,0 +1,178 @@
+using FFmpeg.AutoGen.Abstractions;
+using TSCutter.FFmpeg.Transcoding;
+using TSCutter.GUI.Tests.Editing;
+using TSCutter.GUI.Tests.FFmpeg;
+using Xunit;
+using static TSCutter.GUI.Tests.Transcoding.MediaMuxTranscodeTests;
+
+namespace TSCutter.GUI.Tests.Transcoding;
+
+/// <summary>显卡编码：帧数与帧率、音画同步、HDR、不能用时的处理、中途失败后改用软件编码，以及检测。</summary>
+public sealed class HardwareTranscodeTests
+{
+    private static VideoTranscodeSettings Nvidia(TranscodeVideoCodec codec) =>
+        Video(codec) with { Encoder = TranscodeVideoEncoder.Nvidia };
+
+    [NativeMediaTheory("frameaccurate")]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, "h264.ts", "mp4")]
+    [NvidiaInlineData(TranscodeVideoCodec.H264, "h264.mkv", "mkv")]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, "h264.mp4", "ts")]
+    [NvidiaInlineData(TranscodeVideoCodec.H264, "vp9.mp4", "ts")]
+    [NvidiaInlineData(TranscodeVideoCodec.Av1, "h264.ts", "mp4")]
+    [NvidiaInlineData(TranscodeVideoCodec.Av1, "av1.mkv", "mkv")]
+    public async Task EveryPictureKeepsItsPlaceAtAConstantRate(TranscodeVideoCodec codec, string name, string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var expected = FrameAccurateExportTests.DecodeNumbers(Fixture(name));
+        var output = await TranscodeAsync(Fixture(name), Path.Combine(directory.Path, "out." + container), Nvidia(codec));
+        Assert.Equal(expected, FrameAccurateExportTests.DecodeNumbers(output));
+        var (before, after) = (Read(Fixture(name)), Read(output));
+        AssertConstantRate(after, expected.Count);
+        Assert.Equal(before.Audio.Select(packet => packet.Hash), after.Audio.Select(packet => packet.Hash));
+        if (before.Audio.Length > 0)
+            Assert.InRange(after.Video[0] - after.Audio[0].Time - (before.Video[0] - before.Audio[0].Time), -0.0015, 0.0015);
+    }
+
+    [NativeMediaTheory("frameaccurate")]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, "mp4", TenBit = true)]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, "ts", TenBit = true)]
+    [NvidiaInlineData(TranscodeVideoCodec.Av1, "mkv", TenBit = true)]
+    public async Task HdrKeepsTenBitsAndItsMetadata(TranscodeVideoCodec codec, string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var output = await TranscodeAsync(Fixture("hevc-hdr10.mp4"), Path.Combine(directory.Path, "out." + container), Nvidia(codec));
+        FrameAccurateExportTests.AssertFirstFrameHdr(output, AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084, expectMastering: true);
+        Assert.Equal(AVPixelFormat.AV_PIX_FMT_YUV420P10LE, Read(output).PixelFormat);
+        Assert.Equal(ColorDescription(Fixture("hevc-hdr10.mp4")), ColorDescription(output));
+    }
+
+    [NativeMediaTheory(sampleVariable: "TSCUTTER_SMART_HDR_TEST_SAMPLES")]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, "hdr-vivid-hevc.mp4", "mp4", TenBit = true)]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, "hdr10plus.mkv", "ts", TenBit = true)]
+    public async Task DynamicHdrMetadataStaysWithItsPicture(TranscodeVideoCodec codec, string name, string container)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Path.Combine(Environment.GetEnvironmentVariable("TSCUTTER_SMART_HDR_TEST_SAMPLES")!, name);
+        await CheckDynamicHdrAsync(path, Path.Combine(directory.Path, "out." + container), Nvidia(codec));
+    }
+
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("h264.mp4", 40, true)]
+    [InlineData("interlaced.ts", null, false)]
+    public async Task OnlyTheAutomaticChoiceFallsBackToSoftware(string name, int? height, bool deinterlace)
+    {
+        using var directory = new TemporaryDirectory();
+        // 显卡编码器不接受过小的画面，也不能按隔行方式编码；没有 NVIDIA 显卡时结果相同，所以不要求有显卡。
+        var video = Nvidia(TranscodeVideoCodec.H264) with { MaximumHeight = height, Deinterlace = deinterlace };
+        var output = Path.Combine(directory.Path, "out.mp4");
+        var error = await Assert.ThrowsAsync<TranscodeException>(() => TranscodeAsync(Fixture(name), output, video));
+        Assert.Equal(TranscodeError.HardwareEncoderFailed, error.Code);
+        Assert.Empty(Directory.GetFiles(directory.Path));
+
+        await TranscodeAsync(Fixture(name), output, video with { Encoder = TranscodeVideoEncoder.Automatic });
+        Assert.Equal(FrameAccurateExportTests.DecodeNumbers(Fixture(name)).Count, Read(output).Video.Length);
+        Assert.All(FrameAccurateExportTests.Repeats(output), frame => Assert.Equal(!deinterlace, frame.Flags.Interlaced));
+    }
+
+    [NativeMediaTheory(sampleVariable: "TSCUTTER_DOVI_P81_TEST_SAMPLE")]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, TenBit = true)]
+    public async Task OnlySoftwareEncodingKeepsDolbyVision(TranscodeVideoCodec codec)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Environment.GetEnvironmentVariable("TSCUTTER_DOVI_P81_TEST_SAMPLE")!;
+        var video = Nvidia(codec) with { MaximumHeight = 720 };
+        var plain = await TranscodeAsync(path, Path.Combine(directory.Path, "plain.mp4"), video);
+        Assert.Null(DolbyVision(plain));
+        FrameAccurateExportTests.AssertFirstFrameHdr(plain, AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084, expectMastering: true);
+        Assert.NotNull(DolbyVision(await TranscodeAsync(path, Path.Combine(directory.Path, "kept.mp4"),
+            video with { Encoder = TranscodeVideoEncoder.Automatic })));
+    }
+
+    [NativeMediaTheory(sampleVariable: "TSCUTTER_DOVI_TEST_SAMPLE")]
+    [NvidiaInlineData(TranscodeVideoCodec.Hevc, TenBit = true)]
+    public async Task DolbyVisionProfile5NeedsSoftwareEncoding(TranscodeVideoCodec codec)
+    {
+        using var directory = new TemporaryDirectory();
+        var path = Environment.GetEnvironmentVariable("TSCUTTER_DOVI_TEST_SAMPLE")!;
+        var video = Nvidia(codec) with { MaximumHeight = 720 };
+        var error = await Assert.ThrowsAsync<TranscodeException>(() => TranscodeAsync(path, Path.Combine(directory.Path, "out.mp4"), video));
+        Assert.Equal(TranscodeError.DolbyVisionBaseLayerIncompatible, error.Code);
+        var kept = await TranscodeAsync(path, Path.Combine(directory.Path, "kept.mp4"), video with { Encoder = TranscodeVideoEncoder.Automatic });
+        Assert.Equal(5, DolbyVision(kept)!.Value.Profile);
+    }
+
+    [Theory]
+    [InlineData(TranscodeVideoEncoder.Automatic, TranscodeError.HardwareEncoderFailed, true)]
+    [InlineData(TranscodeVideoEncoder.Nvidia, TranscodeError.HardwareEncoderFailed, false)]
+    [InlineData(TranscodeVideoEncoder.Automatic, TranscodeError.EncodeFailed, false)]
+    public void AFailureMidwayRestartsWithSoftwareOnlyForTheAutomaticChoice(TranscodeVideoEncoder encoder, TranscodeError code, bool restarts)
+    {
+        var stream = new MediaMuxStream(0, AVMediaType.AVMEDIA_TYPE_VIDEO, AVCodecID.AV_CODEC_ID_H264, "h264", "", "", "", 0, ["mkv"]);
+        var source = new MediaMuxSource("in.mkv", 0, default, "matroska", 1, [stream]);
+        var video = new VideoTranscodeSettings(TranscodeVideoCodec.Hevc) { Encoder = encoder, Quality = TranscodeQuality.Higher };
+        var copied = new MediaMuxTrack(source, stream, "", "", 0, true, false);
+        var request = new MediaMuxRequest("out.mkv", "mkv", [copied with { Transcode = video }, copied]);
+        var attempts = new List<MediaMuxRequest>();
+
+        MediaMuxResult Run() => MediaMuxService.ExportWithSoftwareFallback(request, attempt =>
+        {
+            attempts.Add(attempt);
+            return attempts.Count == 1 ? throw new TranscodeException(code, "reason") : new(false);
+        });
+
+        if (!restarts)
+        {
+            Assert.Equal(code, Assert.Throws<TranscodeException>(Run).Code);
+            Assert.Equal([request], attempts);
+            return;
+        }
+        Assert.Equal("reason", Run().HardwareEncoderFailure);
+        Assert.Equal(2, attempts.Count);
+        Assert.Equal([video with { Encoder = TranscodeVideoEncoder.Software }, null], attempts[1].Tracks.Select(track => track.Transcode));
+    }
+
+    [NativeRuntimeFact]
+    public async Task DetectionReportsWhatTheProbeFinds()
+    {
+        FFmpegNativeBootstrapper.Initialize();
+        Assert.Equal(HardwareEncoderProbe.Run(), await HardwareEncoderDetector.Shared.DetectAsync(CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AStuckDriverDoesNotHoldBackTheConfirmedEncoders()
+    {
+        var first = new HardwareEncoderSupport(TranscodeVideoEncoder.Nvidia, TranscodeVideoCodec.H264, false);
+        var second = first with { Codec = TranscodeVideoCodec.Hevc };
+        var stuck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var released = new ManualResetEventSlim();
+        var runs = 0;
+        IEnumerable<HardwareEncoderSupport> Probe()
+        {
+            runs++;
+            yield return first;
+            stuck.SetResult();
+            released.Wait();
+            yield return second;
+        }
+
+        var detector = new HardwareEncoderDetector(Probe);
+        await detector.DetectAsync(CancellationToken.None, TimeSpan.Zero);
+        await stuck.Task;
+        Assert.Equal([first], await detector.DetectAsync(CancellationToken.None, TimeSpan.Zero));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => detector.DetectAsync(new CancellationToken(true)));
+        released.Set();
+        Assert.Equal([first, second], await detector.DetectAsync(CancellationToken.None));
+        Assert.Equal(1, runs);
+    }
+
+    [Fact]
+    public async Task DetectionIsRepeatedOnceFFmpegBecomesAvailable()
+    {
+        var support = new HardwareEncoderSupport(TranscodeVideoEncoder.Nvidia, TranscodeVideoCodec.Hevc, true);
+        var runs = 0;
+        var detector = new HardwareEncoderDetector(() => ++runs == 1
+            ? throw new FFmpegRuntimeException(FFmpegRuntimeProblem.NotFound, null, "missing") : [support]);
+        Assert.Empty(await detector.DetectAsync(CancellationToken.None));
+        Assert.Equal([support], await detector.DetectAsync(CancellationToken.None));
+    }
+}
