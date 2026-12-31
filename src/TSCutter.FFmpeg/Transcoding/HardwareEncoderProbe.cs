@@ -20,9 +20,10 @@ internal static unsafe class HardwareEncoderProbe
 
     /// <summary>逐项试编，每确认一种就给出一项，调用方可以立即记下。</summary>
     public static IEnumerable<HardwareEncoderSupport> Run() =>
+        from encoder in new[] { TranscodeVideoEncoder.Nvidia, TranscodeVideoEncoder.Intel }
         from codec in new[] { TranscodeVideoCodec.H264, TranscodeVideoCodec.Hevc, TranscodeVideoCodec.Av1 }
         from tenBit in codec == TranscodeVideoCodec.H264 ? [false] : new[] { false, true }
-        let support = new HardwareEncoderSupport(TranscodeVideoEncoder.Nvidia, codec, tenBit)
+        let support = new HardwareEncoderSupport(encoder, codec, tenBit)
         where CanEncode(support)
         select support;
 

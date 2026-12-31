@@ -127,10 +127,11 @@ public sealed class NativeMediaTheoryAttribute : TheoryAttribute
 }
 
 /// <summary>
-/// 需要 NVIDIA 显卡编码的一组数据，编码作为第一个参数传给用例。各代显卡支持的编码不同，本机不能编码时只跳过这一组。
+/// 需要显卡编码的一组数据，编码器和编码作为前两个参数传给用例。各代显卡支持的编码不同，本机不能编码时只跳过这一组。
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
-public sealed class NvidiaInlineDataAttribute(TranscodeVideoCodec codec, params object?[] data) : DataAttribute
+public sealed class HardwareInlineDataAttribute(TranscodeVideoEncoder encoder, TranscodeVideoCodec codec, params object?[] data)
+    : DataAttribute
 {
     private static readonly Lazy<HardwareEncoderSupport[]> Supported = new(() =>
     {
@@ -145,13 +146,13 @@ public sealed class NvidiaInlineDataAttribute(TranscodeVideoCodec codec, params 
     {
         // 缺少运行库时由用例自身的条件跳过，这里不能试编。
         get => NativeTestEnvironment.RuntimeDirectory is null ||
-               Supported.Value.Contains(new(TranscodeVideoEncoder.Nvidia, codec, TenBit))
+               Supported.Value.Contains(new(encoder, codec, TenBit))
             ? null
-            : $"本机没有支持 {codec} {(TenBit ? 10 : 8)} 位编码的 NVIDIA 显卡。";
+            : $"本机没有支持 {codec} {(TenBit ? 10 : 8)} 位编码的 {encoder} 显卡。";
         set => throw new NotSupportedException();
     }
 
-    public override IEnumerable<object?[]> GetData(MethodInfo testMethod) => [[codec, .. data]];
+    public override IEnumerable<object?[]> GetData(MethodInfo testMethod) => [[encoder, codec, .. data]];
 }
 
 public sealed class NativeRuntimeFactAttribute : NativeMediaFactAttribute

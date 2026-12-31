@@ -17,16 +17,18 @@ public enum TranscodeSpeed { Slow, Balanced, Fast }
 public enum TranscodeVideoEncoder
 {
     /// <summary>
-    /// 显卡能编码时用显卡，不能用或编码中途失败时改用软件编码。来源的杜比视界能保留时直接用软件编码，因为显卡编码只能去掉它。
+    /// 显卡能编码时用显卡，NVIDIA 优先于 Intel，不能用或编码中途失败时改用软件编码。来源的杜比视界能保留时直接用软件编码，因为显卡编码只能去掉它。
     /// </summary>
     Automatic,
     Software,
     /// <summary>NVIDIA 显卡；不能用或编码中途失败时报错，不改用其他编码器。</summary>
-    Nvidia
+    Nvidia,
+    /// <summary>Intel 显卡，只支持 H.264 与 HEVC；不能用或编码中途失败时报错，不改用其他编码器。</summary>
+    Intel
 }
 
 /// <summary>
-/// 视频转码设置。画质取值的优先顺序：<see cref="BitrateKbps"/>（平均码率）、<see cref="ConstantQuality"/>（软件编码器的 CRF 值，NVIDIA 显卡的 CQ 值）、
+/// 视频转码设置。画质取值的优先顺序：<see cref="BitrateKbps"/>（平均码率）、<see cref="ConstantQuality"/>（软件编码器的 CRF 值，NVIDIA 显卡的 CQ 值，Intel 显卡的 ICQ 值，取整数）、
 /// <see cref="Quality"/>。<see cref="MaximumHeight"/> 只缩小不放大，保持画面比例，竖屏画面按短边计算；为空时与来源相同。
 /// <see cref="Deinterlace"/> 只处理隔行画面，每场输出一帧。
 /// </summary>
