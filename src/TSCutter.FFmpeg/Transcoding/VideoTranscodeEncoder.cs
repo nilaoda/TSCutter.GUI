@@ -184,7 +184,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
                 default: encoder.ConfigureAv1(first); break;
             }
             encoder.ConfigurePass();
-            var result = FF.avcodec_open2(context, codec, null);
+            var result = encoder.OpenContext(codec);
             if (result < 0)
                 throw new TranscodeException(encoder.OpenError, $"{name}: {FFmpegException.FromErrorCode(result).Message}");
             if (encoder.IsHardware && IsHdr(context->color_trc) &&
@@ -206,6 +206,19 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
             encoder.Dispose();
             throw;
         }
+    }
+
+    private int OpenContext(AVCodec* codec)
+    {
+        using var turn = settings.Encoder == TranscodeVideoEncoder.Intel ? IntelDriverGate.EnterEncoder() : default;
+        return FF.avcodec_open2(context, codec, null);
+    }
+
+    private void FreeContext()
+    {
+        using var turn = settings.Encoder == TranscodeVideoEncoder.Intel ? IntelDriverGate.EnterEncoder() : default;
+        fixed (AVCodecContext** raw = &context)
+            FF.avcodec_free_context(raw);
     }
 
     public static AVColorTransferCharacteristic Transfer(AVFrame* frame, AVCodecParameters* source) =>
@@ -672,11 +685,7 @@ internal sealed unsafe class VideoTranscodeEncoder : IDisposable
         lastDolbyVision.Dispose();
         uploader?.Dispose();
         if (context != null)
-        {
-            var raw = context;
-            FF.avcodec_free_context(&raw);
-            context = null;
-        }
+            FreeContext();
         Marshal.FreeCoTaskMem(statisticsText);
         statisticsText = 0;
     }

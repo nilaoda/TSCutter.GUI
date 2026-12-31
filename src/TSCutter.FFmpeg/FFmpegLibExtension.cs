@@ -72,7 +72,7 @@ public static unsafe class FFmpegLibExtension
     public static void AttachHardwareDevice(this CodecContext codecContext, AVHWDeviceType deviceType, string? device = null)
     {
         AVBufferRef* deviceContext = null;
-        av_hwdevice_ctx_create(&deviceContext, deviceType, device, null, 0)
+        IntelDriverGate.CreateDevice(&deviceContext, deviceType, device)
             .ThrowIfError($"Failed to create {deviceType} hardware device.");
 
         if (deviceContext == null)
