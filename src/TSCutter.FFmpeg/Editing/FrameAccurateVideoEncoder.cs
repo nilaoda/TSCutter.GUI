@@ -39,6 +39,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
     private readonly Dictionary<long, (bool TopFieldFirst, bool RepeatFirstField)> repeats = [];
     private bool dolbyVision;
     private bool inferredProfile8;
+    private EncodedColorDescription? colorDescription;
     private readonly Packet output = new();
     private readonly Dictionary<long, byte[]> dynamicHdr = [];
 
@@ -227,6 +228,8 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
                     throw new FrameAccurateExportException(FrameAccurateExportError.Unsupported,
                         encoded is { } value ? $"profile {value.Profile}.{value.Compatibility}" : "no DOVI configuration",
                         FrameAccurateSupport.DolbyVision);
+                if (actual.Profile == 5)
+                    encoder.colorDescription = EncodedColorDescription.Create(context);
             }
             if (codecId == AVCodecID.AV_CODEC_ID_HEVC)
             {
@@ -674,6 +677,7 @@ internal sealed unsafe class FrameAccurateVideoEncoder : IDisposable
             {
                 if (context->codec_id == AVCodecID.AV_CODEC_ID_H264)
                     RemoveEncoderInfo(packet);
+                colorDescription?.Restore(packet);
                 if (pulldown != Mpeg2Pulldown.None && !(repeats.Remove(packet->pts, out var flags) &&
                         VideoBitstream.SetMpeg2Pulldown(new Span<byte>(packet->data, packet->size),
                             pulldown == Mpeg2Pulldown.Frame, flags.TopFieldFirst, flags.RepeatFirstField)))

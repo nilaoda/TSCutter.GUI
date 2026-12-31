@@ -482,7 +482,10 @@ public sealed class FrameAccurateExportTests
                 // 复制部分与原片逐字节一致由外部比对确认。
                 Decode(output, out var errors, explode: false);
                 Assert.Equal(0, errors);
-                var (frames, withMetadata) = DolbyFrames(output);
+                var colors = new HashSet<(AVColorPrimaries, AVColorTransferCharacteristic, AVColorSpace)>();
+                var (frames, withMetadata) = DolbyFrames(output, colors);
+                // 重编码画面的颜色描述与直接复制的部分一致。
+                Assert.Single(colors);
                 Assert.Equal(pts.Count(value => value >= start && value <= end), frames);
                 Assert.Equal(frames, withMetadata);
                 AssertDolbyConfiguration(output, container, profile, compatibility);
@@ -871,7 +874,8 @@ public sealed class FrameAccurateExportTests
         return FrameAccurateExportService.CheckSupport(input, settings.VideoIndex, settings.StreamIndices, settings.Container);
     }
 
-    private static unsafe (int Frames, int WithMetadata) DolbyFrames(string path)
+    private static unsafe (int Frames, int WithMetadata) DolbyFrames(string path,
+        HashSet<(AVColorPrimaries, AVColorTransferCharacteristic, AVColorSpace)>? colors = null)
     {
         using var input = FormatContext.OpenInputUrl(path);
         input.LoadStreamInfo();
@@ -887,6 +891,8 @@ public sealed class FrameAccurateExportTests
             while (FF.avcodec_receive_frame(decoder, frame) >= 0)
             {
                 frames++;
+                AVFrame* raw = frame;
+                colors?.Add((raw->color_primaries, raw->color_trc, raw->colorspace));
                 if (FF.av_frame_get_side_data(frame, AVFrameSideDataType.AV_FRAME_DATA_DOVI_METADATA) != null)
                     withMetadata++;
                 frame.Unref();
