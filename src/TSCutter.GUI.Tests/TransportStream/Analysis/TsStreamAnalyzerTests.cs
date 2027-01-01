@@ -949,6 +949,70 @@ public sealed class TsStreamAnalyzerTests
         Assert.Contains("0x0102: 0→0/1 @#32", (string)warning.MessageArguments[2]);
     }
 
+    /// <summary>
+    /// 每段只有一组节目表时，表的计数一直是 0；每段恰好 16 组时自然回到 0。两种情况都看不出表的计数重新开始，
+    /// 由音视频轨道的计数跳变判断；后一种与普通录像无法区分，只有一条轨道跳变时仍按丢包报告。
+    /// </summary>
+    [Theory]
+    [InlineData(1, false, false, 1, 0)]
+    [InlineData(1, true, false, 1, 0)]
+    [InlineData(1, true, true, 0, 0)]
+    [InlineData(16, false, false, 1, 0)]
+    [InlineData(16, true, false, 0, 1)]
+    [InlineData(16, true, true, 0, 0)]
+    public void SegmentCounterResetsAreRecognizedWhenTableCountersDoNotJump(int tables, bool videoContinues,
+        bool audioContinues, int warnings, int errors)
+    {
+        var packets = CreateCounterResetSegments(2, tables);
+        if (videoContinues)
+            EndAtLastCounter(packets, 0x0101);
+        if (audioContinues)
+            EndAtLastCounter(packets, 0x0102);
+        var result = AnalyzeInMemory(packets);
+        Assert.Equal(errors, result.ErrorCount);
+        Assert.Equal(warnings, result.WarningCount);
+        Assert.Equal(warnings, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
+    [Theory]
+    [InlineData(0x0000)]
+    [InlineData(0x1000)]
+    public void LostTablePacketIsReportedWhenAllCountersReachZeroTogether(int pid)
+    {
+        var packets = CreateCounterResetSegments(2, tables: 16);
+        EndAtLastCounter(packets, 0x0101);
+        EndAtLastCounter(packets, 0x0102);
+        packets.RemoveAt(packets.FindLastIndex(packets.Count / 2 - 1,
+            packet => ((packet[1] & 31) << 8 | packet[2]) == pid));
+        var result = AnalyzeInMemory(packets);
+        Assert.Equal(1, result.ErrorCount);
+        Assert.Equal(1, Count(result, TsCheckEventType.ContinuityGap));
+        Assert.Equal(0, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
+    // 让前一段的计数以 15 结束，下一段从 0 开始就是正常递增。
+    private static void EndAtLastCounter(List<byte[]> packets, int pid)
+    {
+        var media = packets.Take(packets.Count / 2)
+            .Where(packet => ((packet[1] & 31) << 8 | packet[2]) == pid).ToArray();
+        var shift = 15 - (media[^1][3] & 15);
+        foreach (var packet in media)
+            packet[3] = (byte)((packet[3] & 0xF0) | ((packet[3] + shift) & 15));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void SegmentCounterResetIsRecognizedWhenItsFirstTableIsRepeated(int tables)
+    {
+        var packets = CreateCounterResetSegments(2, tables);
+        var boundary = packets.Count / 2;
+        packets.Insert(boundary + 1, packets[boundary].ToArray());
+        var result = AnalyzeInMemory(packets);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(1, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
     [Theory]
     [InlineData("audio-gap")]
     [InlineData("video-gap")]
@@ -961,7 +1025,12 @@ public sealed class TsStreamAnalyzerTests
     [InlineData("continued-pes")]
     public void SegmentResetRecognitionDoesNotHideTransportOrMediaDamage(string damage)
     {
-        var packets = CreateCounterResetSegments(2);
+        foreach (var tables in new[] { 1, 2, 16 })
+            AssertDamageIsReported(damage, CreateCounterResetSegments(2, tables));
+    }
+
+    private static void AssertDamageIsReported(string damage, List<byte[]> packets)
+    {
         var boundary = packets.Count / 2;
         var video = packets[boundary + 2];
         var audio = packets[boundary + 3];
@@ -1054,7 +1123,7 @@ public sealed class TsStreamAnalyzerTests
         Assert.Equal(0, Count(withoutPesValidation, TsCheckEventType.SegmentContinuityReset));
     }
 
-    private static List<byte[]> CreateCounterResetSegments(int count)
+    private static List<byte[]> CreateCounterResetSegments(int count, int tables = 2)
     {
         var packets = new List<byte[]>();
         var pat = BuildPatSection(0x1000);
@@ -1066,10 +1135,10 @@ public sealed class TsStreamAnalyzerTests
             var audioCounter = 0;
             for (var frame = 0; frame < 8; frame++)
             {
-                if (frame == 4)
+                for (var counter = 1; frame == 4 && counter < tables; counter++)
                 {
-                    packets.Add(CreatePsiPacket(0, 1, pat));
-                    packets.Add(CreatePsiPacket(0x1000, 1, pmt));
+                    packets.Add(CreatePsiPacket(0, counter, pat));
+                    packets.Add(CreatePsiPacket(0x1000, counter, pmt));
                 }
                 var index = segment * 8 + frame;
                 var dts = 900_000 + index * 1_800;

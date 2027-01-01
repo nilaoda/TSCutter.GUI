@@ -22,8 +22,10 @@ public sealed partial class TsStreamAnalyzer
              !info.IsValid || info.TransportError || info.Discontinuity || info.ScramblingControl != 0))
             FinishSegmentReset(confirmed: false);
 
-        if (info.Pid == 0 && info.ContinuityCounter == 0 && state.HasContinuity &&
-            state.LastContinuityCounter is > 0 and < 15 && _detectSegmentResets)
+        // 每段只有一组节目表时，表的计数一直是 0，看不出重新开始，所以不要求 PAT 的计数跳变；
+        // 边界处的 PAT 重复发送时，沿用已有的候选。
+        if (info.Pid == 0 && info.ContinuityCounter == 0 && state.HasContinuity && _detectSegmentResets &&
+            (_segmentReset is null || state.LastContinuityCounter != 0))
         {
             FinishSegmentReset(confirmed: false);
             // 当前仅识别单节目、完整单节 PAT/PMT、视频携带 PCR 且各音视频轨道已建立稳定时钟的情况。
@@ -59,6 +61,7 @@ public sealed partial class TsStreamAnalyzer
             var pmt = GetPidState(program.PmtPid);
             pmt.SegmentResetPacket = -2;
             pmt.SegmentResetPayloadCount = pmt.Summary.PayloadPacketCount;
+            _segmentReset.RequiredJumps = state.LastContinuityCounter == 0 ? 1 : 2;
             state.SegmentResetPacket = _packetIndex;
             return;
         }
@@ -73,8 +76,7 @@ public sealed partial class TsStreamAnalyzer
         }
         if (info.Pid == candidate.Program.PmtPid)
         {
-            if (!state.HasContinuity || state.LastContinuityCounter is 0 or 15 ||
-                info.ContinuityCounter != 0 || !MatchesSegmentTable(packet, state))
+            if (!state.HasContinuity || info.ContinuityCounter != 0 || !MatchesSegmentTable(packet, state))
                 FinishSegmentReset(confirmed: false);
             else
             {
@@ -175,6 +177,7 @@ public sealed partial class TsStreamAnalyzer
         foreach (var pid in candidate.MediaPids)
             GetPidState(pid).SegmentResetPacket = -1;
         GetPidState(candidate.Program.PmtPid).SegmentResetPacket = -1;
+        confirmed &= candidate.Events.Count >= candidate.RequiredJumps;
         if (confirmed)
         {
             // 一处拼接只显示一条警告，消息保留各 PID 的原 CC、实际/预期值与原始包索引。
@@ -209,6 +212,11 @@ public sealed partial class TsStreamAnalyzer
         public long Pcr90k { get; } = pcr90k;
         public long PcrInterval90k { get; } = pcrInterval90k;
         public int RemainingPids = program.Streams.Count + 1;
+        /// <summary>
+        /// 至少有多少个 PID（含节目表）的计数跳变才能确认。普通录像的计数也会恰好都走到 0，此时只有一个 PID 跳变
+        /// 更可能是丢包；PAT 的计数停在 0 说明它已重新开始，只需另有一个 PID 跳变。
+        /// </summary>
+        public int RequiredJumps { get; set; }
         public List<SegmentContinuityEvent> Events { get; } = [];
     }
 
