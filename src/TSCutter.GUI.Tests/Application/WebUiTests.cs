@@ -7,6 +7,7 @@ using System.Text.Json;
 using SkiaSharp;
 using FFmpeg.AutoGen.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
+using TSCutter.Core.IO;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Models.FrameSearch;
@@ -71,7 +72,7 @@ public sealed class WebUiTests
     [Fact]
     public async Task WorkerProcessesDoNotHoldFilesOfTheApplication()
     {
-        var root = Directory.CreateTempSubdirectory();
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory().FullName));
         try
         {
             var path = Path.Combine(root.FullName, "statistics");
@@ -91,7 +92,7 @@ public sealed class WebUiTests
     [Fact]
     public void WorkspaceAllowsBothDirectoriesAndRejectsTraversal()
     {
-        var root = Directory.CreateTempSubdirectory();
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory().FullName));
         try
         {
             var input = root.CreateSubdirectory("media");
@@ -165,7 +166,8 @@ public sealed class WebUiTests
     [InlineData(true)]
     public void WorkspaceAcceptsSameAndNestedDefaultFolders(bool nested)
     {
-        var root = Directory.CreateTempSubdirectory("tscutter-workspace-roots-");
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(
+            Directory.CreateTempSubdirectory("tscutter-workspace-roots-").FullName));
         try
         {
             var child = root.CreateSubdirectory("nested").FullName;
@@ -185,7 +187,7 @@ public sealed class WebUiTests
     [Fact]
     public async Task SavedFramesAreReusedWithinEachWorkspaceAndIsolatedBetweenWorkspaces()
     {
-        var root = Directory.CreateTempSubdirectory();
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory().FullName));
         try
         {
             var input = root.CreateSubdirectory("media").FullName;
@@ -241,7 +243,7 @@ public sealed class WebUiTests
     [Fact]
     public unsafe void H264BitrateChangesKeepTheStreamAndScreenContent()
     {
-        var root = Directory.CreateTempSubdirectory();
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory().FullName));
         try
         {
             var path = Path.Combine(root.FullName, "screen.mp4");
@@ -308,7 +310,7 @@ public sealed class WebUiTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = timeout.Token;
-        var root = Directory.CreateTempSubdirectory();
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory().FullName));
         var key = WebUiPairing.CreateAccessKey();
         var publishedExecutable = Environment.GetEnvironmentVariable("TSCUTTER_WEB_TEST_EXECUTABLE");
         var usingPublishedExecutable = !string.IsNullOrEmpty(publishedExecutable);

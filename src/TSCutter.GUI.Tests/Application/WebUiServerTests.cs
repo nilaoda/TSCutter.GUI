@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using SkiaSharp;
+using TSCutter.Core.IO;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Utils.Application;
 using TSCutter.GUI.Utils.Files;
@@ -46,7 +47,7 @@ public sealed class WebUiServerTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         var token = timeout.Token;
-        var root = Directory.CreateTempSubdirectory("tscutter-users-test-");
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory("tscutter-users-test-").FullName));
         try
         {
             var workspace = new MediaWorkspace(root.CreateSubdirectory("input").FullName, root.CreateSubdirectory("output").FullName);
@@ -166,7 +167,7 @@ public sealed class WebUiServerTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
-        var root = Directory.CreateTempSubdirectory("tscutter-take-over-");
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory("tscutter-take-over-").FullName));
         try
         {
             var workspace = new MediaWorkspace(root.CreateSubdirectory("input").FullName, root.CreateSubdirectory("output").FullName);
@@ -222,7 +223,7 @@ public sealed class WebUiServerTests
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var token = timeout.Token;
-        var root = Directory.CreateTempSubdirectory("tscutter-source-scope-");
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory("tscutter-source-scope-").FullName));
         try
         {
             var defaults = new MediaWorkspace(root.CreateSubdirectory("default").FullName, root.CreateSubdirectory("output").FullName);

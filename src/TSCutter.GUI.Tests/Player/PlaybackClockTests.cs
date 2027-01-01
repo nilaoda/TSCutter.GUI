@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using TSCutter.GUI.Player;
@@ -13,21 +14,23 @@ public class PlaybackClockTests
     public async Task PauseFreezesTimeAndResumeRebasesWithoutPausedWallTime()
     {
         var clock = new PlaybackClock();
+        var started = Stopwatch.StartNew();
         clock.Start(0);
         await Task.Delay(120);
         var beforePause = clock.CurrentSeconds;
-        Assert.InRange(beforePause, 0.05, 0.4);
+        Assert.InRange(beforePause, 0.05, started.Elapsed.TotalSeconds + 0.2);
 
         clock.Pause();
         var pausedAt = clock.CurrentSeconds;
         await Task.Delay(100);
         Assert.Equal(pausedAt, clock.CurrentSeconds, 6);
 
+        var resumed = Stopwatch.StartNew();
         clock.Resume();
         await Task.Delay(60);
         Assert.True(clock.CurrentSeconds > pausedAt);
         // 暂停期间的时间不计入媒体时间：恢复后不超出暂停值太多。
-        Assert.True(clock.CurrentSeconds - pausedAt < 0.3);
+        Assert.True(clock.CurrentSeconds - pausedAt < resumed.Elapsed.TotalSeconds + 0.2);
     }
 
     [Fact]

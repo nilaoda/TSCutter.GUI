@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using TSCutter.Core.IO;
 using TSCutter.GUI.Web;
 using TSCutter.GUI.Utils.Application;
 using Xunit;
@@ -345,7 +346,8 @@ public sealed class WebUiCommandLineTests
 
     private sealed class AccountFiles : IDisposable
     {
-        internal DirectoryInfo Root { get; } = Directory.CreateTempSubdirectory("tscutter-cli-accounts-");
+        internal DirectoryInfo Root { get; } = new(MediaFileUtil.CanonicalDirectory(
+            Directory.CreateTempSubdirectory("tscutter-cli-accounts-").FullName));
         internal WebUiAccountStore Store => new(Path.Combine(Root.FullName, "remote-editing.json"));
         internal StringWriter Output { get; } = new();
         internal WebUiLaunchOptions LaunchOptions => WebUiCommandLine.ParseLaunch(
