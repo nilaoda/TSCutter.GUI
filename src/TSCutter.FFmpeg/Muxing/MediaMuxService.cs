@@ -74,6 +74,8 @@ public sealed unsafe partial class MediaMuxService(IMediaFileAccess? fileAccess 
         var size = stamp.Length;
         var modified = stamp.LastWriteTimeUtc;
         using var input = TransportStreamInput.Open(transport, token);
+        // 剪辑流只能顺序读取，是否需要补标关键帧由来源决定。
+        input.UseUnmarkedKeyFrames(H264UnmarkedKeyFrames.Find(sourcePath, token));
         if (excludedPids.Count > 0)
         {
             // 排除的轨道不探测参数，与删去它们的剪辑 TS 一样只分析保留的轨道。
