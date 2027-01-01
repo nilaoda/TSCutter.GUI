@@ -73,13 +73,7 @@ public sealed class ThemeMenuViewModel
         var config = configService.CurrentConfig;
         config.ThemeName = lightTheme.Name;
         config.DarkThemeName = darkTheme.Name;
-        var theme = config.ThemeVariantMode switch
-        {
-            ThemeVariantMode.Automatic when AppConfig.IsSystemDarkMode => darkTheme,
-            ThemeVariantMode.Dark => darkTheme,
-            _ => lightTheme
-        };
-        configService.ApplyTheme(theme.Name);
+        configService.ApplyTheme(config.ActiveThemeName);
         configService.Save();
         UpdateChecks();
     }

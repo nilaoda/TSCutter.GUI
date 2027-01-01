@@ -41,6 +41,9 @@ public class ConfigurationService : IConfigurationService
 
     public AppConfig CurrentConfig { get; private set; }
 
+    // 网页端的编辑进程不保存配置，每次打开都会像首次启动，因此不显示。
+    public bool ShouldShowThemeIntro => _persistent && !CurrentConfig.ThemeIntroShown;
+
     // 加载配置；远程设置单独读取，不依赖普通配置是否存在或完整。
     public void Load()
     {
@@ -61,6 +64,10 @@ public class ConfigurationService : IConfigurationService
         {
             Console.WriteLine($"Failed to load config: {ex.Message}, use default config instead.");
         }
+        // 已经换过主题或明暗模式的用户知道可以更换，不再提示。
+        if (CurrentConfig.ThemeVariantMode != ThemeVariantMode.Automatic ||
+            CurrentConfig.ThemeModel != ThemeModel.AllThemes[0] || CurrentConfig.DarkThemeModel != ThemeModel.AllDarkThemes[0])
+            CurrentConfig.ThemeIntroShown = true;
         try
         {
             if (File.Exists(_remoteConfigPath))
@@ -145,13 +152,7 @@ public class ConfigurationService : IConfigurationService
         ApplyLanguage(language);
 
         // 主题
-        var theme = CurrentConfig.ThemeVariantMode switch
-        {
-            ThemeVariantMode.Automatic when AppConfig.IsSystemDarkMode => CurrentConfig.DarkThemeName,
-            ThemeVariantMode.Dark => CurrentConfig.DarkThemeName,
-            _ => CurrentConfig.ThemeName
-        };
-        ApplyTheme(theme);
+        ApplyTheme(CurrentConfig.ActiveThemeName);
     }
 
     public void ApplyLanguage(string language)

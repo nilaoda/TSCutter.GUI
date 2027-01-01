@@ -524,7 +524,20 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
                 return;
             }
             await OpenVideoPathAsync(args[1]);
+            return;
         }
+        // 直接打开文件或恢复工作时不打断，留到下次启动再显示。
+        await ShowThemeIntroAsync();
+    }
+
+    internal async Task ShowThemeIntroAsync()
+    {
+        if (!_configService.ShouldShowThemeIntro)
+            return;
+        // 先记下再显示，中途退出程序也不会再次出现。
+        _configService.CurrentConfig.ThemeIntroShown = true;
+        _configService.Save();
+        await _dialogService.ShowDialogAsync(this, _dialogService.CreateViewModel<ThemeIntroWindowViewModel>());
     }
 
     // 暂停和定位关键帧期间可能切换视频或进入、退出条目编辑。写入标记前须核对视频和草稿。
@@ -1169,9 +1182,13 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
         }
     }
     
+    /// <summary>本次运行中已经打开过更新窗口或下载页面。</summary>
+    internal bool HasCheckedForUpdates { get; private set; }
+
     [RelayCommand]
     private void CheckUpdate()
     {
+        HasCheckedForUpdates = true;
         if (WebUiSession.Current is null)
             Process.Start(new ProcessStartInfo("https://github.com/nilaoda/TSCutter.GUI/releases") { UseShellExecute = true });
     }
@@ -1182,6 +1199,7 @@ public partial class MainWindowViewModel : ViewModelBase, IWeakEventSubscriber<P
     {
         if (WebUiSession.Current is not null)
             return;
+        HasCheckedForUpdates = true;
         if (App.ConfigService?.CurrentConfig.EnableInPlaceUpdates == false)
         {
             CheckUpdateCommand.Execute(null);

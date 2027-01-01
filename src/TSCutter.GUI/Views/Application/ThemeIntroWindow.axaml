@@ -1,0 +1,93 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:viewModels="clr-namespace:TSCutter.GUI.ViewModels.Application"
+        xmlns:converters="clr-namespace:TSCutter.GUI.Converters"
+        xmlns:controls="clr-namespace:TSCutter.GUI.Controls"
+        xmlns:common="clr-namespace:Classic.CommonControls;assembly=Classic.CommonControls.Avalonia"
+        xmlns:classic="clr-namespace:Classic.Avalonia.Theme;assembly=Classic.Avalonia.Theme"
+        xmlns:models="clr-namespace:TSCutter.GUI.Models.Application"
+        x:Class="TSCutter.GUI.Views.Application.ThemeIntroWindow"
+        x:DataType="viewModels:ThemeIntroWindowViewModel"
+        SizeToContent="WidthAndHeight"
+        WindowStartupLocation="CenterOwner"
+        CanResize="False"
+        ShowInTaskbar="False"
+        Title="{DynamicResource String.ThemeIntro.Title}">
+    <Window.Resources>
+        <converters:EnumToBooleanConverter x:Key="EnumToBoolConverter" />
+    </Window.Resources>
+    <Window.Styles>
+        <!-- 卡片自带边框，不使用各主题的列表条目外观，切换主题时布局不变。 -->
+        <Style Selector="ListBox.theme-cards ListBoxItem" x:DataType="viewModels:ThemeIntroItem">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="Card" Background="Transparent" BorderBrush="Transparent" BorderThickness="2"
+                            CornerRadius="4" Padding="6">
+                        <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#Card">
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static common:SystemColors.ControlDarkBrushKey}}" />
+            </Style>
+            <Style Selector="^:selected /template/ Border#Card">
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static common:SystemColors.HighlightBrushKey}}" />
+            </Style>
+        </Style>
+        <!-- 经典浅色没有强调色；其他主题的强调色比选中底色更醒目。 -->
+        <Style Selector="classic|ClassicWindow.desktop-theme ListBox.theme-cards ListBoxItem:selected /template/ Border#Card">
+            <Setter Property="BorderBrush" Value="{DynamicResource AppAccentBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <StackPanel Margin="12" Spacing="10">
+        <TextBlock Text="{DynamicResource String.ThemeIntro.Description}" />
+        <ListBox x:Name="ThemeList" Classes="theme-cards" ItemsSource="{Binding Themes}" SelectedItem="{Binding SelectedTheme}"
+                 Background="Transparent" BorderThickness="0" Padding="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+            <ListBox.Template>
+                <ControlTemplate>
+                    <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </ControlTemplate>
+            </ListBox.Template>
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <!-- 可以用方向键在卡片之间移动。 -->
+                    <WrapPanel Width="{Binding ListWidth}" />
+                </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="viewModels:ThemeIntroItem">
+                    <StackPanel Spacing="5">
+                        <controls:ThemePreview Variant="{Binding PreviewVariant}" />
+                        <TextBlock Text="{Binding Name}" HorizontalAlignment="Center"
+                                   Foreground="{DynamicResource {x:Static common:SystemColors.ControlTextBrushKey}}" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="{DynamicResource String.Settings.Theme.ThemeVariantMode}" VerticalAlignment="Center" />
+            <!-- 同一面板内的单选按钮自动互斥，不设组名。 -->
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <RadioButton Content="{DynamicResource String.Settings.Theme.AutoDetect}"
+                             IsChecked="{Binding SelectedThemeVariantMode, Converter={StaticResource EnumToBoolConverter},
+                                 ConverterParameter={x:Static models:ThemeVariantMode.Automatic}}" />
+                <RadioButton Content="{DynamicResource String.Settings.Theme.Light}"
+                             IsChecked="{Binding SelectedThemeVariantMode, Converter={StaticResource EnumToBoolConverter},
+                                 ConverterParameter={x:Static models:ThemeVariantMode.Light}}" />
+                <RadioButton Content="{DynamicResource String.Settings.Theme.Dark}"
+                             IsChecked="{Binding SelectedThemeVariantMode, Converter={StaticResource EnumToBoolConverter},
+                                 ConverterParameter={x:Static models:ThemeVariantMode.Dark}}" />
+            </StackPanel>
+        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="{DynamicResource String.ThemeIntro.Hint}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Classes="dialog-action" Content="{DynamicResource String.ThemeIntro.Done}"
+                    Command="{Binding DoneCommand}" IsDefault="True" IsCancel="True" />
+        </Grid>
+    </StackPanel>
+</Window>

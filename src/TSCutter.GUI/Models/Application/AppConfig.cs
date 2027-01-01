@@ -47,6 +47,16 @@ public class AppConfig : ObservableObject
         set => SetProperty(ref _darkThemeName, value);
     }
     public ThemeVariantMode ThemeVariantMode { get; set; } = ThemeVariantMode.Automatic;
+    /// <summary>按明暗模式和系统外观，当前应使用的主题。</summary>
+    [JsonIgnore]
+    public string ActiveThemeName => ThemeVariantMode switch
+    {
+        ThemeVariantMode.Automatic when IsSystemDarkMode => DarkThemeName,
+        ThemeVariantMode.Dark => DarkThemeName,
+        _ => ThemeName
+    };
+    // 启动时的选主题窗口是否已经显示过，或已不需要显示。
+    public bool ThemeIntroShown { get; set; }
     public bool AutoDetectLanguage { get; set; } = true;
     public bool AutoCheckForUpdates { get; set; } = true;
     // 关闭后仍会提示新版本，但只保留原有的浏览器下载方式。

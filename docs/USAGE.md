@@ -397,6 +397,10 @@ DVD seeking is only VOBU-accurate, so preview times may be off by less than a se
 
 Lossless clipping supports 188-byte TS and 192-byte M2TS based on the actual packet layout. M2TS defaults to `.m2ts` output and retains arrival headers. `.tp` and `.trp` files are 188-byte TS, and output keeps the source extension by default. Quick checks (including batch checks), raw cutting, packet viewing, service splitting, and ES extraction also support M2TS. Timeline repair, stream filtering, stream editing, multi-source repair, and TS binary merge currently require 188-byte TS; unsupported packet sizes are reported explicitly.
 
+## Themes
+
+A window lets you choose a theme the first time the app starts, and each choice applies right away. It also appears once after an upgrade if you still use the default theme. You can switch later in **View → Theme**; every theme includes light and dark colors. To change the theme mode (auto detect, light or dark) or combine light and dark themes freely, open **Tools → Settings → Appearance**. See the [theme gallery](THEMES.md) for how each one looks.
+
 ## System requirements
 
 - **macOS**: macOS 14 or later.
