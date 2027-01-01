@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using TSCutter.Core.IO;
 using TSCutter.Core.TransportStream.Analysis;
 using TSCutter.Core.TransportStream.Packets;
@@ -15,11 +16,15 @@ internal sealed class TsRepairOutputValidator(IReadOnlySet<int> selectedPids)
 {
     private const int PacketSize = TsStreamAnalyzer.PacketSize;
     private readonly Dictionary<int, PidState> _states = [];
+    private readonly Dictionary<int, TimestampState> _timestampStates = [];
 
     public long ContinuityErrors { get; private set; }
     public long TransportErrors { get; private set; }
     public long PesSizeErrors { get; private set; }
     public long TotalErrors => ContinuityErrors + TransportErrors + PesSizeErrors;
+    /// <summary>参考源与补入内容相接处解码时间倒退的次数，说明同一段内容写了两遍；不计入 <see cref="TotalErrors"/>。</summary>
+    public long RepeatedJoinCount => _timestampStates.Values
+        .Sum(state => state.DecodeTimeJoins + (state.IsPresentationTimeUnordered ? 0 : state.PresentationTimeJoins));
 
     public void ProcessPackets(ReadOnlySpan<byte> packets)
     {
@@ -28,6 +33,38 @@ internal sealed class TsRepairOutputValidator(IReadOnlySet<int> selectedPids)
 
         for (var offset = 0; offset < packets.Length; offset += PacketSize)
             ProcessPacket(packets.Slice(offset, PacketSize));
+    }
+
+    /// <summary>
+    /// 按写出顺序记录各轨道的解码时间。只比较来源切换处，录像自身的时间戳异常不在这里统计。
+    /// 有些带 B 帧的视频不写 DTS，只有 PTS 时顺序本就有前有后，这样的轨道不作判断。
+    /// </summary>
+    public void ObserveTimestamp(ReadOnlySpan<byte> packet, bool fromReference)
+    {
+        var pid = ((packet[1] & 0x1F) << 8) | packet[2];
+        // 带传输错误标记的包内容不可信，其中的时间戳也不参与判断。
+        if ((packet[1] & 0x80) != 0 || !selectedPids.Contains(pid) ||
+            !TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out var dtsOffset))
+        {
+            return;
+        }
+        var timestampOffset = dtsOffset >= 0 ? dtsOffset : ptsOffset;
+        if (timestampOffset < 0)
+            return;
+        var timestamp90k = TsTimestampFieldCodec.ReadPesTimestamp(packet.Slice(timestampOffset, 5));
+        if (!_timestampStates.TryGetValue(pid, out var state))
+            _timestampStates[pid] = state = new TimestampState();
+        else if (TsTimelineRepairService.Difference(timestamp90k, state.Last90k) < 0)
+        {
+            if (dtsOffset < 0 && state.FromReference == fromReference)
+                state.IsPresentationTimeUnordered = true;
+            else if (state.FromReference != fromReference && dtsOffset < 0)
+                state.PresentationTimeJoins++;
+            else if (state.FromReference != fromReference)
+                state.DecodeTimeJoins++;
+        }
+        state.Last90k = timestamp90k;
+        state.FromReference = fromReference;
     }
 
     private void ProcessPacket(ReadOnlySpan<byte> packet)
@@ -181,6 +218,15 @@ internal sealed class TsRepairOutputValidator(IReadOnlySet<int> selectedPids)
         // 文件尾的最后一个未闭合 PES 与快速检查一样不结算，只有遇到下一 PUSI 才能确认边界。
         if (expectedLength > 0 && actualLength != expectedLength)
             PesSizeErrors++;
+    }
+
+    private sealed class TimestampState
+    {
+        public long Last90k;
+        public bool FromReference;
+        public long DecodeTimeJoins;
+        public long PresentationTimeJoins;
+        public bool IsPresentationTimeUnordered;
     }
 
     private sealed class PidState

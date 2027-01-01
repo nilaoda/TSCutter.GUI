@@ -306,6 +306,8 @@ public sealed class TsStreamFilterService
             timelineRewriter?.ProcessPacket(
                 outputBuffer.AsSpan(outputLength, PacketSize), referenceFileOffset,
                 applyPcrCorrection, applyTimestampCorrection);
+            outputValidator?.ObserveTimestamp(
+                outputBuffer.AsSpan(outputLength, PacketSize), fromReference: applyTimestampCorrection);
             outputLength += PacketSize;
             packetsWritten++;
         }

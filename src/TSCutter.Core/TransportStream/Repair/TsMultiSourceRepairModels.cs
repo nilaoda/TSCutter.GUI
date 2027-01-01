@@ -167,6 +167,8 @@ public sealed class TsRepairGap
     internal long PreviousPesPacketDistance { get; init; }
     /// <summary>缺口之前最近的 PES 开头位置；缺口不在已知 PES 之内时为 -1。</summary>
     internal long PreviousPesStartOffset { get; init; } = -1;
+    /// <summary>缺口前最后一个带负载包之后的位置；到 <see cref="ReferenceInsertOffset"/> 之间只有独立适配字段包。未知时为 -1。</summary>
+    internal long PrecedingPacketEndOffset { get; init; } = -1;
     /// <summary>缺口之前参考轨道的带负载包数。</summary>
     internal long PrecedingPayloadPacketCount { get; init; }
     public required ulong[] BeforeAnchor { get; init; }
@@ -257,6 +259,12 @@ public sealed class TsRepairLargeGapTrackBoundary
     public int ReferenceLossContinuityCounter { get; init; }
     /// <summary><see cref="ReferenceLossOffset"/> 之前留下的半个 PES 的起点；没有时为 -1。</summary>
     internal long ReferencePartialPesStartOffset { get; init; } = -1;
+    /// <summary>缺包前最后一个带负载包之后的位置，见 <see cref="TsRepairGap.PrecedingPacketEndOffset"/>。</summary>
+    internal long PrecedingPacketEndOffset { get; init; } = -1;
+    /// <summary>修复区间之前最后一个完整 PES 的 PTS；没有时为 <see cref="long.MinValue"/>。</summary>
+    internal long PrecedingPesPts90k { get; init; } = long.MinValue;
+    /// <summary><see cref="PrecedingPesPts90k"/> 所指 PES 的结束位置，即参考源中下一个 PES 的开头。</summary>
+    internal long PrecedingPesEndOffset { get; init; } = -1;
     /// <summary>缺包处两侧紧邻的参考包，用于它们也已损坏的情况；不可用时为 null。</summary>
     internal TsRepairGapEdges? Edges { get; init; }
 }
@@ -272,8 +280,11 @@ public sealed class TsRepairLargeGapTrackCandidate
     public required long SourceEndOffset { get; init; }
     /// <summary>辅助源内容止于 <see cref="TsRepairLargeGapTrackBoundary.ReferenceLossOffset"/>，而不是下一个完整 PES。</summary>
     public bool EndsAtReferenceLoss { get; init; }
-    /// <summary>辅助源内容从缺包处所在 PES 的开头开始，参考源留下的半个 PES 须丢弃，否则这部分内容会重复。</summary>
-    internal bool ReplacesPartialPes { get; init; }
+    /// <summary>
+    /// 与辅助源内容起点对应的参考位置：参考源从这里到缺口之间留下的包须丢弃，否则这部分内容会重复。
+    /// 起点就是补入位置时为 -1。
+    /// </summary>
+    internal long ReferenceStartOffset { get; init; } = -1;
     /// <summary>辅助源内容连同缺包处两侧的参考包一起替换时的这些包；其他情况为 null。</summary>
     internal TsRepairGapEdges? ReplacedEdges { get; init; }
     /// <summary>辅助源内容止于 <see cref="ReplacedEdges"/> 的最后一个包之后，而不是下一个完整 PES。</summary>
