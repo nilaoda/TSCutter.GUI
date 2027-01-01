@@ -72,6 +72,19 @@ public sealed class TsTimestampFieldCodecTests
         Assert.Equal(TimestampWrap, wrapOffset);
     }
 
+    /// <summary>没有时间戳的 PES 不影响之后的回绕判断。</summary>
+    [Fact]
+    public void MissingTimestampDoesNotShiftLaterTimestamps()
+    {
+        var lastRaw = 1_000L;
+        var wrapOffset = TimestampWrap;
+
+        Assert.Equal(long.MinValue, TsTimestampFieldCodec.UnwrapTimestamp(
+            long.MinValue, ref lastRaw, ref wrapOffset));
+        Assert.Equal(TimestampWrap + 4_600, TsTimestampFieldCodec.UnwrapTimestamp(
+            4_600, ref lastRaw, ref wrapOffset));
+    }
+
     private static byte[] CreateTimestampPacket(long pcr90k, long pts90k, long dts90k)
     {
         var packet = new byte[PacketSize];

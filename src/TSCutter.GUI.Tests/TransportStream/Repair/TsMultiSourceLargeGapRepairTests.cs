@@ -638,11 +638,11 @@ public sealed class TsMultiSourceLargeGapRepairTests
         try
         {
             var original = CreateTwoPacketFrames(120);
-            // 只把丢包处所在的两帧重新分包，其余各帧的内容与分包都不变。
+            // 只把丢包处前后的几帧重新分包，其余各帧的内容与分包都不变。
             var donor = new List<byte[]>();
             for (var index = 0; index < original.Count; index += 2)
             {
-                IEnumerable<byte[]> frame = index / 2 is 40 or 71
+                IEnumerable<byte[]> frame = index / 2 is (>= 37 and <= 40) or (>= 71 and <= 75)
                     ? [original[index], .. SplitPayload(original[index + 1])]
                     : [original[index], original[index + 1]];
                 foreach (var packet in frame)
@@ -871,6 +871,252 @@ public sealed class TsMultiSourceLargeGapRepairTests
                 Assert.InRange(candidate.SourcePayloadPacketCount, missingCount, missingCount + 10);
             }
             Assert.Equal(donor, output);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// 缺口两侧的包内容已损坏、计数却正常时，用更外侧的完好包定位，并把坏包一起换掉。
+    /// 两侧完好的缺口只补入缺失的包。
+    /// </summary>
+    [Theory]
+    [InlineData(403, 7, 0, 0)]
+    [InlineData(403, 7, 1, 0)]
+    [InlineData(403, 7, 0, 1)]
+    [InlineData(403, 9, 4, 4)]
+    [InlineData(401, 7, 1, 0)]
+    [InlineData(403, 7, 0, 1, true)]
+    [InlineData(403, 7, 2, 1, true)]
+    [InlineData(403, 301, 1, 0)]
+    [InlineData(401, 301, 1, 1)]
+    [InlineData(403, 297, 4, 4)]
+    public async Task DamagedPacketsBesideTheLossAreReplacedWithIt(
+        int missingStart, int missingCount, int damagedBefore, int damagedAfter, bool includePcrPackets = false)
+    {
+        var donor = CreateDistinctFrames(700, frameDuration90k: 1_500L);
+        var reference = DamageAroundLoss(donor, missingStart, missingCount, damagedBefore, damagedAfter);
+        if (includePcrPackets)
+        {
+            // 只有适配字段的包夹在要换掉的包之间，不能重复或丢失。
+            donor.Insert(missingStart + missingCount + 1, CreateAdaptationOnlyPacket(donor[missingStart + missingCount]));
+            reference.Insert(missingStart + 1, CreateAdaptationOnlyPacket(donor[missingStart + missingCount]));
+        }
+
+        var repaired = await RepairVideoAsync(donor, reference, matchLargeGaps: false);
+
+        Assert.Empty(repaired.Analysis.LargeGaps);
+        var candidate = Assert.Single(Assert.Single(Assert.Single(repaired.Analysis.Tracks).Gaps).Candidates);
+        Assert.Equal(damagedBefore + damagedAfter == 0 ? 0 : 8, candidate.ReplacedEdgeOffsets.Length);
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(donor.Where(HasPayload), repaired.Output.Where(HasPayload));
+        Assert.Equal(donor.Count, repaired.Output.Count);
+
+        static bool HasPayload(byte[] packet) => (packet[3] & 0x10) != 0;
+    }
+
+    /// <summary>大段缺口旁的包损坏时同样一起换掉；是否匹配大段缺口都不能多出或少掉画面。</summary>
+    [Theory]
+    [InlineData(403, 407, 1, 0)]
+    [InlineData(403, 409, 0, 1)]
+    [InlineData(401, 411, 1, 1)]
+    [InlineData(405, 409, 4, 4)]
+    public async Task DamagedPacketsBesideLargeGapAreReplacedWithIt(
+        int missingStart, int missingCount, int damagedBefore, int damagedAfter)
+    {
+        var donor = CreateDistinctFrames(700);
+        var reference = DamageAroundLoss(donor, missingStart, missingCount, damagedBefore, damagedAfter);
+
+        var repaired = await RepairVideoAsync(donor, reference, matchLargeGaps: true);
+
+        Assert.Single(repaired.Analysis.LargeGaps);
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(donor, repaired.Output);
+    }
+
+    /// <summary>外侧的包在辅助源中不止出现一次时无法确定位置，不能替换任何包，也不能当作修好。</summary>
+    [Fact]
+    public async Task RepeatedPacketsAreNotUsedToReplaceDamagedEdges()
+    {
+        var donor = CreateStaticFrames(700, (_, part) => (byte)(part * 31));
+        var reference = DamageAroundLoss(donor, 409, 7, damagedBefore: 1, damagedAfter: 0);
+
+        var exception = await Assert.ThrowsAsync<TsRepairException>(
+            () => RepairVideoAsync(donor, reference, matchLargeGaps: false));
+
+        Assert.Equal(TsRepairErrorCode.NoImprovement, exception.Code);
+    }
+
+    /// <summary>
+    /// 辅助源时钟不同时，音频包太少、算不出自己的时间差，要借用同一节目视频轨的时间差，
+    /// 补入的音频才能与参考源的时间一致。静音时各个音频 PES 的内容相同，还要选中同一时刻的那一段，
+    /// 补入的包数也要正确。辅助源从一个音频 PES 的中间开始，其中的静音没有时间，不能当作缺口所在的位置。
+    /// </summary>
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 3)]
+    [InlineData(true, 5)]
+    [InlineData(true, 11)]
+    [InlineData(true, 11, true)]
+    public async Task ShortOrSilentAudioTrackUsesTheVideoClockOffset(
+        bool silent, int missingGroups, bool damagedAudio = false)
+    {
+        const int frameCount = 720;
+        const long donorClockOffset90k = 1_234_567L;
+        var original = CreateAudioVideoPackets(0);
+        var donor = CreateAudioVideoPackets(donorClockOffset90k).Skip(6).ToList();
+        byte[][] tables =
+        [
+            CreatePsiPacket(0x0000, 0, BuildPatSection(PmtPid)),
+            CreatePsiPacket(PmtPid, 0, BuildPmtSection(VideoPid, (0x1B, VideoPid), (0x03, AudioPid1)))
+        ];
+        // 每 4 帧一组，组首的视频帧中间夹着 8 个音频包，共 48 个包；缺口从一组音频的中间到后面某组音频的中间。
+        // 缺口前的音频包损坏时，缺口后用来定位的包越过下一个音频 PES 的开头，与更早的静音完全相同。
+        const int missingStart = 100 * 48 + 10;
+        var missingEnd = (100 + missingGroups) * 48 + (damagedAudio ? 10 : 9);
+        var reference = original.Where((_, index) => index < missingStart || index >= missingEnd).ToList();
+        if (damagedAudio)
+        {
+            reference[missingStart - 1] = reference[missingStart - 1].ToArray();
+            reference[missingStart - 1].AsSpan(100).Fill(0x5A);
+        }
+
+        var repaired = await RepairAsync(
+            [.. tables, .. donor], [.. tables, .. reference], [VideoPid, AudioPid1], matchLargeGaps: true);
+
+        Assert.Equal(missingGroups > 6 ? 1 : 0, repaired.Analysis.LargeGaps.Count);
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        foreach (var pid in new[] { VideoPid, AudioPid1 })
+        {
+            Assert.Equal(
+                original.Where(packet => (((packet[1] & 0x1F) << 8) | packet[2]) == pid),
+                ReadPidPackets(repaired.Output, pid));
+        }
+
+        List<byte[]> CreateAudioVideoPackets(long clockOffset90k)
+        {
+            var video = CreateDistinctFrames(frameCount, clockOffset90k);
+            var packets = new List<byte[]>();
+            for (var frame = 0; frame < frameCount; frame++)
+            {
+                packets.AddRange(video.GetRange(frame * 10, 5));
+                for (var part = 0; frame % 4 == 0 && part < 8; part++)
+                {
+                    var continuityCounter = frame / 4 * 8 + part & 0x0F;
+                    var packet = part == 0
+                        ? CreatePesPacket(
+                            AudioPid1, continuityCounter, clockOffset90k + frame * 3_600L, frame, 0xC0)
+                        : CreatePacket(AudioPid1, continuityCounter);
+                    if (part > 0)
+                        BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(8), silent ? part : frame * 8 + part);
+                    packets.Add(packet);
+                }
+                packets.AddRange(video.GetRange(frame * 10 + 5, 5));
+            }
+            return packets;
+        }
+    }
+
+    /// <summary>中间一段静止画面每帧的包相同，只有帧头不同：按时间选中缺口所在的那一帧，丢包较多时也要补齐。</summary>
+    [Theory]
+    [InlineData(23)]
+    [InlineData(313)]
+    public async Task RepeatedFramesAreRestoredAtTheirOwnTime(int missingCount)
+    {
+        var donor = CreateDistinctFrames(900, frameDuration90k: 1_800L);
+        for (var index = 4_000; index < 6_000; index++)
+        {
+            if (index % 10 != 0)
+                BinaryPrimitives.WriteInt32BigEndian(donor[index].AsSpan(8), index % 10);
+        }
+        const int missingStart = 5_005;
+        var reference = donor.Where((_, index) => index < missingStart || index >= missingStart + missingCount).ToList();
+
+        var repaired = await RepairVideoAsync(donor, reference, matchLargeGaps: false);
+
+        Assert.Empty(repaired.Analysis.LargeGaps);
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(donor, repaired.Output);
+    }
+
+    /// <summary>每个包的内容都不同；长度足以取得多个指纹样本，算出两份录像的时间差。</summary>
+    private static List<byte[]> CreateDistinctFrames(
+        int frameCount, long firstPts90k = 0, long frameDuration90k = 3_600L)
+    {
+        var packets = CreateStaticFrames(
+            frameCount, (_, part) => (byte)(part * 31),
+            firstPts90k: firstPts90k, frameDuration90k: frameDuration90k);
+        for (var index = 0; index < packets.Count; index++)
+        {
+            if (index % 10 != 0)
+                BinaryPrimitives.WriteInt32BigEndian(packets[index].AsSpan(8), index);
+        }
+        return packets;
+    }
+
+    private static List<byte[]> DamageAroundLoss(
+        List<byte[]> donor, int missingStart, int missingCount, int damagedBefore, int damagedAfter)
+    {
+        var missingEnd = missingStart + missingCount;
+        return donor
+            .Select((packet, index) =>
+                index >= missingStart - damagedBefore && index < missingEnd + damagedAfter
+                    ? DamagePayload(packet, index)
+                    : packet)
+            .Where((_, index) => index < missingStart || index >= missingEnd)
+            .ToList();
+
+        static byte[] DamagePayload(byte[] packet, int seed)
+        {
+            var result = packet.ToArray();
+            for (var index = 8; index < result.Length; index++)
+                result[index] ^= (byte)(seed * 13 + index * 5 | 1);
+            return result;
+        }
+    }
+
+    /// <summary>沿用前一个包的计数、不含负载的包。</summary>
+    private static byte[] CreateAdaptationOnlyPacket(byte[] previousPacket)
+    {
+        var packet = CreatePacket(VideoPid, previousPacket[3]);
+        packet[3] = (byte)(0x20 | (previousPacket[3] & 0x0F));
+        packet[4] = 183;
+        packet[5] = 0;
+        return packet;
+    }
+
+    private static async Task<(TsMultiSourceAnalysisResult Analysis, long RemainingErrorCount, List<byte[]> Output)>
+        RepairVideoAsync(List<byte[]> donor, List<byte[]> reference, bool matchLargeGaps)
+    {
+        var repaired = await RepairAsync(
+            [.. CreateTables(), .. donor], [.. CreateTables(), .. reference], [VideoPid], matchLargeGaps);
+        return (repaired.Analysis, repaired.RemainingErrorCount, ReadPidPackets(repaired.Output, VideoPid));
+    }
+
+    private static async Task<(TsMultiSourceAnalysisResult Analysis, long RemainingErrorCount, byte[] Output)>
+        RepairAsync(List<byte[]> donor, List<byte[]> reference, HashSet<int> pids, bool matchLargeGaps)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"ts-damaged-edges-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        var donorPath = Path.Combine(directory, "donor.ts");
+        var referencePath = Path.Combine(directory, "reference.ts");
+        var outputPath = Path.Combine(directory, "output.ts");
+        try
+        {
+            await WritePacketsAsync(donorPath, donor);
+            await WritePacketsAsync(referencePath, reference);
+            var service = new TsMultiSourceRepairService();
+            var analysis = await service.AnalyzeAsync(
+                [referencePath, donorPath], referencePath, normalizeTimeline: false);
+            if (matchLargeGaps)
+                await service.MatchLargeGapsAsync(analysis);
+            var plan = service.BuildOutputPlan(
+                analysis, pids, includeServiceInformation: true,
+                analysis.LargeGaps.Select(gap => gap.ReferenceInsertOffset).ToHashSet());
+            var result = await service.OutputAsync(plan, outputPath);
+            return (analysis, result.RemainingErrorCount, await File.ReadAllBytesAsync(outputPath));
         }
         finally
         {
@@ -1516,14 +1762,15 @@ public sealed class TsMultiSourceLargeGapRepairTests
 
     /// <summary>每帧十个包：首包带 PTS 且每帧不同，其余各包的内容只由 <paramref name="content"/> 决定。</summary>
     private static List<byte[]> CreateStaticFrames(
-        int frameCount, Func<int, int, byte> content, Func<int, int>? displayIndex = null, long firstPts90k = 0)
+        int frameCount, Func<int, int, byte> content, Func<int, int>? displayIndex = null, long firstPts90k = 0,
+        long frameDuration90k = 3_600L)
     {
         var packets = new List<byte[]>();
         for (var frame = 0; frame < frameCount; frame++)
         {
             packets.Add(CreateVideoPesPacket(
                 VideoPid, packets.Count & 0x0F,
-                (firstPts90k + (displayIndex?.Invoke(frame) ?? frame) * 3_600L) & ((1L << 33) - 1), frame));
+                (firstPts90k + (displayIndex?.Invoke(frame) ?? frame) * frameDuration90k) & ((1L << 33) - 1), frame));
             for (var part = 1; part < 10; part++)
             {
                 var packet = CreatePacket(VideoPid, packets.Count & 0x0F);

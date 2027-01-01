@@ -425,6 +425,7 @@ public sealed partial class TsMultiSourceRepairService
         CancellationToken cancellationToken)
     {
         // 按精确程度依次尝试：起止都按丢包处的包定位；只有起点能按包定位时，终点取下一个完整 PES；
+        // 紧邻丢包处的包可能也已损坏，两种方式都再用外侧的包试一次，并替换两者之间的参考包；
         // 辅助源的分包不同、包都对不上时，起止都按 PES 的时间定位。
         var inspections = new Dictionary<int, LargeGapRangeTrackInspection[]>();
         var usedSourcePids = new HashSet<int>();
@@ -457,12 +458,21 @@ public sealed partial class TsMultiSourceRepairService
                 trackInspections.Add(new LargeGapRangeTrackInspection(
                     boundary, match.SourcePid, timestampOffset90k, null, usesPacketAnchors: true,
                     new PacketAnchor([], boundary.PacketAnchorPts90k)));
-            if (!usesPacketAnchors || boundary.ReferenceLossOffset >= 0)
+            if (boundary.Edges is { } edges && IsUsable(edges))
+                trackInspections.Add(new LargeGapRangeTrackInspection(
+                    boundary, match.SourcePid, timestampOffset90k, null, usesPacketAnchors: true,
+                    new PacketAnchor([], edges.OuterBeforeOriginalPts90k), edges));
+            if (!usesPacketAnchors || boundary.ReferenceLossOffset >= 0 || boundary.Edges is not null)
             {
                 if (startsAtPacket)
                     trackInspections.Add(new LargeGapRangeTrackInspection(
                         boundary, match.SourcePid, timestampOffset90k, null, usesPacketAnchors: false,
                         new PacketAnchor(boundary.BeforePacketAnchor, boundary.PacketAnchorPts90k)));
+                if (boundary.Edges is not null)
+                    trackInspections.Add(new LargeGapRangeTrackInspection(
+                        boundary, match.SourcePid, timestampOffset90k, null, usesPacketAnchors: false,
+                        new PacketAnchor(boundary.Edges.OuterBeforeAnchor, boundary.Edges.OuterBeforeOriginalPts90k),
+                        boundary.Edges));
                 if (insertAnchors.TryGetValue(
                         (range.Gap.ReferenceInsertOffset, boundary.ReferencePid), out var insertAnchor))
                 {
@@ -550,7 +560,10 @@ public sealed partial class TsMultiSourceRepairService
                 TimestampOffset90k = inspection.TimestampOffset90k,
                 SourceStartOffset = inspection.SourceStartOffset,
                 SourceEndOffset = inspection.SourceEndOffset,
-                EndsAtReferenceLoss = inspection.UsesPacketAnchors && inspection.Boundary.ReferenceLossOffset >= 0
+                EndsAtReferenceLoss = inspection.UsesPacketAnchors && inspection.Boundary.ReferenceLossOffset >= 0,
+                ReplacesPartialPes = inspection.ReplacesPartialPes,
+                ReplacedEdges = inspection.ReplacedEdges,
+                EndsAfterReplacedEdges = inspection.UsesPacketAnchors && inspection.ReplacedEdges is not null
             });
         }
         return candidate;
@@ -639,11 +652,25 @@ public sealed partial class TsMultiSourceRepairService
                 {
                     var boundary = gap.Tracks.First(item =>
                         item.ReferencePid == candidateTrack.ReferencePid);
-                    if (!IsRetained(candidateTrack.ReferencePid, gap.ReferenceInsertOffset, boundary.ReferenceAfterOffset))
+                    var referenceStartOffset = candidateTrack.ReplacesPartialPes
+                        ? Math.Min(gap.ReferenceInsertOffset, boundary.ReferencePartialPesStartOffset)
+                        : gap.ReferenceInsertOffset;
+                    if (!IsRetained(candidateTrack.ReferencePid, referenceStartOffset, boundary.ReferenceAfterOffset))
                         continue;
                     var (referenceEndOffset, referenceEndContinuityCounter) = candidateTrack.EndsAtReferenceLoss
                         ? (boundary.ReferenceLossOffset, boundary.ReferenceLossContinuityCounter)
                         : (boundary.ReferenceAfterOffset, boundary.ReferenceAfterContinuityCounter);
+                    if (candidateTrack.ReplacedEdges is { } replacedEdges)
+                    {
+                        if (candidateTrack.EndsAfterReplacedEdges)
+                        {
+                            referenceEndOffset = replacedEdges.PacketOffsets[^1] + PacketSize;
+                            referenceEndContinuityCounter += AnchorLength;
+                        }
+                        plan.DiscardPacketOffsets.UnionWith(replacedEdges.PacketOffsets
+                            .Concat(replacedEdges.AdaptationOffsets)
+                            .Where(offset => offset < referenceEndOffset));
+                    }
                     var startContinuityCounter =
                         (referenceEndContinuityCounter -
                          (candidateTrack.SourcePayloadPacketCount & 0x0F) + 16) & 0x0F;
@@ -666,13 +693,13 @@ public sealed partial class TsMultiSourceRepairService
                         PcrTimestampOffset90k = candidateTrack.TimestampOffset90k,
                         SourceStartOffset = candidateTrack.SourceStartOffset,
                         SourceEndOffset = candidateTrack.SourceEndOffset,
-                        ReferenceDiscardStartOffset = gap.ReferenceInsertOffset,
+                        ReferenceDiscardStartOffset = referenceStartOffset,
                         ReferenceDiscardEndOffset = referenceEndOffset
                     });
                     largeGapCoveredBoundaries.Add((
                         candidateTrack.ReferencePid, boundary.ReferenceAfterOffset));
                     largeGapCoveredRanges.Add((
-                        candidateTrack.ReferencePid, gap.ReferenceInsertOffset,
+                        candidateTrack.ReferencePid, referenceStartOffset,
                         boundary.ReferenceAfterOffset));
                     plan.RepairedPacketCount += candidateTrack.SourcePacketCount;
                 }
@@ -725,10 +752,17 @@ public sealed partial class TsMultiSourceRepairService
                 }
                 if (gap.Candidates.Count == 0)
                     continue;
+                // 两侧的包都对得上时只补缺口；否则优先连同两侧的包一起替换，按 ES 补入会把其中的坏包留下。
                 var candidate = gap.Candidates
-                    .OrderBy(item => sourceRank.GetValueOrDefault(item.SourcePath).Errors)
+                    .OrderBy(item => item.ElementaryPayload is not null ? 2 : item.ReplacedEdgeOffsets.Length > 0 ? 1 : 0)
+                    .ThenBy(item => sourceRank.GetValueOrDefault(item.SourcePath).Errors)
                     .ThenBy(item => sourceRank.GetValueOrDefault(item.SourcePath).Order)
                     .First();
+                if (candidate.ReplacedEdgeOffsets.Length > 0 && !IsRetained(track.ReferencePid,
+                        candidate.ReplacedEdgeOffsets.Min(), candidate.ReplacedEdgeOffsets.Max() + PacketSize))
+                {
+                    continue;
+                }
                 var timestampOffset90k = track.Matches.FirstOrDefault(item =>
                     item.SourcePid == candidate.SourcePid &&
                     string.Equals(item.SourcePath, candidate.SourcePath, StringComparison.Ordinal))
@@ -760,10 +794,13 @@ public sealed partial class TsMultiSourceRepairService
                         SourcePath = candidate.SourcePath,
                         SourcePid = candidate.SourcePid,
                         TargetPid = track.ReferencePid,
-                        StartContinuityCounter = gap.ExpectedContinuityCounter,
+                        StartContinuityCounter =
+                            (gap.ExpectedContinuityCounter - candidate.ReplacedPrecedingPacketCount) & 0x0F,
                         SourcePacketOffsets = candidate.SourcePacketOffsets,
                         SourcePacketRange = sourcePacketRange,
-                        ReferencePacketRangeStartOffset = gap.PacketRangeStartOffset,
+                        ReferencePacketRangeStartOffset = candidate.ReplacedEdgeOffsets.Length > 0
+                            ? candidate.ReplacedEdgeOffsets.Min()
+                            : gap.PacketRangeStartOffset,
                         ElementaryPayload = candidate.ElementaryPayload,
                         PesBoundaries = candidate.PesBoundaries,
                         SynthesizedPacketCount = candidate.SynthesizedPacketCount,
@@ -791,7 +828,9 @@ public sealed partial class TsMultiSourceRepairService
                     });
                 }
                 selectedInsertionOffsets.Add(gap.ReferenceInsertOffset);
+                selectedInsertionOffsets.AddRange(candidate.ReplacedEdgeOffsets);
                 plan.DiscardPacketOffsets.UnionWith(gap.ReferenceDiscardOffsets);
+                plan.DiscardPacketOffsets.UnionWith(candidate.ReplacedEdgeOffsets);
                 plan.RepairedGapCount++;
                 plan.RepairedPacketCount += candidate.SynthesizedPacketCount > 0
                     ? candidate.SynthesizedPacketCount
@@ -1457,9 +1496,14 @@ public sealed partial class TsMultiSourceRepairService
                                 ? long.MinValue
                                 : packetGap?.ReferenceOriginalPts90k ?? long.MinValue,
                             ReferenceLossOffset = lossGap?.ReferenceInsertOffset ?? -1,
+                            ReferencePartialPesStartOffset = lossGap?.PreviousPesStartOffset ?? -1,
                             ReferenceLossContinuityCounter = lossGap is null
                                 ? 0
-                                : (lossGap.ExpectedContinuityCounter + lossGap.MissingPacketModulo) & 0x0F
+                                : (lossGap.ExpectedContinuityCounter + lossGap.MissingPacketModulo) & 0x0F,
+                            Edges = !includesPrecedingDamage && packetGap?.Edges is { IsComplete: true } edges &&
+                                    IsUnambiguousAnchor(edges.OuterBeforeAnchor)
+                                ? edges
+                                : null
                         });
                     }
                     output.Add(gap);
@@ -1470,6 +1514,9 @@ public sealed partial class TsMultiSourceRepairService
 
     /// <summary>填充数据会连续出现完全相同的包，用它们定位会停在错误的位置。</summary>
     private static bool IsUnambiguousAnchor(ulong[] anchor) => anchor.Distinct().Count() > 1;
+
+    private static bool IsUsable(TsRepairGapEdges edges) => edges.IsComplete &&
+        IsUnambiguousAnchor(edges.OuterBeforeAnchor) && IsUnambiguousAnchor([.. edges.OuterAfterAnchor]);
 
     /// <summary>缺口前后两个完整 PES 之间、下一个 PES 起点之前唯一的缺包处；没有或不止一处时返回空。</summary>
     private static TsRepairGap? FindLossInsidePes(TsRepairTrackAnalysis track, DetectedTrackLargeGap boundary)
@@ -1656,6 +1703,7 @@ public sealed partial class TsMultiSourceRepairService
                         observedState.RecordDenseDamage(packet, fileOffset, null);
                         observedState.DiscardPes();
                         observedState.PacketRangeStartOffset = -1;
+                        observedState.ResetGapEdges();
                     }
                     return;
                 }
@@ -1702,6 +1750,7 @@ public sealed partial class TsMultiSourceRepairService
                     state.Track.TransportErrorCount++;
                     state.RecordDenseDamage(packet, fileOffset, info);
                     state.AddTransportError(fileOffset, info.ContinuityCounter, info.HasPayload);
+                    state.ResetGapEdges();
                     state.DiscardPes();
                     return;
                 }
@@ -1710,6 +1759,7 @@ public sealed partial class TsMultiSourceRepairService
                     state.ResetContinuity();
                     state.DiscardPes();
                     state.ResetAnchors();
+                    state.ResetGapEdges();
                     state.HandleDiscontinuity(fileOffset);
                 }
                 if (!info.HasPayload)
@@ -1717,6 +1767,7 @@ public sealed partial class TsMultiSourceRepairService
                     // 仅含适配字段的同 PID 包仍属于当前 PES 区间，需计入区域封包数量。
                     state.ProcessPes(packet, info, fileOffset, default);
                     state.PacketRangeStartOffset = -1;
+                    state.AddGapEdgeAdaptation(fileOffset);
                     return;
                 }
 
@@ -1732,11 +1783,13 @@ public sealed partial class TsMultiSourceRepairService
                     if (info.ContinuityCounter == state.LastContinuityCounter && hash == state.LastPayloadHash)
                     {
                         state.PacketRangeStartOffset = -1;
+                        state.ResetGapEdges();
                         return;
                     }
                     if (info.ContinuityCounter != expected)
                     {
                         source.ContinuityErrors++;
+                        var gapEdges = state.BeginGapEdges();
                         state.Track.ContinuityErrorCount++;
                         state.RecordDenseDamage(packet, fileOffset, info);
                         if (state.RecentHashes.Count == AnchorLength &&
@@ -1783,7 +1836,11 @@ public sealed partial class TsMultiSourceRepairService
                                 elementaryBytesUntilPesEnd,
                                 elementaryBytesUntilFrameEnd,
                                 state.ElementaryKind,
-                                packetRangeStartOffset: state.PacketRangeStartOffset));
+                                packetRangeStartOffset: state.PacketRangeStartOffset,
+                                edges: gapEdges,
+                                precedingPayloadPacketCount: state.Track.PayloadPacketCount,
+                                previousPesPacketDistance: state.Track.PayloadPacketCount - state.PesStartPacketCount,
+                                previousPesStartOffset: state.ActivePes?.StartOffset ?? -1));
                             // 已丢失包的实际负载长度未知；直到下一个 PUSI 前不再用 PES 长度证明后续缺口安全。
                             state.InvalidatePesLength();
                             state.ResetElementarySampleWindow();
@@ -1829,6 +1886,7 @@ public sealed partial class TsMultiSourceRepairService
                         state.AddSamplePts(hash, fileOffset);
                 }
                 EnqueueHash(state.RecentHashes, hash);
+                state.AddGapEdgePacket(hash, fileOffset);
                 state.PacketRangeStartOffset = fileOffset + PacketSize;
                 if (startsNewPes)
                     state.RecentElementaryBytes.Clear();
@@ -1944,8 +2002,21 @@ public sealed partial class TsMultiSourceRepairService
             state.Mapping.Match.FingerprintMatches =
                 state.MatchedSamples.Count + state.MatchedElementarySamples.Count;
             state.CompleteTimestampOffset();
-            state.CompletePacketRanges(source);
             validTrackStates.Add(state);
+        }
+        foreach (var state in validTrackStates)
+        {
+            // 同一节目的各轨道共用时钟。轨道太短而样本不足，或静音等重复内容使样本互相矛盾时，
+            // 借用同节目其他轨道的时间差。字幕等数据轨可能写入固定的占位时间，不适用。
+            if (!state.HasConsistentTimestampOffset && state.Mapping.ReferenceState.SupportsElementaryFallback &&
+                validTrackStates.FirstOrDefault(item =>
+                    item.HasConsistentTimestampOffset && item.Mapping.ReferenceState.Track.ProgramNumber ==
+                    state.Mapping.ReferenceState.Track.ProgramNumber) is { } consistentState)
+            {
+                state.BorrowTimestampOffset(consistentState);
+            }
+            state.CompletePacketRanges(source);
+            state.PrepareTimedPacketSearch(source);
         }
 
         await ScanTimedElementaryGapsAsync(
@@ -1954,6 +2025,7 @@ public sealed partial class TsMultiSourceRepairService
 
         foreach (var state in validTrackStates)
         {
+            state.CompleteGapEdges(source);
             if (state.UsedElementaryFallback && state.HasConfirmedElementaryMatch)
                 state.Mapping.Match.Confidence = TsRepairMatchConfidence.ElementaryStreamFingerprint;
             else if (state.MatchedSamples.Count > 0 || state.Mapping.Match.RepairedGapCount > 0)
@@ -2145,12 +2217,17 @@ public sealed partial class TsMultiSourceRepairService
 
         // 工作线程不写入最终候选集合；按规划顺序在当前线程合并，确保多次运行
         // 即使任务完成顺序不同，也会得到完全一致的候选和计数。
-        var addedByOwner = new Dictionary<DonorTrackState, int>();
         foreach (var job in jobs)
         {
             foreach (var result in job.Results)
             {
                 var gap = result.State.Gap;
+                // 固定偏移无法修复区间内部的辅助源时钟异常，不能直接写回仍需校正的原始包。
+                if (result.Candidate.SourcePacketRange is { PayloadPacketCount: > MaxRepairPacketsPerGap } range &&
+                    HasTimelineChangesInRange(source, job.SourcePid, range))
+                {
+                    continue;
+                }
                 if (gap.Candidates.Any(item => item.SourcePid == job.SourcePid &&
                         string.Equals(item.SourcePath, job.SourcePath, StringComparison.Ordinal)))
                 {
@@ -2158,11 +2235,9 @@ public sealed partial class TsMultiSourceRepairService
                 }
                 gap.Candidates.Add(result.Candidate);
                 result.State.Completed = true;
-                addedByOwner[job.Owner] = addedByOwner.GetValueOrDefault(job.Owner) + 1;
+                job.Owner.ApplyTimedSearchResult(result.Candidate);
             }
         }
-        foreach (var item in addedByOwner)
-            item.Key.ApplyParallelElementaryResults(item.Value);
         jobs.Clear();
     }
 
@@ -2172,7 +2247,10 @@ public sealed partial class TsMultiSourceRepairService
     {
         // 每个窗口拥有独立的匹配器和有界缓冲，最大并行度固定，因此内存不会随
         // 异常数量或文件大小线性增长。
-        var matcher = new ElementaryGapWindowMatcher(job.GapStates, job.SourcePath, job.SourcePid);
+        var matcher = new ElementaryGapWindowMatcher(
+            job.GapStates.Where(state => !state.SearchesByTime).ToArray(), job.SourcePath, job.SourcePid);
+        var packetMatcher = new TimedPacketGapMatcher(
+            job.GapStates.Where(state => state.SearchesByTime).ToArray(), job.SourcePath, job.SourcePid);
         var buffer = ArrayPool<byte>.Shared.Rent(ParallelReadBufferSize + PacketSize);
         var buffered = 0;
         var position = job.StartOffset;
@@ -2211,21 +2289,31 @@ public sealed partial class TsMultiSourceRepairService
                     if (info.TransportError || info.Discontinuity)
                     {
                         matcher.ResetForDiscontinuity();
+                        packetMatcher.ResetForDiscontinuity();
                         hasContinuity = false;
                         currentPesPts90k = long.MinValue;
                         if (info.TransportError)
                             continue;
                     }
                     if (!info.HasPayload)
+                    {
+                        packetMatcher.ObserveAdaptationPacket();
                         continue;
+                    }
                     var payloadHash = ComputePayloadHash(packet[info.PayloadOffset..]);
                     if (hasContinuity)
                     {
                         var expected = (lastContinuityCounter + 1) & 0x0F;
                         if (info.ContinuityCounter == lastContinuityCounter && payloadHash == lastPayloadHash)
+                        {
+                            packetMatcher.InvalidateRanges();
                             continue;
+                        }
                         if (info.ContinuityCounter != expected)
+                        {
                             matcher.ResetForDiscontinuity();
+                            packetMatcher.ResetForDiscontinuity();
+                        }
                     }
                     hasContinuity = true;
                     lastContinuityCounter = info.ContinuityCounter;
@@ -2245,6 +2333,7 @@ public sealed partial class TsMultiSourceRepairService
                         : default;
                     matcher.Process(
                         elementaryPayload, startsNewPes, pesHeader, currentPesPts90k);
+                    packetMatcher.Process(payloadHash, position + offset, startsNewPes, currentPesPts90k);
                 }
                 position += completeLength;
                 buffered -= completeLength;
@@ -2252,7 +2341,7 @@ public sealed partial class TsMultiSourceRepairService
                     buffer.AsSpan(completeLength, buffered).CopyTo(buffer);
             }
             matcher.Finish();
-            return matcher.Results;
+            return [.. matcher.Results, .. packetMatcher.Results];
         }
         finally
         {
@@ -2986,6 +3075,82 @@ public sealed partial class TsMultiSourceRepairService
             _denseDamageRegion.AdvanceBoundary(fileOffset, CurrentPesPts90k);
         }
 
+        // 最近的带负载包与独立适配字段包，丢包时用来取得缺口之前的部分。
+        private readonly (ulong Hash, long Offset, long Pts90k)[] _recentEdgePackets =
+            new (ulong, long, long)[AnchorLength * 2];
+        private readonly Queue<long> _recentEdgeAdaptationOffsets = new(AnchorLength * 2);
+        private long _forgottenEdgeAdaptationOffset = -1;
+        private int _recentEdgePacketCount;
+        private TsRepairGapEdges? _openGapEdges;
+
+        /// <summary>
+        /// 取得缺口之前紧邻的包；之后的包由 <see cref="AddGapEdgePacket"/> 补齐。前面不足，
+        /// 或其间的独立适配字段包多到没有全部记下时返回 null：漏掉的包会与补入的内容重复。
+        /// </summary>
+        public TsRepairGapEdges? BeginGapEdges()
+        {
+            TsRepairGapEdges? edges = null;
+            if (_recentEdgePacketCount >= _recentEdgePackets.Length)
+            {
+                var ordered = Enumerable.Range(_recentEdgePacketCount, _recentEdgePackets.Length)
+                    .Select(index => _recentEdgePackets[index % _recentEdgePackets.Length])
+                    .ToArray();
+                var outerBeforeOffset = ordered[AnchorLength - 1].Offset;
+                if (_forgottenEdgeAdaptationOffset < outerBeforeOffset)
+                {
+                    edges = new TsRepairGapEdges(
+                        ordered[..AnchorLength].Select(item => item.Hash).ToArray(),
+                        ordered[AnchorLength - 1].Pts90k,
+                        ordered[AnchorLength..].Select(item => item.Offset).ToList(),
+                        _recentEdgeAdaptationOffsets.Where(offset => offset > outerBeforeOffset).ToList());
+                }
+            }
+            ResetGapEdges();
+            return _openGapEdges = edges;
+        }
+
+        public void AddGapEdgePacket(ulong hash, long fileOffset)
+        {
+            _recentEdgePackets[_recentEdgePacketCount % _recentEdgePackets.Length] = (hash, fileOffset, CurrentPesPts90k);
+            // 写满后只在一个周期内循环，避免长录像溢出。
+            if (++_recentEdgePacketCount == _recentEdgePackets.Length * 2)
+                _recentEdgePacketCount = _recentEdgePackets.Length;
+            if (_openGapEdges is not { } edges)
+                return;
+            if (edges.PacketOffsets.Count < AnchorLength * 2)
+                edges.PacketOffsets.Add(fileOffset);
+            else
+            {
+                if (edges.OuterAfterAnchor.Count == 0)
+                    edges.OuterAfterOffset = fileOffset;
+                edges.OuterAfterAnchor.Add(hash);
+            }
+            if (edges.IsComplete)
+                _openGapEdges = null;
+        }
+
+        public void AddGapEdgeAdaptation(long fileOffset)
+        {
+            if (_recentEdgeAdaptationOffsets.Count == AnchorLength * 2)
+                _forgottenEdgeAdaptationOffset = _recentEdgeAdaptationOffsets.Dequeue();
+            _recentEdgeAdaptationOffsets.Enqueue(fileOffset);
+            if (_openGapEdges is not { OuterAfterAnchor.Count: 0 } edges)
+                return;
+            if (edges.AdaptationOffsets.Count < AnchorLength * 4)
+                edges.AdaptationOffsets.Add(fileOffset);
+            else
+                _openGapEdges = null;
+        }
+
+        /// <summary>附近另有丢包或坏包时，不能再证明两侧的包连续。</summary>
+        public void ResetGapEdges()
+        {
+            _recentEdgePacketCount = 0;
+            _recentEdgeAdaptationOffsets.Clear();
+            _forgottenEdgeAdaptationOffset = -1;
+            _openGapEdges = null;
+        }
+
         private readonly List<TsRepairGap> _gapsAwaitingNextPes = [];
 
         public void ApplyTimelineNormalization(TsTimelineRepairAnalysis analysis, long syncOffset)
@@ -3006,6 +3171,9 @@ public sealed partial class TsMultiSourceRepairService
                 if (gap.ReferencePts90k != long.MinValue)
                     gap.ReferencePts90k = _timelineNormalizer.Normalize(
                         gap.ReferencePts90k, gap.ReferenceInsertOffset);
+                if (gap.Edges is { } edges && edges.OuterBeforePts90k != long.MinValue)
+                    edges.OuterBeforePts90k = _timelineNormalizer.Normalize(
+                        edges.OuterBeforePts90k, gap.ReferenceInsertOffset);
             }
             foreach (var region in Track.PesRegions)
             {
@@ -3098,10 +3266,13 @@ public sealed partial class TsMultiSourceRepairService
             return true;
         }
 
-        /// <summary>缺口后是连续相同的填充数据时，包锚点不能证明补入的长度，记下随后首个 PES 的时间供核对。</summary>
+        /// <summary>最近的 PES 开头之前，该轨道的带负载包数。</summary>
+        public long PesStartPacketCount { get; private set; }
+
+        /// <summary>填充数据、静音等重复内容的包锚点不能证明补入的位置和长度，记下随后首个 PES 供核对。</summary>
         public void AwaitNextPes(TsRepairGap gap)
         {
-            if (gap.ReferenceOriginalPts90k != long.MinValue && !IsUnambiguousAnchor(gap.AfterAnchor))
+            if (gap.ReferenceOriginalPts90k != long.MinValue)
                 _gapsAwaitingNextPes.Add(gap);
         }
 
@@ -3115,22 +3286,29 @@ public sealed partial class TsMultiSourceRepairService
                     return;
                 var pts90k = TsTimestampFieldCodec.UnwrapTimestamp(
                     rawPts90k, ref _lastRawPts90k, ref _ptsWrapOffset90k);
-                foreach (var gap in _gapsAwaitingNextPes)
-                    gap.NextPesDistance90k = TsTimelineRepairService.Difference(pts90k, gap.ReferenceOriginalPts90k);
-                _gapsAwaitingNextPes.Clear();
-                pts90k = _timelineNormalizer?.Normalize(pts90k, fileOffset) ?? pts90k;
-                _lastKnownPts90k = pts90k;
-                _lastKnownPtsFileOffset = fileOffset;
-                if (pts90k < Track.FirstPts90k)
+                if (pts90k != long.MinValue)
                 {
-                    Track.FirstPts90k = pts90k;
-                    _firstPtsFileOffset = fileOffset;
+                    foreach (var gap in _gapsAwaitingNextPes)
+                    {
+                        gap.NextPesDistance90k = TsTimelineRepairService.Difference(pts90k, gap.ReferenceOriginalPts90k);
+                        gap.NextPesPacketDistance = Track.PayloadPacketCount - gap.PrecedingPayloadPacketCount;
+                    }
+                    _gapsAwaitingNextPes.Clear();
+                    pts90k = _timelineNormalizer?.Normalize(pts90k, fileOffset) ?? pts90k;
+                    _lastKnownPts90k = pts90k;
+                    _lastKnownPtsFileOffset = fileOffset;
+                    if (pts90k < Track.FirstPts90k)
+                    {
+                        Track.FirstPts90k = pts90k;
+                        _firstPtsFileOffset = fileOffset;
+                    }
+                    if (pts90k > Track.LastPts90k)
+                    {
+                        Track.LastPts90k = pts90k;
+                        _lastPtsFileOffset = fileOffset;
+                    }
                 }
-                if (pts90k > Track.LastPts90k)
-                {
-                    Track.LastPts90k = pts90k;
-                    _lastPtsFileOffset = fileOffset;
-                }
+                PesStartPacketCount = Track.PayloadPacketCount;
                 _activePes = new ReferencePesInfo(
                     fileOffset, info.ContinuityCounter, expectedLength, pts90k,
                     Math.Max(0, _observedPacketCount - 1));
@@ -3740,7 +3918,11 @@ public sealed partial class TsMultiSourceRepairService
         int? elementaryBytesUntilFrameEnd,
         TsRepairElementaryKind elementaryKind,
         long[]? referenceDiscardOffsets = null,
-        long packetRangeStartOffset = -1)
+        long packetRangeStartOffset = -1,
+        TsRepairGapEdges? edges = null,
+        long precedingPayloadPacketCount = 0,
+        long previousPesPacketDistance = 0,
+        long previousPesStartOffset = -1)
     {
         public List<ulong> AfterHashes { get; } = new(AnchorLength);
         private List<byte>? AfterElementaryBytes { get; } =
@@ -3789,7 +3971,11 @@ public sealed partial class TsMultiSourceRepairService
             ElementaryKind = beforeElementaryAnchor is null
                 ? TsRepairElementaryKind.None
                 : elementaryKind,
-            ReferenceDiscardOffsets = referenceDiscardOffsets ?? []
+            ReferenceDiscardOffsets = referenceDiscardOffsets ?? [],
+            Edges = edges,
+            PrecedingPayloadPacketCount = precedingPayloadPacketCount,
+            PreviousPesPacketDistance = previousPesPacketDistance,
+            PreviousPesStartOffset = previousPesStartOffset
         };
     }
 
@@ -4327,8 +4513,15 @@ public sealed partial class TsMultiSourceRepairService
         long timestampOffset90k,
         TimelineTimestampNormalizer? timelineNormalizer,
         bool usesPacketAnchors,
-        PacketAnchor startAnchor)
+        PacketAnchor startAnchor,
+        TsRepairGapEdges? replacedEdges = null)
     {
+        private readonly ulong[] _beforePacketAnchor = replacedEdges?.OuterBeforeAnchor ?? boundary.BeforePacketAnchor;
+        private readonly ulong[] _afterPacketAnchor = replacedEdges?.OuterAfterAnchor.ToArray() ?? boundary.AfterPacketAnchor;
+
+        // 外侧后锚点越过了缺口后首个完整 PES 的开头时，之前出现的相同内容都不是终点。
+        private readonly bool _endsInsideAfterPes =
+            replacedEdges is not null && replacedEdges.OuterAfterOffset >= boundary.ReferenceAfterOffset;
         private readonly ulong[] _startPacketAnchor = startAnchor.Hashes;
         private readonly long _packetAnchorPts90k = startAnchor.Pts90k;
         private readonly Queue<(ulong Hash, long Offset)> _recentPayloadHashes = [];
@@ -4346,16 +4539,20 @@ public sealed partial class TsMultiSourceRepairService
         // 按包锚点定位终点：缺口后首个完整 PES 及其前一个 PES 的起点，以及两者之间找到的终点。
         private long _afterPesStartOffset = -1;
         private long _previousPesStartOffset = -1;
+        private int _packetsAfterPesStart;
         private (long Offset, int PacketCount, int PayloadPacketCount)? _packetEnd;
         // 按 PTS 定位终点时，首个晚于缺口后首个完整 PES 的位置。
         private RangeEnd? _laterPesEnd;
         private InspectionPes? _activeInspectionPes;
         public TsRepairLargeGapTrackBoundary Boundary { get; } = boundary;
         public bool UsesPacketAnchors { get; } = usesPacketAnchors;
+        public TsRepairGapEdges? ReplacedEdges { get; } = replacedEdges;
         public int SourcePid { get; } = sourcePid;
         public long TimestampOffset90k { get; } = timestampOffset90k;
         public long SourceStartOffset { get; private set; } = -1;
         public long SourceEndOffset { get; private set; } = -1;
+        /// <summary>按时间定位的起点正是缺包处所在 PES 的开头。</summary>
+        public bool ReplacesPartialPes { get; private set; }
         public int PacketCount { get; private set; }
         public int PayloadPacketCount { get; private set; }
         public long FirstPts90k { get; private set; } = long.MinValue;
@@ -4437,6 +4634,9 @@ public sealed partial class TsMultiSourceRepairService
                     DifferenceFromReference(startPts90k, Boundary.ReferenceAfterPts90k) <
                         -LargeGapPesBoundaryTolerance90k)
                 {
+                    ReplacesPartialPes = Boundary.ReferencePartialPesStartOffset >= 0 &&
+                        Math.Abs(DifferenceFromReference(startPts90k, Boundary.PacketAnchorPts90k)) <=
+                        LargeGapPesBoundaryTolerance90k;
                     StartContent(fileOffset);
                 }
             }
@@ -4497,7 +4697,7 @@ public sealed partial class TsMultiSourceRepairService
             var hash = ComputePayloadHash(packet[info.PayloadOffset..]);
             _recentPayloadHashes.Enqueue((hash, fileOffset));
             while (_recentPayloadHashes.Count > Math.Max(
-                       Boundary.BeforePacketAnchor.Length, Boundary.AfterPacketAnchor.Length))
+                       _beforePacketAnchor.Length, _afterPacketAnchor.Length))
             {
                 _recentPayloadHashes.Dequeue();
             }
@@ -4513,7 +4713,7 @@ public sealed partial class TsMultiSourceRepairService
             // 静止画面、静音等重复内容会在不同时刻出现相同的包：起点须在缺包处的同一个 PES 内，
             // 终点之后的下一个 PES 须正好是缺口后的首个完整 PES。
             if (!_contentStarted && IsAtPacketAnchorTime() &&
-                PacketAnchorsMatch(_recentPayloadHashes, Boundary.BeforePacketAnchor))
+                PacketAnchorsMatch(_recentPayloadHashes, _beforePacketAnchor))
             {
                 _waitingForFirstContentPacket = true;
                 return;
@@ -4521,12 +4721,13 @@ public sealed partial class TsMultiSourceRepairService
             if (!_contentStarted || _contentEnded)
                 return;
 
-            if (PacketAnchorsMatch(_recentPayloadHashes, Boundary.AfterPacketAnchor))
+            if (PacketAnchorsMatch(_recentPayloadHashes, _afterPacketAnchor))
             {
                 var endOffset = _recentPayloadHashes
-                    .Skip(_recentPayloadHashes.Count - Boundary.AfterPacketAnchor.Length)
+                    .Skip(_recentPayloadHashes.Count - _afterPacketAnchor.Length)
                     .First().Offset;
-                if (endOffset > _previousPesStartOffset)
+                if (endOffset > _previousPesStartOffset &&
+                    (!_endsInsideAfterPes || _afterPesStartOffset >= 0 && endOffset >= _afterPesStartOffset))
                 {
                     var trailing = _recentSourcePackets.Where(item => item.Offset >= endOffset).ToArray();
                     _packetEnd ??= (endOffset, PacketCount - trailing.Length,
@@ -4542,9 +4743,10 @@ public sealed partial class TsMultiSourceRepairService
                 PayloadPacketCount = end.PayloadPacketCount;
                 _contentEnded = true;
             }
-            else if (_recentPayloadHashes.Count == 0 || _recentPayloadHashes.Peek().Offset >= _afterPesStartOffset)
+            else if (_recentPayloadHashes.Count == 0 || _recentPayloadHashes.Peek().Offset >= _afterPesStartOffset &&
+                     ++_packetsAfterPesStart > (ReplacedEdges is null ? 0 : AnchorLength))
             {
-                // 定位包最多跨到下一个 PES 的开头；到这里仍未找到，说明辅助源的分包与参考源不同。
+                // 定位包最多跨到下一个 PES 的开头，外侧的包再往后几个；到这里仍未找到，说明辅助源的分包与参考源不同。
                 _invalid = true;
                 _contentEnded = true;
             }
@@ -4564,11 +4766,11 @@ public sealed partial class TsMultiSourceRepairService
             _contentEnded = true;
         }
 
+        // 检查范围在缺口前留有余量，还没读到 PES 开头时不会是缺口所在的位置，只可能是更早的重复内容。
         private bool IsAtPacketAnchorTime() =>
             _packetAnchorPts90k == long.MinValue ||
-            _activeInspectionPes is not { } pes || pes.Pts90k == long.MinValue ||
-            Math.Abs(DifferenceFromReference(pes.Pts90k, _packetAnchorPts90k)) <=
-            LargeGapPesBoundaryTolerance90k;
+            _activeInspectionPes is { } pes && (pes.Pts90k == long.MinValue ||
+                Math.Abs(DifferenceFromReference(pes.Pts90k, _packetAnchorPts90k)) <= LargeGapPesBoundaryTolerance90k);
 
         /// <summary>辅助源 PTS 换算到参考时间后与参考 PTS 的差；两者可能分别展开过回绕，须取最短距离。</summary>
         private long DifferenceFromReference(long sourcePts90k, long referencePts90k) =>
@@ -4702,7 +4904,6 @@ public sealed partial class TsMultiSourceRepairService
         private readonly List<ActiveGapCandidate> _activeCandidates = [];
         private readonly List<(GapSearchState State, long BeforePts90k)> _candidatesAwaitingNextPes = [];
         private readonly Dictionary<ulong, List<GapSearchState>> _elementaryGapStarts = [];
-        private readonly List<GapSearchState> _elementaryGapStates = [];
         private readonly byte[] _elementaryWindow = new byte[ElementaryAnchorLength];
         private readonly List<ActiveElementaryGapCandidate> _activeElementaryCandidates = [];
         private readonly Dictionary<TsRepairPesSignature, List<TsRepairPesRegion>> _pesRegionStarts = [];
@@ -4719,6 +4920,9 @@ public sealed partial class TsMultiSourceRepairService
         private bool _wasScanningElementaryGaps;
         private long _packetOrdinal;
         private bool _hasPacketRanges;
+        private readonly List<GapSearchState> _gapEdgeStates = [];
+        private readonly List<GapSearchState> _gapStates = [];
+        private readonly Dictionary<ulong, List<GapSearchState>> _gapEnds = [];
 
         public DonorTrackState(TrackMapping mapping)
         {
@@ -4730,12 +4934,16 @@ public sealed partial class TsMultiSourceRepairService
                 if (gap.RequiresLargeGapRepair)
                     continue;
                 var gapState = new GapSearchState(gap);
-                if (!_gapStarts.TryGetValue(gap.BeforeAnchor[0], out var gaps))
+                _gapStates.Add(gapState);
+                AddGapState(_gapStarts, gap.BeforeAnchor[0], gapState);
+                AddGapState(_gapEnds, gap.AfterAnchor[0], gapState);
+                if (mapping.ReferenceState.SupportsElementaryFallback && gap.Edges is { } edges && IsUsable(edges))
                 {
-                    gaps = [];
-                    _gapStarts[gap.BeforeAnchor[0]] = gaps;
+                    var edgeState = new GapSearchState(gap, edges);
+                    AddGapState(_gapStarts, edgeState.BeforeAnchor[0], edgeState);
+                    AddGapState(_gapEnds, edgeState.AfterAnchor[0], edgeState);
+                    _gapEdgeStates.Add(edgeState);
                 }
-                gaps.Add(gapState);
 
                 // 缺口后是连续相同的填充数据时，ES 锚点同样会对上任意一处填充，无法证明补入的长度。
                 if (gap.BeforeElementaryAnchor is not { Length: ElementaryAnchorLength } elementaryAnchor ||
@@ -4747,7 +4955,6 @@ public sealed partial class TsMultiSourceRepairService
                 }
                 elementaryGapCount++;
                 gapState.ElementaryEligible = true;
-                _elementaryGapStates.Add(gapState);
                 indexedElementaryGaps.Add(gap);
                 var elementaryHash = ComputeByteHash(elementaryAnchor);
                 if (!_elementaryGapStarts.TryGetValue(elementaryHash, out var elementaryGaps))
@@ -4771,6 +4978,17 @@ public sealed partial class TsMultiSourceRepairService
                 }
                 regions.Add(region);
             }
+        }
+
+        private static void AddGapState(
+            Dictionary<ulong, List<GapSearchState>> index, ulong firstHash, GapSearchState state)
+        {
+            if (!index.TryGetValue(firstHash, out var states))
+            {
+                states = [];
+                index[firstHash] = states;
+            }
+            states.Add(state);
         }
 
         public TrackMapping Mapping { get; }
@@ -4897,7 +5115,8 @@ public sealed partial class TsMultiSourceRepairService
                         candidate.SourceAnchorPts90k != long.MinValue && gap.ReferencePts90k != long.MinValue &&
                         Math.Abs(candidate.SourceAnchorPts90k + offset - gap.ReferencePts90k) <= LargeGapMatchTolerance90k)
                     {
-                        MarkGapCompleted(_gapStarts[gap.BeforeAnchor[0]].First(state => ReferenceEquals(state.Gap, gap)));
+                        MarkGapCompleted(_gapStarts[gap.BeforeAnchor[0]].First(state =>
+                            ReferenceEquals(state.Gap, gap) && state.Edges is null));
                         continue;
                     }
                     gap.Candidates.Remove(candidate);
@@ -4905,6 +5124,60 @@ public sealed partial class TsMultiSourceRepairService
                 }
             }
         }
+
+        /// <summary>
+        /// 静音、静止画面等内容的包会在不同时刻重复出现，主扫描采用的首个位置多半不是缺口所在的时刻。
+        /// 时间差可靠时放弃这样的结果，改由 <see cref="TimedPacketGapMatcher"/> 在对应时刻重新查找。
+        /// </summary>
+        public void PrepareTimedPacketSearch(TsRepairSourceAnalysis source)
+        {
+            if (!HasConsistentTimestampOffset || !Mapping.ReferenceState.SupportsElementaryFallback)
+                return;
+            foreach (var state in _gapStates)
+            {
+                var gap = state.Gap;
+                if (state.StartCount == 0 || state.EndCount == 0 || state is { StartCount: 1, EndCount: 1 } ||
+                    gap.ReferencePts90k == long.MinValue || gap.NextPesDistance90k is null)
+                {
+                    continue;
+                }
+                Mapping.Match.RepairedGapCount -= gap.Candidates.RemoveAll(item =>
+                    item.SourcePid == Mapping.SourcePid && item.ElementaryPayload is null &&
+                    string.Equals(item.SourcePath, source.FilePath, StringComparison.Ordinal));
+                state.Completed = false;
+                state.SearchesByTime = true;
+            }
+        }
+
+        /// <summary>两侧的包与辅助源对不上的缺口，采用连同这些包一起替换的结果。</summary>
+        public void CompleteGapEdges(TsRepairSourceAnalysis source)
+        {
+            foreach (var state in _gapEdgeStates)
+            {
+                var gap = state.Gap;
+                if (HasPacketCandidate(gap) || state.IsAmbiguous || state.EndCount != 1 ||
+                    state.EdgeCandidate is not { } candidate ||
+                    Mapping.Match.TimestampOffset90k is not { } offset ||
+                    candidate.SourceAnchorPts90k == long.MinValue ||
+                    state.Edges!.OuterBeforePts90k == long.MinValue ||
+                    Math.Abs(candidate.SourceAnchorPts90k + offset - state.Edges.OuterBeforePts90k) >
+                    LargeGapMatchTolerance90k ||
+                    candidate.SourcePacketOffsets.Length == 0 &&
+                    HasTimelineChangesInRange(source, Mapping.SourcePid, candidate.SourcePacketRange!))
+                {
+                    continue;
+                }
+                if (!gap.Candidates.Any(item => item.SourcePid == candidate.SourcePid &&
+                        string.Equals(item.SourcePath, candidate.SourcePath, StringComparison.Ordinal)))
+                {
+                    Mapping.Match.RepairedGapCount++;
+                }
+                gap.Candidates.Add(candidate);
+            }
+        }
+
+        private static bool HasPacketCandidate(TsRepairGap gap) =>
+            gap.Candidates.Any(item => item.ElementaryPayload is null);
 
         public void ObserveAdaptationPacket()
         {
@@ -4918,10 +5191,10 @@ public sealed partial class TsMultiSourceRepairService
             for (var index = _candidatesAwaitingNextPes.Count - 1; index >= 0; index--)
             {
                 var (state, beforePts90k) = _candidatesAwaitingNextPes[index];
-                if (donorPts90k == beforePts90k)
+                if (donorPts90k == beforePts90k || donorPts90k == long.MinValue)
                     continue;
                 RemoveAtSwapBack(_candidatesAwaitingNextPes, index);
-                if (donorPts90k == long.MinValue || TsTimelineRepairService.Distance(
+                if (TsTimelineRepairService.Distance(
                         donorPts90k - beforePts90k, state.Gap.NextPesDistance90k!.Value) <= LargeGapPesBoundaryTolerance90k)
                 {
                     continue;
@@ -4957,8 +5230,15 @@ public sealed partial class TsMultiSourceRepairService
                 candidate.Append(hash, fileOffset, _packetOrdinal);
                 if (candidate.TryComplete(sourcePath, Mapping.SourcePid))
                 {
+                    if (candidate.State.Edges is not null)
+                    {
+                        RemoveAtSwapBack(_activeCandidates, index);
+                        candidate.State.PacketActive = false;
+                        continue;
+                    }
                     Mapping.Match.RepairedGapCount++;
-                    if (candidate.Gap.NextPesDistance90k is not null && candidate.BeforePts90k != long.MinValue)
+                    if (candidate.Gap.NextPesDistance90k is not null && candidate.BeforePts90k != long.MinValue &&
+                        !IsUnambiguousAnchor(candidate.Gap.AfterAnchor))
                         _candidatesAwaitingNextPes.Add((candidate.State, candidate.BeforePts90k));
                     if (candidate.PayloadPacketCount <= MaxRepairPacketsPerGap + AnchorLength)
                         MarkGapCompleted(candidate.State);
@@ -4976,15 +5256,28 @@ public sealed partial class TsMultiSourceRepairService
             }
 
             EnqueueHash(_recentHashes, hash);
-            if (_recentHashes.Count != AnchorLength ||
-                !_gapStarts.TryGetValue(_recentHashes.Peek(), out var gaps))
-            {
+            if (_recentHashes.Count != AnchorLength)
                 return;
+            if (_gapEnds.Count > 0 && _gapEnds.TryGetValue(_recentHashes.Peek(), out var ends))
+            {
+                foreach (var state in ends)
+                    if (_recentHashes.SequenceEqual(state.AfterAnchor))
+                        state.EndCount++;
             }
+            if (!_gapStarts.TryGetValue(_recentHashes.Peek(), out var gaps))
+                return;
             var recent = _recentHashes.ToArray();
             foreach (var gapState in gaps)
             {
                 var gap = gapState.Gap;
+                if (gapState.Edges is not null)
+                {
+                    TryStartGapEdges(gapState, recent, fileOffset, donorPts90k);
+                    continue;
+                }
+                if (!recent.AsSpan().SequenceEqual(gap.BeforeAnchor))
+                    continue;
+                gapState.StartCount++;
                 var hasCandidate = false;
                 for (var candidateIndex = 0; candidateIndex < gap.Candidates.Count; candidateIndex++)
                 {
@@ -4997,9 +5290,8 @@ public sealed partial class TsMultiSourceRepairService
                         break;
                     }
                 }
-                if (_activeCandidates.Count >= 64 || gapState.Completed || gapState.PacketActive ||
-                    gapState.PacketRangeMatchCount >= 2 || hasCandidate ||
-                    !recent.AsSpan().SequenceEqual(gap.BeforeAnchor))
+                if (CountActiveCandidates(edges: false) >= 64 || gapState.Completed || gapState.PacketActive ||
+                    gapState.PacketRangeMatchCount >= 2 || hasCandidate)
                 {
                     continue;
                 }
@@ -5007,6 +5299,35 @@ public sealed partial class TsMultiSourceRepairService
                     _packetOrdinal, donorPts90k));
                 gapState.PacketActive = true;
             }
+        }
+
+        // 两类候选各自限量，缺口两侧包的查找不占用普通查找的名额。
+        private int CountActiveCandidates(bool edges)
+        {
+            var count = 0;
+            foreach (var candidate in _activeCandidates)
+                if (candidate.State.Edges is not null == edges)
+                    count++;
+            return count;
+        }
+
+        private void TryStartGapEdges(GapSearchState state, ulong[] recent, long fileOffset, long donorPts90k)
+        {
+            if (state.IsAmbiguous || HasPacketCandidate(state.Gap) ||
+                !recent.AsSpan().SequenceEqual(state.BeforeAnchor))
+            {
+                return;
+            }
+            // 起点在辅助源中多次出现时无法确定对应哪一处。
+            if (state.PacketActive || state.EdgeCandidate is not null)
+            {
+                state.IsAmbiguous = true;
+                return;
+            }
+            if (CountActiveCandidates(edges: true) >= 64)
+                return;
+            _activeCandidates.Add(new ActiveGapCandidate(state, fileOffset + PacketSize, _packetOrdinal, donorPts90k));
+            state.PacketActive = true;
         }
 
         public void ProcessElementaryPayload(
@@ -5159,6 +5480,15 @@ public sealed partial class TsMultiSourceRepairService
             UsedElementaryFallback = false;
         }
 
+        /// <summary>多数样本得出同一个时间差。</summary>
+        public bool HasConsistentTimestampOffset { get; private set; }
+
+        public void BorrowTimestampOffset(DonorTrackState other)
+        {
+            Mapping.Match.TimestampOffset90k = other.Mapping.Match.TimestampOffset90k;
+            HasConsistentTimestampOffset = other.HasConsistentTimestampOffset;
+        }
+
         public void CompleteTimestampOffset()
         {
             if (_timestampOffsets.Count < MinimumElementarySampleMatches)
@@ -5173,6 +5503,7 @@ public sealed partial class TsMultiSourceRepairService
                 return;
             var values = cluster.Order().ToArray();
             Mapping.Match.TimestampOffset90k = values[values.Length / 2];
+            HasConsistentTimestampOffset = values.Length * 2 > _timestampOffsets.Count;
         }
 
         public List<ElementaryGapSearchJob> CreateTimedElementarySearchJobs(
@@ -5186,10 +5517,12 @@ public sealed partial class TsMultiSourceRepairService
             // 参考时间减去两份录制的稳健时间戳偏移，得到辅助源中的目标时间。
             // 相邻 ±2 秒区间先合并，避免异常密集处对同一批文件数据反复读取。
             var timestampOffset90k = Mapping.Match.TimestampOffset90k ?? 0;
-            var pending = _elementaryGapStates
-                .Where(state => !state.Completed && state.Gap.ReferencePts90k != long.MinValue)
+            var pending = _gapStates
+                .Where(state => !state.Completed && (state.ElementaryEligible || state.SearchesByTime) &&
+                                state.Gap.ReferencePts90k != long.MinValue)
                 .Select(state => (State: state,
                     DonorPts90k: state.Gap.ReferencePts90k - timestampOffset90k))
+                .Where(item => !item.State.SearchesByTime || !IsTimeRepeated(timestampIndex, item.DonorPts90k))
                 .OrderBy(item => item.DonorPts90k)
                 .ToArray();
             if (pending.Length == 0)
@@ -5202,6 +5535,9 @@ public sealed partial class TsMultiSourceRepairService
             {
                 var startPts90k = item.DonorPts90k - ElementaryGapSearchPadding90k;
                 var endPts90k = item.DonorPts90k + ElementaryGapSearchPadding90k;
+                if (item.State.SearchesByTime)
+                    endPts90k += Math.Clamp(
+                        item.State.Gap.NextPesDistance90k ?? 0, 0, MaxElementarySearchWindowDuration90k);
                 var startsNewWindow = windows.Count == 0;
                 if (!startsNewWindow)
                 {
@@ -5270,12 +5606,32 @@ public sealed partial class TsMultiSourceRepairService
             return jobs;
         }
 
-        public void ApplyParallelElementaryResults(int addedCandidateCount)
+        /// <summary>辅助源的时间离开这一时刻后又回来，同一时刻对应多处内容，不能擅自选择其中一处。</summary>
+        private static bool IsTimeRepeated(IReadOnlyList<DonorTimestampIndexEntry> timestampIndex, long pts90k)
         {
-            if (addedCandidateCount <= 0)
-                return;
-            Mapping.Match.RepairedGapCount += addedCandidateCount;
-            UsedElementaryFallback = true;
+            var visited = false;
+            var left = false;
+            foreach (var entry in timestampIndex)
+            {
+                var distance90k = Math.Abs(entry.Pts90k - pts90k);
+                if (distance90k <= DonorTimestampIndexInterval90k)
+                {
+                    if (left)
+                        return true;
+                    visited = true;
+                }
+                else if (visited && distance90k > ElementaryGapSearchPadding90k)
+                {
+                    left = true;
+                }
+            }
+            return false;
+        }
+
+        public void ApplyTimedSearchResult(TsRepairGapCandidate candidate)
+        {
+            Mapping.Match.RepairedGapCount++;
+            UsedElementaryFallback |= candidate.ElementaryPayload is not null;
         }
 
         private static int FindClosestTimestampIndex(
@@ -5682,9 +6038,20 @@ public sealed partial class TsMultiSourceRepairService
         }
     }
 
-    private sealed class GapSearchState(TsRepairGap gap)
+    private sealed class GapSearchState(TsRepairGap gap, TsRepairGapEdges? edges = null)
     {
         public TsRepairGap Gap { get; } = gap;
+        /// <summary>不为 null 时用外侧锚点查找，连同缺口两侧的参考包一起替换。</summary>
+        public TsRepairGapEdges? Edges { get; } = edges;
+        public ulong[] BeforeAnchor { get; } = edges?.OuterBeforeAnchor ?? gap.BeforeAnchor;
+        public ulong[] AfterAnchor { get; } = edges?.OuterAfterAnchor.ToArray() ?? gap.AfterAnchor;
+        public TsRepairGapCandidate? EdgeCandidate { get; set; }
+        public bool IsAmbiguous { get; set; }
+        /// <summary>前后锚点在辅助源中各自出现的次数；不止一次时，仅凭包内容无法确定位置。</summary>
+        public int StartCount { get; set; }
+        public int EndCount { get; set; }
+        /// <summary>锚点是重复内容，改为只在对应时刻的 PES 中查找。</summary>
+        public bool SearchesByTime { get; set; }
         public bool ElementaryEligible { get; set; }
         public bool Completed { get; set; }
         public bool PacketActive { get; set; }
@@ -5726,6 +6093,8 @@ public sealed partial class TsMultiSourceRepairService
     {
         public long Normalize(long timestamp90k, long fileOffset)
         {
+            if (timestamp90k == long.MinValue)
+                return timestamp90k;
             var packetIndex = Math.Max(0, (fileOffset - syncOffset) / PacketSize);
             return timestamp90k + TsTimelineRepairService.GetVirtualTimestampCorrection90k(
                 analysis, pcrPid, packetIndex);
@@ -5735,6 +6104,129 @@ public sealed partial class TsMultiSourceRepairService
     private readonly record struct ElementaryGapCandidateResult(
         GapSearchState State,
         TsRepairGapCandidate Candidate);
+
+    private readonly record struct TimedGapStart(
+        GapSearchState State, int StartIndex, long StartPts90k, bool IsAtReferencePosition);
+
+    /// <summary>
+    /// 为锚点重复出现的缺口逐包定位：起点须在缺口前那个 PES 的同一时刻，并与缺口处在 PES 中的同一位置；
+    /// 参考源缺口到下一个 PES 之间留下的包数已知，辅助源同一区间多出的包数就是丢失的包数。
+    /// </summary>
+    private sealed class TimedPacketGapMatcher(
+        IReadOnlyList<GapSearchState> gapStates,
+        string sourcePath,
+        int sourcePid)
+    {
+        private readonly List<TimedGapStart> _starts = [];
+        // 从最早的待定起点开始保存，没有待定起点时清空。
+        private readonly List<(ulong Hash, long Offset, long Ordinal)> _packets = [];
+        private readonly Queue<ulong> _recentHashes = new(AnchorLength);
+        private long _ordinal;
+        private long _packetsSincePesStart;
+        private long _rangeInvalidOrdinal = -1;
+        public List<ElementaryGapCandidateResult> Results { get; } = [];
+
+        public void ObserveAdaptationPacket() => _ordinal++;
+
+        /// <summary>重复包不补入，跨过它的区间不能整段复制。</summary>
+        public void InvalidateRanges() => _rangeInvalidOrdinal = _ordinal;
+
+        public void ResetForDiscontinuity()
+        {
+            _starts.Clear();
+            _packets.Clear();
+            _recentHashes.Clear();
+        }
+
+        public void Process(ulong hash, long fileOffset, bool startsNewPes, long donorPts90k)
+        {
+            if (gapStates.Count == 0)
+                return;
+            _ordinal++;
+            if (startsNewPes && _starts.Count > 0 && donorPts90k != long.MinValue)
+                CompleteStarts(donorPts90k);
+            _packetsSincePesStart = startsNewPes ? 1 : _packetsSincePesStart + 1;
+            if (_starts.Count > 0)
+            {
+                _packets.Add((hash, fileOffset, _ordinal));
+                if (_packets.Count > MaxAnchoredGapBytes / PacketSize)
+                {
+                    _starts.Clear();
+                    _packets.Clear();
+                }
+            }
+            EnqueueHash(_recentHashes, hash);
+            if (_recentHashes.Count != AnchorLength || donorPts90k == long.MinValue)
+                return;
+            foreach (var state in gapStates)
+            {
+                if (TsTimelineRepairService.Distance(donorPts90k, state.SearchTargetPts90k) <=
+                        LargeGapPesBoundaryTolerance90k &&
+                    _recentHashes.SequenceEqual(state.BeforeAnchor))
+                {
+                    _starts.Add(new TimedGapStart(
+                        state, _packets.Count, donorPts90k,
+                        _packetsSincePesStart == state.Gap.PreviousPesPacketDistance));
+                }
+            }
+        }
+
+        private void CompleteStarts(long donorPts90k)
+        {
+            foreach (var group in _starts
+                         .Where(item => TsTimelineRepairService.Distance(
+                                 donorPts90k - item.StartPts90k, item.State.Gap.NextPesDistance90k!.Value) <=
+                             LargeGapPesBoundaryTolerance90k)
+                         .GroupBy(item => item.State)
+                         .ToArray())
+            {
+                _starts.RemoveAll(item => ReferenceEquals(item.State, group.Key));
+                // 参考源的同一个 PES 更早处另有丢包时，位置数不准，退而要求只有一处能对上。
+                var starts = group.Any(item => item.IsAtReferencePosition)
+                    ? group.Where(item => item.IsAtReferencePosition)
+                    : group;
+                var candidates = starts.Select(CreateCandidate).OfType<TsRepairGapCandidate>().Take(2).ToArray();
+                if (candidates.Length == 1)
+                    Results.Add(new ElementaryGapCandidateResult(group.Key, candidates[0]));
+            }
+            if (_starts.Count == 0)
+                _packets.Clear();
+        }
+
+        private TsRepairGapCandidate? CreateCandidate(TimedGapStart start)
+        {
+            var gap = start.State.Gap;
+            var missing = _packets.Count - start.StartIndex - gap.NextPesPacketDistance;
+            if (missing <= 0 || (missing & 15) != gap.MissingPacketModulo ||
+                gap.NextPesPacketDistance < AnchorLength)
+            {
+                return null;
+            }
+            var packets = CollectionsMarshal.AsSpan(_packets)[start.StartIndex..];
+            var end = (int)missing;
+            for (var index = 0; index < AnchorLength; index++)
+                if (packets[end + index].Hash != gap.AfterAnchor[index])
+                    return null;
+            var usesRange = gap is { PacketRangeStartOffset: >= 0, ReferenceDiscardOffsets.Length: 0 } &&
+                _rangeInvalidOrdinal < packets[0].Ordinal;
+            if (missing > MaxRepairPacketsPerGap && !usesRange)
+                return null;
+            var offsets = new long[missing <= MaxRepairPacketsPerGap ? end : 0];
+            for (var index = 0; index < offsets.Length; index++)
+                offsets[index] = packets[index].Offset;
+            return new TsRepairGapCandidate
+            {
+                SourcePath = sourcePath,
+                SourcePid = sourcePid,
+                SourcePacketOffsets = offsets,
+                SourcePacketRange = usesRange
+                    ? new TsRepairPacketRange(
+                        packets[0].Offset, packets[end].Offset, checked((int)(packets[end].Ordinal - packets[0].Ordinal)), end)
+                    : null,
+                SourceAnchorPts90k = start.StartPts90k
+            };
+        }
+    }
 
     private sealed class ElementaryGapWindowMatcher(
         IReadOnlyList<GapSearchState> gapStates,
@@ -5895,9 +6387,11 @@ public sealed partial class TsMultiSourceRepairService
         public long StartOffset { get; } = startOffset;
         public long BeforePts90k { get; } = beforePts90k;
         public int PayloadPacketCount { get; private set; }
-        private readonly bool _rangeEligible = state.Gap.PacketRangeStartOffset >= 0 &&
-            state.Gap.ReferenceDiscardOffsets.Length == 0 && state.Gap.ReferencePts90k != long.MinValue &&
-            IsUnambiguousAnchor(state.Gap.BeforeAnchor) && IsUnambiguousAnchor(state.Gap.AfterAnchor);
+        private readonly int _replacedPacketCount = state.Edges?.PacketOffsets.Count ?? 0;
+        private readonly bool _rangeEligible = (state.Edges is not null ||
+                state.Gap.PacketRangeStartOffset >= 0 && state.Gap.ReferencePts90k != long.MinValue) &&
+            state.Gap.ReferenceDiscardOffsets.Length == 0 &&
+            IsUnambiguousAnchor(state.BeforeAnchor) && IsUnambiguousAnchor(state.AfterAnchor);
         public bool RangeValid { get; set; } = true;
         public bool CanUseRange => RangeValid && _rangeEligible;
 
@@ -5915,11 +6409,11 @@ public sealed partial class TsMultiSourceRepairService
         public bool TryComplete(string sourcePath, int sourcePid)
         {
             var missing = PayloadPacketCount - AnchorLength;
-            if (missing <= 0 || (missing & 15) != Gap.MissingPacketModulo)
+            if (missing <= _replacedPacketCount || ((missing - _replacedPacketCount) & 15) != Gap.MissingPacketModulo)
                 return false;
             var first = PayloadPacketCount % AnchorLength;
             for (var index = 0; index < AnchorLength; index++)
-                if (_afterHashes[(first + index) % AnchorLength] != Gap.AfterAnchor[index])
+                if (_afterHashes[(first + index) % AnchorLength] != State.AfterAnchor[index])
                     return false;
             if (missing > MaxRepairPacketsPerGap && !CanUseRange)
                 return false;
@@ -5927,6 +6421,22 @@ public sealed partial class TsMultiSourceRepairService
                 ? new TsRepairPacketRange(StartOffset, _afterOffsets[first],
                     checked((int)(_afterOrdinals[first] - beforePacketOrdinal - 1)), missing)
                 : null;
+            if (State.Edges is { } edges)
+            {
+                // 逐包补入不带辅助源的独立适配字段包，参考源的也就不能丢弃，此时不按区间写入。
+                var usesRange = missing > MaxRepairPacketsPerGap;
+                State.EdgeCandidate = new TsRepairGapCandidate
+                {
+                    SourcePath = sourcePath,
+                    SourcePid = sourcePid,
+                    SourcePacketOffsets = usesRange ? [] : _offsets.Take(missing).ToArray(),
+                    SourcePacketRange = usesRange || edges.AdaptationOffsets.Count == 0 ? range : null,
+                    SourceAnchorPts90k = BeforePts90k,
+                    ReplacedEdgeOffsets = [.. edges.PacketOffsets, .. usesRange ? edges.AdaptationOffsets : []],
+                    ReplacedPrecedingPacketCount = AnchorLength
+                };
+                return true;
+            }
             Gap.Candidates.Add(new TsRepairGapCandidate
             {
                 SourcePath = sourcePath,
