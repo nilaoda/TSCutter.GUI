@@ -5,6 +5,7 @@ using Xunit.Abstractions;
 using FF = TSCutter.FFmpeg.NativeMethods;
 using TSCutter.GUI.Models.TransportStream.Analysis;
 using TSCutter.GUI.Services.TransportStream.Analysis;
+using TSCutter.GUI.Tests.Editing;
 using TSCutter.GUI.Utils.Media;
 
 namespace TSCutter.GUI.Tests.FFmpeg;
@@ -390,6 +391,95 @@ public sealed class FFmpeg9InteropTests(ITestOutputHelper output)
         Assert.Equal(48_000, parameters.SampleRate);
         Assert.Equal(384_000, parameters.BitRate);
         Assert.Equal(10, parameters.ChLayout.nb_channels);
+    }
+
+    /// <summary>记录扩大探测范围时重新打开的次数；重新打开后可执行指定操作。</summary>
+    private sealed unsafe class ReopenCountingInput : MediaInputFile
+    {
+        private readonly Action? reopened;
+        public int Count { get; private set; }
+
+        private ReopenCountingInput(AVFormatContext* context, AVIOInterruptCB_callback callback, Action? reopened)
+            : base(context, callback) => this.reopened = reopened;
+
+        public static ReopenCountingInput Open(string path, Func<bool> shouldInterrupt, Action? reopened = null)
+        {
+            var callback = CreateInterruptCallback(shouldInterrupt);
+            return new ReopenCountingInput(OpenContext(path, callback, -1), callback, reopened) { InputPath = path };
+        }
+
+        protected override AVFormatContext* ReopenForProbing()
+        {
+            Count++;
+            var context = base.ReopenForProbing();
+            reopened?.Invoke();
+            return context;
+        }
+    }
+
+    /// <summary>加扰的视频没有可用数据，扩大范围也读不到参数，不重新打开；参数读全的文件同样不重新打开。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public void OnlyReadableVideoWithoutParametersWidensTheProbe()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "two-programs.ts");
+        var target = Path.Combine(Path.GetTempPath(), $"ts-scrambled-{Guid.NewGuid():N}.ts");
+        try
+        {
+            int clear, scrambled;
+            using (var input = ReopenCountingInput.Open(source, static () => false))
+            {
+                input.LoadStreamInfo();
+                Assert.Equal(0, input.Count);
+                var videos = input.Streams.Where(stream => stream.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO)
+                    .Select(stream => stream.Id).ToArray();
+                (clear, scrambled) = (videos[0], videos[1]);
+            }
+            var data = File.ReadAllBytes(source);
+            for (var offset = 0; offset < data.Length; offset += 188)
+            {
+                var packet = data.AsSpan(offset, 188);
+                if (((packet[1] & 0x1F) << 8 | packet[2]) != scrambled || (packet[3] & 0x10) == 0)
+                    continue;
+                foreach (ref var value in packet[(4 + ((packet[3] & 0x20) != 0 ? 1 + packet[4] : 0))..])
+                    value ^= 0x5A;
+                packet[3] |= 0x80;
+            }
+            File.WriteAllBytes(target, data);
+            using (var input = ReopenCountingInput.Open(target, static () => false))
+            {
+                input.LoadStreamInfo();
+                Assert.Equal(0, input.Count);
+                Assert.True(input.Streams.Single(stream => stream.Id == clear).Codecpar!.Width > 0);
+                Assert.Equal(0, input.Streams.Single(stream => stream.Id == scrambled).Codecpar!.Width);
+            }
+        }
+        finally { File.Delete(target); }
+    }
+
+    /// <summary>重新打开后中断：不换用没有读完的上下文，两个上下文都能关闭，文件不再被占用。</summary>
+    [NativeMediaFact("frameaccurate")]
+    public void InterruptedWiderProbeReleasesTheFile()
+    {
+        var source = Path.Combine(NativeTestEnvironment.FixtureDirectory("frameaccurate"), "h264.ts");
+        var target = Path.Combine(Path.GetTempPath(), $"ts-late-interrupted-{Guid.NewGuid():N}.ts");
+        try
+        {
+            FrameAccurateExportTests.WriteLateVideoParameters(source, target, 0);
+            var interrupted = false;
+            using (var input = ReopenCountingInput.Open(target, () => interrupted, () => interrupted = true))
+            {
+                try { input.LoadStreamInfo(); }
+                catch (FFmpegException) { /* 中断可以直接报告，也可以保留原来的结果。 */ }
+                Assert.Equal(1, input.Count);
+                unsafe
+                {
+                    AVFormatContext* raw = input;
+                    Assert.Equal(0, raw->max_analyze_duration);
+                }
+            }
+            using (File.Open(target, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        }
+        finally { File.Delete(target); }
     }
 
     [NativeMediaFact("keyframes")]

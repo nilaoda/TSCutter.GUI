@@ -101,7 +101,10 @@ internal sealed unsafe class InterruptibleInputFormatContext : MediaInputFile
     public new static FormatContext Open(string path, Func<bool> shouldInterrupt, long tsSyncOffset = -1)
     {
         var callback = CreateInterruptCallback(shouldInterrupt);
-        return new InterruptibleInputFormatContext(OpenContext(path, callback, tsSyncOffset), callback) { InputPath = path };
+        return new InterruptibleInputFormatContext(OpenContext(path, callback, tsSyncOffset), callback)
+        {
+            InputPath = path, TsSyncOffset = tsSyncOffset
+        };
     }
 
     // 光盘标题统一从镜像或目录按需读取：蓝光使用 libbluray 的播放列表与定位接口，

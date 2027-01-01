@@ -13,6 +13,8 @@ public unsafe class MediaInputFile : FormatContext
 {
     private readonly AVIOInterruptCB_callback interruptCallback;
     internal string? InputPath { get; init; }
+    /// <summary>打开时指定的 TS 起始偏移，见 <see cref="Open"/>。</summary>
+    protected long TsSyncOffset { get; init; } = -1;
     internal bool IsInterrupted => interruptCallback(null) != 0;
 
     // MP4 的 mp4a 可共用 MPEG Audio 对象类型，MOV 解复用器会把 Layer II 也标为 MP3。
@@ -78,8 +80,11 @@ public unsafe class MediaInputFile : FormatContext
     {
         var callback = CreateInterruptCallback(shouldInterrupt);
         var context = OpenContext(path, callback, tsSyncOffset);
-        return new MediaInputFile(context, callback) { InputPath = path };
+        return new MediaInputFile(context, callback) { InputPath = path, TsSyncOffset = tsSyncOffset };
     }
+
+    protected override AVFormatContext* ReopenForProbing() =>
+        InputPath is { } path && !IsInterrupted ? OpenContext(path, interruptCallback, TsSyncOffset) : null;
 
     /// <summary>打开文件并返回原生输入上下文；失败时抛出异常，不留下上下文。调用方须在上下文存续期间保持回调存活。</summary>
     protected static AVFormatContext* OpenContext(string path, AVIOInterruptCB_callback callback, long tsSyncOffset)
