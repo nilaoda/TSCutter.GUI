@@ -15,6 +15,7 @@ namespace TSCutter.GUI.Tests.Editing;
 /// 命令行 cut 与 export 的成品检查：素材每帧顶部带帧序号（h264.ts：29.97 帧/秒，每 30 帧一个关键帧，3 个 B 帧，PTS 起点很大）。
 /// 剪辑点文件与工程由桌面端的保存服务生成，命令行以独立进程运行（与用户实际使用相同），按解码出的帧序号核对内容。
 /// </summary>
+[Collection("Avalonia UI")]
 public sealed class CutCommandTests : IDisposable
 {
     private readonly string _directory = Path.Combine(Path.GetTempPath(), $"tscutter-cut-{Guid.NewGuid():N}");

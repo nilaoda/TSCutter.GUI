@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Classic.Avalonia.Theme;
 using Splat;
+using TSCutter.Core.IO;
 using TSCutter.GUI.Models.Application;
 using TSCutter.GUI.Services.Application;
 using TSCutter.GUI.Themes;
@@ -35,7 +36,8 @@ public sealed class WebUiSettingsWindowTests
             var account = new WebUiAccount { UserName = "alice", PasswordHash = "unused" };
             var configuration = new SavedConfiguration(new AppConfig { WebUiAccounts = [account] });
             Locator.CurrentMutable.RegisterConstant<IConfigurationService>(configuration);
-            var folders = Directory.CreateTempSubdirectory("tscutter-web-settings-");
+            var folders = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(
+                Directory.CreateTempSubdirectory("tscutter-web-settings-").FullName));
             var source = folders.CreateSubdirectory("素材").FullName;
             var output = folders.CreateSubdirectory("输出").FullName;
             var owner = new ClassicWindow();
@@ -358,7 +360,7 @@ public sealed class WebUiSettingsWindowTests
     public async Task FolderValidationUsesTheSelectedLanguage()
     {
         using var session = HeadlessUnitTestSession.StartNew(typeof(ThemeTestAppBuilder));
-        var root = Directory.CreateTempSubdirectory("tscutter-localized-folders-");
+        var root = new DirectoryInfo(MediaFileUtil.CanonicalDirectory(Directory.CreateTempSubdirectory("tscutter-localized-folders-").FullName));
         try
         {
             await session.Dispatch<bool>(async () =>

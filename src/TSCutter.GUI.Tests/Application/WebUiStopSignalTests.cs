@@ -53,7 +53,11 @@ public sealed class WebUiStopSignalTests : IDisposable
     public async Task StopSignalEndsTheAccountServiceKeptInTheUserFolder(string signal)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        using (var add = Start(["--web-user", "add", "tester", "--password-stdin"]))
+        // macOS 上 .NET 不按 HOME 查找应用数据目录，显式把账号文件放在临时用户目录里。
+        string[] config = OperatingSystem.IsMacOS()
+            ? ["--config", Path.Combine(Folder("home"), "TSCutter.GUI", "remote-editing.json")]
+            : [];
+        using (var add = Start(["--web-user", "add", "tester", "--password-stdin", .. config]))
         {
             await add.StandardInput.WriteLineAsync(Guid.NewGuid().ToString("N"));
             add.StandardInput.Close();
@@ -63,7 +67,7 @@ public sealed class WebUiStopSignalTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(Folder("current")));
         Assert.Single(Directory.GetFiles(Folder("home"), "remote-editing.json", SearchOption.AllDirectories));
 
-        using var service = Start(["--web-ui", "0", Folder("input"), Folder("output"), "--accounts"]);
+        using var service = Start(["--web-ui", "0", Folder("input"), Folder("output"), "--accounts", .. config]);
         try
         {
             await ReadAddressAsync(service, timeout.Token);
