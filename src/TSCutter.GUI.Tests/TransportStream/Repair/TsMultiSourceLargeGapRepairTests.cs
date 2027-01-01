@@ -1041,12 +1041,167 @@ public sealed class TsMultiSourceLargeGapRepairTests
         Assert.Equal(donor, repaired.Output);
     }
 
+    /// <summary>
+    /// 相隔不远的几处大段缺失各补一次，不能把前一处当成后一处之前的损坏再补一遍。音频的复用位置常比画面晚近一秒。
+    /// </summary>
+    [Fact]
+    public async Task NearbyLargeGapsAreEachRestoredOnce()
+    {
+        var repaired = await AssertAudioVideoRestoredAsync(
+            index => index is < 663 or >= 1_104 and < 1_435 or >= 1_878, audioDelayFrames: 22);
+        Assert.Equal(2, repaired.LargeGaps.Count);
+    }
+
+    /// <summary>
+    /// 带 B 帧的视频在大段缺失前后几帧内另有短丢包时，连同两者之间的画面一起替换，每帧只出现一次。
+    /// </summary>
+    [Theory]
+    [InlineData(583, 5)]
+    [InlineData(594, 4)]
+    [InlineData(1_012, 3)]
+    [InlineData(1_037, 6)]
+    public async Task ShortLossBesideLargeGapDoesNotRepeatPictures(int shortStart, int shortCount)
+    {
+        var donor = CreateDistinctFrames(300, displayIndex: frame => frame % 3 == 0 ? frame + 2 : frame - 1);
+        var reference = donor.Where((_, index) =>
+            (index is < 603 or >= 1_004) && (index < shortStart || index >= shortStart + shortCount)).ToList();
+
+        var repaired = await RepairVideoAsync(donor, reference, matchLargeGaps: true);
+
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(donor, repaired.Output);
+    }
+
+    /// <summary>缺口两侧都在画面边界、辅助源的时间基准又不同时，边界处的包含有时间戳而对不上，要改按整帧定位。</summary>
+    [Fact]
+    public async Task LargeGapBetweenPicturesIsRestoredFromADonorWithAnotherTimeBase()
+    {
+        var reference = CreateDistinctFrames(300);
+        var donor = CreateDistinctFrames(300, firstPts90k: 9_000_000);
+        // 缺口稍早处是连续的填充数据，更外侧的包不能用来定位。
+        foreach (var packet in reference.Concat(donor).Where((_, index) => index % 3_000 is > 590 and < 596))
+            packet.AsSpan(4).Fill(0xAA);
+
+        var repaired = await RepairVideoAsync(
+            donor, reference.Where((_, index) => index is < 600 or >= 1_010).ToList(), matchLargeGaps: true);
+
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(reference, repaired.Output);
+    }
+
+    /// <summary>丢失的包数是 16 的倍数时计数仍然连续，缺口所在的画面也要当作受损来替换。</summary>
+    [Theory]
+    [InlineData(603, 400)]
+    [InlineData(605, 400)]
+    [InlineData(605, 416)]
+    public async Task LargeGapThatKeepsTheCounterContinuousIsRestored(int missingStart, int missingCount)
+    {
+        var donor = CreateDistinctFrames(300);
+        var reference = donor
+            .Where((_, index) => index < missingStart || index >= missingStart + missingCount).ToList();
+
+        var repaired = await RepairVideoAsync(donor, reference, matchLargeGaps: true);
+
+        Assert.Empty(Assert.Single(repaired.Analysis.Tracks).Gaps);
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(donor, repaired.Output);
+    }
+
+    /// <summary>各轨道从同一位置补入；音频在大段缺失之前先丢了包时，视频在这段时间的画面也不能少。</summary>
+    [Fact]
+    public Task EarlierAudioLossDoesNotDropPicturesBeforeTheLargeGap() =>
+        // 先只丢第 58 帧的音频，再从第 60 帧中间起全部丢失。
+        AssertAudioVideoRestoredAsync(index => index != 58 * 11 + 5 && index is < 663 or >= 1_104);
+
+    /// <summary>每帧依次为 5 个视频包、1 个音频包、5 个视频包；按条件丢包后修复，音视频都须与完整录像一致。</summary>
+    private static async Task<TsMultiSourceAnalysisResult> AssertAudioVideoRestoredAsync(
+        Func<int, bool> keepPacket, int audioDelayFrames = 0)
+    {
+        var video = CreateDistinctFrames(300, firstPts90k: audioDelayFrames * 3_600L);
+        var donor = new List<byte[]>();
+        for (var index = 0; index < video.Count; index++)
+        {
+            donor.Add(video[index]);
+            if (index % 10 == 4)
+                donor.Add(CreatePesPacket(AudioPid1, index / 10 & 0x0F, index / 10 * 3_600L, index / 10 + 1000, 0xC0));
+        }
+        var reference = donor.Where((_, index) => keepPacket(index)).ToList();
+        byte[][] tables =
+        [
+            CreatePsiPacket(0x0000, 0, BuildPatSection(PmtPid)),
+            CreatePsiPacket(PmtPid, 0, BuildPmtSection(VideoPid, (0x1B, VideoPid), (0x03, AudioPid1)))
+        ];
+
+        var repaired = await RepairAsync(
+            [.. tables, .. donor], [.. tables, .. reference], [VideoPid, AudioPid1], matchLargeGaps: true);
+
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(ReadPidPackets([.. donor.SelectMany(packet => packet)], VideoPid),
+            ReadPidPackets(repaired.Output, VideoPid));
+        Assert.Equal(ReadPidPackets([.. donor.SelectMany(packet => packet)], AudioPid1),
+            ReadPidPackets(repaired.Output, AudioPid1));
+        return repaired.Analysis;
+    }
+
+    /// <summary>缺口后先出现独立时钟包、画面稍后才开始时，补入内容和之后的时钟都不能被当成时钟异常来校正。</summary>
+    [Fact]
+    public async Task ClockPacketsRightAfterTheLargeGapDoNotShiftTheRestoredClock()
+    {
+        var donor = new List<byte[]>();
+        foreach (var packet in CreateTwoPacketFrames(300))
+        {
+            donor.Add(packet);
+            // 每帧之后有一个只带时钟的包，时间在两帧之间。
+            if (donor.Count % 3 != 2)
+                continue;
+            var clock = CreateAdaptationOnlyPacket(packet);
+            clock[5] = 0x10;
+            TsTimestampFieldCodec.WritePcrBase(clock.AsSpan(6, 5), donor.Count / 3 * 3_600L + 1_800);
+            donor.Add(clock);
+        }
+        // 缺口止于第 120 帧的时钟包之前，它后面才是下一帧。
+        var reference = donor.Where((_, index) => index is < 180 or >= 120 * 3 + 2).ToList();
+
+        var repaired = await RepairAsync(
+            [.. CreateTables(), .. donor], [.. CreateTables(), .. reference], [VideoPid],
+            matchLargeGaps: true, repairTimeline: true);
+
+        Assert.Equal(0, repaired.RemainingErrorCount);
+        Assert.Equal(donor, ReadPidPackets(repaired.Output, VideoPid));
+    }
+
+    /// <summary>不写 DTS 的 B 帧视频，PTS 本就有前有后，相接处的倒退不能当成内容重复。</summary>
+    [Fact]
+    public void OutputCheckIgnoresUnorderedPresentationTimes()
+    {
+        var validator = new TsRepairOutputValidator(new HashSet<int> { VideoPid });
+        foreach (var (frame, fromReference) in new[] { (3, true), (1, true), (2, true), (6, false), (4, true), (5, true) })
+            validator.ObserveTimestamp(CreateVideoPesPacket(VideoPid, 0, frame * 3_600L, frame), fromReference);
+
+        Assert.Equal(0, validator.RepeatedJoinCount);
+    }
+
+    /// <summary>补入内容与参考源相接处时间倒退说明内容重复，复检要能发现。</summary>
+    [Fact]
+    public void OutputCheckFindsRepeatedContentAtTheJoin()
+    {
+        var validator = new TsRepairOutputValidator(new HashSet<int> { VideoPid });
+        foreach (var (frame, fromReference) in new[]
+                 { (1, true), (2, true), (3, false), (5, false), (4, true), (5, true) })
+        {
+            validator.ObserveTimestamp(CreateVideoPesPacket(VideoPid, 0, frame * 3_600L, frame), fromReference);
+        }
+
+        Assert.Equal(1, validator.RepeatedJoinCount);
+        Assert.Equal(0, validator.TotalErrors);
+    }
+
     /// <summary>每个包的内容都不同；长度足以取得多个指纹样本，算出两份录像的时间差。</summary>
     private static List<byte[]> CreateDistinctFrames(
-        int frameCount, long firstPts90k = 0, long frameDuration90k = 3_600L)
+        int frameCount, long firstPts90k = 0, long frameDuration90k = 3_600L, Func<int, int>? displayIndex = null)
     {
         var packets = CreateStaticFrames(
-            frameCount, (_, part) => (byte)(part * 31),
+            frameCount, (_, part) => (byte)(part * 31), displayIndex,
             firstPts90k: firstPts90k, frameDuration90k: frameDuration90k);
         for (var index = 0; index < packets.Count; index++)
         {
@@ -1096,7 +1251,9 @@ public sealed class TsMultiSourceLargeGapRepairTests
     }
 
     private static async Task<(TsMultiSourceAnalysisResult Analysis, long RemainingErrorCount, byte[] Output)>
-        RepairAsync(List<byte[]> donor, List<byte[]> reference, HashSet<int> pids, bool matchLargeGaps)
+        RepairAsync(
+            List<byte[]> donor, List<byte[]> reference, HashSet<int> pids, bool matchLargeGaps,
+            bool repairTimeline = false)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"ts-damaged-edges-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
@@ -1109,12 +1266,13 @@ public sealed class TsMultiSourceLargeGapRepairTests
             await WritePacketsAsync(referencePath, reference);
             var service = new TsMultiSourceRepairService();
             var analysis = await service.AnalyzeAsync(
-                [referencePath, donorPath], referencePath, normalizeTimeline: false);
+                [referencePath, donorPath], referencePath, normalizeTimeline: repairTimeline);
             if (matchLargeGaps)
                 await service.MatchLargeGapsAsync(analysis);
             var plan = service.BuildOutputPlan(
                 analysis, pids, includeServiceInformation: true,
-                analysis.LargeGaps.Select(gap => gap.ReferenceInsertOffset).ToHashSet());
+                analysis.LargeGaps.Select(gap => gap.ReferenceInsertOffset).ToHashSet(),
+                repairTimelineOnOutput: repairTimeline);
             var result = await service.OutputAsync(plan, outputPath);
             return (analysis, result.RemainingErrorCount, await File.ReadAllBytesAsync(outputPath));
         }
