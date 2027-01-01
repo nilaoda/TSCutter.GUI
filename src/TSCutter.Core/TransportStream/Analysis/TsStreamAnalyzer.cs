@@ -277,7 +277,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
                 [_sessionScratchLength], GetEstimatedTime(), true);
         }
 
-        FinishSegmentReset(confirmed: false);
+        FinishExpiredSegmentReset(ended: true);
         if (!_options.InventoryOnly)
             ValidateCompletedScan(_sessionTotalBytes);
         CompleteResult(_stopRequested ? _result.BytesScanned : Math.Min(_sessionTotalBytes, _options.MaxBytes), false);
@@ -294,7 +294,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             return _result;
         if (_result.FileSize == 0)
             _result.FileSize = _sessionTotalBytes;
-        FinishSegmentReset(confirmed: false);
+        FinishExpiredSegmentReset(ended: true);
         CompleteResult(_result.BytesScanned, cancelled: true);
         ReleaseSessionBuffer();
         return _result;
@@ -354,6 +354,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             TsStreamAnalyzeFeatures.TimestampValidation | TsStreamAnalyzeFeatures.PesSizeValidation |
             TsStreamAnalyzeFeatures.Timeline;
         _detectSegmentResets = !_options.InventoryOnly && (_options.Features & segmentFeatures) == segmentFeatures;
+        _segmentResetBlockedUntil = 0;
         _lastCatalogChangePacket = 0;
         _stopRequested = false;
         _sdtSeen = false;
@@ -412,10 +413,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 // 复用扫描批次检查候选超时，普通 TS 包不增加独立的计时检查。
-                if (_segmentReset is { } pending &&
-                    (_packetIndex - pending.StartPacket > SegmentResetPacketLimit ||
-                     _lastKnownPcr90k - pending.Pcr90k > SegmentResetClockLimit90k))
-                    FinishSegmentReset(confirmed: false);
+                FinishExpiredSegmentReset();
             }
 
             if (data[position + _packetLayout.PrefixSize] != 0x47)
@@ -475,7 +473,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
 
         var state = GetPidState(pid);
         // 分片必须从完整 PSI/PES 起点开始，只在起点核对候选，不逐包检查已确认的负载。
-        if (payloadStart && (_segmentReset is not null || pid == 0))
+        if (payloadStart && (_segmentReset is not null || pid == 0 || IsMediaCounterJump(info, state)))
             ObserveSegmentReset(packet, info, state, fileOffset);
         state.Summary.PacketCount++;
         if (_timelineStarted)
@@ -1392,11 +1390,11 @@ public sealed partial class TsStreamAnalyzer : IDisposable
             if (_detectSegmentResets)
                 state.ObserveDecodeTimestamp(dts);
         }
-        else if (_detectSegmentResets && rawPts is not null && state.Summary.StreamType is { } type &&
-                 TsStreamTypes.IsAudio(type, state.Summary.SupplementaryStreamType))
+        else if (_detectSegmentResets && rawPts is not null)
         {
             state.ObserveDecodeTimestamp(state.LastPts90k);
         }
+        state.HasUntimedPes |= rawPts is null;
         if (_segmentReset is { } candidate && candidate.RemainingPids == 0)
             FinishSegmentReset(confirmed: true);
     }
@@ -2176,6 +2174,7 @@ public sealed partial class TsStreamAnalyzer : IDisposable
         public long LastDecodeTimestamp90k = long.MinValue;
         public long DecodeInterval90k;
         public int StableDecodeIntervals;
+        public bool HasUntimedPes;
         public byte[] LastPacketBody { get; } = new byte[PacketSize - 4];
         public long LastRawPcr = long.MinValue;
         public long PcrWrapOffset;

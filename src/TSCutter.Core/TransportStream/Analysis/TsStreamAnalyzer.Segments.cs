@@ -13,19 +13,20 @@ public sealed partial class TsStreamAnalyzer
     private SegmentResetCandidate? _segmentReset;
 
     private bool _detectSegmentResets;
+    // 边界附近有轨道的时间或长度对不上时，到此包为止不再凭其他轨道确认。
+    private long _segmentResetBlockedUntil;
 
     private void ObserveSegmentReset(ReadOnlySpan<byte> packet, TsPacketInfo info, PidState state, long fileOffset)
     {
-        if (_segmentReset is { } pending &&
-            (_packetIndex - pending.StartPacket > SegmentResetPacketLimit ||
-             _lastKnownPcr90k - pending.Pcr90k > SegmentResetClockLimit90k ||
-             !info.IsValid || info.TransportError || info.Discontinuity || info.ScramblingControl != 0))
+        FinishExpiredSegmentReset();
+        if (_segmentReset is not null &&
+            (!info.IsValid || info.TransportError || info.Discontinuity || info.ScramblingControl != 0))
             FinishSegmentReset(confirmed: false);
 
         // 每段只有一组节目表时，表的计数一直是 0，看不出重新开始，所以不要求 PAT 的计数跳变；
-        // 边界处的 PAT 重复发送时，沿用已有的候选。
+        // 边界处的 PAT 重复发送，或已在核对各轨道的跳变时，沿用已有的候选。
         if (info.Pid == 0 && info.ContinuityCounter == 0 && state.HasContinuity && _detectSegmentResets &&
-            (_segmentReset is null || state.LastContinuityCounter != 0))
+            (_segmentReset is null || _segmentReset.CountersRestart && state.LastContinuityCounter != 0))
         {
             FinishSegmentReset(confirmed: false);
             // 当前仅识别单节目、完整单节 PAT/PMT、视频携带 PCR 且各音视频轨道已建立稳定时钟的情况。
@@ -61,23 +62,33 @@ public sealed partial class TsStreamAnalyzer
             var pmt = GetPidState(program.PmtPid);
             pmt.SegmentResetPacket = -2;
             pmt.SegmentResetPayloadCount = pmt.Summary.PayloadPacketCount;
+            _segmentReset.CountersRestart = true;
             _segmentReset.RequiredJumps = state.LastContinuityCounter == 0 ? 1 : 2;
             state.SegmentResetPacket = _packetIndex;
             return;
         }
 
+        // 复用已有的负载包计数，确认这是边界后的首包；中途出现过续包时不能补认后来的 PES 起点。
+        // 计数不是都从 0 开始时，已暂存的跳变改由前一个 PES 的长度确认。
+        if (_segmentReset is { CountersRestart: true } restart && info.HasPayload && state.SegmentResetPacket == -2 &&
+            (info.ContinuityCounter != 0 || state.Summary.PayloadPacketCount != state.SegmentResetPayloadCount ||
+             info.Pid != restart.Program.PmtPid &&
+             GetPidState(restart.Program.PmtPid).SegmentResetPacket < restart.StartPacket))
+        {
+            if (restart.Events.Count == 0)
+                FinishSegmentReset(confirmed: false);
+            else
+                restart.CountersRestart = false;
+        }
+        if (_segmentReset is null && IsMediaCounterJump(info, state))
+            BeginRenumberedSegment(state, fileOffset);
+
         if (_segmentReset is not { } candidate || !info.HasPayload || state.SegmentResetPacket != -2)
             return;
-        // 复用已有的负载包计数，确认这是边界后的首包；中途出现过续包时不能补认后来的 PES 起点。
-        if (state.Summary.PayloadPacketCount != state.SegmentResetPayloadCount)
-        {
-            FinishSegmentReset(confirmed: false);
-            return;
-        }
         if (info.Pid == candidate.Program.PmtPid)
         {
-            if (!state.HasContinuity || info.ContinuityCounter != 0 || !MatchesSegmentTable(packet, state))
-                FinishSegmentReset(confirmed: false);
+            if (!state.HasContinuity || !MatchesSegmentTable(packet, state))
+                RejectSegmentReset();
             else
             {
                 state.SegmentResetPacket = _packetIndex;
@@ -85,32 +96,28 @@ public sealed partial class TsStreamAnalyzer
             }
             return;
         }
-        if (GetPidState(candidate.Program.PmtPid).SegmentResetPacket < candidate.StartPacket || info.ContinuityCounter != 0 ||
-            !HasNoKnownPesTruncation(state) || state.StableDecodeIntervals < 3 ||
+        // 不再凭计数从 0 开始确认时，没有跳变的轨道不需要核对；它可能稍后才到边界，继续等待。
+        if (!candidate.CountersRestart && info.ContinuityCounter == ((state.LastContinuityCounter + 1) & 15))
+            return;
+        if (!HasNoKnownPesTruncation(state) || state.StableDecodeIntervals < 3 ||
             !TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var ptsOffset, out var dtsOffset))
         {
-            FinishSegmentReset(confirmed: false);
+            RejectSegmentReset();
             return;
         }
         var payload = packet[info.PayloadOffset..];
         if ((payload[6] & 0xC0) != 0x80 || payload[8] < (dtsOffset >= 0 ? 10 : 5) ||
             9 + payload[8] > payload.Length)
         {
-            FinishSegmentReset(confirmed: false);
+            RejectSegmentReset();
             return;
         }
-        var video = TsStreamTypes.IsVideo(state.Summary.StreamType!.Value);
-        // 视频必须用 DTS 验证解码顺序，避免 B 帧重排序造成假连续；音频没有 DTS 时使用 PTS。
-        if (video && dtsOffset < 0)
-        {
-            FinishSegmentReset(confirmed: false);
-            return;
-        }
+        // PES 省略 DTS 表示它与 PTS 相同。该写 DTS 却省略的视频间隔不稳定，不会走到这里。
         var timestampOffset = dtsOffset >= 0 ? dtsOffset : ptsOffset;
         if ((packet[timestampOffset] & 1) == 0 || (packet[timestampOffset + 2] & 1) == 0 ||
             (packet[timestampOffset + 4] & 1) == 0)
         {
-            FinishSegmentReset(confirmed: false);
+            RejectSegmentReset();
             return;
         }
         var previous = state.LastDecodeTimestamp90k;
@@ -119,26 +126,69 @@ public sealed partial class TsStreamAnalyzer
         var timestamp = TsTimestampFieldCodec.UnwrapTimestamp(raw, rawPrevious, previous - rawPrevious);
         if (Math.Abs(timestamp - previous - state.DecodeInterval90k) > 90)
         {
-            FinishSegmentReset(confirmed: false);
+            RejectSegmentReset();
             return;
         }
-        if (info.Pid == candidate.Program.PcrPid)
+        // 合并时 PCR 可能移到单独的包中，此时不要求首包带 PCR；PCR 自身的跳变另行报告。
+        if (candidate.CountersRestart && info.Pid == candidate.Program.PcrPid)
         {
             if (!info.HasPcr)
             {
-                FinishSegmentReset(confirmed: false);
+                RejectSegmentReset();
                 return;
             }
             var pcr = TsTimestampFieldCodec.UnwrapTimestamp(TsTimestampFieldCodec.ReadPcrBase(packet.Slice(6, 5)),
                 state.LastRawPcr, state.PcrWrapOffset);
             if (Math.Abs(pcr - candidate.Pcr90k - candidate.PcrInterval90k) > 90)
             {
-                FinishSegmentReset(confirmed: false);
+                RejectSegmentReset();
                 return;
             }
         }
         state.SegmentResetPacket = _packetIndex;
         candidate.RemainingPids--;
+    }
+
+    private bool IsMediaCounterJump(TsPacketInfo info, PidState state) =>
+        _detectSegmentResets && _packetIndex >= _segmentResetBlockedUntil && info is
+            { IsValid: true, HasPayload: true, TransportError: false, Discontinuity: false, ScramblingControl: 0 } &&
+        state.HasContinuity && state.Summary.StreamType.HasValue &&
+        info.ContinuityCounter != ((state.LastContinuityCounter + 1) & 15);
+
+    /// <summary>
+    /// 合并后的录像会重新编排节目表，音视频也不从 0 开始计数。从首个跳变处开始核对各轨道的下一个 PES，不依赖节目表。
+    /// </summary>
+    private void BeginRenumberedSegment(PidState state, long fileOffset)
+    {
+        if (_result.Programs.Count != 1 || _lastKnownPcr90k == long.MinValue)
+            return;
+        var program = _result.Programs.Values.First();
+        if (program.Streams.Count is < 2 or > 16 || !program.Streams.ContainsKey(state.Summary.Pid))
+            return;
+        foreach (var (pid, type) in program.Streams)
+            if (!TsStreamTypes.IsVideo(type) &&
+                !TsStreamTypes.IsAudio(type, GetPidState(pid).Summary.SupplementaryStreamType))
+                return;
+        _segmentReset = new SegmentResetCandidate(program, _packetIndex, fileOffset,
+            GetPacketEventTime(state), GetTimelineDisplayTime(), _lastKnownPcr90k, 0);
+        _segmentReset.RemainingPids--;
+        foreach (var pid in _segmentReset.MediaPids)
+            GetPidState(pid).SegmentResetPacket = -2;
+    }
+
+    // 已证明没有丢包的跳变不需要等齐其他轨道；仅凭计数从 0 开始时必须等齐。
+    private void FinishExpiredSegmentReset(bool ended = false)
+    {
+        if (_segmentReset is { } candidate &&
+            (ended || _packetIndex - candidate.StartPacket > SegmentResetPacketLimit ||
+             _lastKnownPcr90k - candidate.Pcr90k > SegmentResetClockLimit90k))
+            FinishSegmentReset(!candidate.CountersRestart && candidate.HasProvenJump);
+    }
+
+    private void RejectSegmentReset()
+    {
+        _segmentResetBlockedUntil = _packetIndex + SegmentResetPacketLimit;
+        FinishSegmentReset(confirmed: false);
     }
 
     // 视频 PES 长度为 0 时只能用解码时钟佐证，结论仍为“疑似”，不视为检测通过。
@@ -166,6 +216,10 @@ public sealed partial class TsStreamAnalyzer
         var conflict = counter == previous;
         candidate.Events.Add(new SegmentContinuityEvent(pid, _packetIndex, fileOffset, previous, counter,
             expected, conflict, GetPacketEventTime(state), GetTimelineDisplayTime()));
+        // 时间已核对过。前一个 PES 也按声明长度收齐时，两个 PES 之间没有地方丢包；没有时间戳的 PES 丢失后
+        // 看不出来，所以出现过这种 PES 的轨道不能作证。
+        candidate.HasProvenJump |= state is { PesActive: true, PesExpectedLength: > 0, HasUntimedPes: false } &&
+                                   state.PesActualLength == state.PesExpectedLength;
         return true;
     }
 
@@ -177,7 +231,8 @@ public sealed partial class TsStreamAnalyzer
         foreach (var pid in candidate.MediaPids)
             GetPidState(pid).SegmentResetPacket = -1;
         GetPidState(candidate.Program.PmtPid).SegmentResetPacket = -1;
-        confirmed &= candidate.Events.Count >= candidate.RequiredJumps;
+        confirmed &= candidate.HasProvenJump ||
+                     candidate.CountersRestart && candidate.Events.Count >= candidate.RequiredJumps;
         if (confirmed)
         {
             // 一处拼接只显示一条警告，消息保留各 PID 的原 CC、实际/预期值与原始包索引。
@@ -212,8 +267,12 @@ public sealed partial class TsStreamAnalyzer
         public long Pcr90k { get; } = pcr90k;
         public long PcrInterval90k { get; } = pcrInterval90k;
         public int RemainingPids = program.Streams.Count + 1;
+        /// <summary>节目表与已核对的轨道都从 0 开始计数。</summary>
+        public bool CountersRestart { get; set; }
+        /// <summary>至少有一个轨道能证明跳变处没有丢包，其他轨道的跳变由它佐证。</summary>
+        public bool HasProvenJump { get; set; }
         /// <summary>
-        /// 至少有多少个 PID（含节目表）的计数跳变才能确认。普通录像的计数也会恰好都走到 0，此时只有一个 PID 跳变
+        /// 仅凭计数从 0 开始时，至少有多少个 PID（含节目表）跳变才能确认。普通录像的计数也会恰好都走到 0，此时只有一个 PID 跳变
         /// 更可能是丢包；PAT 的计数停在 0 说明它已重新开始，只需另有一个 PID 跳变。
         /// </summary>
         public int RequiredJumps { get; set; }

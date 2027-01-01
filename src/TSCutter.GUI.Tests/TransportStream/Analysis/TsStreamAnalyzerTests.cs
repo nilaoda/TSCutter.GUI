@@ -951,14 +951,14 @@ public sealed class TsStreamAnalyzerTests
 
     /// <summary>
     /// 每段只有一组节目表时，表的计数一直是 0；每段恰好 16 组时自然回到 0。两种情况都看不出表的计数重新开始，
-    /// 由音视频轨道的计数跳变判断；后一种与普通录像无法区分，只有一条轨道跳变时仍按丢包报告。
+    /// 由音视频轨道的计数跳变判断。
     /// </summary>
     [Theory]
     [InlineData(1, false, false, 1, 0)]
     [InlineData(1, true, false, 1, 0)]
     [InlineData(1, true, true, 0, 0)]
     [InlineData(16, false, false, 1, 0)]
-    [InlineData(16, true, false, 0, 1)]
+    [InlineData(16, true, false, 1, 0)]
     [InlineData(16, true, true, 0, 0)]
     public void SegmentCounterResetsAreRecognizedWhenTableCountersDoNotJump(int tables, bool videoContinues,
         bool audioContinues, int warnings, int errors)
@@ -972,6 +972,129 @@ public sealed class TsStreamAnalyzerTests
         Assert.Equal(errors, result.ErrorCount);
         Assert.Equal(warnings, result.WarningCount);
         Assert.Equal(warnings, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
+    /// <summary>
+    /// 合并后的录像会重新编排节目表的计数，音视频的计数也不再从 0 开始。前一个 PES 按声明长度收齐、时间也接得上时，
+    /// 仍能确认没有丢包；视频没有声明长度时，由同一处的音频佐证。
+    /// </summary>
+    [Theory]
+    [InlineData(5, 9, true, true)]
+    [InlineData(5, 9, false, true)]
+    [InlineData(8, 9, true, true)]
+    [InlineData(8, 9, false, true)]
+    [InlineData(5, 1, true, true)]
+    [InlineData(5, 1, false, false)]
+    [InlineData(0, 0, false, true)]
+    [InlineData(0, 9, false, true)]
+    public void RenumberedSegmentCountersAreRecognized(int videoStart, int audioStart, bool videoHasLength,
+        bool recognized)
+    {
+        // 前一段的视频以 7 结束、音频以 0 结束，所以 8 和 1 表示该轨道恰好没有跳变。
+        var packets = CreateCounterResetSegments(2);
+        ContinueTables(packets);
+        ShiftSecondSegment(packets, 0x0101, videoStart);
+        ShiftSecondSegment(packets, 0x0102, audioStart);
+        if (!videoHasLength)
+            ClearVideoLengths(packets);
+        var result = AnalyzeInMemory(packets);
+        Assert.Equal(recognized ? 0 : 1, result.ErrorCount);
+        Assert.Equal(recognized ? 1 : 0, Count(result, TsCheckEventType.SegmentContinuityReset));
+        Assert.Equal(recognized ? 1 : 0, result.WarningCount);
+    }
+
+    /// <summary>PTS 与 DTS 相同的视频帧可以省略 DTS，边界前后有这种帧时仍能核对时间。</summary>
+    [Theory]
+    [InlineData(-4)]
+    [InlineData(2)]
+    public void RenumberedSegmentIsRecognizedBesideVideoWithoutDts(int offset)
+    {
+        var packets = CreateCounterResetSegments(2);
+        ContinueTables(packets);
+        ShiftSecondSegment(packets, 0x0101, 5);
+        ShiftSecondSegment(packets, 0x0102, 9);
+        ClearVideoLengths(packets);
+        var boundary = packets.Count / 2;
+        var video = packets[boundary + offset];
+        Assert.Equal(0x0101, (video[1] & 31) << 8 | video[2]);
+        var dts = 900_000 + (offset < 0 ? 7 : 8) * 1_800;
+        video[19] = 0x80;
+        video[20] = 5;
+        WritePts(video.AsSpan(21, 5), dts);
+        var result = AnalyzeInMemory(packets);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(1, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
+    [Theory]
+    [InlineData("lost-video")]
+    [InlineData("lost-audio")]
+    [InlineData("lost-audio-tail")]
+    [InlineData("lost-audio-head")]
+    [InlineData("audio-without-length")]
+    [InlineData("untimed-audio")]
+    public void RenumberedSegmentCountersDoNotHideLoss(string damage)
+    {
+        var packets = CreateCounterResetSegments(2);
+        ContinueTables(packets);
+        ShiftSecondSegment(packets, 0x0101, 5);
+        ShiftSecondSegment(packets, 0x0102, 9);
+        ClearVideoLengths(packets);
+        var boundary = packets.Count / 2;
+        switch (damage)
+        {
+            case "lost-video":
+                packets.RemoveAt(boundary + 2);
+                break;
+            case "lost-audio":
+                packets.RemoveRange(boundary + 3, 2);
+                break;
+            case "lost-audio-tail":
+                packets.RemoveAt(boundary - 1);
+                break;
+            case "lost-audio-head":
+                packets.RemoveAt(boundary + 3);
+                break;
+            case "audio-without-length":
+                packets[boundary - 3][8] = packets[boundary - 3][9] = 0;
+                break;
+            case "untimed-audio":
+                // 没有时间戳的 PES 丢失后，前后时间仍然接得上，所以这条轨道不能证明没有丢包。
+                Assert.Equal(0x0102, (packets[6][1] & 31) << 8 | packets[6][2]);
+                packets[6][11] = 0;
+                break;
+        }
+        var result = AnalyzeInMemory(packets);
+        Assert.True(result.ErrorCount > 0);
+        Assert.Equal(0, Count(result, TsCheckEventType.SegmentContinuityReset));
+    }
+
+    private static void ContinueTables(List<byte[]> packets)
+    {
+        var counters = new Dictionary<int, int>();
+        foreach (var packet in packets)
+        {
+            var pid = (packet[1] & 31) << 8 | packet[2];
+            if (pid is not (0 or 0x1000))
+                continue;
+            var counter = counters.GetValueOrDefault(pid, 3);
+            packet[3] = (byte)((packet[3] & 0xF0) | counter);
+            counters[pid] = (counter + 1) & 15;
+        }
+    }
+
+    private static void ShiftSecondSegment(List<byte[]> packets, int pid, int shift)
+    {
+        foreach (var packet in packets.Skip(packets.Count / 2))
+            if (((packet[1] & 31) << 8 | packet[2]) == pid)
+                packet[3] = (byte)((packet[3] & 0xF0) | ((packet[3] + shift) & 15));
+    }
+
+    private static void ClearVideoLengths(List<byte[]> packets)
+    {
+        foreach (var packet in packets)
+            if (((packet[1] & 31) << 8 | packet[2]) == 0x0101)
+                packet[16] = packet[17] = 0;
     }
 
     [Theory]
@@ -1018,7 +1141,6 @@ public sealed class TsStreamAnalyzerTests
     [InlineData("video-gap")]
     [InlineData("pcr-gap")]
     [InlineData("changed-pmt")]
-    [InlineData("single-pid")]
     [InlineData("truncated-pes")]
     [InlineData("transport-error")]
     [InlineData("counter-gap")]
@@ -1051,10 +1173,6 @@ public sealed class TsStreamAnalyzerTests
                 packets[boundary + 1] = CreatePsiPacket(0x1000, 0,
                     BuildPmtSection(0x0101, (0x1B, 0x0101), (0x03, 0x0102)));
                 break;
-            case "single-pid":
-                packets[boundary][3] = 0x12;
-                packets[boundary + 1][3] = 0x12;
-                break;
             case "truncated-pes":
                 // 模拟上一片音频 PES 的最后一个 TS 包缺失。
                 packets.RemoveAt(boundary - 1);
@@ -1072,6 +1190,8 @@ public sealed class TsStreamAnalyzerTests
                 foreach (var packet in previousVideo)
                     packet[3] = (byte)((packet[3] & 0xF0) | ((packet[3] + 8) & 15));
                 previousVideo[^1][16] = previousVideo[^1][17] = 0;
+                // 音频也不声明长度，避免单凭音频确认。
+                packets[boundary - 3][8] = packets[boundary - 3][9] = 0;
                 packets.InsertRange(boundary + 2,
                     Enumerable.Range(0, 16).Select(counter => CreatePacket(0x0101, counter)));
                 break;
@@ -1102,6 +1222,9 @@ public sealed class TsStreamAnalyzerTests
     public void SegmentResetCandidateExpiresBeforeLateMediaStarts()
     {
         var packets = CreateCounterResetSegments(2);
+        // 不声明 PES 长度，只能凭计数重新开始确认。
+        ClearVideoLengths(packets);
+        packets[packets.Count / 2 - 3][8] = packets[packets.Count / 2 - 3][9] = 0;
         packets.InsertRange(31, Enumerable.Range(0, 8_193).Select(_ => CreatePacket(0x1FFF, 0)));
         var result = AnalyzeInMemory(packets);
         Assert.True(result.ErrorCount > 0);
