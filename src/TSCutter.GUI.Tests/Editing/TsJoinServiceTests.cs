@@ -682,6 +682,95 @@ public sealed class TsJoinServiceTests
         AssertAudioPes(startPts, [.. firstKept, .. lastKept], audio);
     }
 
+    /// <summary>
+    /// 分段封装后首尾相连的录像，每段开头的连续计数重新开始。切点旁的计数跳变处，前后的音频时间戳接得上就没有丢包；
+    /// 接不上时，不能证明切点前后的音频完整。
+    /// </summary>
+    [Theory]
+    [InlineData(true, 0, false, false)]
+    [InlineData(true, 9, false, false)] // 新一段的计数恰好与前一个包相同。
+    [InlineData(true, 0, true, false)]
+    [InlineData(false, 0, false, false)]
+    [InlineData(false, 8, false, false)]
+    [InlineData(false, 0, true, false)]
+    [InlineData(false, 0, false, true)]
+    public async Task AudioCutsFollowTimestampsAcrossCounterRestarts(bool atEnd, int counter, bool discontinuity, bool lost)
+    {
+        const long step = 1_920;
+        const long start = 90_000;
+        const long end = start + 2 * step;
+        // 起点前的一帧、片段内的两帧；计数在片段的最后一帧或第一帧处重新开始。
+        byte[] Aac(int index, int value) => Fragment(English, value, true,
+            TimestampedPes(start + (index - 1) * step - (lost && index == 0 ? step : 0), AdtsFrame((byte)(0x70 + index)), 0xC0));
+        var audio = atEnd ? new[] { Aac(0, 8), Aac(1, 9), Aac(2, counter) } : [Aac(0, 8), Aac(1, counter), Aac(2, counter + 1)];
+        if (discontinuity)
+            audio[atEnd ? 2 : 1][5] |= 0x80;
+        byte[][] packets =
+        [
+            .. ProgramTables(1, Pmt, Video, new TsPsiSectionBuilder.PmtStream(English, Audio("eng", TsStreamTypes.Aac))),
+            audio[0], Pes(Video, 0, start, 3_000, 0x51), audio[1], PcrOnly(0, 82_000), audio[2], PcrOnly(0, 83_000)
+        ];
+        using var files = new TableProbeData.Files(packets.SelectMany(packet => packet).ToArray());
+        var service = new TsJoinService(NoOverwriteMediaFileAccess.Instance);
+        TsJoinSpan[] spans =
+        [
+            new(files.Source, 0, packets.Length * PacketSize, 1, Video, [English], VideoLastFrameDuration90k: 2 * step)
+                { VideoPresentationWindow = (start, end) }
+        ];
+        if (lost)
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                service.PrepareAsync(spans, CancellationToken.None, alignAudio: true));
+            Assert.Equal(TsJoinError.AudioWindow, TsJoinFailure.From(error)?.Code);
+            return;
+        }
+
+        var prepared = await service.PrepareAsync(spans, CancellationToken.None, alignAudio: true);
+        using var output = new MemoryStream();
+        await prepared.WriteAsync(output, null, CancellationToken.None);
+        // 来源中的计数跳变和标志原样保留。
+        Assert.Equal(audio[1..], TrackPayloads(output, English));
+    }
+
+    /// <summary>计数跳变后以依赖子流开头时，不能把它接到跳变前的主帧上。</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Eac3FrameDoesNotContinueAcrossACounterRestart(bool dependentFirst)
+    {
+        const long duration = 2_880;
+        const long start = 90_000;
+        const long end = start + duration;
+        var next = Eac3Frame(0x33);
+        byte[][] packets =
+        [
+            .. ProgramTables(1, Pmt, Video, new TsPsiSectionBuilder.PmtStream(English, new() { StreamType = TsStreamTypes.Eac3 })),
+            Pes(Video, 0, start, 3_000, 0x51),
+            Fragment(English, 7, true, TimestampedPes(start, Eac3Frame(0x31))), PcrOnly(0, 82_000),
+            Fragment(English, 0, true, TimestampedPes(end, dependentFirst ? [.. Eac3Frame(0x32, dependent: true), .. next] : next)),
+            PcrOnly(0, 83_000), Pes(Video, 1, end, 3_000, 0x52)
+        ];
+        using var files = new TableProbeData.Files(packets.SelectMany(packet => packet).ToArray());
+        var service = new TsJoinService(NoOverwriteMediaFileAccess.Instance);
+        TsJoinSpan[] spans =
+        [
+            new(files.Source, 0, (packets.Length - 1) * PacketSize, 1, Video, [English], VideoLastFrameDuration90k: duration)
+                { VideoPresentationWindow = (start, end) }
+        ];
+        if (dependentFirst)
+        {
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                service.PrepareAsync(spans, CancellationToken.None, alignAudio: true));
+            Assert.Equal(TsJoinError.AudioWindow, TsJoinFailure.From(error)?.Code);
+            return;
+        }
+
+        var prepared = await service.PrepareAsync(spans, CancellationToken.None, alignAudio: true);
+        using var output = new MemoryStream();
+        await prepared.WriteAsync(output, null, CancellationToken.None);
+        AssertAudioPes(start, Eac3Frame(0x31), Assert.Single(TrackPayloads(output, English)));
+    }
+
     [Fact]
     public async Task AdjacentAudioCutsCannotRewriteTheSameOriginalPesTwice()
     {

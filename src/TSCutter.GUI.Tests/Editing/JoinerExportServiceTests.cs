@@ -97,6 +97,80 @@ public sealed class JoinerExportServiceTests
         }
     }
 
+    /// <summary>每个音频 PES 的连续计数都从别的值重新开始的录像，拼接结果与计数连续的同一录像相同。</summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("h264.ts", true)]
+    [InlineData("h264.ts", false)]
+    [InlineData("hevc-cra.ts", true)]
+    [InlineData("hevc-cra.ts", false)]
+    [InlineData("mpeg2.ts", true)]
+    [InlineData("joiner-main.ts", true)]
+    [InlineData("joiner-main.ts", false)]
+    public async Task CounterRestartsDoNotChangeTheJoinedContent(string name, bool keyFrame)
+    {
+        var precision = keyFrame ? JoinerPrecision.KeyFrame : JoinerPrecision.FrameAccurate;
+        var source = Fixture(name);
+        var restarted = Temporary("ts");
+        try
+        {
+            using (var input = FormatContext.OpenInputUrl(source))
+            {
+                input.LoadStreamInfo();
+                RestartCounters(source, restarted, input.Streams
+                    .Where(stream => stream.Codecpar!.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO).Select(stream => stream.Id).ToArray());
+            }
+            var expected = await JoinAsync(source);
+            var actual = await JoinAsync(restarted);
+            Assert.Equal(expected.Keys.Order(), actual.Keys.Order());
+            foreach (var (pid, packets) in expected)
+            {
+                Assert.NotEmpty(packets);
+                Assert.Equal(packets, actual[pid]);
+            }
+        }
+        finally
+        {
+            File.Delete(restarted);
+        }
+
+        async Task<Dictionary<int, (long Pts, string Payload)[]>> JoinAsync(string path)
+        {
+            using var index = MediaClipIndex.Open(path);
+            var frames = FrameAccurateExportTests.Decode(path, out _);
+            var whole = new JoinerEntry(path, [new KeptRange(new KeptBoundary(0, long.MinValue, -1), null)]);
+            JoinerEntry[] entries = [whole, new(path, [Range(index, frames, 30, 89)]), whole];
+            var output = Temporary("ts");
+            try
+            {
+                var inspection = await JoinerExportService.InspectAsync(entries, precision, "ts");
+                await JoinerExportService.ExportAsync(output, entries, precision, allowTranscode: !keyFrame, approvedInspection: inspection);
+                using var result = FormatContext.OpenInputUrl(output);
+                result.LoadStreamInfo();
+                return ReadTransportPackets(result).ToDictionary(item => item.Key,
+                    item => item.Select(packet => (packet.Pts, packet.Payload)).ToArray());
+            }
+            finally
+            {
+                File.Delete(output);
+            }
+        }
+
+        static void RestartCounters(string input, string output, int[] pids)
+        {
+            var bytes = File.ReadAllBytes(input);
+            var counters = new Dictionary<int, int>();
+            for (var offset = 0; offset + TsPacket.Size <= bytes.Length; offset += TsPacket.Size)
+            {
+                var info = TsPacketParser.Parse(bytes.AsSpan(offset, TsPacket.Size));
+                if (!pids.Contains(info.Pid) || !info.HasPayload)
+                    continue;
+                var counter = counters[info.Pid] = (counters.GetValueOrDefault(info.Pid) + (info.PayloadStart ? 5 : 1)) & 15;
+                bytes[offset + 3] = (byte)(bytes[offset + 3] & 0xF0 | counter);
+            }
+            File.WriteAllBytes(output, bytes);
+        }
+    }
+
     [NativeMediaFact("frameaccurate", requiredFiles: new[] { "h264.ts", "joiner-mpeg2.ts" })]
     public async Task VideoRepairUsesKeptDurationAndRequiresApproval()
     {

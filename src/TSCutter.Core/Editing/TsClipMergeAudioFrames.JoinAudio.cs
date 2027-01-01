@@ -188,6 +188,7 @@ public sealed partial class TsClipMergeAudioFrames
                     if (!HasNoUnusedTimestamp(es.Pes, head + 1, lastContinuation))
                         break;
 
+                    var resumes = units.Count != 0 && head != previousHead && es.Pes[head].AfterGap;
                     if (head != previousHead && es.Pes[head].RawPts is { } raw)
                     {
                         const long mask = (1L << 33) - 1;
@@ -195,10 +196,20 @@ public sealed partial class TsClipMergeAudioFrames
                         var pts = TsTimestampFieldCodec.UnwrapTimestamp(raw, reference & mask, reference & ~mask);
                         if (units.Count != 0 && pts <= units[^1].Pts90k)
                             break;
+                        // 分段封装后首尾相连的录像，每段开头的计数重新开始。时间戳与前一帧相差不到半帧才说明没有丢帧。
+                        if (resumes && Math.Abs(pts - clock.Pts90k) * 2 >= units[^1].EndPts90k - units[^1].Pts90k)
+                        {
+                            // 缺口中可能有前一主帧的依赖子流，不能确认前一帧完整。
+                            if (format == TsJoinAudioFormat.Eac3)
+                                units.RemoveAt(units.Count - 1);
+                            break;
+                        }
                         // 若 PES 的 PTS 与采样时钟取整后的值一致，就保留不足一个时钟周期的余数，避免逐包累积误差。
                         if (units.Count == 0 || pts != clock.Pts90k)
                             clock.Anchor(pts);
                     }
+                    else if (resumes)
+                        break;
                     var start = clock.Pts90k;
                     clock.Advance(frame.Samples, frame.SampleRate);
                     units.Add(new(at, next, head, tail, start, clock.Pts90k, latm?.Configuration, announcesConfig));
@@ -243,7 +254,10 @@ public sealed partial class TsClipMergeAudioFrames
                     return false;
                 if (IsPrimaryDolbyFrame(next))
                     return true;
-                if (!IsDependentDolbyFrame(frame, next, dependentId))
+                // 计数跳变后的依赖子流不一定属于跳变前的主帧。
+                var nextPes = es.PesAt(end, tail);
+                if (!IsDependentDolbyFrame(frame, next, dependentId) ||
+                    es.Pes[nextPes].AfterGap && es.Offsets[nextPes] == end)
                     return false;
                 dependentId++;
                 if (!AdvanceFrame(es, end, next.Length, ref end, ref tail))
@@ -262,8 +276,9 @@ public sealed partial class TsClipMergeAudioFrames
             end = start + length;
             var finalPes = es.PesAt(end - 1, tail);
             for (var index = tail + 1; index <= finalPes; index++)
-                if (es.Pes[index].DataAligned)
-                    return false; // 若 PES 从同步帧中间开始，其数据对齐标志就不能为 1。
+                // 若 PES 从同步帧中间开始，其数据对齐标志就不能为 1；计数跳变处也不能证明两侧属于同一帧。
+                if (es.Pes[index].DataAligned || es.Pes[index].AfterGap)
+                    return false;
             tail = finalPes;
             return true;
         }
@@ -464,6 +479,7 @@ public sealed partial class TsClipMergeAudioFrames
         private long start = -1;
         private long end;
         private bool canEdit;
+        private bool afterGap;
         private List<TsJoinAudioSlot> slots = [];
         private List<JoinAudioPes> run = [];
         private bool startsAtFileStart = atSourceStart;
@@ -480,7 +496,7 @@ public sealed partial class TsClipMergeAudioFrames
             if (((packet[1] & 0x1f) << 8 | packet[2]) != pid)
                 return;
             var info = TsPacketParser.Parse(packet);
-            if (!info.IsValid || info.TransportError || info.ScramblingControl != 0 || info.Discontinuity ||
+            if (!info.IsValid || info.TransportError || info.ScramblingControl != 0 || info.Discontinuity && !info.PayloadStart ||
                 (!info.HasPayload && (info.PayloadStart || (info.AdaptationControl & 1) != 0)))
             {
                 BreakRun();
@@ -499,28 +515,37 @@ public sealed partial class TsClipMergeAudioFrames
             }
             if (info.ContinuityCounter == lastCounter)
             {
-                if (!packet.SequenceEqual(previousPacket))
-                    BreakRun();
-                else if (start >= 0)
+                if (packet.SequenceEqual(previousPacket))
                 {
-                    end = position + stride;
-                    canEdit = false;
+                    if (start >= 0)
+                    {
+                        end = position + stride;
+                        canEdit = false;
+                    }
+                    return;
                 }
-                return;
+                // 新 PES 的计数可能恰好与前一个包相同，按计数跳变处理。
+                if (!info.PayloadStart)
+                {
+                    BreakRun();
+                    return;
+                }
             }
 
-            var gap = lastCounter >= 0 && info.ContinuityCounter != ((lastCounter + 1) & 15);
+            var gap = info.Discontinuity || lastCounter >= 0 && info.ContinuityCounter != ((lastCounter + 1) & 15);
             lastCounter = info.ContinuityCounter;
             packet.CopyTo(previousPacket);
             if (info.PayloadStart)
                 FinishPes();
-            if (gap)
+            if (gap && !info.PayloadStart)
             {
                 BreakRun();
                 return;
             }
             if (info.PayloadStart)
             {
+                // 计数在新 PES 的开头跳变时，这个 PES 本身仍然完整；是否丢过数据由读取音频帧时的时间戳判断。
+                afterGap = gap && run.Count > 0;
                 start = position;
                 length = 0;
                 canEdit = true;
@@ -560,7 +585,7 @@ public sealed partial class TsClipMergeAudioFrames
                 BreakRun();
                 return;
             }
-            run.Add(new(start, end, data.ToArray(), headerLength, pts, slots, canEdit));
+            run.Add(new(start, end, data.ToArray(), headerLength, pts, slots, canEdit, afterGap));
             start = -1;
             slots = [];
         }
@@ -630,7 +655,7 @@ public sealed partial class TsClipMergeAudioFrames
     }
 
     private sealed record JoinAudioPes(long Start, long End, byte[] Data, int HeaderLength, long? RawPts,
-        IReadOnlyList<TsJoinAudioSlot> Slots, bool CanEdit)
+        IReadOnlyList<TsJoinAudioSlot> Slots, bool CanEdit, bool AfterGap)
     {
         public ReadOnlySpan<byte> Header => Data.AsSpan(0, HeaderLength);
         public ReadOnlySpan<byte> Body => Data.AsSpan(HeaderLength);
