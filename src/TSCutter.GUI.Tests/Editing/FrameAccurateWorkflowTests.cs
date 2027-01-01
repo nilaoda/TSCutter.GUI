@@ -240,6 +240,7 @@ public sealed class FrameAccurateWorkflowTests
                 saved.CurrentConfig.ClipCutMode = preference;
                 saved.CurrentConfig.ClipListMode = enabled ? ClipListMode.Remove : ClipListMode.Keep;
                 saved.CurrentConfig.ExportCurrentProgramOnly = enabled;
+                saved.CurrentConfig.ThemeIntroShown = true;
                 saved.Save();
 
                 var first = Start();

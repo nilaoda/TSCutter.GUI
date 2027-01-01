@@ -91,6 +91,7 @@ public partial class App : Application
         SplatRegistrations.Register<JumpTimeViewModel>();
         SplatRegistrations.Register<MediainfoWindowViewModel>();
         SplatRegistrations.Register<SettingsWindowViewModel>();
+        SplatRegistrations.Register<ThemeIntroWindowViewModel>();
         SplatRegistrations.Register<McpServiceWindowViewModel>();
         SplatRegistrations.Register<ExportRecordsWindowViewModel>();
         SplatRegistrations.Register<UpdatesInfoWindowViewModel>();
@@ -222,6 +223,15 @@ public partial class App : Application
         // Use the view model attached to the visible window: the locator's
         // MainWindowViewModel is a different instance and has no view/dialog owner.
         if (desktopApp.MainWindow?.DataContext is not MainWindowViewModel mainViewModel) return;
+        var mainWindow = (Views.MainWindow)desktopApp.MainWindow;
+        var timing = new UpdatePromptTiming(mainWindow, () => desktopApp.Windows,
+            isBusy: () => mainWindow.AppMenu.IsOpen || mainWindow.IsVideoFullScreen || mainViewModel.ProcessCommandLineCommand.IsRunning ||
+                          mainViewModel.IsLoadingMedia || mainViewModel.Playback.IsActive || !SystemProgressService.Tracker.IsIdle,
+            hasVideo: () => mainViewModel.HasCurrentFile);
+        // 等待期间用户自己检查过更新，或关闭了自动检查，就不再提示。
+        if (!await timing.WaitAsync(isCancelled: () => mainViewModel.HasCheckedForUpdates ||
+                ConfigService?.CurrentConfig.AutoCheckForUpdates == false))
+            return;
 
         if (!info.CanInstallInPlace)
         {

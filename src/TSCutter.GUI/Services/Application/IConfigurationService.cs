@@ -10,4 +10,6 @@ public interface IConfigurationService
     void Save();
     void ApplyTheme(string theme);
     void ApplyLanguage(string language);
+    /// <summary>启动后是否应显示选主题窗口。</summary>
+    bool ShouldShowThemeIntro => false;
 }

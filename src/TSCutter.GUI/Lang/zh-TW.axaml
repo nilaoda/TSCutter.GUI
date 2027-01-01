@@ -328,6 +328,10 @@
     <x:String x:Key="String.Settings.Theme.AutoDetect">自動偵測</x:String>
     <x:String x:Key="String.Settings.Theme.Light">淺色</x:String>
     <x:String x:Key="String.Settings.Theme.Dark">深色</x:String>
+    <x:String x:Key="String.ThemeIntro.Title">選擇佈景主題</x:String>
+    <x:String x:Key="String.ThemeIntro.Description">選一個喜歡的外觀，點選後立即生效。</x:String>
+    <x:String x:Key="String.ThemeIntro.Hint">之後可以在「檢視 → 佈景主題」中更換。</x:String>
+    <x:String x:Key="String.ThemeIntro.Done">開始使用</x:String>
     <x:String x:Key="String.UpdatesInfo.Title">更新資訊</x:String>
     <x:String x:Key="String.UpdatesInfo.NewVersionTitle">發現新版本</x:String>
     <x:String x:Key="String.UpdatesInfo.NewVersionInfo">目前版本: {0}, 新版本: {1}</x:String>

@@ -1,0 +1,161 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:common="clr-namespace:Classic.CommonControls;assembly=Classic.CommonControls.Avalonia"
+             x:Class="TSCutter.GUI.Controls.ThemePreview"
+             Width="176" Height="112" IsHitTestVisible="False" Focusable="False">
+    <!-- 系统配色的画刷由各主题共用，只会取到程序当前主题的颜色；这里一律使用颜色资源。 -->
+    <UserControl.Styles>
+        <!-- 窗口外框与标题栏 -->
+        <Style Selector="Border#Frame">
+            <Setter Property="Background" Value="{DynamicResource DesktopActiveCaptionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AppBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource DesktopWindowCornerRadius}" />
+        </Style>
+        <Style Selector="Border#Body">
+            <Setter Property="Background" Value="{DynamicResource {x:Static common:SystemColors.ControlColorKey}}" />
+            <Setter Property="Margin" Value="{DynamicResource DesktopFrameThickness}" />
+        </Style>
+        <Style Selector="TextBlock#Caption">
+            <Setter Property="Foreground" Value="{DynamicResource {x:Static common:SystemColors.ActiveCaptionTextColorKey}}" />
+        </Style>
+        <Style Selector="StackPanel#CaptionButtons > Border">
+            <Setter Property="Width" Value="13" />
+            <Setter Property="Height" Value="11" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DesktopCaptionButtonBorderBrush}" />
+            <Setter Property="Background" Value="{DynamicResource DesktopCaptionButtonBrush}" />
+        </Style>
+        <Style Selector="StackPanel#CaptionButtons > Border#CloseButton">
+            <Setter Property="Background" Value="{DynamicResource DesktopCloseButtonBrush}" />
+        </Style>
+        <Style Selector="Path.glyph">
+            <Setter Property="Stroke" Value="{DynamicResource DesktopCaptionGlyphBrush}" />
+            <Setter Property="StrokeThickness" Value="1" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border#CaptionGradient, StackPanel#TrafficLights">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <!-- 窗口内容 -->
+        <Style Selector="Border.button">
+            <Setter Property="Height" Value="14" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource DesktopButtonBorderBrush}" />
+            <Setter Property="Background" Value="{DynamicResource DesktopButtonBrush}" />
+        </Style>
+        <Style Selector="Border.line">
+            <Setter Property="Height" Value="2" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Background" Value="{DynamicResource {x:Static common:SystemColors.ControlTextColorKey}}" />
+            <Setter Property="Opacity" Value="0.55" />
+        </Style>
+
+        <!-- 经典系列没有单独的标题栏画刷，用系统配色与立体边框。 -->
+        <Style Selector="Border#Frame.classic">
+            <Setter Property="Background" Value="{DynamicResource {x:Static common:SystemColors.ControlColorKey}}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource {x:Static common:SystemColors.ControlDarkDarkColorKey}}" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Style Selector="^ Border#Body">
+                <Setter Property="Margin" Value="2,0,2,2" />
+            </Style>
+            <Style Selector="^ Grid#TitleBar">
+                <Setter Property="Margin" Value="2,2,2,1" />
+                <Setter Property="Background" Value="{DynamicResource {x:Static common:SystemColors.ActiveCaptionColorKey}}" />
+            </Style>
+            <Style Selector="^ Border#CaptionGradient">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+            <Style Selector="^ StackPanel#CaptionButtons > Border, ^ Border.button">
+                <Setter Property="CornerRadius" Value="0" />
+                <Setter Property="BorderThickness" Value="0,0,1,1" />
+                <Setter Property="BorderBrush" Value="{DynamicResource {x:Static common:SystemColors.ControlDarkDarkColorKey}}" />
+                <Setter Property="Background" Value="{DynamicResource {x:Static common:SystemColors.ControlColorKey}}" />
+            </Style>
+            <Style Selector="^ Border.button">
+                <Setter Property="BoxShadow" Value="0 0 0 1 #40808080" />
+            </Style>
+            <Style Selector="^ Path.glyph">
+                <Setter Property="Stroke" Value="{DynamicResource {x:Static common:SystemColors.ControlTextColorKey}}" />
+            </Style>
+        </Style>
+        <Style Selector="Border#Frame.windows8 TextBlock#Caption">
+            <Setter Property="HorizontalAlignment" Value="Center" />
+        </Style>
+        <!-- macOS 的窗口按钮在左侧，标题居中。 -->
+        <Style Selector="Border#Frame.macos">
+            <Setter Property="Background" Value="{DynamicResource MacOSWindowSurfaceBrush}" />
+            <Style Selector="^ StackPanel#TrafficLights">
+                <Setter Property="IsVisible" Value="True" />
+            </Style>
+            <Style Selector="^ StackPanel#CaptionButtons">
+                <Setter Property="IsVisible" Value="False" />
+            </Style>
+            <Style Selector="^ TextBlock#Caption">
+                <Setter Property="HorizontalAlignment" Value="Center" />
+                <Setter Property="Foreground" Value="{DynamicResource {x:Static common:SystemColors.ControlTextColorKey}}" />
+            </Style>
+            <Style Selector="^ Border#Body">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Margin" Value="0" />
+            </Style>
+        </Style>
+    </UserControl.Styles>
+
+    <ThemeVariantScope x:Name="Scope">
+        <Border x:Name="Frame" ClipToBounds="True">
+            <DockPanel>
+                <Grid x:Name="TitleBar" DockPanel.Dock="Top" Height="18">
+                    <Border x:Name="CaptionGradient"
+                            Background="{DynamicResource {x:Static common:SystemColors.GradientActiveCaptionColorKey}}">
+                        <Border.OpacityMask>
+                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,0%">
+                                <GradientStop Offset="0" Color="Transparent" />
+                                <GradientStop Offset="1" Color="Black" />
+                            </LinearGradientBrush>
+                        </Border.OpacityMask>
+                    </Border>
+                    <TextBlock x:Name="Caption" Text="TSCutter" FontSize="10" Margin="6,0" VerticalAlignment="Center" />
+                    <StackPanel x:Name="TrafficLights" Orientation="Horizontal" Spacing="4" Margin="7,0" VerticalAlignment="Center"
+                                HorizontalAlignment="Left">
+                        <Ellipse Width="8" Height="8" Fill="#FF5F57" />
+                        <Ellipse Width="8" Height="8" Fill="#FEBC2E" />
+                        <Ellipse Width="8" Height="8" Fill="#28C840" />
+                    </StackPanel>
+                    <StackPanel x:Name="CaptionButtons" Orientation="Horizontal" Spacing="2" Margin="3,0"
+                                HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Border><Path Classes="glyph" Data="M0,2 H5" /></Border>
+                        <Border><Path Classes="glyph" Data="M0,0 H5 V5 H0 Z" /></Border>
+                        <Border x:Name="CloseButton"><Path Classes="glyph" Data="M0,0 L5,5 M5,0 L0,5" /></Border>
+                    </StackPanel>
+                </Grid>
+                <Border x:Name="Body" Padding="5">
+                    <Grid RowDefinitions="*,Auto" RowSpacing="5" ColumnDefinitions="*,48" ColumnSpacing="5">
+                        <Border Background="#101214">
+                            <Path Data="M0,0 L11,7 L0,14 Z" Fill="#C8CDD3" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border Grid.Column="1" Background="{DynamicResource {x:Static common:SystemColors.WindowColorKey}}"
+                                BorderBrush="{DynamicResource {x:Static common:SystemColors.ControlDarkColorKey}}" BorderThickness="1">
+                            <StackPanel>
+                                <Border Height="12" Background="{DynamicResource {x:Static common:SystemColors.HighlightColorKey}}">
+                                    <Border Height="2" Width="24" Margin="5,0" HorizontalAlignment="Left"
+                                            Background="{DynamicResource {x:Static common:SystemColors.HighlightTextColorKey}}" />
+                                </Border>
+                                <Border Classes="line" Width="30" Margin="5,5,0,0" />
+                                <Border Classes="line" Width="20" Margin="5,7,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
+                            <Border Classes="button" Width="18"><Border Classes="line" Width="6" HorizontalAlignment="Center" /></Border>
+                            <Border Classes="button" Width="18"><Border Classes="line" Width="6" HorizontalAlignment="Center" /></Border>
+                        </StackPanel>
+                        <Border Grid.Row="1" Grid.Column="1" Classes="button"><Border Classes="line" Width="26" HorizontalAlignment="Center" /></Border>
+                    </Grid>
+                </Border>
+            </DockPanel>
+        </Border>
+    </ThemeVariantScope>
+</UserControl>
