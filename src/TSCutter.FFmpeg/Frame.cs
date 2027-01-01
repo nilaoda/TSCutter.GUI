@@ -20,8 +20,20 @@ public sealed unsafe class Packet : SafeHandle
     public long Pts => Raw->pts;
     public long Dts => Raw->dts;
     public long Position => Raw->pos;
-    internal PacketEndSignature EndSignature => Raw->data == null || Raw->size < 32 ? default
-        : PacketEndSignature.Create(new ReadOnlySpan<byte>(Raw->data, Raw->size));
+    /// <summary>读取层在包中补入、来源文件里没有的一段内容；没有补入时为空。每次读取时更新。</summary>
+    internal Range AddedContent { get; set; }
+    /// <summary>来源文件中压缩包的签名，不含读取层补入的内容。</summary>
+    internal PacketEndSignature EndSignature
+    {
+        get
+        {
+            if (Raw->data == null || Raw->size < 32)
+                return default;
+            var data = new ReadOnlySpan<byte>(Raw->data, Raw->size);
+            return PacketEndSignature.Create(AddedContent.Equals(default) ? data
+                : [.. data[..AddedContent.Start], .. data[AddedContent.End..]]);
+        }
+    }
     internal void SetPositionToken() => Raw->opaque = (void*)FramePacketPosition.Encode(Position);
     public void Unref() => FF.av_packet_unref(Raw);
     protected override bool ReleaseHandle()

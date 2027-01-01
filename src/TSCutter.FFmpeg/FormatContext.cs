@@ -26,6 +26,7 @@ public unsafe class FormatContext : SafeHandle
     private TsHevcTimestampRecovery?[]? timestampRecovery;
     private H264FieldTimestampRecovery?[]? fieldTimestampRecovery;
     private MatroskaH264DecodeTimes?[]? matroskaDecodeTimes;
+    private IReadOnlyCollection<int> unmarkedKeyFramePids = [];
     private AviPacketReader? aviPackets;
     private Dictionary<int, CompletedAudio>? completedAudio;
     private long[]? checkedDts;
@@ -74,6 +75,8 @@ public unsafe class FormatContext : SafeHandle
         timestampRecovery = this is MediaInputFile file ? TsHevcTimestampRecovery.Create(file) : null;
         fieldTimestampRecovery = H264FieldTimestampRecovery.Create(Raw);
         matroskaDecodeTimes = MatroskaH264DecodeTimes.Create(Raw);
+        if (this is MediaInputFile transport)
+            unmarkedKeyFramePids = H264UnmarkedKeyFrames.Find(transport);
         var programs = new MediaProgram[Raw->nb_programs];
         for (var i = 0; i < programs.Length; i++) programs[i] = new MediaProgram(Raw->programs[i]);
         Programs = programs;
@@ -314,10 +317,17 @@ public unsafe class FormatContext : SafeHandle
 
     internal long? RecoveredHevcPesPosition { get; private set; }
 
+    /// <summary>该 PID 的视频从不标记关键帧，读取时补标，见 <see cref="H264UnmarkedKeyFrames"/>。</summary>
+    internal bool HasUnmarkedKeyFrames(int pid) => unmarkedKeyFramePids.Contains(pid);
+
+    /// <summary>不能自行判断的输入由调用方指定需要补标关键包的视频 PID。</summary>
+    internal void UseUnmarkedKeyFrames(IReadOnlyCollection<int> pids) => unmarkedKeyFramePids = pids;
+
     public virtual int ReadPacket(Packet packet)
     {
         var result = aviPackets?.Read(packet) ?? FF.av_read_frame(Raw, packet);
         RecoveredHevcPesPosition = null;
+        packet.AddedContent = default;
         if (result >= 0 && timestampRecovery is not null && (uint)packet.StreamIndex < timestampRecovery.Length &&
             timestampRecovery[packet.StreamIndex] is { } recovery)
         {
@@ -327,6 +337,8 @@ public unsafe class FormatContext : SafeHandle
         // TS 中一帧的两个场同在一个 PES 时，给第二场补上时间戳，各处都按两个场各占一个 PES 处理。
         if (result >= 0 && fieldTimestampRecovery is not null && (uint)packet.StreamIndex < fieldTimestampRecovery.Length)
             fieldTimestampRecovery[packet.StreamIndex]?.Observe(packet);
+        if (result >= 0 && unmarkedKeyFramePids.Count > 0 && HasUnmarkedKeyFrames(Raw->streams[packet.StreamIndex]->id))
+            H264UnmarkedKeyFrames.Mark(packet);
         if (result >= 0 && matroskaDecodeTimes is not null && (uint)packet.StreamIndex < matroskaDecodeTimes.Length)
             matroskaDecodeTimes[packet.StreamIndex]?.Observe(packet);
         if (result >= 0 && completedAudio is not null)
@@ -354,6 +366,7 @@ public unsafe class FormatContext : SafeHandle
         returnedPacket ??= new Packet();
         returnedPacket.Unref();
         FFmpegException.Check(FF.av_packet_ref(returnedPacket, packet));
+        returnedPacket.AddedContent = packet.AddedContent;
     }
 
     private bool TryReadPacket(Packet packet)
@@ -361,6 +374,7 @@ public unsafe class FormatContext : SafeHandle
         if (returnedPacket is not null && ((AVPacket*)returnedPacket)->data != null)
         {
             FFmpegException.Check(FF.av_packet_ref(packet, returnedPacket));
+            packet.AddedContent = returnedPacket.AddedContent;
             returnedPacket.Unref();
             return true;
         }

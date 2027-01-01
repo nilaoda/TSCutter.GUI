@@ -75,6 +75,10 @@ public unsafe class MediaInputFile : FormatContext
         };
     }
 
+    /// <summary>按相同的位置与选项另开一个输入，读取它不影响当前输入；已中断时返回 null。由调用方关闭。</summary>
+    internal AVFormatContext* OpenForScanning() =>
+        InputPath is { } path && !IsInterrupted ? OpenContext(path, interruptCallback, TsSyncOffset) : null;
+
     /// <summary>打开文件；<paramref name="tsSyncOffset"/> 不小于 0 时按 MPEG-TS 打开并跳过该偏移之前的字节。</summary>
     public static MediaInputFile Open(string path, Func<bool> shouldInterrupt, long tsSyncOffset = -1)
     {
@@ -83,8 +87,7 @@ public unsafe class MediaInputFile : FormatContext
         return new MediaInputFile(context, callback) { InputPath = path, TsSyncOffset = tsSyncOffset };
     }
 
-    protected override AVFormatContext* ReopenForProbing() =>
-        InputPath is { } path && !IsInterrupted ? OpenContext(path, interruptCallback, TsSyncOffset) : null;
+    protected override AVFormatContext* ReopenForProbing() => OpenForScanning();
 
     /// <summary>打开文件并返回原生输入上下文；失败时抛出异常，不留下上下文。调用方须在上下文存续期间保持回调存活。</summary>
     protected static AVFormatContext* OpenContext(string path, AVIOInterruptCB_callback callback, long tsSyncOffset)

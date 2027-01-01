@@ -129,6 +129,7 @@ def main():
            "-output_ts_offset", 20, root / "interlaced-fixed-rate.ts")
     # 场编码（PAFF）：一帧的两个场同在一个 PES，第二场在解复用后没有时间戳（部分广播录像如此）。
     field_pair_pes(ffmpeg, root)
+    past_references(ffmpeg, root)
     # MPEG-2：开放 GOP（I 后的前导 B 帧参考上一 GOP）、隔行上场优先、序列头带 VBV 参数，与常见广播一致。
     ffmpeg(*inputs(25, 10, "352x288"), "-vf", f"format=yuv420p,{FRAME_NUMBER},setfield=tff", "-c:v", "mpeg2video",
            "-b:v", "4M", "-maxrate", "6M", "-bufsize", "1835k", "-g", 24, "-bf", 3, "-sc_threshold", 1000000000,
@@ -752,6 +753,43 @@ def field_pair_pes(ffmpeg, root):
         writer.tables()
         writer.pes(top + bottom, pts)
     (root / "field-pair-pes.ts").write_bytes(writer.data)
+
+
+def past_references(ffmpeg, root):
+    """带参数集、没有任何标记的 I 画面，之后的 P 画面仍参考它之前的画面，因此不能从这些 I 画面开始解码。
+
+    画面每 10 帧循环：整幅图 A（与上一帧不同，编码为 I 画面）、左 A 右 B 共 4 帧（右半参考 I 画面之前的 B）、整幅图 B。
+    编码器只在开头输出参数集，这里补到每个 I 画面之前。
+    """
+    elementary = root / "past-references.h264"
+    a, b = "128+90*sin(X*Y/37)", "128+90*sin((X+13)*(Y+57)/23)"
+    ffmpeg("-f", "lavfi", "-i", "color=size=320x192:rate=25:duration=9", "-vf",
+           f"geq=lum='if(eq(mod(N,10),0)+between(mod(N,10),1,4)*lt(X,W/2),{a},{b})':cb=128:cr=128,format=yuv420p",
+           "-c:v", "libx264", "-preset", "medium", "-crf", 23, "-bf", 0, "-refs", 8, "-g", 9999, "-keyint_min", 5000,
+           "-sc_threshold", 400, "-x264-params", "aud=1:repeat-headers=1:weightp=0", "-an", "-f", "h264", elementary)
+    nals = split_nals(elementary.read_bytes())
+    elementary.unlink()
+    headers = [nal for nal in nals if nal[0] & 0x1F in (7, 8)]
+    units = []
+    for nal in nals:
+        kind = nal[0] & 0x1F
+        if kind == 9:
+            units.append([])
+        elif kind == 1:
+            r = BitReader(unescape(nal[1:]))
+            r.ue()
+            # 首个切片类型为 I（2 或 7）的画面。
+            if r.ue() % 5 == 2 and not any(unit[0] & 0x1F == 7 for unit in units[-1]):
+                units[-1].extend(headers)
+        units[-1].append(nal)
+    writer = TsWriter()
+    for frame, unit in enumerate(units):
+        # 去掉开头的 IDR，只留下没有标记的 I 画面。
+        if frame < 10:
+            continue
+        writer.tables()
+        writer.pes(b"".join(b"\x00\x00\x00\x01" + nal for nal in unit), 900000 + frame * 3600)
+    (root / "past-references.ts").write_bytes(writer.data)
 
 
 def paff_sps(nal):
