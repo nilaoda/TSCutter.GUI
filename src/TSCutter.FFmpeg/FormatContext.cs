@@ -47,6 +47,12 @@ public unsafe class FormatContext : SafeHandle
     /// <summary>探测流参数之后、建立流列表之前调用，供子类补全解复用器没有给出的参数。</summary>
     protected virtual void CompleteStreamInfo() { }
 
+    /// <summary>
+    /// 按打开时的位置与选项重新打开同一个文件，用更大的范围探测参数；不能重新打开的输入返回 null。返回的上下文由调用方关闭。
+    /// </summary>
+    protected virtual AVFormatContext* ReopenForProbing() => null;
+
+    /// <summary>探测参数并建立流列表。TS 可能换用重新打开的上下文，调用之前取得的原生指针不能再使用。</summary>
     public void LoadStreamInfo()
     {
         // 纯二进制剪辑可能从两次节目表之间开始。仅在 TS 尚未找到节目表时
@@ -56,6 +62,7 @@ public unsafe class FormatContext : SafeHandle
         if (Raw->nb_programs == 0 && InputFormat?.Name == "mpegts")
             Raw->probesize = Math.Max(Raw->probesize, TsStreamAnalyzeOptions.StandardProbeBytes);
         FFmpegException.Check(FF.avformat_find_stream_info(Raw, null));
+        ProbeLateVideoParameters();
         readingFlv = IsFlv;
         for (var i = 0; readingFlv && i < Raw->nb_streams; i++)
             ClearInvalidMatrix(Raw->streams[i]);
@@ -71,6 +78,61 @@ public unsafe class FormatContext : SafeHandle
         for (var i = 0; i < programs.Length; i++) programs[i] = new MediaProgram(Raw->programs[i]);
         Programs = programs;
     }
+
+    // 足够越过一个约 160 Mbps、2 秒的 GOP；参数读全后立即停止，不会总是读满。
+    private const long LateVideoProbeBytes = 40L * 1024 * 1024;
+    private const long LateVideoProbeDuration = 30L * FF.AV_TIME_BASE;
+
+    /// <summary>
+    /// TS 从关键帧之间开始时，第一份视频参数在下一个关键帧处，高码率或关键帧间隔长的录像中会超出默认的探测范围。
+    /// 只在有画面数据却没有读到参数时，重新打开文件扩大范围再探测一次，有更多视频读到参数才换用，中途中断的结果不会换上。
+    /// 探测过的上下文不能再次探测。调用方自己限定了探测时长时不扩大。
+    /// </summary>
+    private void ProbeLateVideoParameters()
+    {
+        if (InputFormat?.Name != "mpegts" || Raw->max_analyze_duration != 0)
+            return;
+        var (known, missing) = CountVideoParameters(Raw);
+        if (missing == 0)
+            return;
+        var reopened = ReopenForProbing();
+        if (reopened == null)
+            return;
+        try
+        {
+            reopened->probesize = LateVideoProbeBytes;
+            reopened->max_analyze_duration = LateVideoProbeDuration;
+            FFmpegException.Check(FF.avformat_find_stream_info(reopened, null));
+            if (CountVideoParameters(reopened).Known <= known)
+                return;
+            var previous = Raw;
+            SetHandle((IntPtr)reopened);
+            reopened = previous;
+        }
+        finally { FF.avformat_close_input(&reopened); }
+    }
+
+    /// <summary>
+    /// 已得到尺寸和像素格式的视频流数量，以及读到过数据却没有得到的数量。加扰的视频解复用不出数据，扩大范围也读不到参数，两者都不计入；
+    /// 没有数据的流，起始时间会由整个文件的起始时间补上，不能用来判断。
+    /// </summary>
+    private static (int Known, int Missing) CountVideoParameters(AVFormatContext* context)
+    {
+        var (known, missing) = (0, 0);
+        for (var i = 0; i < context->nb_streams; i++)
+        {
+            var stream = context->streams[i];
+            var parameters = stream->codecpar;
+            if (parameters->codec_type != AVMediaType.AVMEDIA_TYPE_VIDEO)
+                continue;
+            if (parameters->width > 0 && parameters->height > 0 && parameters->format >= 0)
+                known++;
+            else if ((stream->event_flags & ffmpeg.AVSTREAM_EVENT_FLAG_NEW_PACKETS) != 0)
+                missing++;
+        }
+        return (known, missing);
+    }
+
     public MediaStream GetVideoStream() => Streams.First(s => s.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_VIDEO);
     public MediaStream GetAudioStream() => Streams.First(s => s.Codecpar?.CodecType == AVMediaType.AVMEDIA_TYPE_AUDIO);
     public virtual void SeekFrame(long timestamp, int streamIndex, AVSEEK_FLAG flags = AVSEEK_FLAG.Backward)

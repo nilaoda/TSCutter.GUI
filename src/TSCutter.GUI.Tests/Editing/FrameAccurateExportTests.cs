@@ -2129,6 +2129,99 @@ public sealed class FrameAccurateExportTests
         finally { File.Delete(damaged); File.Delete(output); }
     }
 
+    /// <summary>
+    /// 从关键帧之间开始的高码率录像：第一份视频参数在 FFmpeg 默认的探测范围之后。参数仍能读全，智能剪辑可用，
+    /// 切出的画面与完整的源文件相同；文件开头有多余字节时也一样。
+    /// </summary>
+    [NativeMediaTheory("frameaccurate")]
+    [InlineData("h264.ts", 0)]
+    [InlineData("hevc-hlg.ts", 0)]
+    [InlineData("hevc-hlg.ts", 77)]
+    [InlineData("mpeg2.ts", 0)]
+    public async Task CutsTsWhoseVideoParametersArriveLate(string name, int prefix)
+    {
+        var source = Fixture(name);
+        var frames = Decode(source, out _, explode: false);
+        var (start, end) = (frames.Count / 2 + 7, frames.Count * 3 / 4);
+        var late = Temporary(name);
+        var output = Temporary(name);
+        try
+        {
+            WriteLateVideoParameters(source, late, prefix);
+            Assert.Equal(StreamFormat(source), StreamFormat(late));
+            // 预览按已知的起始偏移打开，扩大探测时沿用同一偏移。
+            using (var input = MediaInputFile.Open(late, static () => false, prefix))
+            {
+                input.LoadStreamInfo();
+                Assert.True(input.GetVideoStream().Codecpar!.Width > 0);
+                Assert.All(input.ReadPackets().Take(50).Where(packet => packet.Position >= 0),
+                    packet => Assert.Equal(prefix, packet.Position % 188));
+            }
+            Assert.Equal(FrameAccurateSupport.Supported, CheckSupport(late, Settings(late)));
+            var service = new FrameAccurateExportService();
+            await service.ExportAsync(new FrameAccurateExportRequest(output,
+                [new FrameAccurateExportSegment(late, frames[start].Pts, frames[end].Pts, Settings(late))]));
+            Assert.True(Assert.Single(service.Reports).EncodedFrames > 0);
+            Assert.Equal(frames[start..(end + 1)].Select(frame => frame.Number), Decode(output, out var errors).Select(frame => frame.Number));
+            Assert.Equal(0, errors);
+            AssertTimestamps(output, audioTolerance: 1152 / 48000.0);
+        }
+        finally { File.Delete(late); File.Delete(output); }
+    }
+
+    /// <summary>
+    /// 复制 TS，去掉第一个关键帧，并把第二个关键帧之前的各画面加大到共约 6 MB（这些画面缺少参数，本来就不能解码）；
+    /// 开头另加 <paramref name="prefix"/> 个多余字节。
+    /// </summary>
+    internal static void WriteLateVideoParameters(string source, string target, int prefix)
+    {
+        const int addedPackets = 6_000_000 / 184;
+        var keyFrames = KeyFramePts(source);
+        RemovePackets(source, target, keyFrames[0], null);
+        var packets = File.ReadAllBytes(target).Chunk(188).ToArray();
+        var pictures = packets.Select((packet, index) => (Index: index, Pts: PicturePts(packet))).Where(entry => entry.Pts is not null).ToArray();
+        var second = Array.FindIndex(pictures, entry => entry.Pts == keyFrames[1]);
+        Assert.True(second > 0, "没有找到第二个关键帧。");
+        var padded = pictures[..second].Select(entry => entry.Index).ToHashSet();
+        var video = (packets[pictures[0].Index][1] & 0x1F) << 8 | packets[pictures[0].Index][2];
+        var filler = new byte[188];
+        Array.Fill(filler, (byte)0xFF);
+        new byte[] { 0x47, (byte)(video >> 8), (byte)video, 0x10 }.CopyTo(filler, 0);
+        var counter = 0;
+        using var output = File.Create(target);
+        output.Write(new byte[prefix]);
+        for (var i = 0; i < packets.Length; i++)
+        {
+            Write(packets[i]);
+            for (var added = 0; padded.Contains(i) && added < addedPackets / second; added++)
+                Write(filler);
+        }
+
+        void Write(byte[] packet)
+        {
+            if (((packet[1] & 0x1F) << 8 | packet[2]) == video && (packet[3] & 0x10) != 0)
+                packet[3] = (byte)(packet[3] & 0xF0 | counter++ & 15);
+            output.Write(packet);
+        }
+
+        static long? PicturePts(byte[] packet) =>
+            TsTimestampFieldCodec.TryLocatePesTimestamps(packet, out var offset, out _) &&
+            packet.AsSpan(0, offset).IndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xE0]) >= 0
+                ? TsTimestampFieldCodec.ReadPesTimestamp(packet.AsSpan(offset, 5)) : null;
+    }
+
+    private static List<long> KeyFramePts(string path)
+    {
+        using var input = FormatContext.OpenInputUrl(path);
+        input.LoadStreamInfo();
+        var video = input.GetVideoStream().Index;
+        var result = new List<long>();
+        foreach (var packet in input.ReadPackets())
+            if (packet.StreamIndex == video && (packet.Flags & ffmpeg.AV_PKT_FLAG_KEY) != 0)
+                result.Add(packet.Pts);
+        return result;
+    }
+
     /// <summary>复制 TS，破坏 HEVC 画面 pts 的切片头，并给所在的传输包置传输错误标志。</summary>
     private static void CorruptPicture(string source, string target, long pts)
     {
