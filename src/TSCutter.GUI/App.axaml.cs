@@ -237,7 +237,7 @@ public partial class App : Application
         {
             // Original behavior, unchanged: offer the releases page when no verified
             // package is available for this platform.
-            var result = await MessageBox.ShowDialog(desktopApp.MainWindow!,
+            var result = await MainWindowMessages.ShowForAsync(desktopApp.MainWindow!,
                 string.Format(LocalizationManager.Instance.String_UpdatesInfo_NewVersionInfo, CurrentTag, info.Tag)
                 + Environment.NewLine + Environment.NewLine
                 + LocalizationManager.Instance.String_UpdatesInfo_NewVersionAlert,
@@ -266,7 +266,7 @@ public partial class App : Application
         if (Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop ||
             desktop.MainWindow is null)
             return;
-        await MessageBox.ShowDialog(desktop.MainWindow,
+        await MainWindowMessages.ShowForAsync(desktop.MainWindow,
             string.Format(LocalizationManager.Instance.String_Update_Error, result.Message),
             LocalizationManager.Instance.String_Update_FailedTitle,
             MessageBoxButtons.Ok, MessageBoxIcon.Error);

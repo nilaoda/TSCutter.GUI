@@ -243,7 +243,7 @@ internal sealed class WebUiDialogFactory(MediaWorkspace workspace) : DialogFacto
                     {
                         if (File.Exists(target))
                         {
-                            var answer = await MessageBox.ShowDialog(dialog,
+                            var answer = await MainWindowMessages.ShowForAsync(dialog,
                                 string.Format(strings.String_WebUi_ConfirmOverwrite, fileName),
                                 strings.String_WebUi_Save, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                             if (answer != MessageBoxResult.Yes)

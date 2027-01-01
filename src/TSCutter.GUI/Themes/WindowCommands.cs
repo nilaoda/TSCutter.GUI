@@ -62,7 +62,7 @@ public static class WindowCommands
             var context = window.DataContext;
             try
             {
-                var result = await MessageBox.ShowDialog(window,
+                var result = await MainWindowMessages.ShowForAsync(window,
                     LocalizationManager.Instance.String_Window_ConfirmCloseBusy,
                     window.Title ?? LocalizationManager.Instance.String_Window_Close,
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning);

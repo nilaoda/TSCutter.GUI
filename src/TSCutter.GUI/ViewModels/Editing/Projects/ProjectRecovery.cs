@@ -249,7 +249,7 @@ internal sealed class ProjectRecovery(ProjectViewModel session, IProjectWorkspac
                 var message = Describe(entry, sourceExists);
                 var title = LocalizationManager.Instance.String_Recovery_Title +
                             (entries.Count > 1 ? $" ({index + 1}/{entries.Count})" : string.Empty);
-                var result = await MessageBox.ShowDialog(owner, message, title,
+                var result = await MainWindowMessages.ShowForAsync(owner, message, title,
                     MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                 if (result == MessageBoxResult.No)
                 {
