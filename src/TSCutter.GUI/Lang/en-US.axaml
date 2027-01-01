@@ -2009,11 +2009,12 @@
     <x:String x:Key="String.Transcoder.Error.NoPicture">No decodable picture was found.</x:String>
     <x:String x:Key="String.Transcoder.Error.HardwareEncoder">GPU encoding failed. You can retry with software encoding.</x:String>
     <x:String x:Key="String.Transcoder.Error.Encode">An error occurred while encoding.</x:String>
-    <x:String x:Key="String.Transcoder.Error.OutputFolder">The output folder does not exist: {0}</x:String>
+    <x:String x:Key="String.Transcoder.Error.OutputFolder">The output folder does not exist. Choose another folder: {0}</x:String>
+    <x:String x:Key="String.Transcoder.Error.OutputFolderNotWritable">Cannot write to the output folder. Choose another folder or check its permissions: {0}</x:String>
     <x:String x:Key="String.Transcoder.AddClip">Add current clip</x:String>
     <x:String x:Key="String.Transcoder.AddClipTip">Adds the clip being edited in the main window, cut to the exact frame.&#10;To add or merge several clips, use Export → Add to Transcoder in the main window.</x:String>
     <x:String x:Key="String.Transcoder.Try">Try 10 seconds</x:String>
-    <x:String x:Key="String.Transcoder.TryTip">Transcodes 10 seconds from the middle of the selected tasks with the current settings.&#10;Use it to check the quality and see the estimated size and time.</x:String>
+    <x:String x:Key="String.Transcoder.TryTip">Transcodes 10 seconds from the middle of the selected tasks with the current settings.&#10;Use it to check the quality and see the estimated size and time.&#10;The trial file is saved in the output folder and deleted automatically.</x:String>
     <x:String x:Key="String.Transcoder.OpenTrial">Open trial</x:String>
     <x:String x:Key="String.Transcoder.TrialProgress">Trial {0}/{1} · {2:0}%</x:String>
     <x:String x:Key="String.Transcoder.TrialFinished">Trials completed: {0}.</x:String>
@@ -2028,6 +2029,7 @@
     <x:String x:Key="String.Transcoder.Output.SourceFolder">Same folder as the source</x:String>
     <x:String x:Key="String.Transcoder.Output.WorkspaceFolder">Default output folder</x:String>
     <x:String x:Key="String.Transcoder.Output.Choose">Choose output folder</x:String>
+    <x:String x:Key="String.Transcoder.Output.ChooseTip">Retries with the new folder, together with other tasks that failed for the same reason.</x:String>
     <x:String x:Key="String.Transcoder.Output.Reset">Reset</x:String>
 
     <x:String x:Key="String.Menu.PlaybackBenchmark">Playback Performance Test…</x:String>

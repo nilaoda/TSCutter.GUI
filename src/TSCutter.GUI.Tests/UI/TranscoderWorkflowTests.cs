@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -41,7 +43,8 @@ public sealed class TranscoderWorkflowTests
     /// <summary>用代替的读取与导出运行转码台，记录每次导出的请求。</summary>
     private sealed class Fixture : IDisposable
     {
-        private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("tscutter-transcoder-");
+        private readonly DirectoryInfo directory = new(MediaFileUtil.CanonicalDirectory(
+            Directory.CreateTempSubdirectory("tscutter-transcoder-").FullName));
         private readonly SpaceDialogManager dialogs = (SpaceDialogManager)(object)DispatchProxy.Create<IDialogManager, SpaceDialogManager>();
 
         public Fixture(TranscodePreferences? preferences = null)
@@ -52,6 +55,7 @@ public sealed class TranscoderWorkflowTests
             {
                 ProbeSpace = _ => new DiskSpaceInfo("Q", "Q:", FreeSpace),
                 OpenFile = Opened.Add,
+                CheckOutputFolder = folder => CheckOutputFolder(folder),
                 ProbeAsync = (path, _) => Task.FromResult(Probe(path)),
                 ExportAsync = async (request, progress, token) =>
                 {
@@ -63,11 +67,13 @@ public sealed class TranscoderWorkflowTests
         }
 
         public TranscoderWindowViewModel ViewModel { get; }
+        public Action<string> CheckOutputFolder { get; set; } = TranscoderWindowViewModel.EnsureOutputFolder;
         public TranscodePreferences Preferences { get; private set; }
         public List<MediaMuxRequest> Requests { get; } = [];
         public List<string> Opened { get; } = [];
         public long FreeSpace { get; set; } = long.MaxValue;
         public List<ExportSpaceWarningViewModel> Warnings => dialogs.Shown;
+        public string? PickedFolder { set => dialogs.PickedFolder = value; }
         public void ContinueWithoutSpace() => dialogs.OnShown = warning => warning.Confirm();
         public string Folder => directory.FullName;
         public IReadOnlyList<HardwareEncoderSupport> Detected { get; init; } = Supports;
@@ -97,8 +103,8 @@ public sealed class TranscoderWorkflowTests
 
         public void Dispose()
         {
-            directory.Delete(true);
             TranscodeTrial.DeleteAll();
+            directory.Delete(true);
         }
     }
 
@@ -125,7 +131,7 @@ public sealed class TranscoderWorkflowTests
         Assert.All(fixture.Requests, request =>
         {
             Assert.Equal(TranscodeTrial.Seconds, request.SampleSeconds);
-            Assert.NotEqual(fixture.Folder, Path.GetDirectoryName(request.OutputPath));
+            Assert.Equal(fixture.Folder, Path.GetDirectoryName(request.OutputPath));
         });
         Assert.Equal("a_trial.mp4", Path.GetFileName(fixture.Requests[0].OutputPath));
         Assert.All(tasks, task => Assert.Equal(TranscodeTaskState.Waiting, task.State));
@@ -172,6 +178,215 @@ public sealed class TranscoderWorkflowTests
         Assert.Null(fixture.Requests[^1].SampleSeconds);
         Assert.False(File.Exists(trial));
     });
+
+    /// <summary>试转与正式输出放在同一个文件夹，不占用系统临时文件夹的空间；不覆盖、也不删除用户已有的文件。</summary>
+    [Fact]
+    public Task TrialsAreSavedInTheOutputFolder() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture(new() { LastSettings = new() { Container = "mp4" } });
+        var existing = fixture.CreateFile("a_trial.mp4");
+        var task = (await fixture.AddAsync("a.ts"))[0];
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        var first = task.Trial!.Path;
+        Assert.Equal(fixture.Folder, Path.GetDirectoryName(first));
+        Assert.NotEqual(existing, first);
+
+        var output = Directory.CreateDirectory(Path.Combine(fixture.Folder, "output")).FullName;
+        fixture.ViewModel.Settings.SetOutputFolder(output);
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        var second = task.Trial!.Path;
+        Assert.Equal(Path.Combine(output, "a_trial.mp4"), second);
+        Assert.False(File.Exists(first));
+
+        // 退出时播放器还占用着的文件先留下，之后仍会删除。
+        if (OperatingSystem.IsWindows())
+        {
+            using (new FileStream(second, FileMode.Open, FileAccess.Read, FileShare.Read))
+                TranscodeTrial.DeleteAll();
+            Assert.True(File.Exists(second));
+        }
+        TranscodeTrial.DeleteAll();
+        Assert.False(File.Exists(second));
+        Assert.Equal("source", File.ReadAllText(existing));
+
+        // 用户把试转改名留下，原来的名称又有了别的文件；两个都不删除。
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        File.Move(task.Trial!.Path, Path.Combine(output, "kept.mp4"));
+        File.WriteAllText(second, "another file");
+        task.Settings = task.Settings with { ConstantQuality = 30 };
+        Assert.Null(task.Trial);
+        Assert.Equal(["a_trial.mp4", "kept.mp4"], Directory.GetFiles(output).Select(Path.GetFileName).Order());
+
+        Directory.Delete(output, recursive: true);
+        await fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        Assert.True(task.IsFailed);
+        Assert.Contains(output, task.ErrorDetails);
+        Assert.Equal(3, fixture.Requests.Count);
+    });
+
+    /// <summary>输出文件夹不能写或不存在时说明原因并引导换一个；选好后，同样原因失败的任务一起重试。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task UnusableOutputFoldersCanBeReplaced(bool isTrial) => RunAsync(async locale =>
+    {
+        using var fixture = new Fixture();
+        fixture.Export = async (request, progress, token) => (await Fixture.WriteAsync(request, progress, token)) with { EncodedSeconds = 10 };
+        var run = isTrial ? fixture.ViewModel.TryCommand : fixture.ViewModel.StartCommand;
+        var locked = Directory.CreateDirectory(Path.Combine(fixture.Folder, "locked"));
+        var usable = Directory.CreateDirectory(Path.Combine(fixture.Folder, "usable")).FullName;
+        fixture.ViewModel.Settings.SetOutputFolder(locked.FullName);
+        var tasks = await fixture.AddAsync("a.ts", "b.ts");
+        var restore = DenyWriting(locked);
+        try
+        {
+            if (CanWrite(locked))
+                return; // 管理员账号不受权限限制。
+            await run.ExecuteAsync(null);
+            Assert.All(tasks, task =>
+            {
+                Assert.True(task.CanChangeOutputFolder, task.ErrorDetails);
+                Assert.Equal($"Cannot write to the output folder. Choose another folder or check its permissions: {locked.FullName}", task.StatusText);
+                Assert.DoesNotContain("\n", task.StatusText);
+            });
+            locale.SwitchLanguage("zh-CN");
+            Assert.StartsWith("不能写入输出文件夹", tasks[0].StatusText);
+            locale.SwitchLanguage("en-US");
+
+            // 取消选择，或选的仍不能写，都不改变结果。
+            await fixture.ViewModel.ChangeOutputFolderCommand.ExecuteAsync(tasks[0]);
+            fixture.PickedFolder = locked.FullName;
+            await fixture.ViewModel.ChangeOutputFolderCommand.ExecuteAsync(tasks[0]);
+            Assert.All(tasks, task => Assert.True(task.CanChangeOutputFolder));
+            Assert.Empty(fixture.Requests);
+            Assert.Empty(locked.GetFileSystemInfos());
+        }
+        finally { restore(); }
+
+        fixture.PickedFolder = usable;
+        await fixture.ViewModel.ChangeOutputFolderCommand.ExecuteAsync(tasks[0]);
+        Assert.Equal(usable, fixture.ViewModel.OutputFolderText);
+        Assert.Equal(2, fixture.Requests.Count);
+        Assert.All(fixture.Requests, request => Assert.Equal(usable, Path.GetDirectoryName(request.OutputPath)));
+        Assert.All(tasks, task => Assert.Equal(isTrial ? TranscodeTaskState.Waiting : TranscodeTaskState.Completed, task.State));
+        Assert.All(tasks, task => Assert.Equal(isTrial, task.Trial is not null));
+        Assert.All(tasks, task => Assert.False(task.CanChangeOutputFolder));
+        Assert.Equal(2, Directory.GetFileSystemEntries(usable).Length);
+
+        fixture.ViewModel.Settings.SetOutputFolder(Path.Combine(fixture.Folder, "missing"));
+        var missing = (await fixture.AddAsync("c.ts"))[0];
+        await run.ExecuteAsync(null);
+        Assert.True(missing.CanChangeOutputFolder);
+        Assert.StartsWith("The output folder does not exist. Choose another folder", missing.StatusText);
+        // 其他原因的失败不提供换文件夹。
+        fixture.ViewModel.Settings.SetOutputFolder(usable);
+        fixture.Export = (_, _, _) => Task.FromException<MediaMuxResult>(new IOException("other"));
+        await fixture.ViewModel.RetryCommand.ExecuteAsync(missing);
+        Assert.True(missing.IsFailed);
+        Assert.False(missing.CanChangeOutputFolder);
+    });
+
+    /// <summary>网络位置很慢时，检查输出文件夹期间可以停止；期间换了文件夹，正在检查的任务仍写到原来的。</summary>
+    [Fact]
+    public Task SlowOutputFoldersDoNotBlockStopping() => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture();
+        using var gate = new ManualResetEventSlim();
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.CheckOutputFolder = _ =>
+        {
+            checking.TrySetResult();
+            gate.Wait();
+        };
+        var task = (await fixture.AddAsync("a.ts"))[0];
+        var run = fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        await checking.Task;
+        fixture.ViewModel.StopCommand.Execute(null);
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(TranscodeTaskState.Waiting, task.State);
+        Assert.Empty(fixture.Requests);
+
+        checking = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        run = fixture.ViewModel.StartCommand.ExecuteAsync(null);
+        await checking.Task;
+        fixture.ViewModel.Settings.SetOutputFolder(Directory.CreateDirectory(Path.Combine(fixture.Folder, "other")).FullName);
+        gate.Set();
+        await run;
+        Assert.True(task.IsCompleted, task.ErrorDetails);
+        Assert.Equal(fixture.Folder, Path.GetDirectoryName(fixture.Requests[0].OutputPath));
+    });
+
+    /// <summary>其他任务还在试转时重试失败的任务，排到这一轮的最后。</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task FailedTrialsRejoinTheRunningQueue(bool changesFolder) => RunAsync(async _ =>
+    {
+        using var fixture = new Fixture();
+        var (started, gate) = (new TaskCompletionSource(), new TaskCompletionSource());
+        fixture.Export = async (request, progress, token) =>
+        {
+            started.TrySetResult();
+            await gate.Task;
+            return (await Fixture.WriteAsync(request, progress, token)) with { EncodedSeconds = 10 };
+        };
+        var checks = 0;
+        fixture.CheckOutputFolder = folder =>
+        {
+            if (Interlocked.Increment(ref checks) == 1)
+                throw new TranscodeOutputFolderException(folder);
+        };
+        var tasks = await fixture.AddAsync("a.ts", "b.ts");
+        var run = fixture.ViewModel.TryCommand.ExecuteAsync(null);
+        await started.Task;
+        Assert.True(tasks[0].CanChangeOutputFolder);
+        fixture.PickedFolder = Directory.CreateDirectory(Path.Combine(fixture.Folder, "other")).FullName;
+        await (changesFolder ? fixture.ViewModel.ChangeOutputFolderCommand : fixture.ViewModel.RetryCommand).ExecuteAsync(tasks[0]);
+        gate.SetResult();
+        await run;
+        Assert.Equal(new[] { "b_trial.mkv", "a_trial.mkv" }, fixture.Requests.Select(request => Path.GetFileName(request.OutputPath)));
+        Assert.All(tasks, task => Assert.NotNull(task.Trial));
+    });
+
+    private static bool CanWrite(DirectoryInfo directory)
+    {
+        try
+        {
+            MediaFileUtil.EnsureDirectoryIsWritable(directory.FullName);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>去掉文件夹的写入权限，返回恢复的方法。</summary>
+    private static Action DenyWriting(DirectoryInfo directory)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var mode = directory.UnixFileMode;
+            directory.UnixFileMode = UnixFileMode.UserRead | UnixFileMode.UserExecute;
+            return () =>
+            {
+                if (!OperatingSystem.IsWindows())
+                    directory.UnixFileMode = mode;
+            };
+        }
+        var rule = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!,
+            FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories, AccessControlType.Deny);
+        var access = directory.GetAccessControl();
+        access.AddAccessRule(rule);
+        directory.SetAccessControl(access);
+        return () =>
+        {
+            if (!OperatingSystem.IsWindows())
+                return;
+            access.RemoveAccessRule(rule);
+            directory.SetAccessControl(access);
+        };
+    }
 
     /// <summary>试转失败后重试仍是试转；停止后回到等待，没有轮到的任务不受影响。</summary>
     [Fact]

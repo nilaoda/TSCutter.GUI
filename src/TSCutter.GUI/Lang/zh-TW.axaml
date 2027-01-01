@@ -2009,11 +2009,12 @@
     <x:String x:Key="String.Transcoder.Error.NoPicture">沒有找到可以解碼的畫面。</x:String>
     <x:String x:Key="String.Transcoder.Error.HardwareEncoder">顯示卡編碼失敗。可以改用軟體編碼重試。</x:String>
     <x:String x:Key="String.Transcoder.Error.Encode">編碼過程中發生錯誤。</x:String>
-    <x:String x:Key="String.Transcoder.Error.OutputFolder">輸出資料夾不存在：{0}</x:String>
+    <x:String x:Key="String.Transcoder.Error.OutputFolder">輸出資料夾不存在，請重新選擇：{0}</x:String>
+    <x:String x:Key="String.Transcoder.Error.OutputFolderNotWritable">不能寫入輸出資料夾，請換一個資料夾，或檢查寫入權限：{0}</x:String>
     <x:String x:Key="String.Transcoder.AddClip">新增目前片段</x:String>
     <x:String x:Key="String.Transcoder.AddClipTip">加入主視窗正在編輯的片段，起訖精確到畫面。&#10;要加入多個片段或合併，請用主視窗的「匯出 → 加入轉碼台」。</x:String>
     <x:String x:Key="String.Transcoder.Try">試轉 10 秒</x:String>
-    <x:String x:Key="String.Transcoder.TryTip">用目前設定轉碼所選工作中間的 10 秒。&#10;用來看畫質，並估算完整輸出的大小和用時。</x:String>
+    <x:String x:Key="String.Transcoder.TryTip">用目前設定轉碼所選工作中間的 10 秒。&#10;用來看畫質，並估算完整輸出的大小和用時。&#10;試轉檔案放在輸出資料夾中，之後自動刪除。</x:String>
     <x:String x:Key="String.Transcoder.OpenTrial">開啟試轉</x:String>
     <x:String x:Key="String.Transcoder.TrialProgress">試轉 {0}/{1} · {2:0}%</x:String>
     <x:String x:Key="String.Transcoder.TrialFinished">試轉完成，共 {0} 個。</x:String>
@@ -2028,6 +2029,7 @@
     <x:String x:Key="String.Transcoder.Output.SourceFolder">來源檔案所在的資料夾</x:String>
     <x:String x:Key="String.Transcoder.Output.WorkspaceFolder">預設輸出資料夾</x:String>
     <x:String x:Key="String.Transcoder.Output.Choose">選擇輸出資料夾</x:String>
+    <x:String x:Key="String.Transcoder.Output.ChooseTip">選好後自動重試，同樣原因失敗的其他工作也一起重試。</x:String>
     <x:String x:Key="String.Transcoder.Output.Reset">恢復預設</x:String>
 
     <x:String x:Key="String.Menu.PlaybackBenchmark">播放效能測試…</x:String>

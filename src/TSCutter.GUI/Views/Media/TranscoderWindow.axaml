@@ -97,6 +97,13 @@
                                     </Button>
                                 </WrapPanel>
                                 <WrapPanel IsVisible="{Binding IsFailed}" ItemSpacing="6" LineSpacing="4" Margin="0,2">
+                                    <Button Content="{DynamicResource String.Transcoder.Output.Choose}" CommandParameter="{Binding}"
+                                            IsVisible="{Binding CanChangeOutputFolder}"
+                                            Command="{Binding $parent[ListBox].((vm:TranscoderWindowViewModel)DataContext).ChangeOutputFolderCommand}">
+                                        <ToolTip.Tip>
+                                            <TextBlock Text="{DynamicResource String.Transcoder.Output.ChooseTip}" TextWrapping="Wrap" MaxWidth="320" />
+                                        </ToolTip.Tip>
+                                    </Button>
                                     <Button Content="{DynamicResource String.Transcoder.Retry}" CommandParameter="{Binding}"
                                             Command="{Binding $parent[ListBox].((vm:TranscoderWindowViewModel)DataContext).RetryCommand}" />
                                     <Button Content="{DynamicResource String.Transcoder.RetryWithSoftware}" CommandParameter="{Binding}"

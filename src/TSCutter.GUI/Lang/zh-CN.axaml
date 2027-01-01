@@ -2009,11 +2009,12 @@
     <x:String x:Key="String.Transcoder.Error.NoPicture">没有找到可以解码的画面。</x:String>
     <x:String x:Key="String.Transcoder.Error.HardwareEncoder">显卡编码失败。可以改用软件编码重试。</x:String>
     <x:String x:Key="String.Transcoder.Error.Encode">编码过程中出错。</x:String>
-    <x:String x:Key="String.Transcoder.Error.OutputFolder">输出文件夹不存在：{0}</x:String>
+    <x:String x:Key="String.Transcoder.Error.OutputFolder">输出文件夹不存在，请重新选择：{0}</x:String>
+    <x:String x:Key="String.Transcoder.Error.OutputFolderNotWritable">不能写入输出文件夹，请换一个文件夹，或检查写入权限：{0}</x:String>
     <x:String x:Key="String.Transcoder.AddClip">添加当前片段</x:String>
     <x:String x:Key="String.Transcoder.AddClipTip">加入主窗口正在编辑的片段，起止精确到画面。&#10;要加入多个片段或合并，请用主窗口的“导出 → 加入转码台”。</x:String>
     <x:String x:Key="String.Transcoder.Try">试转 10 秒</x:String>
-    <x:String x:Key="String.Transcoder.TryTip">用当前设置转码选中任务中间的 10 秒。&#10;用来看画质，并估算完整输出的大小和用时。</x:String>
+    <x:String x:Key="String.Transcoder.TryTip">用当前设置转码选中任务中间的 10 秒。&#10;用来看画质，并估算完整输出的大小和用时。&#10;试转文件放在输出文件夹中，之后自动删除。</x:String>
     <x:String x:Key="String.Transcoder.OpenTrial">打开试转</x:String>
     <x:String x:Key="String.Transcoder.TrialProgress">试转 {0}/{1} · {2:0}%</x:String>
     <x:String x:Key="String.Transcoder.TrialFinished">试转完成，共 {0} 个。</x:String>
@@ -2028,6 +2029,7 @@
     <x:String x:Key="String.Transcoder.Output.SourceFolder">来源文件所在的文件夹</x:String>
     <x:String x:Key="String.Transcoder.Output.WorkspaceFolder">默认输出文件夹</x:String>
     <x:String x:Key="String.Transcoder.Output.Choose">选择输出文件夹</x:String>
+    <x:String x:Key="String.Transcoder.Output.ChooseTip">选好后自动重试，同样原因失败的其他任务也一起重试。</x:String>
     <x:String x:Key="String.Transcoder.Output.Reset">恢复默认</x:String>
 
     <x:String x:Key="String.Menu.PlaybackBenchmark">播放性能测试…</x:String>

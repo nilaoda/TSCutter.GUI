@@ -12,6 +12,13 @@ public static class MediaFileUtil
     public static StringComparer PathComparer => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
+    /// <summary>在文件夹中试建一个随即删除的文件；不能写入时抛出系统给出的错误。</summary>
+    public static void EnsureDirectoryIsWritable(string directory)
+    {
+        using var probe = new FileStream(Path.Combine(directory, $".tscutter-write-test-{Guid.NewGuid():N}"),
+            FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+    }
+
     public static bool PathsEqual(string first, string second) =>
         PathComparer.Equals(CanonicalPath(first), CanonicalPath(second));
 

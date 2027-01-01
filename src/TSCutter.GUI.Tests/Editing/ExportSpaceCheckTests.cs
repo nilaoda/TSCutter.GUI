@@ -5,6 +5,8 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using HanumanInstitute.MvvmDialogs;
 using HanumanInstitute.MvvmDialogs.Avalonia;
+using HanumanInstitute.MvvmDialogs.FileSystem;
+using HanumanInstitute.MvvmDialogs.FrameworkDialogs;
 using Splat;
 using TSCutter.GUI.Models.Editing;
 using TSCutter.GUI.Services.Editing;
@@ -552,9 +554,14 @@ public class SpaceDialogManager : DispatchProxy
 {
     public List<ExportSpaceWarningViewModel> Shown { get; } = [];
     public Action<ExportSpaceWarningViewModel>? OnShown { get; set; }
+    /// <summary>选择文件夹时返回的路径；为空表示取消。</summary>
+    public string? PickedFolder { get; set; }
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "ShowFrameworkDialogAsync" && args![1] is OpenFolderDialogSettings)
+            return Task.FromResult<object?>(PickedFolder is null ? Array.Empty<IDialogStorageFolder>()
+                : new IDialogStorageFolder[] { new DesktopDialogStorageFolder(PickedFolder) });
         if (method!.Name != "ShowDialogAsync" || args![1] is not ExportSpaceWarningViewModel vm)
             throw new NotSupportedException(method.ToString());
         Shown.Add(vm);
