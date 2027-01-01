@@ -29,6 +29,10 @@ internal static class ExportErrorText
             return MediaMuxWindowViewModel.FormatError(exception);
         if (exception is TranscodeException transcodeException)
             return Format(transcodeException);
+        if (exception is TranscodeOutputFolderException output)
+            return output.InnerException is { } writeError
+                ? string.Format(strings.String_Transcoder_Error_OutputFolderNotWritable, output.Folder) + "\n\n" + writeError.Message
+                : string.Format(strings.String_Transcoder_Error_OutputFolder, output.Folder);
         if (exception is ClipExportPlanException { Code: ClipExportPlanError.PcmContainer } pcm)
             return string.Format(strings.String_TsTracks_PcmContainer,
                 pcm.Arguments[2].ToString()!.ToUpperInvariant());

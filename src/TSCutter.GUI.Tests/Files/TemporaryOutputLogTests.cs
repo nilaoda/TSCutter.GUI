@@ -143,6 +143,30 @@ public sealed class TemporaryOutputLogTests : IDisposable
         Assert.Empty(Records);
     }
 
+    /// <summary>名称不带临时前缀的文件，用户可能已经改动或换成别的内容，只删除登记后没有变化的。</summary>
+    [Fact]
+    public void NamedFilesAreRemovedOnlyWhenUnchanged()
+    {
+        var unchanged = Output("unchanged_trial.mp4");
+        var resized = Output("resized_trial.mp4");
+        var replaced = Output("replaced_trial.mp4");
+        var renamed = Output("renamed_trial.mp4");
+        foreach (var file in new[] { unchanged, resized, replaced, renamed })
+            _log.Add(file, isNamed: true)!.Dispose();
+        Assert.Equal(4, Records.Length);
+        File.AppendAllText(resized, "more");
+        File.SetLastWriteTimeUtc(replaced, File.GetLastWriteTimeUtc(replaced).AddMinutes(1));
+        var kept = Path.Combine(_root, "kept.mp4");
+        File.Move(renamed, kept);
+
+        _log.CleanUp();
+        Assert.False(File.Exists(unchanged));
+        Assert.True(File.Exists(resized));
+        Assert.True(File.Exists(replaced));
+        Assert.True(File.Exists(kept));
+        Assert.Empty(Records);
+    }
+
     [Fact]
     public void AFileThatCannotBeRemovedYetIsRemovedNextTime()
     {

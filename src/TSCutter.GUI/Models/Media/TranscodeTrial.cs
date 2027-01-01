@@ -1,56 +1,63 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using TSCutter.GUI.Utils.Files;
+using TSCutter.Core.IO;
 
 namespace TSCutter.GUI.Models.Media;
 
-/// <summary>试转的结果：可以播放的一小段，以及由它推算的完整输出。换了设置或轨道后不再适用，随即删除。</summary>
-/// <param name="EstimatedBytes">完整输出的估算大小；不知道来源时长时为空。</param>
-/// <param name="EstimatedTime">完整转码的估算用时；不知道来源时长时为空。</param>
-/// <param name="HardwareFailure">自动选择的显卡编码失败、改用软件编码时的原因。</param>
-public sealed record TranscodeTrial(string Path, long? EstimatedBytes, TimeSpan? EstimatedTime, string? HardwareFailure)
+/// <summary>
+/// 试转的结果：可以播放的一小段，以及由它推算的完整输出。文件与正式输出在同一个文件夹，换了设置或轨道后不再适用，随即删除；
+/// 播放器还占用着的到退出程序时再删，仍然不行或程序没有正常退出的，由下次启动清理。
+/// </summary>
+public sealed class TranscodeTrial
 {
     public const double Seconds = 10;
 
-    // 试转写在系统的临时文件夹中，每个进程一个；播放器还占用着的文件留到以后清理。
-    private static readonly string Root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TSCutter.GUI", "Trials");
-    private static readonly string Folder = System.IO.Path.Combine(Root, $"{Environment.ProcessId}-{Guid.NewGuid():N}");
+    // 还没有删除的试转文件，只在界面线程访问。
+    private static readonly List<TranscodeTrial> Existing = [];
+    private readonly IDisposable? record;
+    private readonly string[] version;
 
-    /// <summary>新的试转文件，名称与正式输出对应，便于在播放器中辨认；网页端只能写在账号的导出文件夹中，得到估算后随即删除。</summary>
-    public static string CreatePath(string name, string container)
+    /// <param name="path">已经写完的试转文件。</param>
+    public TranscodeTrial(string path)
     {
-        if (MediaFileAccess.Current.DefaultOutputDirectory is { } output)
-            return System.IO.Path.Combine(output, $".tscutter-trial-{Guid.NewGuid():N}.{container}");
-        if (!Directory.Exists(Folder))
-        {
-            DeleteAbandoned();
-            Directory.CreateDirectory(Folder);
-        }
-        return ClipOutputNaming.UniquePath(Folder, $"{name}_trial.{container}", new HashSet<string>());
+        Path = path;
+        version = TemporaryOutputLog.ReadVersion(path);
+        record = TemporaryOutputLog.Record(path, isNamed: true);
+        Existing.Add(this);
     }
 
-    public void Delete() => TryDelete(() => File.Delete(Path));
+    public string Path { get; }
 
-    /// <summary>退出程序时删除本次的全部试转文件。</summary>
-    public static void DeleteAll() => TryDelete(() => Directory.Delete(Folder, recursive: true));
+    /// <summary>完整输出的估算大小；不知道来源时长时为空。</summary>
+    public long? EstimatedBytes { get; init; }
 
-    // 上次没能删除的，隔一天再清理，不影响同时运行的另一个窗口。
-    private static void DeleteAbandoned() => TryDelete(() =>
-    {
-        foreach (var folder in new DirectoryInfo(Root).GetDirectories())
-            if (folder.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1))
-                TryDelete(() => folder.Delete(recursive: true));
-    });
+    /// <summary>完整转码的估算用时；不知道来源时长时为空。</summary>
+    public TimeSpan? EstimatedTime { get; init; }
 
-    private static void TryDelete(Action delete)
+    /// <summary>自动选择的显卡编码失败、改用软件编码时的原因。</summary>
+    public string? HardwareFailure { get; init; }
+
+    public void Delete()
     {
         try
         {
-            delete();
+            // 用户可能已经把试转改名留下，原来的名称又有了别的文件。
+            if (File.Exists(Path) && TemporaryOutputLog.IsUnchanged(Path, version))
+                File.Delete(Path);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
+            return;
         }
+        Existing.Remove(this);
+        record?.Dispose();
+    }
+
+    /// <summary>退出程序时删除本次还留着的试转文件。</summary>
+    public static void DeleteAll()
+    {
+        foreach (var trial in Existing.ToArray())
+            trial.Delete();
     }
 }

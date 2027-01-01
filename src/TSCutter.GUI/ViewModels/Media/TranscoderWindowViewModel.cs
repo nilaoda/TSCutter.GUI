@@ -62,6 +62,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         token => HardwareEncoderDetector.Shared.DetectAsync(token);
     internal Func<string, DiskSpaceInfo?>? ProbeSpace { get; init; }
     internal Action<string> OpenFile { get; init; } = CommonUtil.OpenFile;
+    internal Action<string> CheckOutputFolder { get; init; } = EnsureOutputFolder;
 
     /// <summary>加入主窗口正在编辑的片段。</summary>
     public IRelayCommand? AddClipCommand { get; init; }
@@ -239,12 +240,16 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private async Task BrowseOutputAsync()
+    private Task BrowseOutputAsync() => PickOutputFolderAsync();
+
+    private async Task<bool> PickOutputFolderAsync()
     {
         var folder = await dialogs.ShowOpenFolderAtExportFolderAsync(this,
             new OpenFolderDialogSettings { Title = Strings.String_Transcoder_Output_Choose }, Settings.Preferences.OutputFolder);
-        if (folder?.LocalPath is { Length: > 0 } path)
-            SetOutputFolder(path);
+        if (folder?.LocalPath is not { Length: > 0 } path)
+            return false;
+        SetOutputFolder(path);
+        return true;
     }
 
     [RelayCommand]
@@ -272,8 +277,18 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
             return;
         var isTrial = task.IsTrialFailure;
         await ReadAsync(task);
-        if (task.State == TranscodeTaskState.Waiting && StartCommand.CanExecute(null))
-            await (isTrial ? TryAsync([task]) : StartAsync());
+        if (task.State == TranscodeTaskState.Waiting)
+            await RunAgainAsync(isTrial, task);
+    }
+
+    /// <summary>重新开始回到等待的任务。正在转码时会自然轮到；正在试转时排到这一轮的最后。</summary>
+    private async Task RunAgainAsync(bool isTrial, params TranscodeTaskItem[] tasks)
+    {
+        if (StartCommand.CanExecute(null))
+            await (isTrial ? TryAsync(tasks) : StartAsync());
+        else if (isTrial && trials is { } running)
+            foreach (var task in tasks)
+                running.Enqueue(task);
     }
 
     [RelayCommand]
@@ -284,8 +299,22 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
         var isTrial = task.IsTrialFailure;
         task.Settings = task.Settings.WithEncoder(task.Settings.VideoCodec, TranscodeVideoEncoder.Software);
         Settings.Refresh();
-        if (StartCommand.CanExecute(null))
-            await (isTrial ? TryAsync([task]) : StartAsync());
+        await RunAgainAsync(isTrial, task);
+    }
+
+    /// <summary>选择另一个输出文件夹后重试；同样因为输出文件夹失败的其他任务一起重试。</summary>
+    [RelayCommand]
+    private async Task ChangeOutputFolderAsync(TranscodeTaskItem? task)
+    {
+        if (task is not { CanChangeOutputFolder: true } || !Tasks.Contains(task) || !await PickOutputFolderAsync())
+            return;
+        // 选择期间任务可能已经重试或移除。
+        var isTrial = task.IsTrialFailure;
+        var failed = Tasks.Where(item => item.CanChangeOutputFolder && item.IsTrialFailure == isTrial).ToArray();
+        foreach (var item in failed)
+            item.Wait();
+        if (failed.Length > 0)
+            await RunAgainAsync(isTrial, failed);
     }
 
     [RelayCommand]
@@ -339,7 +368,7 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     private async Task<bool> ConfirmSpaceAsync()
     {
         var tasks = Tasks.Where(IsReady).Where(task => task.SpaceDemand is not null && Directory.Exists(OutputDirectory(task)))
-            .Select(task => new ExportSizeTask(CreateOutputPath(task), task.SourcePath, [], ExportSizeAccuracy.Approximate) { Demand = task.SpaceDemand })
+            .Select(task => new ExportSizeTask(CreateOutputPath(task, OutputDirectory(task)), task.SourcePath, [], ExportSizeAccuracy.Approximate) { Demand = task.SpaceDemand })
             .ToArray();
         return tasks.Length == 0 || await ExportSpaceWarningViewModel.ConfirmAsync(dialogs, this, tasks, null, () => CanStart, ProbeSpace);
     }
@@ -347,9 +376,9 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     private string OutputDirectory(TranscodeTaskItem task) =>
         Settings.Preferences.OutputFolder ?? MediaFileAccess.Current.DefaultOutputDirectory ?? Path.GetDirectoryName(task.SourcePath)!;
 
-    // 避开已有的文件和来源。
-    private string CreateOutputPath(TranscodeTaskItem task) => ClipOutputNaming.UniquePath(OutputDirectory(task),
-        task.OutputName + "." + task.Settings.Container, new HashSet<string>(MediaFileUtil.PathComparer) { task.SourcePath });
+    // 避开已有的文件和来源。试转与正式输出放在同一个文件夹，系统临时文件夹所在的磁盘可能没有多少空间。
+    private static string CreateOutputPath(TranscodeTaskItem task, string directory, bool isTrial = false) => ClipOutputNaming.UniquePath(directory,
+        $"{task.OutputName}{(isTrial ? "_trial" : "")}.{task.Settings.Container}", new HashSet<string>(MediaFileUtil.PathComparer) { task.SourcePath });
 
     private TranscodeTaskItem? NextTask()
     {
@@ -449,9 +478,10 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
             SetTaskPaused(task, true);
         try
         {
-            if (!isTrial && OutputDirectory(task) is var directory && !Directory.Exists(directory))
-                throw new DirectoryNotFoundException(string.Format(Strings.String_Transcoder_Error_OutputFolder, directory));
-            var output = isTrial ? TranscodeTrial.CreatePath(task.OutputName, task.Settings.Container) : CreateOutputPath(task);
+            // 检查期间可以停止，也可能换了输出文件夹；这个任务仍写到检查过的文件夹。
+            var directory = OutputDirectory(task);
+            await Task.Run(() => CheckOutputFolder(directory), CancellationToken.None).WaitAsync(token);
+            var output = CreateOutputPath(task, directory, isTrial);
             var request = TranscodePlan.CreateRequest(source, task.Tracks.Where(track => track.IsSelected).Select(track => track.Stream.Index),
                 task.Settings, output, task.Clip);
             if (isTrial)
@@ -483,6 +513,21 @@ public sealed partial class TranscoderWindowViewModel : ViewModelBase
     }
 
     // 试转一次只取一条视频轨。
+    // 文件夹可能在很慢的网络位置，在后台检查。磁盘已满时保留原来的错误，另有说明。
+    internal static void EnsureOutputFolder(string directory)
+    {
+        if (!Directory.Exists(directory))
+            throw new TranscodeOutputFolderException(directory);
+        try
+        {
+            MediaFileUtil.EnsureDirectoryIsWritable(directory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException && !DiskSpaceUtil.IsDiskFull(exception))
+        {
+            throw new TranscodeOutputFolderException(directory, exception);
+        }
+    }
+
     private static MediaMuxRequest CreateTrialRequest(MediaMuxRequest request)
     {
         var video = request.Tracks.First(track => track.Stream.Video is not null);

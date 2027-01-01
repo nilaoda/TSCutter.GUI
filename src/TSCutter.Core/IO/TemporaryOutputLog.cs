@@ -35,13 +35,14 @@ internal sealed class TemporaryOutputLog(string directory)
     }
 
     /// <summary>写出临时文件或工作目录前登记；它被发布或删除后释放返回值，删除记录。</summary>
-    public static IDisposable? Record(string path)
+    /// <param name="isNamed">文件已经写完，名称也不带临时文件的前缀。之后被改动或替换过的不再清理。</param>
+    public static IDisposable? Record(string path, bool isNamed = false)
     {
         if (Current is not { } log)
             return null;
         // 网页端和命令行没有启动时的清理，首次写出时顺带处理。
         CleanUpOnce();
-        return log.Add(path);
+        return log.Add(path, isNamed);
     }
 
     /// <summary>在后台清理以前留下的临时文件，每次运行只检查一次。文件可能在很慢的网络位置，不等待。</summary>
@@ -51,16 +52,17 @@ internal sealed class TemporaryOutputLog(string directory)
             _ = Task.Run(log.CleanUp);
     }
 
-    public IDisposable? Add(string path)
+    public IDisposable? Add(string path, bool isNamed = false)
     {
         try
         {
             Directory.CreateDirectory(directory);
             path = Path.GetFullPath(path);
+            var version = isNamed ? string.Concat(ReadVersion(path).Select(field => field + "\0")) : "";
             var record = new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + Extension),
                 FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0);
             // 以结束符确认内容已写完整。
-            record.Write(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{Environment.MachineName}\0{Environment.ProcessId}\0{path}\0")));
+            record.Write(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{Environment.MachineName}\0{Environment.ProcessId}\0{path}\0{version}")));
             return new Entry(record, path);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -96,10 +98,10 @@ internal sealed class TemporaryOutputLog(string directory)
                     return;
                 using var reader = new StreamReader(record, Encoding.UTF8);
                 // 没有写完整的记录对应的临时文件还没有创建。
-                if (reader.ReadToEnd().Split('\0') is [var machine, var owner, var path, ""] &&
+                if (reader.ReadToEnd().Split('\0') is [var machine, var owner, var path, .. var version, ""] &&
                     int.TryParse(owner, NumberStyles.None, CultureInfo.InvariantCulture, out var processId) &&
                     (machine != Environment.MachineName || IsRunning(processId, File.GetLastWriteTimeUtc(recordPath)) ||
-                     !TryDelete(path)))
+                     !TryDelete(path, version)))
                     return;
             }
             File.Delete(recordPath);
@@ -146,13 +148,15 @@ internal sealed class TemporaryOutputLog(string directory)
         }
     }
 
-    // 返回 true 表示不必再保留记录。只删除本程序命名的临时文件，以及工作目录中的临时文件和清空后的工作目录。
-    private static bool TryDelete(string path)
+    // 返回 true 表示不必再保留记录。只删除本程序命名的临时文件、登记后没有改动的文件，以及工作目录中的临时文件和清空后的工作目录。
+    private static bool TryDelete(string path, string[] version)
     {
-        if (!Path.IsPathFullyQualified(path) || !IsTemporary(path))
+        if (!Path.IsPathFullyQualified(path) || version.Length == 0 && !IsTemporary(path))
             return true;
         try
         {
+            if (version.Length > 0 && Path.Exists(path) && !IsUnchanged(path, version))
+                return true;
             if (Directory.Exists(path))
             {
                 foreach (var file in Directory.GetFiles(path).Where(IsTemporary))
@@ -169,6 +173,19 @@ internal sealed class TemporaryOutputLog(string directory)
             return false;
         }
     }
+
+    /// <summary>文件现在的大小和修改时间，用于判断之后是否改动或替换过。</summary>
+    public static string[] ReadVersion(string path)
+    {
+        var file = new FileInfo(path);
+        return [file.Length.ToString(CultureInfo.InvariantCulture), file.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)];
+    }
+
+    // 有的磁盘和网络位置只保存到两秒的修改时间。
+    public static bool IsUnchanged(string path, string[] version) => version is [var length, var time] && File.Exists(path) &&
+        long.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) && new FileInfo(path).Length == bytes &&
+        long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) &&
+        Math.Abs(File.GetLastWriteTimeUtc(path).Ticks - ticks) <= 2 * TimeSpan.TicksPerSecond;
 
     private static bool IsTemporary(string path) => Path.GetFileName(path).StartsWith(Prefix, StringComparison.Ordinal);
 

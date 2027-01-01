@@ -139,6 +139,9 @@ public sealed partial class TranscodeTaskItem : ObservableObject
     public bool CanRetryWithSoftware => IsFailed && error is TranscodeException { Code: TranscodeError.HardwareEncoderFailed } or
         TranscodeProblemException { Problem: TranscodeProblem.EncoderUnavailable or TranscodeProblem.InterlacedNeedsSoftware };
 
+    /// <summary>输出文件夹不存在或不能写入，可以换一个文件夹再试。</summary>
+    public bool CanChangeOutputFolder => IsFailed && error is TranscodeOutputFolderException;
+
     /// <summary>可以打开试转的结果；网页端不能用播放器打开服务器上的文件。</summary>
     public bool CanOpenTrial => State == TranscodeTaskState.Waiting && Trial is not null && WebUiSession.Current is null;
 
@@ -249,7 +252,12 @@ public sealed partial class TranscodeTaskItem : ObservableObject
         Wait();
         // 不足一秒的估算按一秒显示。
         var estimated = setup + (time - setup) * ratio;
-        Trial = new(outputPath, (long?)(size * ratio), estimated < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : estimated, hardwareEncoderFailure);
+        Trial = new(outputPath)
+        {
+            EstimatedBytes = (long?)(size * ratio),
+            EstimatedTime = estimated < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : estimated,
+            HardwareFailure = hardwareEncoderFailure
+        };
         if (WebUiSession.Current is not null)
             Trial.Delete();
         RefreshTexts();
@@ -306,6 +314,7 @@ public sealed partial class TranscodeTaskItem : ObservableObject
         else
             State = state;
         OnPropertyChanged(nameof(CanRetryWithSoftware));
+        OnPropertyChanged(nameof(CanChangeOutputFolder));
     }
 
     internal void RefreshTexts()
@@ -409,6 +418,12 @@ internal readonly record struct TranscodeProgressEstimate(double Percent, double
 }
 
 /// <summary>开始前就能确定不能转码的任务，以这个异常记为失败。</summary>
+/// <param name="writeError">文件夹存在但不能写入时，系统给出的错误；为空表示文件夹不存在。</param>
+internal sealed class TranscodeOutputFolderException(string folder, Exception? writeError = null) : IOException(writeError?.Message, writeError)
+{
+    public string Folder => folder;
+}
+
 internal sealed class TranscodeProblemException(TranscodeProblem problem, string message) : Exception(message)
 {
     public TranscodeProblem Problem { get; } = problem;
