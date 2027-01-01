@@ -263,14 +263,22 @@ public sealed class TsStreamFilterService
         var interleavedGroupsByStart = interleavedReplacementGroups
             .GroupBy(item => item.ReferenceInsertOffset)
             .ToDictionary(item => item.Key, item => item.ToArray());
-        var interleavedDiscardRanges = interleavedReplacementGroups
+        var precedingDiscardRanges = interleavedReplacementGroups
             .SelectMany(item => item.Replacements)
+            .Select(item => (item.TargetPid, item.ReferenceStartOffset, item.ReferenceEndOffset))
+            // 大段缺口的补入位置之后，由 largeGapDiscardRanges 丢弃参考包；这里只处理各轨道更早的部分。
+            .Concat(largeGapInsertions?.SelectMany(item => item.Value
+                .Where(insertion => !insertion.IsCoverageExtension)
+                .SelectMany(insertion => insertion.Tracks)
+                .Where(track => track.ReferenceDiscardStartOffset < item.Key)
+                .Select(track => (
+                    track.TargetPid,
+                    ReferenceStartOffset: track.ReferenceDiscardStartOffset,
+                    ReferenceEndOffset: item.Key))) ?? [])
             .GroupBy(item => item.TargetPid)
             .ToDictionary(
                 item => item.Key,
-                item => item.Select(replacement => (
-                        replacement.ReferenceStartOffset,
-                        replacement.ReferenceEndOffset))
+                item => item.Select(range => (range.ReferenceStartOffset, range.ReferenceEndOffset))
                     .OrderBy(range => range.ReferenceStartOffset)
                     .ToArray());
         var pendingContinuity = new int[8192];
@@ -868,8 +876,7 @@ public sealed class TsStreamFilterService
                             continue;
                         largeGapDiscardRanges.Remove(pid);
                     }
-                    if (IsInsideInterleavedReplacementRange(
-                            interleavedDiscardRanges, pid, absoluteOffset))
+                    if (IsInsideDiscardRange(precedingDiscardRanges, pid, absoluteOffset))
                     {
                         continue;
                     }
@@ -1225,7 +1232,7 @@ public sealed class TsStreamFilterService
         return result;
     }
 
-    private static bool IsInsideInterleavedReplacementRange(
+    private static bool IsInsideDiscardRange(
         IReadOnlyDictionary<int, (long ReferenceStartOffset, long ReferenceEndOffset)[]> rangesByPid,
         int pid,
         long fileOffset)

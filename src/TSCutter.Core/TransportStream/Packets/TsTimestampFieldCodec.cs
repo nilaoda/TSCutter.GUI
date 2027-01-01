@@ -196,6 +196,9 @@ public static class TsTimestampFieldCodec
         ref long lastRawTimestamp,
         ref long wrapOffset)
     {
+        // long.MinValue 表示没有时间戳，不能参与回绕判断，否则之后的时间会整体偏移一个周期。
+        if (rawTimestamp == long.MinValue)
+            return rawTimestamp;
         var unwrapped = UnwrapTimestamp(rawTimestamp, lastRawTimestamp, wrapOffset);
         lastRawTimestamp = rawTimestamp;
         wrapOffset = unwrapped - rawTimestamp;

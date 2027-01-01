@@ -157,10 +157,18 @@ public sealed class TsRepairGap
     /// </summary>
     internal bool RequiresLargeGapRepair { get; set; }
     /// <summary>
-    /// 缺口后是连续相同的填充数据时，缺口后首个 PES 与 <see cref="ReferenceOriginalPts90k"/> 的时间差，用来核对
-    /// 补入的长度；其他缺口为 null。
+    /// 缺口后的锚点之后首个 PES 与 <see cref="ReferenceOriginalPts90k"/> 的时间差，用来核对补入的长度；
+    /// 没有读到时为 null。
     /// </summary>
     internal long? NextPesDistance90k { get; set; }
+    /// <summary>从缺口到 <see cref="NextPesDistance90k"/> 所指 PES 之间，参考源留下的带负载包数。</summary>
+    internal long NextPesPacketDistance { get; set; }
+    /// <summary>从缺口之前最近的 PES 开头到缺口之间，参考源留下的带负载包数。</summary>
+    internal long PreviousPesPacketDistance { get; init; }
+    /// <summary>缺口之前最近的 PES 开头位置；缺口不在已知 PES 之内时为 -1。</summary>
+    internal long PreviousPesStartOffset { get; init; } = -1;
+    /// <summary>缺口之前参考轨道的带负载包数。</summary>
+    internal long PrecedingPayloadPacketCount { get; init; }
     public required ulong[] BeforeAnchor { get; init; }
     public required ulong[] AfterAnchor { get; init; }
     public byte[]? BeforeElementaryAnchor { get; init; }
@@ -172,7 +180,31 @@ public sealed class TsRepairGap
     public int? ElementaryBytesUntilFrameEnd { get; init; }
     public TsRepairElementaryKind ElementaryKind { get; init; }
     public long[] ReferenceDiscardOffsets { get; init; } = [];
+    /// <summary>缺口两侧紧邻的参考包；缺口附近另有异常时为 null。</summary>
+    internal TsRepairGapEdges? Edges { get; init; }
     public List<TsRepairGapCandidate> Candidates { get; } = [];
+}
+
+/// <summary>
+/// 缺口两侧紧邻的参考包。丢包时这些包的负载可能也已写坏，而计数和错误标记仍然正常；
+/// 此时用再往外的包定位，并用辅助源内容连同这些包一起替换。
+/// </summary>
+internal sealed class TsRepairGapEdges(
+    ulong[] outerBeforeAnchor, long outerBeforePts90k, List<long> packetOffsets, List<long> adaptationOffsets)
+{
+    public ulong[] OuterBeforeAnchor { get; } = outerBeforeAnchor;
+    /// <summary>外侧前锚点末包所在 PES 的 PTS；缺口旁的坏包可能正是 PES 开头，不能使用它的时间。</summary>
+    public long OuterBeforePts90k { get; set; } = outerBeforePts90k;
+    /// <summary>未经时间轴校正的 <see cref="OuterBeforePts90k"/>。</summary>
+    public long OuterBeforeOriginalPts90k { get; } = outerBeforePts90k;
+    public List<ulong> OuterAfterAnchor { get; } = new(outerBeforeAnchor.Length);
+    /// <summary>外侧后锚点首包的位置。</summary>
+    public long OuterAfterOffset { get; set; } = -1;
+    /// <summary>缺口前后被替换的带负载包，两侧数量相同。</summary>
+    public List<long> PacketOffsets { get; } = packetOffsets;
+    /// <summary>两组外侧锚点之间的独立适配字段包。</summary>
+    public List<long> AdaptationOffsets { get; } = adaptationOffsets;
+    public bool IsComplete => OuterAfterAnchor.Count == OuterBeforeAnchor.Length;
 }
 
 /// <summary>辅助源同 PID 的完整包区间（起点含、终点不含），包数包含独立适配字段包。</summary>
@@ -189,6 +221,10 @@ public sealed class TsRepairGapCandidate
     public TsRepairPesBoundary[] PesBoundaries { get; init; } = [];
     public int SynthesizedPacketCount { get; init; }
     public int SourcePayloadPacketCount { get; init; }
+    /// <summary>辅助源内容连同缺口两侧的参考包一起替换时，需要丢弃的参考包；只补缺口时为空。</summary>
+    internal long[] ReplacedEdgeOffsets { get; init; } = [];
+    /// <summary><see cref="ReplacedEdgeOffsets"/> 中位于缺口之前的带负载包数。</summary>
+    internal int ReplacedPrecedingPacketCount { get; init; }
 }
 
 public sealed class TsRepairLargeGapTrackBoundary
@@ -219,6 +255,10 @@ public sealed class TsRepairLargeGapTrackBoundary
     /// </summary>
     public long ReferenceLossOffset { get; init; } = -1;
     public int ReferenceLossContinuityCounter { get; init; }
+    /// <summary><see cref="ReferenceLossOffset"/> 之前留下的半个 PES 的起点；没有时为 -1。</summary>
+    internal long ReferencePartialPesStartOffset { get; init; } = -1;
+    /// <summary>缺包处两侧紧邻的参考包，用于它们也已损坏的情况；不可用时为 null。</summary>
+    internal TsRepairGapEdges? Edges { get; init; }
 }
 
 public sealed class TsRepairLargeGapTrackCandidate
@@ -232,6 +272,12 @@ public sealed class TsRepairLargeGapTrackCandidate
     public required long SourceEndOffset { get; init; }
     /// <summary>辅助源内容止于 <see cref="TsRepairLargeGapTrackBoundary.ReferenceLossOffset"/>，而不是下一个完整 PES。</summary>
     public bool EndsAtReferenceLoss { get; init; }
+    /// <summary>辅助源内容从缺包处所在 PES 的开头开始，参考源留下的半个 PES 须丢弃，否则这部分内容会重复。</summary>
+    internal bool ReplacesPartialPes { get; init; }
+    /// <summary>辅助源内容连同缺包处两侧的参考包一起替换时的这些包；其他情况为 null。</summary>
+    internal TsRepairGapEdges? ReplacedEdges { get; init; }
+    /// <summary>辅助源内容止于 <see cref="ReplacedEdges"/> 的最后一个包之后，而不是下一个完整 PES。</summary>
+    internal bool EndsAfterReplacedEdges { get; init; }
 }
 
 public sealed class TsRepairLargeGapCandidate
