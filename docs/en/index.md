@@ -4,7 +4,7 @@ layout: home
 hero:
   name: TSCutter.GUI
   text: Cross-platform video editor
-  tagline: Fast keyframe cutting, frame-accurate smart cut, media muxing, and MPEG-TS analysis and repair. Available for Windows, macOS and Linux.
+  tagline: Fast keyframe cutting, frame-accurate smart cut, transcoding, media muxing, and MPEG-TS analysis and repair. Available for Windows, macOS and Linux.
   image:
     src: /logo.svg
     alt: TSCutter.GUI
@@ -45,6 +45,11 @@ features:
     details: Select and reorder tracks, edit languages and time offsets, and output MP4, MKV, TS or M2TS.
     link: /en/guide/remux-mux
     linkText: Remuxing and muxing
+  - icon: 🎞️
+    title: Transcoding
+    details: Convert to H.264, HEVC or AV1 with GPU support. Use whole videos or the clips you cut, and try 10 seconds before you start.
+    link: /en/guide/transcoder
+    linkText: Use the transcoder
   - icon: 🔍
     title: TS inspection and repair
     details: Quick Check, Packet Viewer, Filter by PID or Service, Stream Editor, Timeline Repair, Multi-source Repair and Binary Merge.

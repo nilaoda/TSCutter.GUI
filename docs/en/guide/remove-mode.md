@@ -17,5 +17,5 @@ Ranges to remove are shown in red on the timeline, the frame strip and the clip 
 ## Notes
 
 - In keyframe cut mode both ends fall on keyframes, so an open-GOP source may lose a few leading pictures at a removal start; smart cut mode removes exact frames.
-- Clips cannot be saved, queued, or exported separately or by name in remove mode.
+- Clips cannot be saved individually, or exported separately or by name, in remove mode. Adding to the export queue or the transcoder adds the video without the checked ranges.
 - The mode is saved with projects (project version 6, which older versions cannot open).

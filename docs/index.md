@@ -4,7 +4,7 @@ layout: home
 hero:
   name: TSCutter.GUI
   text: 跨平台视频剪辑工具
-  tagline: 快速的关键帧剪切、精确到帧的智能剪辑，以及媒体混流和 MPEG-TS 分析修复。支持 Windows、macOS 和 Linux。
+  tagline: 快速的关键帧剪切、精确到帧的智能剪辑，以及转码、媒体混流和 MPEG-TS 分析修复。支持 Windows、macOS 和 Linux。
   image:
     src: /logo.svg
     alt: TSCutter.GUI
@@ -45,6 +45,11 @@ features:
     details: 选择轨道、调整顺序、修改语言与时间偏移，输出 MP4、MKV、TS 或 M2TS。
     link: /guide/remux-mux
     linkText: 重封装与混流
+  - icon: 🎞️
+    title: 转码
+    details: 转为 H.264、HEVC 或 AV1，支持显卡加速。整个视频或剪好的片段都可以，正式开始前能先试转 10 秒。
+    link: /guide/transcoder
+    linkText: 使用转码台
   - icon: 🔍
     title: TS 检查与修复
     details: 快速检查、包查看器、按 PID 或服务过滤、流编辑、时间轴修复、多源修复与二进制合并。

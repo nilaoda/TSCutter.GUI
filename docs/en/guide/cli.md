@@ -1,6 +1,6 @@
 # Command-line tool
 
-`tscutter` is a standalone command-line program that shares the desktop app's media processing engines. Use it in a terminal, scripts or batch jobs to inspect media, check and repair TS files, cut video and mux tracks. It also reads `.tscut` projects and `.tscutpoints` clip point files saved by the desktop app, and can run as an MCP server for AI assistants.
+`tscutter` is a standalone command-line program that shares the desktop app's media processing engines. Use it in a terminal, scripts or batch jobs to inspect media, check and repair TS files, cut, transcode and mux video. It also reads `.tscut` projects and `.tscutpoints` clip point files saved by the desktop app, and can run as an MCP server for AI assistants.
 
 ## Download and run
 
@@ -115,6 +115,18 @@ Projects with a DVD or Blu-ray source (an ISO image or a disc folder) can be lis
 ### Clips without program tables at the start
 
 When writing TS or M2TS, `cut` and `export` check, as the desktop export does, whether there are complete program tables (PAT/PMT) near the start of the clip. If not, by default they add the tables found near the cut to the start when possible, otherwise export only the current program with rebuilt tables, otherwise write the packets unchanged, and a note on standard error says which was done. Clips with complete tables are written unchanged as before. `--missing-tables` picks a fix instead: `keep` writes the packets unchanged, `supplement` adds the tables, `current-program` exports only the current program, and `stop` writes nothing (exit code `3`). None of these re-encode anything. When a TS source is written as MP4 or MKV, tables found near the cut are used automatically to identify the tracks, with nothing to set.
+
+## Transcoding
+
+`transcode` re-encodes a video to HEVC (the default), H.264 or AV1 and writes MP4, MKV or TS, like the [Transcoder](./transcoder) in the desktop app.
+
+```sh
+tscutter transcode recording.ts -o movie.mkv
+tscutter transcode recording.ts -o movie.mp4 --codec h264 --bitrate 6000 --two-pass
+tscutter transcode recording.ts -o clip.mkv --range 60:300 --height 1080
+```
+
+`--range`, `--remove` and `--points` work as in `cut`, and starts and ends are always exact to the frame. Available GPUs are tried first and software encoding is used if none works; choose one yourself with `--encoder`. The Linux command-line build encodes in software only, so use the desktop app there for GPU encoding. See the full reference for quality, audio and track options.
 
 ## Common TS processing and muxing
 

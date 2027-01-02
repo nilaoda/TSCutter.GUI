@@ -141,7 +141,7 @@ The running headless account service applies account changes through filesystem 
 - Up to 32 accounts are supported. `--max-workers <1-16>` sets the retained editor process limit; otherwise the saved setting is used, or four when none is configured. On-demand startup and idle reclamation follow the rules above.
 - The command line shares `remote-editing.json` with the desktop. For a separate configuration, pass the same `--config <path>` to account commands and the startup command with `--accounts`. Restart the service after manually changing folder assignments or connection settings.
 - For automation, `add` and `password` accept `--password-stdin` to read one password line from standard input. Only salted password hashes are stored.
-- Ctrl+C and SIGTERM stop the service and its workspaces. See `--web-ui --help` and `--web-user --help` for full syntax.
+- Ctrl+C stops the service and its workspaces. If someone is using it, they are listed first, and you need to press Ctrl+C again within 10 seconds. SIGTERM, for example from `kill`, systemd or Docker, stops it right away. Exports in progress are interrupted and unsaved edits are lost. See `--web-ui --help` and `--web-user --help` for full syntax.
 
 ### Single-user pairing mode
 

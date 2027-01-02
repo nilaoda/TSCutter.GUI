@@ -3,8 +3,8 @@
 ## Main editor
 
 1. Open a TS (including `.tp` and `.trp` recordings), M2TS, MP4, MOV, MKV or WebM file, or drag it into the main window.
-2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the current clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips.
-3. Check the clips to export and click the export button at the bottom right; see [Choosing clips to export](#choosing-clips-to-export). You can [preview the result](#previewing-the-result) first, or add the current clip to the export queue.
+2. Navigate or zoom the timeline, add a clip, and mark its start and end points. Press <kbd>+</kbd> (or the <kbd>=</kbd> key without Shift) to add a clip and <kbd>I</kbd> / <kbd>O</kbd> to mark its start and end. When the current frame is at or after the end of the current clip, <kbd>I</kbd> starts a new clip, so pressing <kbd>I</kbd> and <kbd>O</kbd> in turn cuts several clips. Press <kbd>Shift</kbd>+<kbd>I</kbd> or <kbd>Shift</kbd>+<kbd>O</kbd> to jump to the start or end of the current clip, which helps when comparing and fine-tuning cut points.
+3. Check the clips to export and click the export button at the bottom right; see [Choosing clips to export](#choosing-clips-to-export). You can [preview the result](#previewing-the-result) first. To work with several videos, see [Working with several videos](#working-with-several-videos).
 4. Use the File menu to save a `.tscut` project and reopen it later to restore clips and queued exports. A growing source is accepted when verification of its saved portion succeeds.
 
 <Screenshot name="editor" alt="Main editor" />
@@ -151,6 +151,22 @@ Exporting by name can turn a full evening's recording into one file per episode 
 3. Make sure the clips to export are checked, choose **By name** and click the export button. Check the number of files and the output folder in the confirmation, then start the export.
 
 Clips with the same name are joined in source order, whatever their order in the list. Files exported separately or by name are written to the source file's folder, or to the account's output folder in remote editing. If a file with the same name exists, `_2`, `_3` and so on is added instead of overwriting it. Remove mode always writes one file, so this choice is not available there.
+
+## Working with several videos
+
+The Export menu offers three ways. Choose by the result you want:
+
+- **Export queue**: exports many files in one go. Under **Add to Export Queue**, choose the current clip, the checked clips as one file each, or the checked clips merged into one file, then open the next video and add more. **Open Export Queue** shows the items in their own window, where you can reorder them, change names and folders, and export all or only the selected ones.
+- **Video Joiner**: joins different videos into one file. Choose **Add to Video Joiner**, then **Open Video Joiner** to set the order and export.
+- **Transcoder**: re-encodes to another format or a smaller size; see [Transcoder](./transcoder).
+
+Each item keeps the cut points and export settings it was added with, even if you open another video or change settings later. Items that fail stay in the queue with the reason and can be exported again.
+
+Video Joiner follows the tracks of the first file and matches the audio and subtitles of the others to them. When that isn't possible, click **Choose tracks** next to the message to pick them yourself. A track that one of the files lacks can be left out.
+
+::: info Older versions
+Projects with merged items in the export queue need version 0.16.0 or later.
+:::
 
 ## Previewing the result
 

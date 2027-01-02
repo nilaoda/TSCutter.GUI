@@ -20,7 +20,7 @@ The switch state is remembered and saved with projects, and queued exports keep 
 - **Soft pulldown**: MPEG-2 that stores 24 pictures per second and relies on repeat marks to play at 29.97 fps (common on NTSC film DVDs) can also be smart cut. Re-encoded pictures keep the source's repeat marks and display times, so the cadence stays the same around the cut points. Film mixed with interlaced video works too.
 - **Subtitles**: The subtitle on screen at a cut is kept, and nothing stays on screen past the end of a segment. Smart cut reads back about 30 seconds, so a subtitle that started earlier and is still on screen at the cut isn't restored. PGS and DVD bitmap subtitles (VobSub) from MP4, MKV and similar sources are kept only in MKV output; other formats can't hold them.
 - **Export progress**: The export window shows a plan bar with re-encoded (orange) and copied (green) parts, the current phase, and the share that needs no re-encoding.
-- **Saving and merging**: Save single clips, use the batch export queue, or merge several clips from one file.
+- **Saving and merging**: Save single clips, export many with the export queue, or merge several clips from one file.
 
 ## Supported video
 

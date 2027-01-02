@@ -141,7 +141,7 @@ TSCutterGUI --web-user delete alice
 - 最多支持 32 个账号。`--max-workers <1-16>` 设置保留的编辑进程上限；未指定时使用保存的配置，没有配置时默认为 4 个。工作区按需启动及闲置回收的规则见上文。
 - 命令行与桌面端共用 `remote-editing.json`。需要独立配置时，在账号命令和带 `--accounts` 的启动命令中指定同一个 `--config <路径>`。手工修改目录分配或连接设置后需重启服务。
 - 自动化脚本可以为 `add` 或 `password` 添加 `--password-stdin`，从标准输入读取一行密码；配置中只保存带盐哈希。
-- 按 Ctrl+C 或发送 SIGTERM 可停止服务及所有工作区。完整参数见 `--web-ui --help` 和 `--web-user --help`。
+- 按 Ctrl+C 可停止服务及所有工作区；有人正在使用时会先列出来，10 秒内再按一次才停止。发送 SIGTERM（例如 `kill`、systemd 或 Docker）时直接停止。停止后，进行中的导出会中断，未保存的编辑会丢失。完整参数见 `--web-ui --help` 和 `--web-user --help`。
 
 ### 单用户配对模式
 

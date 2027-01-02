@@ -38,6 +38,7 @@ const strings: Record<'root' | 'zh-tw' | 'en', Strings> = {
       ['playback', '播放与预览'],
       ['chapters-epg', '章节与节目表'],
       ['remux-mux', '重封装与混流'],
+      ['transcoder', '转码台'],
       ['discs', 'DVD 与蓝光'],
       ['ts-tools', 'TS 工具'],
       ['remote', '远程剪辑'],
@@ -70,6 +71,7 @@ const strings: Record<'root' | 'zh-tw' | 'en', Strings> = {
       ['playback', '播放與預覽'],
       ['chapters-epg', '章節與節目表'],
       ['remux-mux', '重新封裝與混流'],
+      ['transcoder', '轉碼台'],
       ['discs', 'DVD 與藍光'],
       ['ts-tools', 'TS 工具'],
       ['remote', '遠端剪輯'],
@@ -102,6 +104,7 @@ const strings: Record<'root' | 'zh-tw' | 'en', Strings> = {
       ['playback', 'Playback and preview'],
       ['chapters-epg', 'Chapters and EPG'],
       ['remux-mux', 'Remuxing and muxing'],
+      ['transcoder', 'Transcoder'],
       ['discs', 'DVD and Blu-ray'],
       ['ts-tools', 'TS tools'],
       ['remote', 'Remote editing'],
@@ -180,21 +183,21 @@ export default defineConfig({
     root: {
       label: '简体中文',
       lang: 'zh-CN',
-      description: '跨平台视频剪辑工具：关键帧剪辑、智能剪辑、媒体混流与 MPEG-TS 分析修复。',
+      description: '跨平台视频剪辑工具：关键帧剪辑、智能剪辑、转码、媒体混流与 MPEG-TS 分析修复。',
       themeConfig: themeConfig('', strings.root)
     },
     'zh-tw': {
       label: '繁體中文',
       lang: 'zh-TW',
       link: '/zh-tw/',
-      description: '跨平台影片剪輯工具：關鍵影格剪輯、智慧剪輯、媒體混流與 MPEG-TS 分析修復。',
+      description: '跨平台影片剪輯工具：關鍵影格剪輯、智慧剪輯、轉碼、媒體混流與 MPEG-TS 分析修復。',
       themeConfig: themeConfig('/zh-tw', strings['zh-tw'])
     },
     en: {
       label: 'English',
       lang: 'en-US',
       link: '/en/',
-      description: 'Cross-platform video editor with keyframe cutting, smart cut, media muxing, and MPEG-TS analysis and repair.',
+      description: 'Cross-platform video editor with keyframe cutting, smart cut, transcoding, media muxing, and MPEG-TS analysis and repair.',
       themeConfig: themeConfig('/en', strings.en)
     }
   },

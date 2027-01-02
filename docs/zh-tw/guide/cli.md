@@ -1,6 +1,6 @@
 # 命令列工具
 
-`tscutter` 是獨立的命令列程式，與桌面端共用媒體處理引擎。適合在終端、指令碼和批次處理中查看媒體資訊、檢查或修復 TS、剪輯影片和混流，也能讀取桌面端儲存的 `.tscut` 專案和 `.tscutpoints` 剪輯點檔案，還可以作為 MCP 服務供 AI 助理使用。
+`tscutter` 是獨立的命令列程式，與桌面端共用媒體處理引擎。適合在終端、指令碼和批次處理中查看媒體資訊、檢查或修復 TS、剪輯、轉碼和混流，也能讀取桌面端儲存的 `.tscut` 專案和 `.tscutpoints` 剪輯點檔案，還可以作為 MCP 服務供 AI 助理使用。
 
 ## 下載與執行
 
@@ -115,6 +115,18 @@ tscutter export editing.tscut --queue --output-dir exports
 ### 片段開頭缺少節目表
 
 寫出 TS 或 M2TS 時，`cut` 和 `export` 與桌面端匯出一樣，檢查片段開頭附近有沒有完整的節目表（PAT/PMT）。缺少時預設將切點附近的節目表補到開頭；補不了就只匯出目前節目並重建節目表，都不行時原樣寫出，並在標準錯誤中說明採用了哪種處理。節目表完整的片段照常原樣寫出，不做多餘處理。也可以用 `--missing-tables` 指定：`keep` 原樣寫出，`supplement` 補充節目表，`current-program` 只匯出目前節目，`stop` 不寫出檔案（結束代碼 `3`）。這些處理都不重新編碼。TS 來源寫成 MP4 或 MKV 時，能找到的節目表會自動用於識別軌道，不需要指定。
+
+## 轉碼
+
+`transcode` 把影片重新編碼為 HEVC（預設）、H.264 或 AV1，輸出 MP4、MKV 或 TS，與桌面版的[轉碼台](./transcoder)相同。
+
+```sh
+tscutter transcode recording.ts -o movie.mkv
+tscutter transcode recording.ts -o movie.mp4 --codec h264 --bitrate 6000 --two-pass
+tscutter transcode recording.ts -o clip.mkv --range 60:300 --height 1080
+```
+
+`--range`、`--remove` 和 `--points` 的寫法與 `cut` 相同，起訖始終精確到畫面。預設依次嘗試可用的顯示卡，都不行時用軟體編碼；用 `--encoder` 可以指定。Linux 命令列版只有軟體編碼，要用顯示卡請使用桌面版。畫質、音訊和軌道等選項見完整參考。
 
 ## 常用 TS 處理與混流
 
